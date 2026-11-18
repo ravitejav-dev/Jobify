@@ -1039,10 +1039,23 @@
   }
 
   // Deterministic binary Yes/No polarity classifier when options are strictly ["Yes", "No"] and AI is offline or timed out
+  // Yes/No questions the deterministic fallback could not classify. They are left
+  // blank (never guessed "Yes") and auto-submit pauses so the user answers them.
+  const UNRESOLVED_YESNO_QUESTIONS = new Set();
+
+  function getUnresolvedYesNoQuestions() {
+    return [...UNRESOLVED_YESNO_QUESTIONS];
+  }
+
+  function clearUnresolvedYesNoQuestions() {
+    UNRESOLVED_YESNO_QUESTIONS.clear();
+    return true;
+  }
+
   function resolveBinaryYesNoFallback(labelRaw, profile = {}) {
     const q = String(labelRaw || "").toLowerCase();
     const eeo = profile?.workAuthAndEEO || {};
-    if (!q) return ["Yes"];
+    if (!q) return null;
     if (/sponsorship|require.*visa|need.*visa|future.*visa/i.test(q)) {
       return [eeo.requireSponsorship || "Yes"];
     }
@@ -1056,7 +1069,11 @@
     ) {
       return ["No"];
     }
-    return ["Yes"];
+    // Unknown question (e.g. "Do you have a PhD?", "Willing to relocate?"): guessing
+    // "Yes" could submit a false attestation. Leave it for the user instead.
+    const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+    if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+    return null;
   }
 
   function isBinaryYesNoOptionList(optionLabels = []) {
@@ -6554,6 +6571,8 @@
     findSsoProviderChoiceButton,
     isOAuthProviderScreen,
     isPasswordTrustedHere,
+    getUnresolvedYesNoQuestions,
+    clearUnresolvedYesNoQuestions,
     performOAuthProviderStep,
     detectEmailVerificationBanner,
     detectOtpChallenge,

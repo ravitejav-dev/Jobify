@@ -33,6 +33,7 @@ import {
 } from "../shared/pdf_generator.js";
 import { fetchPersonalizedRecommendations, buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import {
+  TRUSTED_ATS_HOST_SUFFIXES,
   hostFromUrl,
   isPasswordTrustedHost,
   normalizeApprovedHosts,
@@ -98,11 +99,33 @@ chrome.tabs.onCreated.addListener((tab) => {
   if (recentSpawnedTabs.length > 25) recentSpawnedTabs.shift();
 });
 
-function allowCareerPortalPopups() {
+// Career portals open SSO / "Apply" windows as popups. Allow popups only on known
+// ATS hosts, user-approved career sites and the local sandboxes, never browser-wide.
+function popupPatternsForHost(host) {
+  const h = String(host || "").toLowerCase().replace(/^\*\./, "");
+  if (!/^[a-z0-9.-]+$/.test(h)) return [];
+  return [`https://*.${h}/*`, `http://*.${h}/*`];
+}
+
+async function allowCareerPortalPopups() {
+  const popups = chrome.contentSettings?.popups;
+  if (!popups) return;
   try {
-    chrome.contentSettings?.popups?.set({ primaryPattern: "<all_urls>", setting: "allow" }, () => {
-      void chrome.runtime.lastError;
-    });
+    let approved = [];
+    try {
+      const st = await getAllState();
+      approved = normalizeApprovedHosts(st?.credentials?.trustedPasswordHosts);
+    } catch (_) {}
+    // Drops every rule this extension set before, including the old browser-wide <all_urls> allow.
+    await new Promise((resolve) => popups.clear({}, () => { void chrome.runtime.lastError; resolve(); }));
+    const patterns = [
+      ...[...TRUSTED_ATS_HOST_SUFFIXES, ...approved].flatMap(popupPatternsForHost),
+      "http://127.0.0.1/*",
+      "http://localhost/*"
+    ];
+    for (const primaryPattern of new Set(patterns)) {
+      popups.set({ primaryPattern, setting: "allow" }, () => { void chrome.runtime.lastError; });
+    }
   } catch (_) {}
 }
 allowCareerPortalPopups();
@@ -2148,6 +2171,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           }
         );
 
+        await executeAdapterAcrossTab(tabId, "clearUnresolvedYesNoQuestions", [], { timeoutMs: 3000 }).catch(() => null);
         const fillPass = await executeMultiFrameAutofill(tabId, {
           ...buildHealOptions(state),
           sequentialOneByOne: true,
@@ -2190,6 +2214,36 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         options.autoSubmit !== undefined
           ? Boolean(options.autoSubmit)
           : state.settings?.autoSubmitEnabled !== false;
+
+      // Yes/No questions neither the profile nor AI could answer are left blank on
+      // purpose. Pause here so the user answers them instead of guessing.
+      const unresolvedExec = await executeAdapterAcrossTab(tabId, "getUnresolvedYesNoQuestions", [], {
+        timeoutMs: 3000
+      }).catch(() => []);
+      const unresolvedQuestions = [
+        ...new Set((unresolvedExec || []).flatMap((e) => (Array.isArray(e?.result) ? e.result : [])))
+      ];
+      if (unresolvedQuestions.length) {
+        const qList = unresolvedQuestions.slice(0, 3).map((q) => `“${q}”`).join(", ");
+        const more = unresolvedQuestions.length > 3 ? ` +${unresolvedQuestions.length - 3} more` : "";
+        const detail = `Please answer: ${qList}${more}, then click Next/Submit.`;
+        const stepLabel = `Answer ${unresolvedQuestions.length} Yes/No question(s)`;
+        const reviewApp = await syncInFlightApplication(
+          { status: "Needs You", pipelineStage: "needs_you", stepLabel, detail, notes: detail },
+          { running: false, completed: false, stage: "needs_review", stepLabel: `❓ ${stepLabel}`, detail }
+        );
+        return {
+          ok: true,
+          submitted: false,
+          pausedForUnansweredQuestions: true,
+          unansweredQuestions: unresolvedQuestions,
+          tabId,
+          totalFilledFields,
+          tailoredResumeFile: tailoredResume?.fileName || null,
+          coverLetterFile: tailoredCoverLetter?.fileName || null,
+          application: reviewApp
+        };
+      }
 
       const navExec = await executeAdapterAcrossTab(tabId, "clickWizardNextOrSubmit", [
         { allowFinalSubmit }
@@ -2669,6 +2723,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await updateCredentials({
           trustedPasswordHosts: normalizeApprovedHosts([...(state.credentials?.trustedPasswordHosts || []), senderHost])
         });
+        allowCareerPortalPopups();
         return { ok: true, host: senderHost };
       }
 

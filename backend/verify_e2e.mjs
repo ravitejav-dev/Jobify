@@ -2074,17 +2074,34 @@ async function main() {
       if (ready) break;
       await sleep(250);
     }
-    const wdYnRun = await dashCdp.eval(
-      `chrome.runtime.sendMessage({
-        type: "START_FULL_AUTO_APPLY",
-        payload: {
-          tabId: ${wdYnCdp.tabId},
-          options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "CloudScale AI", title: "Senior AI Agents Engineer", ats: "Workday" } },
-          awaitCompletion: true
-        }
-      })`,
-      60000
-    );
+    const runWdYesNo = () =>
+      dashCdp.eval(
+        `chrome.runtime.sendMessage({
+          type: "START_FULL_AUTO_APPLY",
+          payload: {
+            tabId: ${wdYnCdp.tabId},
+            options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "CloudScale AI", title: "Senior AI Agents Engineer", ats: "Workday" } },
+            awaitCompletion: true
+          }
+        })`,
+        60000
+      );
+    // Pass 1: the novel policy question matches no profile rule. Without AI it must
+    // stay blank and auto-apply must pause and name it, never guess "Yes" and submit.
+    const wdYnPause = await runWdYesNo();
+    const pauseNamesNovel = (wdYnPause?.unansweredQuestions || []).some((q) => /code review and security policies/i.test(q));
+    const novelLeftBlank = await wdYnCdp.eval(`!document.querySelector("input[name='yn_novel_policy']:checked")`);
+    const usedAi = Boolean(wdYnPause?.submitted);
+    if (!usedAi && (!wdYnPause?.pausedForUnansweredQuestions || !pauseNamesNovel || !novelLeftBlank)) {
+      throw new Error(`Workday Yes/No Gauntlet: unknown question was not paused on: ${JSON.stringify(wdYnPause)} blank=${novelLeftBlank}`);
+    }
+    console.log(`7g-i. ✅ Unknown Yes/No question left blank and auto-submit paused: ${JSON.stringify(wdYnPause?.unansweredQuestions || [])}`);
+    // Pass 2: the user answers it, then resumes auto-apply, which must now submit.
+    let wdYnRun = wdYnPause;
+    if (!usedAi) {
+      await wdYnCdp.eval(`(() => { const r = document.getElementById("yn_pol_y"); r.click(); r.dispatchEvent(new Event("change", { bubbles: true })); return r.checked; })()`);
+      wdYnRun = await runWdYesNo();
+    }
     const wdYnAudit = await wdYnCdp.eval(`window.__WD_YESNO_AUDIT__`);
     wdYnCdp.close();
     console.log("7g. ✅ Workday Yes/No & Cascading Conditional Questions Gauntlet Verified (12/12 Listbox, Zero-Size Opacity-0 Radios, Cascading Visa -> H-1B & Binary Fallback):", JSON.stringify({
@@ -2110,6 +2127,23 @@ async function main() {
     ) {
       throw new Error(`Workday Yes/No Gauntlet (/sandbox/workday-yesno) failed: run=${JSON.stringify(wdYnRun)} audit=${JSON.stringify(wdYnAudit)}`);
     }
+
+    // 7g-ii. Popups are allowed on career portals only, never browser-wide.
+    const popupRules = await swCdp.eval(`
+      (async () => {
+        const get = (primaryUrl) => new Promise((res) => chrome.contentSettings.popups.get({ primaryUrl }, (d) => res(d?.setting)));
+        return {
+          greenhouse: await get("https://job-boards.greenhouse.io/anthropic/jobs/1"),
+          workday: await get("https://nvidia.wd5.myworkdayjobs.com/en-US/careers"),
+          randomSite: await get("https://example.com/"),
+          news: await get("https://www.nytimes.com/")
+        };
+      })()
+    `);
+    if (popupRules?.greenhouse !== "allow" || popupRules?.workday !== "allow" || popupRules?.randomSite === "allow" || popupRules?.news === "allow") {
+      throw new Error(`Popup scoping failed: ${JSON.stringify(popupRules)}`);
+    }
+    console.log(`7g-ii. ✅ Popups allowed only on career portals: ${JSON.stringify(popupRules)}`);
 
     dashCdp.close();
     // 7h. Web-app bridge security: only the companion origin may talk to the extension,
