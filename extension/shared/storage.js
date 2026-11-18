@@ -165,6 +165,13 @@ export async function updateProfile(nextProfile) {
 export async function updateSettings(partialSettings) {
   const state = await getAllState();
   const merged = { ...state.settings, ...partialSettings };
+  // The companion server receives the Gemini key and Gmail app password, so it
+  // must stay on this machine. Refuse any non-loopback URL.
+  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?\/?$/.test(String(merged.companionServerUrl || ""))) {
+    merged.companionServerUrl = DEFAULT_SETTINGS.companionServerUrl;
+  } else {
+    merged.companionServerUrl = merged.companionServerUrl.replace(/\/$/, "");
+  }
   await chrome.storage.local.set({ [KEYS.SETTINGS]: merged });
   return merged;
 }
