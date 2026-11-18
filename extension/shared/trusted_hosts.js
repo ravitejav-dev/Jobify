@@ -22,7 +22,8 @@ export const TRUSTED_ATS_HOST_SUFFIXES = [
   "rippling.com",
   "bamboohr.com",
   "taleo.net",
-  "oraclecloud.com",
+  // oraclecloud.com is deliberately absent: Object Storage serves arbitrary
+  // customer HTML there, so Oracle HCM portals go through one-time approval.
   "successfactors.com",
   "successfactors.eu",
   "jobvite.com",
@@ -41,15 +42,14 @@ export const TRUSTED_ATS_HOST_SUFFIXES = [
   "phenompeople.com"
 ];
 
+// Only first-party sign-in hosts. Multi-tenant identity platforms (okta.com,
+// auth0.com, onelogin.com, b2clogin.com) are excluded on purpose: anyone can
+// create a free tenant subdomain there and host a look-alike login page.
 export const TRUSTED_IDP_HOST_SUFFIXES = [
   "accounts.google.com",
   "login.live.com",
   "login.microsoftonline.com",
-  "b2clogin.com",
-  "appleid.apple.com",
-  "auth0.com",
-  "okta.com",
-  "onelogin.com"
+  "appleid.apple.com"
 ];
 
 export function hostFromUrl(url) {
