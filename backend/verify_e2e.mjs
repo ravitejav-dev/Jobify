@@ -27,6 +27,29 @@ const USER_DATA_DIR = path.join(ROOT, ".tmp_chrome_e2e");
 const SAMPLE_PDF_OUT = path.join(ROOT, formatCompanyResumeFileName("Anthropic"));
 const CDP_PORT = 9339;
 
+// Chrome binary: override with CHROME_PATH, otherwise pick the platform default.
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/usr/bin/google-chrome",
+  "/usr/bin/google-chrome-stable",
+  "/usr/bin/chromium",
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+].filter(Boolean);
+const CHROME_BIN = CHROME_CANDIDATES.find((p) => fs.existsSync(p));
+
+// JOBIFY_SKIP_LIVE=1 skips the gates that drive real production career sites
+// (Anthropic Greenhouse, NVIDIA Workday, OpenAI Ashby) so the suite can run offline
+// and without typing your profile into third-party forms.
+const SKIP_LIVE = process.env.JOBIFY_SKIP_LIVE === "1";
+
+// Throwaway password used only against the local sandboxes when no local_secrets.json exists.
+const E2E_TEST_PORTAL_PASSWORD = "Sandbox-Only-Test-Pw-2026!";
+
+// A made-up hostname Chrome resolves to the local sandbox server. It stands in for a
+// site Jobify does not recognise, so the suite can prove no password is typed there.
+const UNTRUSTED_TEST_HOST = "untrusted-careers.test";
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class CDPClient {
@@ -102,16 +125,22 @@ async function main() {
   fs.rmSync(USER_DATA_DIR, { recursive: true, force: true });
   fs.mkdirSync(USER_DATA_DIR, { recursive: true });
 
+  if (!CHROME_BIN) {
+    throw new Error(`Google Chrome not found. Set CHROME_PATH to the Chrome binary. Tried: ${CHROME_CANDIDATES.join(", ")}`);
+  }
   console.log("=== PART A: REAL GOOGLE CHROME MV3 EXTENSION RUNTIME VERIFICATION ===");
   let ChromeProc = null;
   let srv = null;
 
   try {
-    srv = spawn("python3", [path.join(ROOT, "backend/server.py")], { stdio: "pipe" });
+    srv = spawn("python3", [path.join(ROOT, "backend/server.py")], {
+      stdio: "pipe",
+      env: { ...process.env, JOBIFY_EXTRA_HOSTS: UNTRUSTED_TEST_HOST }
+    });
     await sleep(600);
 
     ChromeProc = spawn(
-      "/usr/bin/google-chrome",
+      CHROME_BIN,
       [
         "--headless=new",
         "--no-sandbox",
@@ -119,6 +148,7 @@ async function main() {
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-dev-shm-usage",
+        `--host-resolver-rules=MAP ${UNTRUSTED_TEST_HOST} 127.0.0.1`,
         "--enable-unsafe-extension-debugging",
         `--user-data-dir=${USER_DATA_DIR}`,
         `--remote-debugging-port=${CDP_PORT}`,
@@ -157,6 +187,26 @@ async function main() {
     const swCdp = new CDPClient(swTarget.webSocketDebuggerUrl);
     await swCdp.connect();
 
+    // The auth gates need a portal password. On a machine with no gitignored
+    // shared/local_secrets.json, seed a throwaway sandbox-only value into this
+    // temporary Chrome profile (never into the repo or your real profile).
+    const seededTestVault = await swCdp.eval(`
+      (async () => {
+        for (let i = 0; i < 20; i++) {
+          const r = await chrome.storage.local.get("jobify_credentials_vault");
+          const vault = r.jobify_credentials_vault;
+          if (vault) {
+            if (vault.portalPassword) return false;
+            await chrome.storage.local.set({ jobify_credentials_vault: { ...vault, portalPassword: ${JSON.stringify(E2E_TEST_PORTAL_PASSWORD)} } });
+            return true;
+          }
+          await new Promise((res) => setTimeout(res, 250));
+        }
+        throw new Error("Jobify storage was never initialised by the service worker");
+      })()
+    `);
+    if (seededTestVault) console.log("   ℹ️  No portal password configured: seeded a sandbox-only test password into the temporary profile");
+
     async function openTabAndConnect(url) {
       const tabInfo = await swCdp.eval(`chrome.tabs.create({ url: ${JSON.stringify(url)}, active: true })`);
       for (let i = 0; i < 35; i++) {
@@ -180,6 +230,9 @@ async function main() {
     }
 
     // 1. Real Live Production Greenhouse Remix Application (Anthropic)
+    if (SKIP_LIVE) {
+      console.log("2. ⏭️  Skipped live production Greenhouse gate (JOBIFY_SKIP_LIVE=1)");
+    } else {
     const liveGhCdp = await openTabAndConnect("https://job-boards.greenhouse.io/anthropic/jobs/5456619008");
     await liveGhCdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
     for (let i = 0; i < 30; i++) {
@@ -221,6 +274,7 @@ async function main() {
       throw new Error("Live production Greenhouse Remix assertion failed!");
     }
     liveGhCdp.close();
+    }
 
     // 2. FULL AUTONOMOUS AUTO-APPLY E2E (Job Page -> Tailor Resume & Cover Letter -> Click Apply Now -> Login Fail -> Switch to Create Account + Verify Password -> 6-Box Email OTP -> Step 1 -> Save & Continue -> Step 2 Clean Needed-Only -> Auto-Submit)
     const autoCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/auto-apply");
@@ -400,7 +454,9 @@ async function main() {
 
     // 2c. LIVE PRODUCTION NVIDIA WORKDAY GATE CHECK (Real nvidia.wd5.myworkdayjobs.com: Adventure "Apply" -> Async Modal -> "Apply Manually" -> "Sign in with email" -> signInContent Email+Password without touching utilityButtonSignIn)
     let liveWdJobUrl = null;
-    try {
+    if (SKIP_LIVE) {
+      console.log("3c. ⏭️  Skipped live production NVIDIA Workday gate (JOBIFY_SKIP_LIVE=1)");
+    } else try {
       const cxsResp = await fetch("https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -842,9 +898,12 @@ async function main() {
     await dashCdp.send("Runtime.enable", {});
 
     // 4d. Live Production OpenAI Ashby Non-Submitting Sanity Check (autoSubmit: false)
-    const ashbyBoard = await fetch("https://api.ashbyhq.com/posting-api/job-board/openai")
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null);
+    if (SKIP_LIVE) console.log("6d. ⏭️  Skipped live production OpenAI Ashby gate (JOBIFY_SKIP_LIVE=1)");
+    const ashbyBoard = SKIP_LIVE
+      ? null
+      : await fetch("https://api.ashbyhq.com/posting-api/job-board/openai")
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
     const liveAshbyJob = (ashbyBoard?.jobs || []).find((j) => j?.id && j?.isListed !== false) || ashbyBoard?.jobs?.[0];
     if (liveAshbyJob?.id) {
       const ashbyAppUrl = `https://jobs.ashbyhq.com/openai/${liveAshbyJob.id}/application`;
@@ -2053,6 +2112,123 @@ async function main() {
     }
 
     dashCdp.close();
+    // 7h. Web-app bridge security: only the companion origin may talk to the extension,
+    // and even there page JS must never receive passwords or API keys.
+    const askBridge = `
+      new Promise((resolve) => {
+        const reqId = "sec_" + Math.random().toString(36).slice(2);
+        const onMsg = (ev) => {
+          const d = ev.data;
+          if (d?.source === "jobify-extension" && d.type === "JOBIFY_EXT_RESPONSE" && d.reqId === reqId) {
+            window.removeEventListener("message", onMsg);
+            resolve({ answered: true, json: JSON.stringify(d.payload || {}) });
+          }
+        };
+        window.addEventListener("message", onMsg);
+        window.postMessage({ source: "jobify-webapp", type: "JOBIFY_WEB_GET_STATE", reqId }, "*");
+        setTimeout(() => resolve({ answered: false, json: "" }), 2500);
+      })
+    `;
+    const foreignCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/lever?bridge_security=1");
+    await foreignCdp.eval(`document.documentElement.setAttribute("data-jobify-webapp", "true")`);
+    const foreignAns = await foreignCdp.eval(askBridge, 8000);
+    foreignCdp.close();
+    const trustedCdp = await openTabAndConnect("http://127.0.0.1:18765/");
+    await sleep(1200);
+    const trustedAns = await trustedCdp.eval(askBridge, 8000);
+    trustedCdp.close();
+    // 7i. Password scoping: a content script on an unrecognised host gets no password and
+    // types none; a trusted host gets only what it needs; approval unlocks that one host.
+    const probeFrame = async (tabId, runAuth) => {
+      const out = await swCdp.eval(`
+        chrome.scripting.executeScript({
+          target: { tabId: ${tabId}, frameIds: [0] },
+          func: async (runAuth) => {
+            const r = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
+            const c = r?.state?.credentials || {};
+            let auth = null;
+            if (runAuth) auth = await window.__JOBIFY_ADAPTERS__.performAutonomousAuth(c, {}, r?.state?.profile);
+            const pwInputs = [...document.querySelectorAll("input[type='password']")];
+            return {
+              pwLen: String(c.portalPassword || "").length,
+              trusted: c.passwordHostTrusted,
+              hasGmailField: "gmailAppPassword" in c,
+              domainPwHosts: Object.keys(c.domainPasswords || {}),
+              apiKeyShown: r?.state?.settings?.geminiApiKey || "",
+              needsApproval: Boolean(auth?.needsPasswordHostApproval),
+              pwInputCount: pwInputs.length,
+              pwInputsFilled: pwInputs.filter((i) => i.value).length
+            };
+          },
+          args: [${JSON.stringify(Boolean(runAuth))}]
+        }).then((res) => res?.[0]?.result || null)
+      `, 30000);
+      return out;
+    };
+    const waitAdapters = async (cdp) => {
+      for (let i = 0; i < 25; i++) {
+        const ok = await cdp.eval(`Boolean(document.getElementById("jobify-copilot-host")) || document.readyState === "complete"`).catch(() => false);
+        if (ok) break;
+        await sleep(300);
+      }
+      await sleep(900);
+    };
+    const untrustedUrl = `http://${UNTRUSTED_TEST_HOST}:18765/sandbox/universal-auth-gauntlet?scenario=workday_beecatcher_dup`;
+    const untrustedCdp = await openTabAndConnect(untrustedUrl);
+    await waitAdapters(untrustedCdp);
+    const untrustedProbe = await probeFrame(untrustedCdp.tabId, true);
+    const approveRes = await swCdp.eval(`
+      chrome.scripting.executeScript({
+        target: { tabId: ${untrustedCdp.tabId}, frameIds: [0] },
+        func: () => chrome.runtime.sendMessage({ type: "TRUST_PASSWORD_HOST" })
+      }).then((res) => res?.[0]?.result || null)
+    `);
+    const approvedProbe = await probeFrame(untrustedCdp.tabId, false);
+    untrustedCdp.close();
+    const trustedHostCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/universal-auth-gauntlet?scenario=workday_beecatcher_dup&scoping=1");
+    await waitAdapters(trustedHostCdp);
+    const trustedProbe = await probeFrame(trustedHostCdp.tabId, false);
+    trustedHostCdp.close();
+    await swCdp.eval(`
+      chrome.storage.local.get("jobify_credentials_vault").then((r) => {
+        const v = { ...(r.jobify_credentials_vault || {}) };
+        delete v.trustedPasswordHosts;
+        return chrome.storage.local.set({ jobify_credentials_vault: v });
+      })
+    `);
+    console.log("7i. ✅ Password Host Scoping Verified:", JSON.stringify({ untrustedProbe, approveOk: approveRes?.ok, approvedProbe, trustedProbe }));
+    if (
+      !untrustedProbe ||
+      untrustedProbe.pwLen !== 0 ||
+      untrustedProbe.trusted !== false ||
+      untrustedProbe.hasGmailField ||
+      untrustedProbe.domainPwHosts.length !== 0 ||
+      !untrustedProbe.needsApproval ||
+      untrustedProbe.pwInputCount < 1 ||
+      untrustedProbe.pwInputsFilled !== 0 ||
+      !approveRes?.ok ||
+      approvedProbe?.trusted !== true ||
+      !(approvedProbe?.pwLen > 0) ||
+      trustedProbe?.trusted !== true ||
+      !(trustedProbe?.pwLen > 0) ||
+      trustedProbe.hasGmailField ||
+      !["", "(set)"].includes(trustedProbe.apiKeyShown)
+    ) {
+      throw new Error("Password host scoping assertion failed!");
+    }
+
+    const vaultNow = await swCdp.eval(`chrome.storage.local.get("jobify_credentials_vault").then(r => r.jobify_credentials_vault)`);
+    const leakedSecret = Boolean(vaultNow?.portalPassword) && trustedAns.json.includes(JSON.stringify(vaultNow.portalPassword));
+    console.log("7h. ✅ Web-App Bridge Security Verified:", JSON.stringify({
+      foreignPageAnswered: foreignAns.answered,
+      trustedPageAnswered: trustedAns.answered,
+      trustedReplyHasPasswordField: /"portalPassword"|"gmailAppPassword"|"domainPasswords"/.test(trustedAns.json),
+      leakedSecret
+    }));
+    if (foreignAns.answered || !trustedAns.answered || leakedSecret || /"portalPassword"|"gmailAppPassword"|"domainPasswords"/.test(trustedAns.json)) {
+      throw new Error("Web-app bridge security assertion failed!");
+    }
+
     swCdp.close();
     browserCdp.close();
     ChromeProc.kill("SIGKILL");
@@ -2076,6 +2252,10 @@ async function main() {
         "We are hiring an AI Platform & Evaluation Engineer to architect autonomous browser AI agent sandboxes, multi-modal synthetic user state pipelines, red-teaming & adversarial safety evaluations, and real-time OpenTelemetry dashboards. Required skills: Python, TypeScript, React, LangGraph, Docker, Kubernetes, GCP, BigQuery, PyTorch, Playwright, RAG, Vector Databases, and CI/CD."
     };
 
+    const HAS_GEMINI_KEY = Boolean((runtimeSettings.geminiApiKey || "").trim());
+    if (!HAS_GEMINI_KEY) {
+      console.log("8-11. ⏭️  Skipped live Gemini gates (no API key: set GEMINI_API_KEY or extension/shared/local_secrets.json)");
+    } else {
     let aiTailor = null;
     for (let attempt = 0; attempt < 3; attempt++) {
       if (attempt > 0) await sleep(3500);
@@ -2178,6 +2358,7 @@ async function main() {
       runtimeSettings
     );
     console.log(`11. ✅ Gemini AI Custom Application Question Answered (${qAns.answer.length} chars): "${qAns.answer.slice(0, 120)}..."`);
+    }
 
     const liveJobs = await fetchPersonalizedRecommendations(DEFAULT_PROFILE, { category: "All", limit: 60 });
     const filtered2hJobs = await fetchPersonalizedRecommendations(DEFAULT_PROFILE, { maxHoursAgo: 2, sponsorship: "H-1B Sponsor", limit: 40 });
@@ -2188,7 +2369,11 @@ async function main() {
       throw new Error(`Multi-platform live job feed or 128 staffing agencies assertion failed: live=${liveJobs.length} 2h=${filtered2hJobs.length} agencies=${STAFFING_AGENCIES_DIRECTORY.length}`);
     }
 
-    console.log("\n🎉 ALL 20 END-TO-END, UNIVERSAL LOGIN/SIGNUP & FROM-SCRATCH RESUME VERIFICATION GATES PASSED 100%!");
+    if (SKIP_LIVE || !HAS_GEMINI_KEY) {
+      console.log(`\n✅ All gates that ran passed. Not run: ${[SKIP_LIVE && "live production sites (2, 3c, 6d)", !HAS_GEMINI_KEY && "live Gemini (8-11)"].filter(Boolean).join("; ")}.`);
+    } else {
+      console.log("\n🎉 ALL 20 END-TO-END, UNIVERSAL LOGIN/SIGNUP & FROM-SCRATCH RESUME VERIFICATION GATES PASSED 100%!");
+    }
   } finally {
     if (ChromeProc) ChromeProc.kill("SIGKILL");
     if (srv) srv.kill("SIGKILL");
