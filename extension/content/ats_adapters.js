@@ -2075,7 +2075,7 @@
     )
       .toLowerCase()
       .trim();
-    const targetPassword = String(credentials?.portalPassword || "").trim();
+    const targetPassword = resolvePortalPasswordForHost(credentials).trim();
     let actionsTaken = 0;
 
     // 1. Account Chooser Tile Selection (Google [data-identifier] / [data-email], Microsoft #tilesHolder, or matching email tile)
@@ -2463,7 +2463,29 @@
     };
   }
 
+  // The saved password may only be typed on hosts the service worker lists as trusted
+  // (known ATS / identity-provider hosts, sites the user approved, per-site passwords)
+  // or on this machine. Fails closed when the trust lists are missing.
+  function isPasswordTrustedHere(credentials, host = location.hostname) {
+    const h = String(host || "").toLowerCase().trim();
+    if (location.protocol === "chrome-extension:") return true;
+    if (!h) return false;
+    if (h === "127.0.0.1" || h === "localhost" || h.endsWith(".localhost")) return true;
+    const matches = (list) =>
+      (Array.isArray(list) ? list : []).some((s) => {
+        const key = String(s || "").toLowerCase();
+        return key && (h === key || h.endsWith(`.${key}`));
+      });
+    const trust = credentials?.passwordTrust || {};
+    return (
+      matches(trust.suffixes) ||
+      matches(trust.approvedHosts) ||
+      matches(Object.keys(credentials?.domainPasswords || {}))
+    );
+  }
+
   function resolvePortalPasswordForHost(credentials, host = location.hostname) {
+    if (!isPasswordTrustedHere(credentials, host)) return "";
     const cleanHost = String(host || "").toLowerCase().trim();
     const map = credentials?.domainPasswords;
     if (cleanHost && map && typeof map === "object") {
@@ -2546,7 +2568,9 @@
   // Fills Email (+ Confirm Email), Password (+ Confirm/Verify Password), ALL Personal/Registration Fields (First/Last Name, Phone, Country, State, City, Zip, etc.),
   // expands/scrolls Terms boxes, accepts Privacy Modals, and checks all Consent/Terms checkboxes!
   async function autofillPortalAuth(credentials, profile = null, passwordOverride = null) {
-    const activePassword = String(passwordOverride || resolvePortalPasswordForHost(credentials)).trim();
+    const activePassword = isPasswordTrustedHere(credentials)
+      ? String(passwordOverride || resolvePortalPasswordForHost(credentials)).trim()
+      : "";
     if (!credentials?.portalEmail) {
       return { filled: 0, passwordFieldsFilled: 0, isCreateMode: false };
     }
@@ -3155,6 +3179,19 @@
     let createdAccount = Boolean(authHistory?.createdAccount);
     let triedSignIn = Boolean(authHistory?.triedSignIn);
     let savedDomainPassword = null;
+
+    // Unrecognised site showing a password box: stop and let the user approve it first.
+    if (
+      !isPasswordTrustedHere(credentials) &&
+      queryAllDeep(document, "input[type='password']").some(isVisibleAndEditable)
+    ) {
+      return {
+        handled: false,
+        totalFilled: 0,
+        needsPasswordHostApproval: true,
+        host: location.hostname
+      };
+    }
     const activeHostPassword = resolvePortalPasswordForHost(credentials);
 
     // Stage 0a: If already inside an OAuth Provider Screen (Google Accounts, Microsoft Live/Entra, or embedded OAuth Account Chooser)
@@ -6516,6 +6553,7 @@
     findEmailAuthChoiceButton,
     findSsoProviderChoiceButton,
     isOAuthProviderScreen,
+    isPasswordTrustedHere,
     performOAuthProviderStep,
     detectEmailVerificationBanner,
     detectOtpChallenge,
