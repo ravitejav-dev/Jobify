@@ -12,6 +12,7 @@ import {
   deleteSavedAnswer,
   saveTailoredResume,
   saveCoverLetter,
+  saveAuditRecord,
   saveInterviewPrep,
   restoreStateBackup,
   updateAutopilotQueue,
@@ -19,13 +20,26 @@ import {
 } from "../shared/storage.js";
 import { analyzeJobKeywords, scoreResumeATS, evaluateJobMatch } from "../shared/ats_analyzer.js";
 import {
-  tailorResumeWithGemini,
-  generateCoverLetterWithGemini,
+  callGemini,
   generateInterviewPrepWithGemini,
-  answerApplicationQuestionWithGemini,
   generateNetworkOutreachWithGemini,
   diagnoseFormErrorsWithGemini
 } from "../shared/gemini_client.js";
+import { countPdfPages, verifyTailoredResume } from "../shared/resume_verifier.js";
+import {
+  loadLocalEvidenceBank,
+  resolveRuntimeEvidenceBank,
+  loadVerifiedStandardResumePdfBase64,
+  runVerifiedTailoringPipeline,
+  generateVerifiedCoverLetter,
+  answerVerifiedApplicationQuestion,
+  evaluateFinalSubmitGate,
+  sha256HexFromBase64,
+  sha256HexFromText,
+  analyzeJobPosting,
+  mapRequirementsToEvidence,
+  evaluateEligibility
+} from "../shared/verified_tailor.js";
 import {
   generateTailoredResumePdf,
   generateCoverLetterPdf,
@@ -199,42 +213,35 @@ async function arrayBufferToBase64(buffer) {
 }
 
 async function getResumePdfPayload(variantOrId, state, companyName = "") {
+  const personal = state?.profile?.personal || null;
   if (variantOrId && variantOrId.startsWith("tr_")) {
     const tr = (state.tailoredResumes || []).find((r) => r.id === variantOrId);
-    if (tr?.pdfBase64) {
-      return {
-        fileName: formatCompanyResumeFileName(companyName || tr.company),
-        mimeType: "application/pdf",
-        base64: tr.pdfBase64
-      };
+    if (!tr?.pdfBase64 || tr?.verification?.passed !== true || countPdfPages(tr.pdfBase64) !== 1) {
+      throw new Error("Refusing unverified or multi-page tailored resume PDF.");
     }
-  }
-  const selectedVariant = variantOrId || state.settings?.defaultResumeVariant || "one_page";
-  const resumeEntry =
-    (state.profile?.resumes || []).find((r) => r.id === selectedVariant) ||
-    (state.profile?.resumes || [])[0];
-
-  if (resumeEntry?.customBase64) {
     return {
-      fileName: companyName ? formatCompanyResumeFileName(companyName) : resumeEntry.name || "Raviteja_velanati_Resume.pdf",
+      fileName: formatCompanyResumeFileName(companyName || tr.company, "Resume", personal),
       mimeType: "application/pdf",
-      base64: resumeEntry.customBase64
+      base64: tr.pdfBase64
     };
   }
 
-  const assetPath =
-    selectedVariant === "master"
-      ? "assets/Raviteja_Velanati_Master_Resume.pdf"
-      : "assets/Raviteja_Velanati_Resume_1Page.pdf";
-  const fileName = formatCompanyResumeFileName(
-    companyName,
-    selectedVariant === "master" ? "Master_Resume" : "Resume"
-  );
-
-  const resp = await fetch(chrome.runtime.getURL(assetPath));
-  const buf = await resp.arrayBuffer();
-  const base64 = await arrayBufferToBase64(buf);
-  return { fileName, mimeType: "application/pdf", base64 };
+  // Standard resume is the ONLY allowed non-tailored PDF, strictly gated by SHA-256 hash.
+  const evidenceBank = await loadLocalEvidenceBank();
+  const expectedSha = evidenceBank?.standardResume?.sha256;
+  const base64 = await loadVerifiedStandardResumePdfBase64(evidenceBank);
+  if (!base64 || !expectedSha) {
+    throw new Error("Verified standard resume or expected SHA-256 missing.");
+  }
+  const actualSha = await sha256HexFromBase64(base64);
+  if (actualSha !== expectedSha || countPdfPages(base64) !== 1) {
+    throw new Error("Verified standard resume integrity check (SHA-256 / 1-page) failed.");
+  }
+  return {
+    fileName: formatCompanyResumeFileName(companyName, "AI_Engineer_Resume", personal),
+    mimeType: "application/pdf",
+    base64
+  };
 }
 
 function waitForTabComplete(tabId, timeoutMs = 15000) {
@@ -364,127 +371,219 @@ async function installWindowOpenCaptureHook(tabId) {
   );
 }
 
-async function buildAndSaveTailoredResume(jobMeta, state, preferredModel = null) {
-  const compLow = String(jobMeta.company || "").trim().toLowerCase();
-  const roleLow = String(jobMeta.title || "").trim().toLowerCase();
-  if (compLow && compLow !== "company" && compLow !== "target company") {
-    const existing = (state.tailoredResumes || []).find(
-      (r) =>
-        r.pdfBase64 &&
-        String(r.company || "").trim().toLowerCase() === compLow &&
-        (!roleLow || String(r.role || "").trim().toLowerCase() === roleLow) &&
-        r.createdAt &&
-        Date.now() - Date.parse(r.createdAt) < 20 * 60 * 1000
-    );
-    if (existing) {
-      return { record: existing, postScore: { totalScore: existing.atsScore || 98 } };
-    }
+async function buildAndSaveTailoredResume(jobMeta, state, preferredModel = null, extraOpts = {}) {
+  const rawBank = extraOpts.evidenceBank || (await loadLocalEvidenceBank());
+  const evidenceBank = resolveRuntimeEvidenceBank(rawBank, state);
+  const result = await runVerifiedTailoringPipeline(jobMeta, state, {
+    evidenceBank,
+    preferredModel,
+    callGeminiFn: extraOpts.callGeminiFn || callGemini,
+    url: jobMeta.url || "",
+    applicationId: extraOpts.applicationId || null
+  });
+
+  const savedAudit = await saveAuditRecord(result.auditRecord).catch(() => result.auditRecord);
+
+  if (!result.ok || result.decision !== "ready") {
+    const err = new Error(result.detail || `Tailoring held (${result.holdReason || "verification_failed"})`);
+    err.holdReason = result.holdReason || "verification_failed";
+    err.isTruthFailure = result.isTruthFailure !== false;
+    err.auditRecord = savedAudit;
+    err.verificationResult = result;
+    throw err;
   }
 
-  const kw = analyzeJobKeywords(jobMeta.description || "", state.profile);
-  const missingList = kw.missing.map((m) => m.keyword);
-  let aiRes = null;
-
-  try {
-    aiRes = await tailorResumeWithGemini(
-      jobMeta,
-      state.profile,
-      missingList,
-      state.settings,
-      preferredModel
+  if (result.usedStandardResumeFallback) {
+    await appendAutopilotLog(
+      `Used SHA-256 verified standard resume fallback for ${jobMeta.company || "Target Company"}`,
+      "info"
     );
-  } catch (_) {}
-
-  if (!aiRes?.tailored) {
-    const prof = state.profile || {};
-    aiRes = {
-      tailored: {
-        targetJobTitle: String(jobMeta.title || "Software Engineer").trim(),
-        summary: prof.summaryShort || prof.summary || "",
-        skillsCategories: prof.skillsCategories || {},
-        experience: (prof.workExperience || []).map((w, idx) => ({
-          company: w.company,
-          title: w.title,
-          location: w.location,
-          period: `${w.startDateDisplay || ""} - ${w.endDateDisplay || ""}`.trim(),
-          bullets: (w.bullets || w.highlights || []).slice(0, idx === 0 ? 5 : idx === 1 ? 3 : 2)
-        })),
-        projects: (prof.projects || []).slice(0, 2)
-      },
-      modelUsed: "profile-fallback",
-      requestedModel: preferredModel || state.settings?.primaryModel || "gemini-3.5-flash",
-      fellBack: true
-    };
   }
 
-  const pdfOut = await generateTailoredResumePdf(aiRes.tailored, state.profile, state.settings);
-  const postScore = scoreResumeATS(state.profile, jobMeta.description || "", aiRes.tailored);
-  const fileName = formatCompanyResumeFileName(jobMeta.company);
+  const postScore = scoreResumeATS(state.profile, jobMeta.description || "", result.tailored, evidenceBank);
+  const fileName = formatCompanyResumeFileName(jobMeta.company, "Resume", state.profile?.personal);
 
   const saved = await saveTailoredResume({
     company: jobMeta.company || "Target Company",
-    role: jobMeta.title || "AI / Software Engineer",
+    role: jobMeta.title || "AI Engineer",
     url: jobMeta.url || "",
     fileName,
-    modelUsed: aiRes.modelUsed,
-    requestedModel: aiRes.requestedModel,
-    fellBack: aiRes.fellBack,
-    pdfEngine: pdfOut.engine,
-    atsScore: postScore.totalScore,
-    tailored: aiRes.tailored,
-    pdfBase64: pdfOut.pdfBase64
+    modelUsed: result.modelUsed,
+    requestedModel: preferredModel || state.settings?.primaryModel || "gemini-3.5-flash",
+    fellBack: Boolean(result.usedStandardResumeFallback),
+    usedStandardResumeFallback: Boolean(result.usedStandardResumeFallback),
+    pdfEngine: result.pdfEngine,
+    atsScore: postScore.mustHaveCoveragePct,
+    mustHaveCoveragePct: result.requirementMap?.mustHaveCoveragePct ?? postScore.mustHaveCoveragePct,
+    keywordCoveragePct: result.requirementMap?.keywordCoveragePct ?? postScore.keywordCoveragePct,
+    gaps: result.requirementMap?.gaps || [],
+    verification: result.verification,
+    auditRecordId: savedAudit?.id || null,
+    tailored: result.tailored,
+    pdfBase64: result.pdfBase64
   });
 
-  return { record: saved, postScore };
+  return { record: saved, postScore, verificationResult: result, auditRecord: savedAudit };
 }
 
-async function buildAndSaveCoverLetter(jobMeta, state, tone = "Concise & Technical") {
-  let coverLetterText = "";
-  let modelUsed = "fallback-template";
-  let fellBack = false;
+async function prepareVerifiedStandardResumeRecord(jobMeta, state, evidenceBank, extraOpts = {}) {
+  const analysis = analyzeJobPosting(jobMeta, evidenceBank, state.settings || {});
+  const requirementMap = mapRequirementsToEvidence(analysis, evidenceBank);
+  const eligibility = evaluateEligibility(analysis, requirementMap, state, {
+    url: jobMeta.url || "",
+    applicationId: extraOpts.applicationId || null
+  });
 
-  try {
-    const aiCl = await generateCoverLetterWithGemini(jobMeta, state.profile, tone, state.settings);
-    if (aiCl?.coverLetter?.trim()) {
-      coverLetterText = aiCl.coverLetter.trim();
-      modelUsed = aiCl.modelUsed || "gemini";
-      fellBack = Boolean(aiCl.fellBack);
-    }
-  } catch (_) {}
+  const baseAudit = {
+    url: jobMeta.url || "",
+    company: analysis.company,
+    title: analysis.title,
+    jdSha256: await sha256HexFromText(analysis.description),
+    descriptionSnapshot: analysis.description.slice(0, 12000),
+    requirementMap,
+    mustHaveCoveragePct: requirementMap.mustHaveCoveragePct,
+    keywordCoveragePct: requirementMap.keywordCoveragePct,
+    gaps: requirementMap.gaps,
+    eligibility,
+    evidenceBankVersion: evidenceBank.version || 1,
+    modelUsed: "verified-standard-resume",
+    repairs: [],
+    usedStandardResumeFallback: true,
+    decision: "hold",
+    holdReason: null
+  };
 
-  if (!coverLetterText) {
-    const p = state.profile?.personal || {};
-    const comp = jobMeta.company || "your engineering team";
-    const role = jobMeta.title || "Software & AI Engineer";
-    coverLetterText =
-      `Dear ${jobMeta.company ? jobMeta.company + " Hiring Team," : "Hiring Team,"}\n\n` +
-      `I am writing to apply for the ${role} role at ${comp}. As a ${p.currentTitle || "Senior AI Solutions Engineer"} at ${p.currentCompany || "GlobalLogic (Client: Google AI)"}, I architect autonomous browser-agent evaluation sandboxes, synthetic multi-service test pipelines across 48 personas and 9 cloud services, and high-throughput LLM regression infrastructure.\n\n` +
-      `Over the past two years supporting Google AI, I built 13 full-stack sandboxed web applications for agentic testing, delivered 19 Side-by-Side (SxS) evaluation plugins, and ranked #1 of 11 engineers in platform throughput across 2,000+ batches and 460+ workflows while reducing sandbox initialization latency by 70%.\n\n` +
-      `With an M.S. in Computer Science from Clark University and hands-on production experience across Python, TypeScript, React, FastAPI, LangGraph, Docker, Kubernetes, and GCP, I would welcome the opportunity to contribute to ${comp}'s engineering roadmap.\n\n` +
-      `Best regards,\n${p.fullName || "Raviteja Velanati"}`;
-    fellBack = true;
+  if (!eligibility.eligible) {
+    const savedAudit = await saveAuditRecord({
+      ...baseAudit,
+      decision: eligibility.decision,
+      holdReason: eligibility.holdReason
+    }).catch(() => baseAudit);
+    return {
+      ok: false,
+      decision: eligibility.decision,
+      holdReason: eligibility.holdReason,
+      detail: eligibility.detail,
+      isTruthFailure: eligibility.isTruthFailure,
+      requirementMap,
+      eligibility,
+      auditRecord: savedAudit
+    };
   }
 
-  const pdfOut = await generateCoverLetterPdf(
-    coverLetterText,
-    { company: jobMeta.company, role: jobMeta.title },
-    state.profile,
-    state.settings
+  const stdBase64 = await loadVerifiedStandardResumePdfBase64(evidenceBank);
+  const expectedSha = evidenceBank?.standardResume?.sha256;
+  const actualSha = stdBase64 ? await sha256HexFromBase64(stdBase64) : "";
+  const pages = stdBase64 ? countPdfPages(stdBase64) : 0;
+
+  if (!stdBase64 || !expectedSha || actualSha !== expectedSha || pages !== 1) {
+    const savedAudit = await saveAuditRecord({
+      ...baseAudit,
+      decision: "hold",
+      holdReason: "standard_resume_hash_mismatch"
+    }).catch(() => baseAudit);
+    return {
+      ok: false,
+      decision: "hold",
+      holdReason: "standard_resume_hash_mismatch",
+      detail: "Verified standard resume failed SHA-256 or 1-page check.",
+      isTruthFailure: true,
+      requirementMap,
+      eligibility,
+      auditRecord: savedAudit
+    };
+  }
+
+  const verification = {
+    passed: true,
+    blockers: [],
+    warnings: [],
+    verifiedStandardResumeSha256: actualSha
+  };
+  const savedAudit = await saveAuditRecord({
+    ...baseAudit,
+    verification,
+    pdfSha256: actualSha,
+    decision: "ready"
+  }).catch(() => baseAudit);
+
+  const fileName = formatCompanyResumeFileName(jobMeta.company, "AI_Engineer_Resume", state.profile?.personal);
+  const saved = await saveTailoredResume({
+    company: jobMeta.company || "Target Company",
+    role: jobMeta.title || "AI Engineer",
+    url: jobMeta.url || "",
+    fileName,
+    modelUsed: "verified-standard-resume",
+    requestedModel: "verified-standard-resume",
+    fellBack: true,
+    usedStandardResumeFallback: true,
+    pdfEngine: "verified-standard-resume",
+    atsScore: requirementMap.mustHaveCoveragePct,
+    mustHaveCoveragePct: requirementMap.mustHaveCoveragePct,
+    keywordCoveragePct: requirementMap.keywordCoveragePct,
+    gaps: requirementMap.gaps,
+    verification,
+    auditRecordId: savedAudit?.id || null,
+    tailored: evidenceBank.standardResume?.tailored || null,
+    pdfBase64: stdBase64
+  });
+
+  await appendAutopilotLog(
+    `Verified standard resume attached for ${jobMeta.company || "Target Company"} (SHA-256 confirmed)`,
+    "info"
   );
+
+  return {
+    ok: true,
+    decision: "ready",
+    usedStandardResumeFallback: true,
+    record: saved,
+    verification,
+    requirementMap,
+    eligibility,
+    auditRecord: savedAudit
+  };
+}
+
+async function buildAndSaveCoverLetter(jobMeta, state, tone = "Concise & Technical", extraOpts = {}) {
+  const rawBank = extraOpts.evidenceBank || (await loadLocalEvidenceBank());
+  const evidenceBank = resolveRuntimeEvidenceBank(rawBank, state);
+  const clRes = await generateVerifiedCoverLetter({
+    jobMeta,
+    evidenceBank,
+    settings: state.settings,
+    tone,
+    callGeminiFn: extraOpts.callGeminiFn || callGemini
+  });
+
+  if (!clRes.ok) {
+    const err = new Error(clRes.detail || "Cover letter failed verification");
+    err.holdReason = clRes.holdReason || "cover_letter_verification_failed";
+    err.isTruthFailure = clRes.isTruthFailure !== false;
+    err.verification = clRes.verification;
+    throw err;
+  }
+
   const safeComp = String(jobMeta.company || "Target")
     .replace(/[^a-zA-Z0-9]+/g, "_")
     .replace(/^_|_$/g, "")
     .slice(0, 24);
-  const fileName = `Raviteja_Velanati_${safeComp || "Cover"}_Cover_Letter.pdf`;
+  const first = String(state.profile?.personal?.firstName || "Candidate").replace(/[^a-zA-Z0-9]+/g, "");
+  const last = String(state.profile?.personal?.lastName || "").replace(/[^a-zA-Z0-9]+/g, "");
+  const prefix = last ? `${first}_${last}` : first;
+  const fileName = `${prefix}_${safeComp || "Cover"}_Cover_Letter.pdf`;
   const saved = await saveCoverLetter({
     company: jobMeta.company || "Target Company",
-    role: jobMeta.title || "AI / Software Engineer",
+    role: jobMeta.title || "AI Engineer",
     url: jobMeta.url || "",
     fileName,
-    coverLetter: coverLetterText,
-    modelUsed,
-    fellBack,
-    pdfBase64: pdfOut.pdfBase64
+    coverLetter: clRes.coverLetter,
+    modelUsed: clRes.modelUsed,
+    fellBack: false,
+    pdfEngine: clRes.pdfEngine,
+    evidenceIds: clRes.evidenceIds || [],
+    verification: clRes.verification,
+    pdfBase64: clRes.pdfBase64
   });
   return saved;
 }
@@ -506,16 +605,24 @@ function buildResumeDiffForJob(state, tailoredObj) {
     });
   }
 
+  const extractBulletStrings = (expEntry) => {
+    if (!expEntry) return [];
+    if (Array.isArray(expEntry.subProjects) && expEntry.subProjects.length > 0) {
+      return expEntry.subProjects.flatMap((sp) => (sp.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || "")));
+    }
+    return (expEntry.bullets || expEntry.highlights || []).map((b) => (typeof b === "string" ? b : b?.text || ""));
+  };
+
   const baseExp = Array.isArray(prof.workExperience) ? prof.workExperience : [];
   const tailExp = Array.isArray(t.experience) ? t.experience : [];
   for (let i = 0; i < Math.min(baseExp.length, tailExp.length, 3); i++) {
-    const bList = baseExp[i]?.bullets || baseExp[i]?.highlights || [];
-    const aList = tailExp[i]?.bullets || [];
+    const bList = extractBulletStrings(baseExp[i]);
+    const aList = extractBulletStrings(tailExp[i]);
     for (let j = 0; j < Math.min(bList.length, aList.length, 2); j++) {
       if (bList[j] && aList[j]) {
         diffs.push({
           section: "Experience",
-          role: tailExp[i].title || baseExp[i].title || "Software Engineer",
+          role: tailExp[i].title || baseExp[i].title || "Software Developer",
           company: tailExp[i].company || baseExp[i].company || "Company",
           before: String(bList[j]),
           after: String(aList[j])
@@ -537,7 +644,7 @@ function buildSubmissionReceipt(
 ) {
   const p = state?.profile?.personal || {};
   const w = state?.profile?.workAuthAndEEO || {};
-  const resumeName = tailoredResume?.fileName || formatCompanyResumeFileName(jobMeta?.company);
+  const resumeName = tailoredResume?.fileName || formatCompanyResumeFileName(jobMeta?.company, "Resume", p);
   const seenLabels = new Set();
   const fields = [];
 
@@ -560,18 +667,20 @@ function buildSubmissionReceipt(
     }
   }
 
-  pushField("Full name", p.fullName || "Raviteja Velanati");
-  pushField("Email", state?.credentials?.portalEmail || p.email || "ravitejavelanati11@gmail.com");
-  pushField("Phone", p.phone || "(774) 418-6241");
-  pushField("Location", p.locationDisplay || "Sunnyvale, CA");
-  pushField("LinkedIn", p.linkedin || "linkedin.com/in/ravitejavelanati");
-  pushField("GitHub", p.github || "github.com/ravitejav-dev");
+  if (p.fullName) pushField("Full name", p.fullName);
+  if (state?.credentials?.portalEmail || p.email) pushField("Email", state?.credentials?.portalEmail || p.email);
+  if (p.phone) pushField("Phone", p.phone);
+  if (p.locationDisplay) pushField("Location", p.locationDisplay);
+  if (p.linkedin) pushField("LinkedIn", p.linkedin);
+  if (p.github) pushField("GitHub", p.github);
   pushField("Résumé", resumeName);
   if (tailoredCoverLetter?.fileName) {
     pushField("Cover letter", tailoredCoverLetter.fileName);
   }
-  pushField("Authorized to work in US", w.authorizedToWorkInUS !== false ? "Yes" : "No");
-  pushField("Requires visa sponsorship", w.requiresSponsorship ? "Yes (STEM OPT)" : "No");
+  if (w.workAuthConfirmed === true) {
+    if (w.authorizedUS) pushField("Authorized to work in US", w.authorizedUS);
+    if (w.requireSponsorship) pushField("Requires visa sponsorship", w.requireSponsorship);
+  }
 
   const elapsedSeconds = Math.max(1, Math.round((Date.now() - (startedAtMs || Date.now())) / 1000));
   return {
@@ -1216,6 +1325,8 @@ async function inspectTabFrames(tabId, topJobMeta = null) {
     hasValidationErrors: validationErrors.length > 0,
     validationErrors,
     hardBlocker: hardBlockerFrame?.hardBlocker || { blocked: false, reason: null },
+    consentRequired: valid.some((v) => Boolean(v.consentRequired)),
+    captchaPresent: valid.some((v) => Boolean(v.captchaPresent || v.hardBlocker?.blocked)),
     isStandaloneAuthWall:
       Boolean(authFrame) &&
       !hasApplyChoiceModal &&
@@ -1497,8 +1608,12 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   let tabId = initialTabId;
   let totalFilledFields = 0;
   const collectedFieldsLog = [];
+  let state = null;
   let tailoredResume = null;
   let tailoredCoverLetter = null;
+  let verificationRecord = null;
+  let eligibility = null;
+  let evidenceBank = null;
   let resumeDiffItems = [];
   let authOrSubmitTriggerMs = Date.now();
   let activeJobMeta = options.jobMeta || {};
@@ -1518,7 +1633,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
     const resumeFile =
       appPatch.resumeUsed ||
       tailoredResume?.fileName ||
-      formatCompanyResumeFileName(comp);
+      formatCompanyResumeFileName(comp, "Resume", state?.profile?.personal);
 
     const savedApp = await upsertApplication({
       ...(options.applicationId ? { id: options.applicationId } : {}),
@@ -1583,7 +1698,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   };
 
   try {
-    let state = await getAllState();
+    state = await getAllState();
     if (!silentBackground) {
       try {
         await chrome.tabs.update(tabId, { active: true });
@@ -1611,75 +1726,190 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
     );
 
     const initialScreen = await waitForActionableJobScreen(tabId, options.jobMeta || null, 6500);
-    const jobMeta =
-      initialScreen.jobMeta?.description?.length >= (options.jobMeta?.description?.length || 0)
-        ? initialScreen.jobMeta
-        : options.jobMeta || initialScreen.jobMeta || {};
+    const screenMeta = initialScreen.jobMeta || {};
+    const optMeta = options.jobMeta || {};
+    const optDesc = String(optMeta.description || "").trim();
+    const screenDesc = String(screenMeta.description || "").trim();
+    const useOptDesc =
+      optDesc.length >= 60 && (!screenDesc || !screenDesc.includes(optDesc.slice(0, 50)));
+    const jobMeta = {
+      ...screenMeta,
+      ...optMeta,
+      description: useOptDesc
+        ? optDesc
+        : screenDesc.length >= optDesc.length
+          ? screenDesc
+          : optDesc,
+      company: optMeta.company || screenMeta.company || "",
+      title: optMeta.title || screenMeta.title || "",
+      location: optMeta.location || screenMeta.location || "",
+      url: optMeta.url || screenMeta.url || ""
+    };
     activeJobMeta = jobMeta;
 
-    // Step 1: Tailor ATS Resume PDF & Requested Cover Letter PDF in Parallel
-    const needResumeTailor = options.tailorResume !== false && (jobMeta.description || "").length > 40;
-    const needCoverLetter = Boolean(jobMeta.mentionsCoverLetter || initialScreen.inventory?.requiresCoverLetter);
-
-    if (needResumeTailor || needCoverLetter) {
-      await syncInFlightApplication(
+    const holdCurrentJob = async ({
+      decision = "hold",
+      holdReason = "verification_failed",
+      detail = "Held for review.",
+      isTruthFailure = true,
+      requirementMap = null,
+      auditRecord = null,
+      stage = "needs_review",
+      extraReturn = {}
+    }) => {
+      const isSkip = decision === "skip";
+      const stepLabel = isSkip
+        ? `Skipped (${holdReason})`
+        : holdReason === "dry_run"
+          ? "Dry-Run Ready (Review before submit)"
+          : `Held: ${holdReason}`;
+      const savedApp = await syncInFlightApplication(
         {
-          status: "In Flight",
-          pipelineStage: "in_flight",
-          stepLabel: `Tailoring résumé (${formatCompanyResumeFileName(jobMeta.company)})...`,
-          detail: "Injecting ATS keywords & compiling publication-grade 1-page PDF...",
-          resumeStatus: "Tailoring...",
-          coverLetterStatus: needCoverLetter ? "Tailoring..." : "Optional"
+          url: jobMeta.url || initialScreen.url || "",
+          status: isSkip ? "Skipped" : "Needs You",
+          pipelineStage: isSkip ? "skipped" : "needs_you",
+          stepLabel,
+          detail,
+          holdReason,
+          isTruthFailure: Boolean(isTruthFailure),
+          mustHaveCoveragePct: requirementMap?.mustHaveCoveragePct ?? auditRecord?.mustHaveCoveragePct ?? null,
+          keywordCoveragePct: requirementMap?.keywordCoveragePct ?? auditRecord?.keywordCoveragePct ?? null,
+          gaps: requirementMap?.gaps || auditRecord?.gaps || [],
+          auditRecordId: auditRecord?.id || null,
+          resumeStatus: tailoredResume ? "Verified" : "Held",
+          coverLetterStatus: tailoredCoverLetter ? "Verified" : "Optional",
+          notes: detail
         },
         {
-          stage: needResumeTailor ? "tailoring_resume" : "tailoring_cover_letter",
-          stepLabel:
-            needResumeTailor && needCoverLetter
-              ? `✨ Step 1: Tailoring Resume & Cover Letter for ${jobMeta.company || "Role"}`
-              : needResumeTailor
-                ? `✨ Step 1: Tailoring Resume for ${jobMeta.company || "Role"}`
-                : "📝 Step 1: Tailoring Cover Letter PDF",
-          detail: "Injecting ATS keywords & compiling publication-grade PDF documents..."
+          running: false,
+          completed: false,
+          stage,
+          stepLabel: isSkip ? `⏭️ ${stepLabel}` : holdReason === "dry_run" ? `🧪 ${stepLabel}` : `🛑 ${stepLabel}`,
+          detail,
+          holdReason,
+          isTruthFailure: Boolean(isTruthFailure)
         }
       );
+      return {
+        ok: true,
+        submitted: false,
+        held: !isSkip,
+        skipped: isSkip,
+        decision,
+        holdReason,
+        isTruthFailure: Boolean(isTruthFailure),
+        dryRun: holdReason === "dry_run",
+        tabId,
+        totalFilledFields,
+        tailoredResumeFile: tailoredResume?.fileName || null,
+        coverLetterFile: tailoredCoverLetter?.fileName || null,
+        auditRecord,
+        application: savedApp,
+        ...extraReturn
+      };
+    };
 
-      const tasks = [];
-      if (needResumeTailor) {
-        tasks.push(
-          buildAndSaveTailoredResume(jobMeta, state, options.preferredModel || null)
-            .then((trOut) => {
-              tailoredResume = trOut.record;
-              resumeDiffItems = buildResumeDiffForJob(state, tailoredResume);
-            })
-            .catch((tailorErr) =>
-              appendAutopilotLog(`Resume tailor fallback to default PDF: ${tailorErr.message}`, "warn")
-            )
-        );
-      }
-      if (needCoverLetter) {
-        tasks.push(
-          buildAndSaveCoverLetter(jobMeta, state, "Concise & Technical")
-            .then((clRec) => {
-              tailoredCoverLetter = clRec;
-            })
-            .catch(() => {})
-        );
-      }
-      await Promise.all(tasks);
-      // Reload state after parallel storage writes so both tailoredResume & tailoredCoverLetter are reflected
-      state = await getAllState();
-      if (!resumeDiffItems.length && tailoredResume) {
-        resumeDiffItems = buildResumeDiffForJob(state, tailoredResume);
-      }
-      await syncInFlightApplication({
-        status: "In Flight",
-        pipelineStage: "in_flight",
-        stepLabel: "Résumé tailored · Opening application form...",
-        resumeStatus: "Ready",
-        coverLetterStatus: tailoredCoverLetter ? "Ready" : "Optional",
-        resumeDiff: resumeDiffItems
+    try {
+      evidenceBank = resolveRuntimeEvidenceBank(await loadLocalEvidenceBank(), state);
+    } catch (evErr) {
+      return await holdCurrentJob({
+        holdReason: "missing_evidence_bank",
+        detail: evErr?.message || "Local evidence bank could not be loaded.",
+        isTruthFailure: true
       });
     }
+
+    // Step 1: Verified Eligibility + Tailor ATS Resume (or Verified Standard Resume when tailorResume === false)
+    const needResumeTailor = options.tailorResume !== false;
+    const needCoverLetter = Boolean(jobMeta.mentionsCoverLetter || initialScreen.inventory?.requiresCoverLetter);
+
+    await syncInFlightApplication(
+      {
+        status: "In Flight",
+        pipelineStage: "in_flight",
+        stepLabel: needResumeTailor
+          ? `Tailoring & verifying résumé (${formatCompanyResumeFileName(jobMeta.company, "Resume", state.profile?.personal)})...`
+          : "Verifying job eligibility & standard résumé...",
+        detail: "Mapping requirements to evidence bank and verifying facts...",
+        resumeStatus: needResumeTailor ? "Tailoring..." : "Verifying...",
+        coverLetterStatus: needCoverLetter ? "Tailoring..." : "Optional"
+      },
+      {
+        stage: needResumeTailor ? "tailoring_resume" : "verifying_eligibility",
+        stepLabel: needResumeTailor
+          ? `✨ Step 1: Verified Tailoring for ${jobMeta.company || "Role"}`
+          : `🛡️ Step 1: Verifying Eligibility & Standard Resume`,
+        detail: "Checking knockouts, evidence coverage & factual claims..."
+      }
+    );
+
+    if (needResumeTailor) {
+      try {
+        const trOut = await buildAndSaveTailoredResume(jobMeta, state, options.preferredModel || null, {
+          applicationId: options.applicationId,
+          evidenceBank
+        });
+        tailoredResume = trOut.record;
+        verificationRecord = { ...trOut.verificationResult, auditRecord: trOut.auditRecord || trOut.verificationResult?.auditRecord };
+        eligibility = trOut.verificationResult?.eligibility;
+        resumeDiffItems = buildResumeDiffForJob(state, tailoredResume);
+      } catch (tailorErr) {
+        return await holdCurrentJob({
+          decision: tailorErr?.auditRecord?.decision || "hold",
+          holdReason: tailorErr?.holdReason || "verification_failed",
+          detail: tailorErr?.message || "Verified resume tailoring failed.",
+          isTruthFailure: tailorErr?.isTruthFailure !== false,
+          requirementMap: tailorErr?.auditRecord?.requirementMap || null,
+          auditRecord: tailorErr?.auditRecord || null
+        });
+      }
+    } else {
+      const stdOut = await prepareVerifiedStandardResumeRecord(jobMeta, state, evidenceBank, {
+        applicationId: options.applicationId
+      });
+      if (!stdOut.ok || stdOut.decision !== "ready") {
+        return await holdCurrentJob({
+          decision: stdOut.decision || "hold",
+          holdReason: stdOut.holdReason || "verification_failed",
+          detail: stdOut.detail || "Job did not pass eligibility or standard resume verification.",
+          isTruthFailure: stdOut.isTruthFailure !== false,
+          requirementMap: stdOut.requirementMap || null,
+          auditRecord: stdOut.auditRecord || null
+        });
+      }
+      tailoredResume = stdOut.record;
+      verificationRecord = stdOut;
+      eligibility = stdOut.eligibility;
+      resumeDiffItems = buildResumeDiffForJob(state, tailoredResume);
+    }
+
+    if (needCoverLetter) {
+      try {
+        tailoredCoverLetter = await buildAndSaveCoverLetter(jobMeta, state, "Concise & Technical", { evidenceBank });
+      } catch (clErr) {
+        return await holdCurrentJob({
+          holdReason: clErr?.holdReason || "cover_letter_verification_failed",
+          detail: clErr?.message || "Cover letter failed factual verification.",
+          isTruthFailure: clErr?.isTruthFailure !== false,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
+    }
+
+    state = await getAllState();
+    await syncInFlightApplication({
+      status: "In Flight",
+      pipelineStage: "in_flight",
+      stepLabel: "Verified résumé ready · Opening application form...",
+      matchScore: verificationRecord?.requirementMap?.mustHaveCoveragePct ?? 90,
+      mustHaveCoveragePct: verificationRecord?.requirementMap?.mustHaveCoveragePct ?? null,
+      keywordCoveragePct: verificationRecord?.requirementMap?.keywordCoveragePct ?? null,
+      gaps: verificationRecord?.requirementMap?.gaps || [],
+      auditRecordId: verificationRecord?.auditRecord?.id || null,
+      resumeStatus: "Verified",
+      coverLetterStatus: tailoredCoverLetter ? "Verified" : "Optional",
+      resumeDiff: resumeDiffItems
+    });
 
     if (autoApplyAbortFlag) throw new Error("Stopped by user.");
 
@@ -1856,6 +2086,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             status: "Applied",
             pipelineStage: "submitted",
             stepLabel: "Submitted",
+            holdReason: null,
+            isTruthFailure: false,
             detail: `Submitted via ${jobMeta.ats || "Career Portal"} · ${receipt.totalFields} fields filled · 0 skipped`,
             resumeStatus: "Attached",
             coverLetterStatus: tailoredCoverLetter ? "Attached" : "Not Required",
@@ -1984,6 +2216,27 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         }
       }
 
+      // Hold immediately on CAPTCHA or explicit GDPR consent gates before attempting auth or submission
+      if (screen.hardBlocker?.blocked) {
+        return await holdCurrentJob({
+          holdReason: "captcha_blocked",
+          detail: screen.hardBlocker.reason || "CAPTCHA challenge requires manual verification.",
+          isTruthFailure: false,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
+
+      if (screen.consentRequired && (screen.isStandaloneAuthWall || screen.hasCandidateForm)) {
+        return await holdCurrentJob({
+          holdReason: "consent_required",
+          detail: "Explicit GDPR / data-privacy consent selection is required before proceeding.",
+          isTruthFailure: false,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
+
       // Check C: Standalone Portal Auth (Guest Bypass -> Multi-Provider SSO "Sign in with Google" -> OAuth Account Chooser -> Email Gate -> Create Account <-> Sign In!)
       if (screen.isStandaloneAuthWall && authAttempts < 8) {
         const hasPortalPassword = Boolean(String(state.credentials?.portalPassword || "").trim());
@@ -2054,9 +2307,13 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         let ssoPopupUrl = "";
         const domainPwUpdates = {};
         let unapprovedPasswordHost = "";
+        let needsGdprConsentApproval = false;
+        let captchaBlockedAuth = false;
         for (const entry of authExec || []) {
           const r = entry?.result;
           if (!r) continue;
+          if (r.captchaBlocked) captchaBlockedAuth = true;
+          if (r.needsGdprConsentApproval) needsGdprConsentApproval = true;
           if (r.needsPasswordHostApproval && !unapprovedPasswordHost) unapprovedPasswordHost = r.host || "this site";
           if (r.savedDomainPassword?.host && r.savedDomainPassword?.password) {
             domainPwUpdates[r.savedDomainPassword.host] = r.savedDomainPassword.password;
@@ -2071,6 +2328,18 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               ssoPopupUrl = r.windowOpenUrl || r.href;
             }
           }
+        }
+
+        if (captchaBlockedAuth || needsGdprConsentApproval) {
+          return await holdCurrentJob({
+            holdReason: captchaBlockedAuth ? "captcha_blocked" : "consent_required",
+            detail: captchaBlockedAuth
+              ? "CAPTCHA challenge detected on portal login/auth screen."
+              : "GDPR / personal-data consent requires explicit user approval.",
+            isTruthFailure: false,
+            requirementMap: verificationRecord?.requirementMap || null,
+            auditRecord: verificationRecord?.auditRecord || null
+          });
         }
 
         if (unapprovedPasswordHost && !(authExec || []).some((e) => e?.result?.handled)) {
@@ -2150,11 +2419,18 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           await broadcastAutoApplyProgress(tabId, {
             stage: "tailoring_cover_letter",
             stepLabel: "📝 Required Cover Letter Detected",
-            detail: "Tailoring custom cover letter PDF for this form..."
+            detail: "Tailoring verified cover letter PDF for this form..."
           });
           try {
-            tailoredCoverLetter = await buildAndSaveCoverLetter(jobMeta, state, "Concise & Technical");
-          } catch (_) {}
+            tailoredCoverLetter = await buildAndSaveCoverLetter(jobMeta, state, "Concise & Technical", { evidenceBank });
+          } catch (clErr) {
+            return await holdCurrentJob({
+              holdReason: clErr?.holdReason || "cover_letter_verification_failed",
+              detail: clErr?.message || "Required cover letter failed factual verification.",
+              isTruthFailure: clErr?.isTruthFailure !== false,
+              auditRecord: verificationRecord?.auditRecord || null
+            });
+          }
         }
 
         await syncInFlightApplication(
@@ -2210,7 +2486,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       if (autoApplyAbortFlag) throw new Error("Stopped by user.");
 
       // Advance Wizard ("Next / Continue") OR Final "Submit Application"
-      const allowFinalSubmit =
+      const requestedAutoSubmit =
         options.autoSubmit !== undefined
           ? Boolean(options.autoSubmit)
           : state.settings?.autoSubmitEnabled !== false;
@@ -2223,18 +2499,47 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       const unresolvedQuestions = [
         ...new Set((unresolvedExec || []).flatMap((e) => (Array.isArray(e?.result) ? e.result : [])))
       ];
+
+      // Enforce mandatory final submit gate immediately before any Submit/Next action
+      state = await getAllState();
+      const submitGate = evaluateFinalSubmitGate({
+        jobMeta,
+        state,
+        evidenceBank,
+        verificationRecord,
+        coverLetterRequired: Boolean(needCoverLetter || screen.inventory.requiresCoverLetter),
+        coverLetterRecord: tailoredCoverLetter,
+        eligibility,
+        unresolvedQuestions,
+        captchaBlocked: Boolean(screen.hardBlocker?.blocked),
+        atsSupported: true,
+        resumeUploaded: true,
+        options: { autoSubmit: requestedAutoSubmit }
+      });
+
       if (unresolvedQuestions.length) {
         const qList = unresolvedQuestions.slice(0, 3).map((q) => `“${q}”`).join(", ");
         const more = unresolvedQuestions.length > 3 ? ` +${unresolvedQuestions.length - 3} more` : "";
         const detail = `Please answer: ${qList}${more}, then click Next/Submit.`;
         const stepLabel = `Answer ${unresolvedQuestions.length} Yes/No question(s)`;
         const reviewApp = await syncInFlightApplication(
-          { status: "Needs You", pipelineStage: "needs_you", stepLabel, detail, notes: detail },
+          {
+            status: "Needs You",
+            pipelineStage: "needs_you",
+            holdReason: "unanswered_questions",
+            isTruthFailure: false,
+            stepLabel,
+            detail,
+            notes: detail
+          },
           { running: false, completed: false, stage: "needs_review", stepLabel: `❓ ${stepLabel}`, detail }
         );
         return {
           ok: true,
           submitted: false,
+          held: true,
+          holdReason: "unanswered_questions",
+          isTruthFailure: false,
           pausedForUnansweredQuestions: true,
           unansweredQuestions: unresolvedQuestions,
           tabId,
@@ -2245,8 +2550,21 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         };
       }
 
+      if (!submitGate.allowSubmit && !["dry_run", "safe_review_mode"].includes(submitGate.holdReason)) {
+        return await holdCurrentJob({
+          decision: submitGate.decision,
+          holdReason: submitGate.holdReason,
+          detail: submitGate.detail,
+          isTruthFailure: submitGate.isTruthFailure,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
+
+      const allowFinalSubmit = Boolean(submitGate.allowSubmit);
+
       const navExec = await executeAdapterAcrossTab(tabId, "clickWizardNextOrSubmit", [
-        { allowFinalSubmit }
+        { allowFinalSubmit, gateDecision: submitGate }
       ]);
 
       const actions = (navExec || []).map((e) => e?.result).filter(Boolean);
@@ -2339,6 +2657,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               status: "Applied",
               pipelineStage: "submitted",
               stepLabel: "Submitted",
+              holdReason: null,
+              isTruthFailure: false,
               detail: `Submitted via ${jobMeta.ats || "Career Portal"} · ${receipt.totalFields} fields filled · 0 skipped`,
               resumeStatus: "Attached",
               coverLetterStatus: tailoredCoverLetter ? "Attached" : "Not Required",
@@ -2494,7 +2814,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         continue;
       }
 
-      // Neither Next nor Submit clicked
+      // Neither Next nor Submit clicked (includes Dry-Run and Safe Review holds before final submit)
       const receipt = buildSubmissionReceipt(
         jobMeta,
         state,
@@ -2504,10 +2824,25 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         totalFilledFields,
         startedAtMs
       );
+      if (submitGate.holdReason === "dry_run") {
+        return await holdCurrentJob({
+          holdReason: "dry_run",
+          detail: submitGate.detail,
+          isTruthFailure: false,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null,
+          extraReturn: {
+            fieldsReceipt: receipt.fields,
+            resumeDiff: resumeDiffItems
+          }
+        });
+      }
       await syncInFlightApplication(
         {
           status: "Filled",
           pipelineStage: "filled",
+          holdReason: submitGate.holdReason || null,
+          isTruthFailure: Boolean(submitGate.isTruthFailure),
           stepLabel: `Autofilled ${totalFilledFields} fields cleanly`,
           detail: allowFinalSubmit
             ? "All visible fields filled — ready in tracker."
@@ -2528,6 +2863,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       return {
         ok: true,
         submitted: false,
+        held: Boolean(submitGate.holdReason),
+        holdReason: submitGate.holdReason || null,
         tabId,
         totalFilledFields,
         tailoredResumeFile: tailoredResume?.fileName || null,
@@ -2621,17 +2958,25 @@ async function runAutopilotQueue() {
         if (i2 >= 0) {
           q2[i2].status = execResp?.submitted
             ? "Submitted"
+            : execResp?.skipped
+            ? `Skipped (${execResp.holdReason || "ineligible"})`
+            : execResp?.held
+            ? `Held (${execResp.holdReason || "needs_review"})`
             : execResp?.totalFilledFields > 0
             ? "Autofilled (Ready)"
             : "Opened / Needs Review";
+          q2[i2].holdReason = execResp?.holdReason || null;
+          q2[i2].isTruthFailure = Boolean(execResp?.isTruthFailure);
           q2[i2].filledCount = execResp?.totalFilledFields || 0;
           q2[i2].completedAt = new Date().toISOString();
           await updateAutopilotQueue(q2);
         }
 
         await appendAutopilotLog(
-          `Completed ${item.company} — ${execResp?.totalFilledFields || 0} fields autofilled${execResp?.submitted ? " & submitted!" : " (saved in tracker)."}`,
-          "success"
+          execResp?.submitted
+            ? `Completed ${item.company} — ${execResp?.totalFilledFields || 0} fields autofilled & submitted!`
+            : `Held ${item.company} (${execResp?.holdReason || "review"}) — continuing queue.`,
+          execResp?.submitted ? "success" : "warn"
         );
       } catch (stepErr) {
         if (workerTabId) {
@@ -2669,6 +3014,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           ? state
           : {
               ...state,
+              auditRecords: [],
               credentials: scopeCredentialsForHost(state.credentials, hostFromUrl(sender.url || sender.tab?.url || "")),
               settings: { ...state.settings, geminiApiKey: state.settings?.geminiApiKey ? "(set)" : "" }
             };
@@ -2729,17 +3075,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case "ANALYZE_JOB_PAGE": {
         const jobMeta = payload.jobMeta || {};
-        const match = evaluateJobMatch(jobMeta, state.profile);
-        const atsScore = scoreResumeATS(state.profile, jobMeta.description || "");
+        const rawBank = await loadLocalEvidenceBank().catch(() => null);
+        const evidenceBank = rawBank ? resolveRuntimeEvidenceBank(rawBank, state) : null;
+        const match = evaluateJobMatch(jobMeta, state.profile, evidenceBank);
+        const atsScore = scoreResumeATS(state.profile, jobMeta.description || "", null, evidenceBank);
         const referrals = buildNetworkCopilotPathways(jobMeta.company, jobMeta.title);
         if (sender?.tab?.id) {
           if (jobMeta.pageType === "job_board" || jobMeta.pageType === "other") {
             chrome.action.setBadgeText({ text: "", tabId: sender.tab.id }).catch(() => {});
           } else {
-            chrome.action.setBadgeText({ text: `${match.matchScore}%`, tabId: sender.tab.id }).catch(() => {});
+            chrome.action
+              .setBadgeText({ text: match.holdReason ? "HOLD" : `${match.matchScore}%`, tabId: sender.tab.id })
+              .catch(() => {});
             chrome.action
               .setBadgeBackgroundColor({
-                color: match.matchScore >= 80 ? "#10b981" : match.matchScore >= 60 ? "#f59e0b" : "#ef4444",
+                color: match.holdReason ? "#ef4444" : match.matchScore >= 80 ? "#10b981" : match.matchScore >= 60 ? "#f59e0b" : "#ef4444",
                 tabId: sender.tab.id
               })
               .catch(() => {});
@@ -2754,12 +3104,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "TAILOR_RESUME": {
-        const out = await buildAndSaveTailoredResume(
-          payload.jobMeta || {},
-          state,
-          payload.preferredModel || null
-        );
-        return { ok: true, ...out };
+        try {
+          const out = await buildAndSaveTailoredResume(
+            payload.jobMeta || {},
+            state,
+            payload.preferredModel || null
+          );
+          return { ok: true, ...out };
+        } catch (err) {
+          if (err?.holdReason) {
+            return {
+              ok: false,
+              held: true,
+              holdReason: err.holdReason,
+              isTruthFailure: Boolean(err.isTruthFailure),
+              error: err.message,
+              auditRecord: err.auditRecord || null
+            };
+          }
+          throw err;
+        }
       }
 
       case "COMPILE_TAILORED_RESUME_PDF": {
@@ -2767,12 +3131,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!tailored || typeof tailored !== "object") {
           return { ok: false, error: "Tailored resume payload is required." };
         }
+        const rawBank = await loadLocalEvidenceBank().catch(() => null);
+        const evidenceBank = rawBank ? resolveRuntimeEvidenceBank(rawBank, state) : null;
+        if (!evidenceBank) {
+          return { ok: false, error: "Local evidence bank unavailable for verification." };
+        }
         const comp = payload.company || payload.jobMeta?.company || "Target Company";
-        const role = payload.role || payload.jobMeta?.title || tailored.targetJobTitle || "AI / Software Engineer";
+        const role = payload.role || payload.jobMeta?.title || tailored.targetJobTitle || "AI Engineer";
         const jobDesc = payload.jobDescription || payload.jobMeta?.description || "";
         const pdfOut = await generateTailoredResumePdf(tailored, state.profile, state.settings);
-        const postScore = scoreResumeATS(state.profile, jobDesc, tailored);
-        const fileName = formatCompanyResumeFileName(comp);
+        const verification = verifyTailoredResume(tailored, evidenceBank, {
+          jobDescription: jobDesc,
+          pdfBase64: pdfOut.pdfBase64
+        });
+        if (!verification.passed) {
+          return {
+            ok: false,
+            error: `Resume failed verification: ${verification.blockers.map((b) => b.message).join("; ")}`,
+            verification
+          };
+        }
+        const postScore = scoreResumeATS(state.profile, jobDesc, tailored, evidenceBank);
+        const fileName = formatCompanyResumeFileName(comp, "Resume", state.profile?.personal);
         const saved = await saveTailoredResume({
           ...(payload.recordId ? { id: payload.recordId } : {}),
           company: comp,
@@ -2782,7 +3162,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           modelUsed: payload.modelUsed || "interactive-studio",
           fellBack: false,
           pdfEngine: pdfOut.engine,
-          atsScore: postScore.totalScore,
+          atsScore: postScore.mustHaveCoveragePct,
+          mustHaveCoveragePct: postScore.mustHaveCoveragePct,
+          keywordCoveragePct: postScore.keywordCoveragePct,
+          verification,
           tailored,
           pdfBase64: pdfOut.pdfBase64
         });
@@ -2790,6 +3173,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           ok: true,
           record: saved,
           postScore,
+          verification,
           pdfBase64: pdfOut.pdfBase64,
           fileName,
           engine: pdfOut.engine
@@ -2842,7 +3226,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           .replace(/[^a-zA-Z0-9]+/g, "_")
           .replace(/^_|_$/g, "")
           .slice(0, 24);
-        const fileName = `Raviteja_Velanati_${safeComp || "Cover"}_Cover_Letter.pdf`;
+        const firstCl = String(state.profile?.personal?.firstName || "Candidate").replace(/[^a-zA-Z0-9]+/g, "");
+        const lastCl = String(state.profile?.personal?.lastName || "").replace(/[^a-zA-Z0-9]+/g, "");
+        const prefixCl = lastCl ? `${firstCl}_${lastCl}` : firstCl;
+        const fileName = `${prefixCl}_${safeComp || "Cover"}_Cover_Letter.pdf`;
         const saved = await saveCoverLetter({
           ...(payload.recordId ? { id: payload.recordId } : {}),
           company: comp,
@@ -2865,45 +3252,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "ANSWER_APPLICATION_QUESTION": {
-        const { questionCtx, jobMeta, saveToVault } = payload;
-        if (!payload.forceAi) {
-          const labelLow = (questionCtx?.label || "").toLowerCase();
-          for (const sa of state.savedAnswers || []) {
-            if (sa.questionPattern) {
-              try {
-                const re = new RegExp(sa.questionPattern, "i");
-                if (re.test(labelLow) && !questionCtx?.options?.length) {
-                  return {
-                    ok: true,
-                    answer: sa.answer,
-                    source: "saved_vault",
-                    matchedLabel: sa.questionLabel
-                  };
-                }
-              } catch (_) {}
-            }
-          }
+        const { questionCtx, jobMeta } = payload;
+        const rawBank = await loadLocalEvidenceBank().catch(() => null);
+        const evidenceBank = rawBank ? resolveRuntimeEvidenceBank(rawBank, state) : null;
+        if (!evidenceBank) {
+          return { ok: false, held: true, holdReason: "missing_evidence_bank", error: "Evidence bank unavailable." };
         }
-        const aiAns = await answerApplicationQuestionWithGemini(
+        const res = await answerVerifiedApplicationQuestion({
           questionCtx,
-          jobMeta || {},
-          state.profile,
-          state.savedAnswers || [],
-          state.settings
-        );
-        if (saveToVault && questionCtx?.label && aiAns.answer) {
-          await upsertSavedAnswer({
-            questionLabel: questionCtx.label,
-            answer: aiAns.answer,
-            tags: ["ai-learned"]
-          });
+          jobMeta: jobMeta || {},
+          evidenceBank,
+          savedAnswers: payload.forceAi ? [] : state.savedAnswers || [],
+          settings: state.settings,
+          callGeminiFn: callGemini
+        });
+        if (!res.ok) {
+          return {
+            ok: false,
+            held: true,
+            holdReason: res.holdReason,
+            isTruthFailure: Boolean(res.isTruthFailure),
+            error: res.detail || "Screening answer could not be verified."
+          };
         }
         return {
           ok: true,
-          answer: aiAns.answer,
-          source: "gemini",
-          modelUsed: aiAns.modelUsed,
-          fellBack: aiAns.fellBack
+          answer: res.answer,
+          source: res.source,
+          matchedLabel: res.matchedLabel || null,
+          modelUsed: res.modelUsed || null,
+          verification: res.verification
         };
       }
 
@@ -2984,6 +3362,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "RUN_AUTOPILOT_NOW": {
+        if (payload?.awaitCompletion) {
+          const out = await runAutopilotQueue();
+          return { ok: true, message: "Autopilot finished.", ...(out || {}) };
+        }
         runAutopilotQueue().catch((err) => appendAutopilotLog(`Autopilot error: ${err?.message || err}`, "error"));
         return { ok: true, message: "Autopilot started." };
       }
@@ -3181,7 +3563,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await adapters.attachBase64PdfToInput(target, base64, fileName);
             return 1;
           },
-          args: [payload.pdfBase64, payload.fileName || formatCompanyResumeFileName(payload.company)]
+          args: [payload.pdfBase64, payload.fileName || formatCompanyResumeFileName(payload.company, "Resume", state.profile?.personal)]
         });
         const attached = (results || []).reduce((acc, r) => acc + Number(r?.result || 0), 0);
         return { ok: attached > 0, attached };

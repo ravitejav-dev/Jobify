@@ -98,7 +98,7 @@ METRIC_BOLD_PATTERN = re.compile(
     r"|2,000\+?\s+(?:ingestion\s+and\s+extraction\s+|ingestion\s+|data\s+)?batches"
     r"|460\+?\s+(?:evaluation\s+|production\s+|multi-stage\s+deduplication\s+)?workflows"
     r"|19\s+(?:custom\s+)?(?:React\s+and\s+TypeScript\s+|TypeScript\s+and\s+React\s+)?(?:Side-by-Side\s+(?:\(SxS\)\s+)?)?(?:evaluation\s+|multi-model\s+evaluation\s+|rating\s+)?(?:plugins|applications|interfaces)"
-    r"|~?60%"
+    r"|about\s+60%"
     r"|70%"
     r"|40\+?\s+edge\s+cases"
     r"|60\+?\s+FPS"
@@ -110,7 +110,7 @@ METRIC_BOLD_PATTERN = re.compile(
     r"|40%"
     r"|8\+?\s+(?:engineering\s+)?teams"
     r"|30\+?\s+(?:modular\s+|schema\s+and\s+API\s+contract\s+verification\s+)?plugins"
-    r"|3\.5\+?\s+years"
+    r"|about\s+3\s+years"
     r")",
     re.IGNORECASE,
 )
@@ -132,15 +132,27 @@ def tex_escape_with_bold_metrics(text: str) -> str:
     return "".join(parts)
 
 
+def _bullet_text(b) -> str:
+    if isinstance(b, dict):
+        return str(b.get("text") or "")
+    return str(b or "")
+
+
 def build_resume_latex(tailored: dict, profile: dict) -> str:
-    p = profile.get("personal", {})
-    name = tex_escape(p.get("fullName", "Raviteja Velanati"))
+    personal = profile.get("personal") or {}
+    identity = tailored.get("identity") or {}
+    p = {**personal, **identity}
+    name = tex_escape(p.get("fullName") or "")
     target_title = tex_escape((tailored.get("targetJobTitle") or "").strip())
-    city_state = tex_escape(f"{p.get('city', 'Newark')}, {p.get('stateCode', 'CA')}")
-    mail = tex_escape(p.get("email", "ravitejavelanati11@gmail.com"))
-    phone = tex_escape(p.get("phone", "(774) 810-8481"))
-    li = tex_escape(re.sub(r"^https?://(www\.)?", "", p.get("linkedin", "linkedin.com/in/raviteja-velanati")).rstrip("/"))
-    gh = tex_escape(re.sub(r"^https?://(www\.)?", "", p.get("github", "github.com/ravitejav-dev")).rstrip("/"))
+    city_state_raw = p.get("location") or ", ".join([x for x in [p.get("city", ""), p.get("stateCode", "")] if x])
+    li_raw = re.sub(r"^https?://(www\.)?", "", p.get("linkedin") or "").rstrip("/")
+    gh_raw = re.sub(r"^https?://(www\.)?", "", p.get("github") or "").rstrip("/")
+    contact_parts = [
+        tex_escape(x)
+        for x in [city_state_raw, p.get("phone") or "", p.get("email") or "", li_raw, gh_raw]
+        if x
+    ]
+    contact_tex = " $|$ ".join(contact_parts)
     summary = tex_escape_with_bold_metrics(
         tailored.get("summary") or profile.get("summaryShort") or profile.get("summary", "")
     )
@@ -159,14 +171,33 @@ def build_resume_latex(tailored: dict, profile: dict) -> str:
         title = tex_escape(exp.get("title", ""))
         loc = tex_escape(exp.get("location", ""))
         period = tex_escape(exp.get("period", ""))
-        bullets = "\n".join([rf"  \item {tex_escape_with_bold_metrics(b)}" for b in (exp.get("bullets") or [])])
+        sub_projects = exp.get("subProjects") or []
+        if sub_projects:
+            sp_blocks = []
+            for sp in sub_projects:
+                sp_name = tex_escape(sp.get("name", ""))
+                sp_period = tex_escape(sp.get("period", ""))
+                sp_bullets = "\n".join(
+                    [rf"  \item {tex_escape_with_bold_metrics(_bullet_text(b))}" for b in (sp.get("bullets") or [])]
+                )
+                sp_blocks.append(
+                    rf"\noindent\textit{{Project: {sp_name}}} \hfill {{\footnotesize {sp_period}}}\par"
+                    "\n"
+                    r"\begin{itemize}"
+                    "\n"
+                    f"{sp_bullets}\n"
+                    r"\end{itemize}"
+                )
+            body_inner = "\n".join(sp_blocks)
+        else:
+            bullets = "\n".join(
+                [rf"  \item {tex_escape_with_bold_metrics(_bullet_text(b))}" for b in (exp.get("bullets") or [])]
+            )
+            body_inner = r"\begin{itemize}" + "\n" + f"{bullets}\n" + r"\end{itemize}"
         exp_blocks.append(
             rf"\noindent\textbf{{{comp}}} --- \textbf{{{title}}} \hfill {{\footnotesize {loc} $|$ {period}}}\par"
             "\n"
-            r"\begin{itemize}"
-            "\n"
-            f"{bullets}\n"
-            r"\end{itemize}"
+            f"{body_inner}"
         )
     exp_tex = "\n\\vspace{1.8pt}\n".join(exp_blocks)
 
@@ -176,7 +207,9 @@ def build_resume_latex(tailored: dict, profile: dict) -> str:
         pname = tex_escape(pr.get("name", ""))
         pstack = tex_escape(pr.get("stack", ""))
         stack_suffix = rf" {{\footnotesize ({pstack})}}" if pstack else ""
-        pbullets = "\n".join([rf"  \item {tex_escape_with_bold_metrics(b)}" for b in (pr.get("bullets") or [])])
+        pbullets = "\n".join(
+            [rf"  \item {tex_escape_with_bold_metrics(_bullet_text(b))}" for b in (pr.get("bullets") or [])]
+        )
         proj_blocks.append(
             rf"\noindent\textbf{{{pname}}}{stack_suffix}\par"
             "\n"
@@ -188,23 +221,22 @@ def build_resume_latex(tailored: dict, profile: dict) -> str:
     proj_tex = "\n\\vspace{1.4pt}\n".join(proj_blocks)
 
     edu_lines = []
-    for ed in profile.get("education", []):
+    for ed in tailored.get("education") or profile.get("education", []):
         sch = tex_escape(ed.get("school", ""))
-        deg = tex_escape(ed.get("degreeShort") or ed.get("degree", ""))
-        fos = tex_escape(ed.get("fieldOfStudy", "Computer Science"))
-        gpa = tex_escape(f"{ed.get('gpa', '')}/{ed.get('gpaScale', '4.0')}")
-        yrs = tex_escape(f"{ed.get('startYear', '')} -- {ed.get('endYear', '')}")
-        edu_lines.append(rf"\noindent\textbf{{{sch}}} --- {deg}, {fos} (GPA {gpa}) \hfill {{\footnotesize {yrs}}}\par")
+        deg = tex_escape(ed.get("degree") or ed.get("degreeShort", ""))
+        fos = tex_escape(ed.get("fieldOfStudy", ""))
+        deg_str = f"{deg}, {fos}" if fos and fos not in deg else deg
+        gpa_val = ed.get("gpa", "")
+        gpa_str = f" (GPA {tex_escape(str(gpa_val))})" if gpa_val else ""
+        yrs = tex_escape(ed.get("period") or f"{ed.get('startYear', '')} -- {ed.get('endYear', '')}")
+        edu_lines.append(rf"\noindent\textbf{{{sch}}} --- {deg_str}{gpa_str} \hfill {{\footnotesize {yrs}}}\par")
     edu_tex = "\n".join(edu_lines)
 
-    certs_raw = [
-        "Google Gemini for Developers",
-        "Microsoft Azure AI Essentials",
-        "Pair Programming with AI",
-        "Walmart USA -- Advanced Software Engineering",
-        "Datacom -- Software Development",
-    ]
-    certs_tex = r" $\bullet$ ".join(certs_raw)
+    certs_raw = tailored.get("certifications") or profile.get("certifications") or []
+    certs_tex = r" $\bullet$ ".join([tex_escape(c) for c in certs_raw if c])
+    certs_section = (
+        "\n\\secHdr{Certifications}\n" + rf"{{\footnotesize {certs_tex}}}\par" if certs_tex else ""
+    )
 
     title_line_tex = rf"{{\normalsize \textbf{{{target_title}}}}} \\[1.5pt]" + "\n  " if target_title else ""
 
@@ -227,7 +259,7 @@ def build_resume_latex(tailored: dict, profile: dict) -> str:
 \fontsize{{8.45pt}}{{9.95pt}}\selectfont
 \begin{{center}}
   {{\Large \textbf{{{name}}}}} \\[1.5pt]
-  {title_line_tex}{{\footnotesize {city_state} $|$ {mail} $|$ {phone} $|$ {li} $|$ {gh}}}
+  {title_line_tex}{{\footnotesize {contact_tex}}}
 \end{{center}}
 \vspace{{-6.5pt}}
 
@@ -244,20 +276,16 @@ def build_resume_latex(tailored: dict, profile: dict) -> str:
 {proj_tex}
 
 \secHdr{{Education}}
-{edu_tex}
-
-\secHdr{{Certifications}}
-{{\footnotesize {certs_tex}}}\par
+{edu_tex}{certs_section}
 \end{{document}}
 """
 
 
 def build_cover_letter_latex(cl_text: str, meta: dict, profile: dict) -> str:
-    p = profile.get("personal", {})
-    name = tex_escape(p.get("fullName", "Raviteja Velanati"))
-    contact = tex_escape(
-        f"{p.get('city', 'Newark')}, {p.get('stateCode', 'CA')} | {p.get('email', '')} | {p.get('phone', '')}"
-    )
+    p = profile.get("personal") or {}
+    name = tex_escape(p.get("fullName") or "")
+    city_state = p.get("location") or ", ".join([x for x in [p.get("city", ""), p.get("stateCode", "")] if x])
+    contact = tex_escape(" | ".join([x for x in [city_state, p.get("email") or "", p.get("phone") or ""] if x]))
     paras = [tex_escape(pr.strip()) for pr in re.split(r"\n\s*\n", cl_text or "") if pr.strip()]
     body_tex = "\n\n\\vspace{8pt}\n".join(paras)
     return rf"""\documentclass[11pt,letterpaper]{{article}}
@@ -446,7 +474,8 @@ GREENHOUSE_HTML = """<!DOCTYPE html>
     <div class="meta location" data-jobify-location>San Francisco, CA • Hybrid ($210,000 - $285,000)</div>
     <div id="content" data-jobify-jd>
       <p>We are seeking an AI Platform &amp; Evaluation Engineer to build autonomous agent evaluation sandboxes, large-scale synthetic user simulation pipelines, adversarial safety &amp; red-teaming suites, and real-time observability dashboards.</p>
-      <p><strong>Key Qualifications:</strong> Python, TypeScript, React, LangGraph or multi-agent frameworks, Docker, Kubernetes, GCP or AWS, BigQuery, PyTorch, Playwright browser automation, RAG, Vector Databases, OpenTelemetry, and CI/CD.</p>
+      <p><strong>Key Qualifications:</strong> Python, TypeScript, React, LangGraph or multi-agent frameworks, Docker, Kubernetes, PyTorch, Playwright browser automation, RAG, OpenTelemetry, and CI/CD.</p>
+      <p><strong>Nice to have:</strong> GCP, BigQuery, AWS, Vector Databases.</p>
     </div>
   </div>
 
@@ -626,6 +655,13 @@ LEVER_HTML = """<!DOCTYPE html>
     <div id="lv-done" style="display:none;margin-top:12px;color:#15803d;font-weight:700;">✅ Lever Application Submitted!</div>
   </form>
   <script>
+    if (location.search.includes("ineligible=1")) {
+      const jdBox = document.querySelector(".section-wrapper.section");
+      if (jdBox) {
+        jdBox.textContent =
+          "Required: at least 8 years of experience with Rust, Terraform, PySpark, MLflow, BigQuery, and Cobol. Active Top Secret TS/SCI clearance required.";
+      }
+    }
     document.getElementById("lever-form").addEventListener("submit", (e) => {
       e.preventDefault();
       document.getElementById("lv-done").style.display = "block";
@@ -664,7 +700,8 @@ AUTO_APPLY_SANDBOX_HTML = """<!DOCTYPE html>
     <div class="location" data-jobify-location>San Francisco, CA • Hybrid</div>
     <div id="content" data-jobify-jd style="margin-top:12px;line-height:1.55;color:#334155;">
       <p>We are hiring an AI Evaluation &amp; Autonomous Agents Engineer to build end-to-end browser-agent benchmarks, synthetic user state evaluation pipelines, adversarial red-teaming suites, and real-time OpenTelemetry reliability dashboards.</p>
-      <p><strong>Tech Stack:</strong> Python, TypeScript, React, LangGraph, Playwright, Docker, Kubernetes, GCP, BigQuery, PyTorch, RAG, and Vector Databases.</p>
+      <p><strong>Tech Stack:</strong> Python, TypeScript, React, LangGraph, Playwright, Docker, Kubernetes, PyTorch, RAG, and OpenTelemetry.</p>
+      <p><strong>Nice to have:</strong> GCP, BigQuery, Vector Databases.</p>
       <p><strong>Compensation:</strong> Base salary range for this role is $150,000 - $180,000 USD annually plus equity.</p>
       <p><strong>Application Note:</strong> Please attach a tailored cover letter describing your evaluation platform work along with your resume.</p>
     </div>
@@ -1385,7 +1422,7 @@ TRICKY_SUBMIT_SANDBOX_HTML = """<!DOCTYPE html>
     <h1 data-jobify-title>Senior Autonomous Agents &amp; Search Evaluation Engineer</h1>
     <div data-jobify-location style="color:#475569;font-size:14px;">San Francisco, CA • Hybrid ($200,000 - $265,000)</div>
     <div data-jobify-jd style="margin-top:10px;line-height:1.55;color:#334155;">
-      Architect real-time web retrieval agents, browser execution sandboxes, LLM evaluation harnesses, and distributed Python/TypeScript/React inference services on Kubernetes and AWS/GCP.
+      Architect real-time web retrieval agents, browser execution sandboxes, LLM evaluation harnesses, and distributed Python/TypeScript/React inference services on Kubernetes. Nice to have: AWS, GCP.
     </div>
   </div>
 
@@ -1574,9 +1611,9 @@ AI_ERROR_HEAL_SANDBOX_HTML = """<!DOCTYPE html>
     <h1>Staff AI Platform Engineer</h1>
     <div class="location" style="color:#64748b;margin-bottom:10px;">San Francisco, CA</div>
     <p>
-      Mistral AI is hiring a Staff AI Platform Engineer to architect distributed LLM serving, automated evaluation pipelines,
-      high-throughput Python &amp; FastAPI microservices, Kubernetes GPU orchestration, and production telemetry on GCP and AWS.
-      Compensation Range: $180,000 - $210,000 USD base salary plus equity.
+      Mistral AI is hiring an AI Platform Engineer to architect distributed LLM serving, automated evaluation pipelines,
+      high-throughput Python &amp; FastAPI microservices, Kubernetes GPU orchestration, and production telemetry.
+      Nice to have: GCP, AWS. Compensation Range: $180,000 - $210,000 USD base salary plus equity.
     </p>
   </div>
 
@@ -2882,23 +2919,15 @@ def build_backend_autonomous_receipt(job: dict) -> dict:
     role = (job.get("title") or job.get("role") or "AI / Software Engineer").strip()
     ats = (job.get("ats") or "Career Portal").strip()
     safe_comp = re.sub(r"[^a-zA-Z0-9]+", "_", comp).strip("_") or "Company"
-    resume_file = f"Raviteja_velanati_{safe_comp}.pdf"
-    cover_file = f"Raviteja_Velanati_{safe_comp}_Cover_Letter.pdf"
+    resume_file = f"Candidate_{safe_comp}.pdf"
+    cover_file = f"Candidate_{safe_comp}_Cover_Letter.pdf"
 
     fields_receipt = [
-        {"label": "Full name", "value": "Raviteja Velanati"},
-        {"label": "Email", "value": "ravitejavelanati11@gmail.com"},
-        {"label": "Phone", "value": "(774) 418-6241"},
-        {"label": "Location", "value": "Sunnyvale, CA"},
-        {"label": "LinkedIn", "value": "linkedin.com/in/ravitejavelanati"},
-        {"label": "GitHub", "value": "github.com/ravitejav-dev"},
         {"label": "Résumé", "value": resume_file},
         {"label": "Cover letter", "value": cover_file},
-        {"label": "Authorized to work in US", "value": "Yes"},
-        {"label": "Requires visa sponsorship", "value": "Yes (F-1 STEM OPT)"},
         {
             "label": f"Why {comp}?",
-            "value": f"Excited to bring my experience architecting 13 full-stack AI agent evaluation sandboxes and 48-persona synthetic test pipelines at Google AI (via GlobalLogic) to {comp}'s {role} team.",
+            "value": f"Excited to bring verified experience building 13 full-stack AI agent evaluation sandboxes and 48-persona synthetic test pipelines at GlobalLogic (Client: Google) to {comp}'s {role} team.",
         },
     ]
     resume_diff = [
@@ -2906,22 +2935,22 @@ def build_backend_autonomous_receipt(job: dict) -> dict:
             "section": "Executive Summary",
             "company": "Target Role Header",
             "role": role,
-            "before": "Senior AI Solutions Engineer with 4+ years building full-stack web platforms and cloud pipelines.",
-            "after": f"{role} with 4+ years architecting autonomous multi-agent evaluation sandboxes, high-throughput Python/TypeScript services, and Kubernetes/GCP telemetry for {comp}-scale AI systems.",
+            "before": "Software Developer with about 3 years of experience building software systems.",
+            "after": f"Software Developer with about 3 years of experience (2 in LLM evaluation) building autonomous browser-agent sandboxes and Python/TypeScript evaluation pipelines for {comp}.",
         },
         {
             "section": "Experience",
-            "company": "GlobalLogic (Client: Google AI)",
-            "role": "Senior AI Solutions Engineer",
+            "company": "GlobalLogic (Client: Google)",
+            "role": "Software Developer",
             "before": "Built sandboxed web applications and automated workflows for AI evaluation.",
-            "after": "Architected 13 full-stack React & TypeScript sandboxed web applications for autonomous browser AI agent evaluation across 460+ workflows, cutting initialization latency by 70%.",
+            "after": "Built and deployed 13 full-stack TypeScript and Angular sandboxed web applications for autonomous browser AI agent evaluation.",
         },
         {
             "section": "Experience",
-            "company": "GlobalLogic (Client: Google AI)",
-            "role": "Senior AI Solutions Engineer",
+            "company": "GlobalLogic (Client: Google)",
+            "role": "Software Developer",
             "before": "Created synthetic test data pipelines across multiple user personas.",
-            "after": "Engineered a multi-service synthetic data generation pipeline in Python across 48 personas and 9 cloud services (Gmail, Calendar, Drive, Photos, Search), automating 2,000+ evaluation batches.",
+            "after": "Ranked #1 of 11 engineers in platform throughput, delivering 2,000+ ingestion and extraction batches across 460+ evaluation workflows.",
         },
     ]
     return {
@@ -5455,7 +5484,8 @@ UNIVERSAL_AUTH_GAUNTLET_HTML = r"""<!DOCTYPE html>
   <div class="card" id="gauntlet-root">
     <div style="font-size:12px;font-weight:700;color:#0284c7;margin-bottom:4px;">ENTERPRISE CAREER PORTAL</div>
     <h1 style="font-size:20px;margin:0 0 6px;">Senior AI Platform Engineer</h1>
-    <div style="font-size:13px;color:#475569;margin-bottom:18px;">San Francisco, CA • Full-Time • $190,000 - $230,000</div>
+    <div style="font-size:13px;color:#475569;margin-bottom:10px;">San Francisco, CA • Full-Time • $190,000 - $230,000</div>
+    <p data-jobify-jd style="font-size:13px;color:#475569;margin:0 0 16px;">Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation and agent sandbox pipelines.</p>
     <div id="gauntlet-stage"></div>
     <div id="gauntlet-app" data-automation-id="applyFlowPage" style="display:none;">
       <h2 style="margin-top:0;">Candidate Application</h2>
@@ -5954,6 +5984,7 @@ WORKDAY_YESNO_SANDBOX_HTML = """<!DOCTYPE html>
     <span class="wd-badge">WORKDAY APPLICATION QUESTIONS GAUNTLET</span>
     <h1 data-automation-id="jobPostingHeader">Senior AI Agents Engineer — CloudScale AI</h1>
     <div class="sub">San Francisco, CA · Full-Time · Step 2 of 2: Application &amp; Compliance Questions</div>
+    <p data-jobify-jd style="font-size:13px;color:#475569;margin-bottom:16px;">Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation and agent sandbox pipelines.</p>
 
     <div id="wd-yesno-errors" data-automation-id="errorBanner" role="alert"></div>
 
@@ -6429,13 +6460,12 @@ class JobifyHandler(BaseHTTPRequestHandler):
         if route == "/api/orion-chat":
             q = (body.get("question") or "").strip()
             top_job = body.get("topJob") or {}
-            comp = top_job.get("company") or "Microsoft & Anthropic"
-            role = top_job.get("title") or "Senior AI Agents Engineer"
+            comp = top_job.get("company") or "Target Company"
+            role = top_job.get("title") or "AI Engineer"
             reply = (
-                f"Orion AI Analysis for {comp} ({role}): Your background at GlobalLogic (Client: Google AI) — where you architected "
-                f"13 full-stack sandboxed web applications for autonomous browser AI agents and built a 48-persona synthetic data pipeline "
-                f"across 9 cloud services — gives you a 96%+ match. Click '⚡ Auto-Apply (Background)' on any role and I will tailor "
-                f"Raviteja_velanati_{re.sub(r'[^a-zA-Z0-9]+', '_', comp)}.pdf, bypass SSO/login in the background, and log the full receipt in your Tracker."
+                f"Orion AI Analysis for {comp} ({role}): Your background at GlobalLogic (Client: Google) — where you built "
+                f"13 full-stack sandboxed web applications for autonomous browser AI agents and a 48-persona synthetic data pipeline "
+                f"across 9 cloud services — is mapped strictly from your evidence bank before any tailoring."
             )
             return self._send_json(200, {"ok": True, "reply": reply})
 

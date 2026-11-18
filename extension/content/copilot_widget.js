@@ -207,7 +207,7 @@
         const snapshotLocation = preMeta.location;
         const snapshotAts = preMeta.ats;
         const snapshotUrl = location.href;
-        const snapshotScore = analysis?.match?.matchScore || 88;
+        const snapshotScore = analysis?.match?.matchScore ?? 0;
 
         setTimeout(() => {
           const explicitConfirm = Boolean(adapters.detectSubmissionConfirmation?.(document));
@@ -886,8 +886,10 @@
       scoreEl.textContent = "✓ Applied";
     } else if (pageMeta.pageType === "job_board") {
       scoreEl.textContent = "Copilot";
+    } else if (analysis?.match?.holdReason) {
+      scoreEl.textContent = "Hold";
     } else {
-      const sc = analysis?.match?.matchScore || 88;
+      const sc = analysis?.match?.matchScore ?? 0;
       scoreEl.textContent = `${sc}%`;
     }
   }
@@ -964,8 +966,9 @@
 
     const p = appState.profile?.personal || {};
     const creds = appState.credentials || {};
-    const matchScore = analysis?.match?.matchScore || 88;
-    const atsTotal = analysis?.atsScore?.totalScore || 85;
+    const matchScore = analysis?.match?.matchScore ?? 0;
+    const atsTotal = analysis?.atsScore?.totalScore ?? 0;
+    const holdReason = analysis?.match?.holdReason || null;
     const missingKw = analysis?.atsScore?.keywords?.missing || [];
     const matchedKw = analysis?.atsScore?.keywords?.matched || [];
     const isBoard = pageMeta?.pageType === "job_board";
@@ -984,7 +987,7 @@
               <div class="jb-job-title">${escapeHtml(isBoard ? `${pageMeta?.company || "Career"} Job Board` : pageMeta?.title || "Active Job Page")}</div>
               <div class="jb-job-sub">${escapeHtml([pageMeta?.company, pageMeta?.location].filter(Boolean).join(" • ") || pageMeta?.ats || "Career Portal")}</div>
             </div>
-            ${!isBoard ? `<span class="jb-match-pill">${matchScore}% Match</span>` : `<span class="jb-mini-chip">${escapeHtml(pageMeta?.ats || "Jobs")}</span>`}
+            ${!isBoard ? `<span class="jb-match-pill">${holdReason ? `Hold (${escapeHtml(holdReason)})` : `${matchScore}% Match`}</span>` : `<span class="jb-mini-chip">${escapeHtml(pageMeta?.ats || "Jobs")}</span>`}
           </div>
           <div class="jb-meta-chips">
             <span class="jb-mini-chip">${escapeHtml(pageMeta?.ats || "Portal")}</span>
@@ -1588,8 +1591,7 @@
     "GET_PAGE_CONTEXT",
     "TOGGLE_COPILOT_DRAWER",
     "TRIGGER_LOCAL_AUTOFILL",
-    "TRIGGER_AUTOFILL",
-    "EXECUTE_AUTOPILOT_STEP"
+    "TRIGGER_AUTOFILL"
   ]);
 
   function applyAutoApplyProgressUpdate(payload) {
@@ -1690,32 +1692,6 @@
         if (!document.getElementById("jobify-copilot-host")) mountWidget();
         const res = await executeAutofillFromUI(msg.payload || {});
         return { ok: true, ...res };
-      }
-      if (msg.type === "EXECUTE_AUTOPILOT_STEP") {
-        await refreshStateAndAnalyze();
-        if (!document.getElementById("jobify-copilot-host")) mountWidget();
-        if (msg.payload?.tailorFirst && pageMeta?.description?.length > 200) {
-          const tResp = await safeSendMessage({ type: "TAILOR_RESUME", payload: { jobMeta: pageMeta } });
-          if (tResp?.ok) latestTailoredRecord = tResp.record;
-        }
-        const res = await executeAutofillFromUI({
-          resumeChoice: latestTailoredRecord?.id,
-          fillOpenEndedWithAI: true
-        });
-        let submitted = false;
-        if (msg.payload?.autoSubmit && res.filledCount > 0) {
-          const navAct = await window.__JOBIFY_ADAPTERS__?.clickWizardNextOrSubmit?.({ allowFinalSubmit: true });
-          submitted = navAct?.action === "submit";
-        }
-        return {
-          ok: true,
-          filledCount: res.filledCount,
-          submitted,
-          company: pageMeta?.company,
-          role: pageMeta?.title,
-          ats: pageMeta?.ats,
-          matchScore: analysis?.match?.matchScore || 88
-        };
       }
     })()
       .then(sendResponse)

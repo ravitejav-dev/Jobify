@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "sourceSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "identity": {
+    "fullName": "Alex Rivera",
+    "location": "San Jose, CA",
+    "phone": "(555) 010-0100",
+    "email": "alex.rivera@example.test",
+    "linkedin": "linkedin.com/in/alex-rivera-example",
+    "linkedinStatus": "unconfirmed",
+    "undergradCollegeStatus": "unconfirmed"
+  },
+  "workAuthorization": {
+    "status": "unconfirmed"
+  },
+  "experienceSummary": {
+    "totalYearsText": "about 3 years",
+    "llmEvalYears": 2
+  },
+  "forbiddenTitleTerms": ["Senior", "Sr", "Staff", "Principal", "Lead", "Architect", "Manager", "Director", "VP"],
+  "roles": [
+    {
+      "id": "role_globallogic",
+      "company": "VendorCo (Client: SearchCorp)",
+      "title": "Software Developer",
+      "location": "Santa Clara, CA",
+      "period": "Oct 2024 - Present",
+      "requiredOnEveryResume": true,
+      "projects": [
+        { "id": "proj_gl_a", "name": "Evaluation Platforms", "period": "Nov 2025 - Present" }
+      ]
+    },
+    {
+      "id": "role_wipro",
+      "company": "InternCo",
+      "title": "Software Engineering Intern (.NET Full-Stack)",
+      "location": "Austin, TX",
+      "period": "Mar 2022 - Aug 2022",
+      "requiredOnEveryResume": true
+    }
+  ],
+  "personalProjects": [
+    {
+      "id": "proj_agentic_eval",
+      "name": "Agent Evaluation Harness",
+      "tools": ["Python", "FastAPI", "Docker"],
+      "affiliationStatus": "unconfirmed"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev_001",
+      "roleId": "role_globallogic",
+      "projectId": "proj_gl_a",
+      "text": "Built 10 sandboxed evaluation apps in TypeScript and Python.",
+      "numbers": [{ "text": "10", "value": 10, "unit": "", "hasPlus": false, "kind": "exact" }],
+      "tools": ["TypeScript", "Python"],
+      "keywords": ["sandboxed apps", "evaluation"],
+      "ownership": "solo",
+      "defaultBullet": "Built 10 sandboxed evaluation web apps in TypeScript and Python to benchmark autonomous browser agents safely.",
+      "status": "confirmed"
+    },
+    {
+      "id": "ev_002",
+      "roleId": "role_wipro",
+      "projectId": null,
+      "text": "Developed backend services using .NET and C# with SQL.",
+      "numbers": [],
+      "tools": [".NET", "C#", "SQL"],
+      "keywords": ["backend services"],
+      "ownership": "contributed",
+      "defaultBullet": "Contributed to backend web services in C# and SQL on the .NET stack while passing engineering assessments.",
+      "status": "confirmed"
+    }
+  ],
+  "skills": [
+    { "name": "Python", "aliases": ["python3"], "depth": "daily", "status": "confirmed" },
+    { "name": "TypeScript", "aliases": [], "depth": "daily", "status": "confirmed" },
+    { "name": "C#", "aliases": ["csharp"], "depth": "project", "status": "confirmed" },
+    { "name": ".NET", "aliases": [".net core"], "depth": "project", "status": "confirmed" },
+    { "name": "SQL", "aliases": [], "depth": "project", "status": "confirmed" },
+    { "name": "BigQuery", "aliases": [], "depth": "ask", "status": "unconfirmed" }
+  ],
+  "education": [
+    {
+      "id": "edu_ms",
+      "school": "State University",
+      "degree": "M.S., Computer Science",
+      "period": "Jan 2023 - Dec 2024",
+      "gpa": "3.6"
+    }
+  ],
+  "certifications": ["Cloud Developer Essentials"],
+  "standardResume": {
+    "pdfPath": "shared/standard_resume_verified.pdf",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "tailored": {}
+  }
+}

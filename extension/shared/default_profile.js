@@ -1,7 +1,7 @@
-// Jobify Pre-Analyzed Candidate Profile & Vault (Extracted from Raviteja Velanati's Master & 1-Page Resumes)
+// Jobify Pre-Analyzed Candidate Profile & Vault (aligned with master-profile.md)
 
-export const PROFILE_SCHEMA_VERSION = 5;
-export const SETTINGS_SCHEMA_VERSION = 3;
+export const PROFILE_SCHEMA_VERSION = 6;
+export const SETTINGS_SCHEMA_VERSION = 4;
 
 export const DEFAULT_SETTINGS = {
   settingsSchemaVersion: SETTINGS_SCHEMA_VERSION,
@@ -20,10 +20,15 @@ export const DEFAULT_SETTINGS = {
   autoSaveSubmittedJobs: true,
   autoAttachResumePdf: true,
   autoSubmitEnabled: true,
+  tailoringDryRun: true, // Always starts ON: prepares verified resume/answers without submitting until user turns it off
+  minMustHaveCoveragePct: 75,
+  dailyAutoSubmitCap: 10,
+  company30DayCap: 2,
+  maxJobAgeHours: 48,
   handsFreePortalAutoApply: false,
   duplicateApplyGuard: true,
   defaultResumeVariant: "one_page", // "one_page" | "master"
-  autopilotMode: "full_auto" // "full_auto" (autonomous tailor -> apply -> fill -> submit) | "safe_review" (pause before final submit)
+  autopilotMode: "full_auto" // "full_auto" | "safe_review"
 };
 
 export const DEFAULT_CREDENTIALS_VAULT = {
@@ -57,20 +62,22 @@ export const DEFAULT_PROFILE = {
     linkedinAlt: "https://www.linkedin.com/in/ravitejavelanati",
     github: "https://github.com/ravitejav-dev",
     portfolio: "https://3-d-portfolio-999a6bwm3-ravitejav-devs-projects.vercel.app",
-    currentCompany: "GlobalLogic (Client: Google AI)",
-    currentTitle: "Senior AI Solutions Engineer – Responsible AI & Novel AI Testing",
-    yearsOfExperience: "3.5",
+    currentCompany: "GlobalLogic (Client: Google)",
+    currentTitle: "Software Developer",
+    yearsOfExperience: "3",
     yearsOfExperienceInt: "3",
-    yearsOfExperienceRange: "3-4 years",
-    totalYearsNumeric: 3.5,
+    yearsOfExperienceRange: "about 3 years",
+    totalYearsNumeric: 3,
     highestDegree: "Master's Degree",
-    headline: "AI/ML Platform & GenAI Engineer | LLM Evaluation, Agentic AI Infrastructure & Full-Stack Systems"
+    headline: "AI Engineer | LLM Evaluation, AI Safety and Agentic AI Testing"
   },
 
   workAuthAndEEO: {
+    workAuthConfirmed: true, // Confirmed H-1B requiring employer-sponsored H-1B transfer
     authorizedUS: "Yes",
     requireSponsorship: "Yes",
     visaStatus: "H-1B",
+    requiresH1BTransfer: true,
     citizenship: "India",
     willingToRelocate: "Yes",
     workArrangement: "Hybrid / Remote / On-site",
@@ -107,15 +114,12 @@ export const DEFAULT_PROFILE = {
 
   preferences: {
     targetRoles: [
-      "AI/ML Platform Engineer",
+      "AI Engineer",
       "Generative AI Engineer",
-      "AI Solutions Engineer",
-      "LLM Evaluation & Infrastructure Engineer",
+      "AI/ML Platform Engineer",
+      "Software Engineer (AI)",
       "Machine Learning Engineer",
-      "Agentic AI Engineer",
-      "Senior Software Engineer, AI",
-      "Full-Stack AI Engineer",
-      "Backend / Platform Software Engineer"
+      "Data Engineer"
     ],
     preferredLocations: [
       "San Francisco",
@@ -143,45 +147,58 @@ export const DEFAULT_PROFILE = {
   },
 
   summary:
-    "AI/ML Platform Engineer specializing in LLM evaluation, agentic AI testing infrastructure, and Trust & Safety workflows for Google AI (via GlobalLogic). Built 0-to-1 developer tools, 13 full-stack sandbox environments, synthetic data pipelines across 48 personas and 9 cloud services, and human-in-the-loop evaluation platforms using Python, TypeScript, React, Angular, and C++. Ranked #1 of 11 engineers in platform throughput. Focused on making LLM systems testable, traceable, and reliable at scale.",
+    "Software developer with about 3 years of experience, 2 of them building LLM evaluation, AI safety and agent-testing infrastructure for Google AI through GlobalLogic. Built 13 full-stack sandbox web apps for testing browser AI agents, synthetic data pipelines across 48 personas and 9 cloud services, and human evaluation tooling in Python and TypeScript. Ranked #1 of 11 engineers in platform throughput.",
 
   summaryShort:
-    "Gen AI / Platform Engineer with 3+ years of experience in LLM evaluation, agentic AI testing infrastructure, and Trust & Safety workflows at Google AI (via GlobalLogic). Built 13 full-stack sandbox apps, synthetic data pipelines across 48 personas, and human-in-the-loop platforms (Python, TypeScript, React, Angular, C++). Ranked #1 of 11 engineers in platform throughput.",
+    "Software developer with about 3 years of experience, 2 of them building LLM evaluation, AI safety and agent-testing infrastructure for Google AI through GlobalLogic. Built 13 full-stack sandbox web apps, synthetic data pipelines across 48 personas and 9 cloud services, and evaluation tooling in Python and TypeScript. Ranked #1 of 11 engineers in platform throughput.",
 
   skillsCategories: {
-    Languages: [
-      "Python", "TypeScript", "JavaScript", "C++", "C#", "Go", "Java", "SQL", "Bash/Shell", "HTML5/CSS3"
+    Languages: ["Python", "TypeScript", "JavaScript", "C++", "Go", "C#", "SQL", "HTML5", "CSS3"],
+    "AI and LLM": [
+      "LLM Evaluation",
+      "Agentic AI Testing",
+      "AI Safety",
+      "Prompt Engineering",
+      "Prompt Injection Testing",
+      "RAG",
+      "LangGraph",
+      "LangChain",
+      "PyTorch",
+      "promptfoo",
+      "Synthetic Data Pipelines",
+      "Human-in-the-Loop (HITL) Evaluation"
     ],
-    "Frameworks & Libraries": [
-      "React.js", "Angular", "Node.js", "FastAPI", "Django", ".NET Core", "LangGraph", "LangChain", "PyTorch", "Playwright", "Apache Spark/PySpark", "Unity"
+    "Frameworks and Tools": [
+      "Angular",
+      "React",
+      "Node.js",
+      "FastAPI",
+      "Playwright",
+      ".NET",
+      "Google Apps Script",
+      "textproto",
+      "Google3",
+      "Unity",
+      "Git"
     ],
-    "AI & LLM": [
-      "LLM Platforms", "RAG Systems", "Agentic Orchestration", "Prompt Engineering", "Chain-of-Thought (CoT)", "promptfoo", "MLflow", "Autogen", "AI Safety & Adversarial Testing", "Evaluation Frameworks", "Synthetic Data Pipelines", "Human-in-the-Loop (HITL) Systems"
-    ],
-    "Cloud & DevOps": [
-      "GCP", "Google Cloud Storage (GCS)", "BigQuery", "AWS", "EC2", "ECS", "S3", "AWS Lambda", "Docker", "Kubernetes", "Terraform", "Jenkins", "GitHub Actions", "CI/CD", "Linux", "Simulation Sandboxes"
-    ],
-    "Data & Tooling": [
-      "Neo4j", "Multi-modal Data Pipelines", "Google3 Toolchain", "Blaze", "Piper", "Critique", "textproto", "Google Apps Script", "Claude Code", "Cursor", "Gemini API", "Agile"
-    ]
+    "Cloud and DevOps": ["Google Cloud Storage (GCS)", "AWS Lambda", "Docker", "Kubernetes", "CI/CD"]
   },
 
   allSkillsFlat: [
-    "Python", "TypeScript", "JavaScript", "C++", "C#", "Go", "Java", "SQL", "Bash", "Shell", "HTML5", "CSS3",
-    "React", "React.js", "Angular", "Node.js", "FastAPI", "Django", ".NET Core", "LangGraph", "LangChain",
-    "PyTorch", "Playwright", "Apache Spark", "PySpark", "Unity", "LLM", "Generative AI", "RAG",
-    "Agentic AI", "Multi-Agent Systems", "Prompt Engineering", "promptfoo", "MLflow", "Autogen",
-    "AI Safety", "Red Teaming", "Adversarial Testing", "LLM Evaluation", "Synthetic Data",
-    "Human-in-the-Loop", "RLHF", "GCP", "BigQuery", "Cloud Storage", "AWS", "EC2", "ECS", "S3", "Lambda",
-    "Docker", "Kubernetes", "Terraform", "Jenkins", "GitHub Actions", "CI/CD", "Linux", "Neo4j",
-    "Browser Automation", "Microservices", "REST APIs", "Distributed Systems"
+    "Python", "TypeScript", "JavaScript", "C++", "Go", "C#", "SQL", "HTML5", "CSS3",
+    "Angular", "React", "Node.js", "FastAPI", "Playwright", ".NET", "Google Apps Script",
+    "textproto", "Google3", "Cider", "Piper", "CitC", "Blaze", "Critique", "Unity", "Git",
+    "Google Cloud Storage", "GCS", "AWS Lambda", "Docker", "Kubernetes", "CI/CD",
+    "PyTorch", "LangGraph", "LangChain", "RAG", "promptfoo", "YAML",
+    "LLM Evaluation", "Agentic AI Testing", "AI Safety", "Prompt Engineering",
+    "Prompt Injection Testing", "Synthetic Data Pipelines", "Human-in-the-Loop (HITL) Evaluation"
   ],
 
   workExperience: [
     {
-      id: "exp_google_senior_ai",
-      company: "GlobalLogic (Client: Google AI)",
-      title: "Senior AI Solutions Engineer – Responsible AI & Novel AI Testing",
+      id: "role_globallogic",
+      company: "GlobalLogic (Client: Google)",
+      title: "Software Developer",
       location: "Santa Clara, CA",
       startMonth: "10",
       startYear: "2024",
@@ -189,49 +206,54 @@ export const DEFAULT_PROFILE = {
       endMonth: "",
       endYear: "",
       endDateDisplay: "Present",
+      period: "Oct 2024 - Present",
       currentlyWorking: true,
       employmentType: "Full-time",
       highlights: [
-        "Designed, built, and deployed 13 full-stack sandboxed web applications (e-commerce, grocery, food delivery, fintech, messaging) from scratch to safely reproduce edge cases and evaluate autonomous browser AI agents (TypeScript, Angular, Python, Apps Script).",
-        "Architected a synthetic data seeding framework across 48 multi-modal user personas (healthcare, wellness, youth safety, enterprise) and 9 cloud services, injecting longitudinal user histories (Email, Conversational AI, Search, Video, Photos, Drive, Calendar, Notes, Tasks, Fitbit) with a Python Data Integrity QA suite guaranteeing 100% numerical accuracy.",
-        "Built Python/Playwright browser automation across all 48 test accounts and re-engineered a multi-language video segmentation pipeline (1,800+ recordings -> 40,000+ clips across 8 languages), cutting processing time by 10x and resolving a critical data-injection blocker in 10 days.",
-        "Ranked #1 of 11 developers in platform throughput on CrowdCompute, delivering 2,000+ ingestion and extraction batches across 460+ evaluation workflows with zero queue backlog and building Side-by-Side (SxS) rating interfaces across 19 custom React/TypeScript/textproto plugin builds.",
-        "Built full-stack telemetry dashboards (React, TypeScript, Node.js) reducing AI agent mean-time-to-diagnosis by ~60%, warm-pool Docker/Kubernetes sandboxes cutting initialization latency by 70%, and Python/C++ LLM serving backends with promptfoo CI/CD analyzers and PyTorch fallback diagnostics."
+        "Built and deployed 13 full-stack sandboxed web apps (e-commerce, fintech, food delivery, messaging) in TypeScript and Angular to evaluate autonomous browser AI agents and reproduce edge cases safely.",
+        "Created a synthetic data seeding framework that injects longitudinal user histories for 48 multi-modal personas across 9 cloud services, with Playwright automation handling login for every test account.",
+        "Built a Python data integrity QA suite auditing post-injection state across all 9 services, confirming 100% numerical accuracy between source datasets and target accounts.",
+        "Ranked #1 of 11 developers in platform throughput, delivering 2,000+ ingestion and extraction batches across 460+ evaluation workflows with zero queue backlog.",
+        "Built React and TypeScript telemetry dashboards cutting mean time to diagnosis by about 60%, and warm-pool Docker and Kubernetes infrastructure cutting sandbox initialization latency by 70%."
       ],
-      subRoles: [
+      subProjects: [
         {
-          title: "Senior AI Solutions Engineer – Responsible AI & Novel AI Testing",
-          period: "Nov 2025 – Present",
+          id: "proj_gl_a",
+          name: "Responsible AI and Novel AI Testing",
+          period: "Nov 2025 - Present",
           bullets: [
-            "Designed, built, and deployed 13 full-stack sandboxed web applications (e-commerce, grocery, food delivery, fintech, messaging) from scratch to safely reproduce edge cases and evaluate autonomous browser AI agents (TypeScript, Angular, Python, Apps Script).",
-            "Architected a synthetic data seeding framework across 48 multi-modal user personas and 9 cloud services, plus an automated Python Data Integrity QA suite guaranteeing 100% numerical accuracy and Playwright biometric clustering automation.",
-            "Re-engineered a multi-language video segmentation pipeline to process 1,800+ recordings into 40,000+ two-minute clips across 8 languages, cutting processing time by 10x; resolved a critical data-injection blocker in 10 days.",
-            "Built full-stack telemetry dashboards (React, TypeScript, Node.js) cutting diagnosis time by ~60%, warm-pool Docker/Kubernetes infrastructure cutting sandbox startup latency by 70%, and adversarial multi-turn evaluation suites catching 40+ edge cases pre-deployment."
+            "Built and deployed 13 full-stack sandboxed web apps in TypeScript and Angular to evaluate autonomous browser AI agents and reproduce edge cases safely.",
+            "Created a synthetic data seeding framework injecting longitudinal user histories for 48 multi-modal personas across 9 cloud services with Playwright login automation.",
+            "Built a Python data integrity QA suite auditing post-injection state across all 9 services with 100% numerical accuracy.",
+            "Built React and TypeScript telemetry dashboards cutting mean time to diagnosis by about 60%, and warm-pool Docker and Kubernetes infrastructure cutting latency by 70%."
           ]
         },
         {
-          title: "Senior Software Developer – Plugin & Data Solutions Architect (CrowdCompute)",
-          period: "Aug 2025 – Sep 2026",
+          id: "proj_gl_b",
+          name: "Evaluation Plugins and Data Solutions",
+          period: "Aug 2025 - Sep 2026",
           bullets: [
             "Ranked #1 of 11 developers in platform throughput, delivering 2,000+ ingestion and extraction batches across 460+ evaluation workflows with zero queue backlog.",
-            "Designed and deployed Side-by-Side (SxS) human rating interfaces across 19 custom plugin builds (React, TypeScript, textproto) for multi-model LLM comparison, multilingual query vetting, and indirect prompt injection (IPI) evaluations.",
-            "Owned Python ingestion, extraction, and Stage 1->Stage 2 deduplication scripts across 80+ multi-stage workflows (200+ deliveries, 55 P0 requests) and mentored junior developers."
+            "Configured Side-by-Side (SxS) human rating interfaces across 19 custom plugin builds using textproto for multi-model comparisons and indirect prompt injection evaluations.",
+            "Owned Python ingestion, extraction and deduplication scripts across 80+ multi-stage curation workflows, completing 200+ deliveries including 55 P0 requests."
           ]
         },
         {
-          title: "Python & C++ Developer / Prompt Engineer",
-          period: "Oct 2024 – Aug 2025",
+          id: "proj_gl_c",
+          name: "LLM Serving and Prompt Engineering",
+          period: "Oct 2024 - Aug 2025",
           bullets: [
-            "Built and maintained Python/C++ backend services to serve LLMs with low latency and high throughput under heavy production query loads; ran prompt-injection robustness evaluations.",
-            "Engineered a custom YAML Editor and Promptfoo Analyzer to drive A/B prompt optimization in CI/CD pipelines; authored CoT, persona, and adversarial prompts."
+            "Maintained Python and C++ backend services serving large language models at low latency under heavy production load.",
+            "Designed automated LLM robustness evaluations to detect prompt injection and instruction-contradiction vulnerabilities.",
+            "Built a YAML editor and Promptfoo Analyzer validating promptfoo configurations and aggregating results to guide A/B prompt optimization in CI/CD pipelines."
           ]
         }
       ]
     },
     {
-      id: "exp_massdigi",
+      id: "role_massdigi",
       company: "MassDigi at WPI",
-      title: "Software Engineer & Game Developer",
+      title: "Game Developer",
       location: "Worcester, MA",
       startMonth: "05",
       startYear: "2023",
@@ -239,16 +261,17 @@ export const DEFAULT_PROFILE = {
       endMonth: "08",
       endYear: "2023",
       endDateDisplay: "Aug 2023",
+      period: "May 2023 - Aug 2023",
       currentlyWorking: false,
       employmentType: "Internship",
       highlights: [
-        "Engineered autonomous NPC decision systems in C# and C++ using finite state machines and behavior trees for real-time interactive simulation loops.",
-        "Built custom in-editor telemetry, state-inspection, and structured logging tools that isolated deterministic AI runtime anomalies across build regressions.",
-        "Optimized memory allocation, asynchronous asset streaming, and object pooling to sustain 60+ FPS under heavy rendering loads while resolving 30+ integration defects across agile sprints."
+        "Built AI-driven NPC behavior in Unity and C# using finite state machines and behavior trees while collaborating directly with designers.",
+        "Created in-editor debugging controllers and logging tools to reproduce AI anomalies quickly.",
+        "Profiled and optimized object pooling and memory allocation, sustaining 60+ FPS and resolving 30+ integration defects in agile sprints."
       ]
     },
     {
-      id: "exp_wipro",
+      id: "role_wipro",
       company: "Wipro",
       title: "Software Engineering Intern (.NET Full-Stack)",
       location: "Hyderabad, India",
@@ -258,30 +281,32 @@ export const DEFAULT_PROFILE = {
       endMonth: "08",
       endYear: "2022",
       endDateDisplay: "Aug 2022",
+      period: "Mar 2022 - Aug 2022",
       currentlyWorking: false,
       employmentType: "Internship",
       highlights: [
-        "Developed full-stack web modules and RESTful backend services using .NET Core and C# integrated with normalized SQL relational schemas.",
-        "Implemented automated backend validation, SQL query tuning, and modular API endpoints while passing rigorous enterprise engineering assessments."
+        "Developed web applications and backend services in C# and SQL on the .NET stack under structured mentoring and passed technical assessments."
       ]
     }
   ],
 
   projects: [
     {
+      id: "proj_agentic_eval",
       name: "Agentic AI Evaluation & Trajectory Analysis Platform",
       stack: "Python, LangGraph, LangChain, FastAPI, Docker, Kubernetes, RAG",
       bullets: [
-        "Architected an evaluation platform processing 10K+ test cases daily to benchmark production LLM and multi-agent behaviors across containerized sandboxes, preventing capability drift across 12+ model iterations.",
-        "Implemented automated retry logic and outcome-analysis pipelines parsing tool-call sequences and reasoning traces, eliminating 95%+ of silent failures in edge-case handling."
+        "Benchmarks LLM and multi-agent behavior across 10K+ test cases daily in containerized sandboxes, preventing capability drift across 12+ model iterations.",
+        "Implemented automated retry logic and outcome analysis parsing tool-call sequences and reasoning traces, eliminating 95%+ of silent failures."
       ]
     },
     {
+      id: "proj_dev_tooling",
       name: "AI-Native Developer Tooling & Automated Test Harness",
-      stack: "Python, React, TypeScript, FastAPI, Docker, AWS Lambda, GitHub Actions",
+      stack: "Python, React, TypeScript, FastAPI, Docker, AWS Lambda, CI/CD",
       bullets: [
-        "Built an internal backend service translating natural-language product specs into structured coding sequences and automated deployment workflows, reducing feature-to-production time by 40% across 8+ teams.",
-        "Designed an extensible validation harness supporting 30+ modular plugins with deterministic schema checks, API contract verification, and real-time execution reporting."
+        "Built a backend service turning natural-language specs into structured coding sequences and CI/CD test workflows, cutting feature-to-production time 40%.",
+        "Implemented strict output parsing, API-first access, and security guardrails across 30+ automation plugins used by 8+ internal teams."
       ]
     }
   ],
@@ -300,14 +325,15 @@ export const DEFAULT_PROFILE = {
       startYear: "2023",
       endMonth: "12",
       endYear: "2024",
+      period: "Jan 2023 - Dec 2024",
       coursework: "Applied Data Analytics, Software Engineering, Design & Analysis of Algorithms, Data Visualization, Cyber Security Fundamentals, Network Architecture & Design"
     },
     {
       id: "edu_mallareddy",
-      school: "Malla Reddy College of Engineering & Management Sciences",
+      school: "Malla Reddy Engineering College and Management Sciences",
       degree: "Bachelor of Technology (B.Tech)",
       degreeShort: "B.Tech",
-      fieldOfStudy: "Computer Science",
+      fieldOfStudy: "Computer Science and Engineering",
       gpa: "3.6",
       gpaScale: "4.0",
       location: "Hyderabad, India",
@@ -315,33 +341,26 @@ export const DEFAULT_PROFILE = {
       startYear: "2018",
       endMonth: "05",
       endYear: "2022",
+      period: "Aug 2018 - May 2022",
       coursework: "Computer Science & Engineering"
     }
   ],
 
   certifications: [
-    "Ranked #1 of 11 engineers in platform throughput (Google AI / GlobalLogic)",
     "Google Gemini for Developers",
-    "Microsoft Azure AI Essentials (Microsoft & LinkedIn)",
+    "Microsoft Azure AI Essentials Professional Certificate (Microsoft and LinkedIn)",
     "Pair Programming with AI",
-    "Walmart USA – Advanced Software Engineering",
-    "Datacom – Software Development"
+    "Walmart USA: Advanced Software Engineering (virtual job simulation)",
+    "Datacom: Software Development (virtual job simulation)"
   ],
 
   resumes: [
     {
       id: "one_page",
-      name: "Raviteja_Velanati_Resume_1Page.pdf",
-      label: "1-Page GenAI & Platform Resume (Default)",
-      assetPath: "assets/Raviteja_Velanati_Resume_1Page.pdf",
+      name: "standard_resume_verified.pdf",
+      label: "Verified 1-Page AI Engineer Resume (Standard Fallback)",
+      assetPath: "shared/standard_resume_verified.pdf",
       isDefault: true
-    },
-    {
-      id: "master",
-      name: "Raviteja_Velanati_Master_Resume.pdf",
-      label: "2-Page Master Technical Resume",
-      assetPath: "assets/Raviteja_Velanati_Master_Resume.pdf",
-      isDefault: false
     }
   ]
 };
@@ -352,7 +371,7 @@ export const DEFAULT_SAVED_ANSWERS = [
     questionPattern: "why are you (interested|excited)|why do you want|what excites you|excited to join",
     questionLabel: "Why are you interested in this role / company?",
     answer:
-      "I spend every day building agentic AI evaluation infrastructure, sandboxed web environments, and large-scale LLM data pipelines supporting Google AI workflows (where I ranked #1 of 11 engineers in platform throughput across 460+ workflows). I am excited by teams pushing frontier AI reliability into real products, where my mix of Python/TypeScript/React full-stack engineering, multi-agent orchestration, and rigorous evaluation harnesses can make an immediate impact.",
+      "I spend my work building LLM evaluation infrastructure, sandboxed web apps for browser AI agents, and synthetic data pipelines for Google AI through GlobalLogic, where I ranked #1 of 11 developers in platform throughput across 2,000+ batches. I want to bring this Python, TypeScript, and evaluation tooling experience to your engineering team.",
     tags: ["motivation", "general"]
   },
   {
@@ -361,7 +380,7 @@ export const DEFAULT_SAVED_ANSWERS = [
       "challenging project|proud of|complex.*(system|platform)|architected|technical (accomplishment|achievement)|exceptional ability|tell us about something you built",
     questionLabel: "Describe a complex technical project or system you built.",
     answer:
-      "Supporting Google AI's Novel AI & Responsible AI testing, I architected a synthetic longitudinal data-seeding platform across 48 multi-modal user personas and 9 cloud services alongside 13 full-stack sandboxed web apps (TypeScript, Angular, Python) for evaluating autonomous browser AI agents. I paired this with an automated Data Integrity QA suite enforcing 100% post-injection numerical accuracy and warm-pool Docker/Kubernetes sandboxes that cut initialization latency by 70%.",
+      "Supporting Google AI through GlobalLogic, I built 13 full-stack sandboxed web apps in TypeScript and Angular for evaluating autonomous browser AI agents and created a synthetic data seeding framework across 48 multi-modal personas and 9 cloud services backed by a Python data integrity QA suite enforcing 100% numerical accuracy.",
     tags: ["technical", "architecture", "ai"]
   },
   {
@@ -369,7 +388,7 @@ export const DEFAULT_SAVED_ANSWERS = [
     questionPattern: "llm|genai|generative ai|agent|rag|evaluation|prompt",
     questionLabel: "Describe your experience with LLMs, Agents, and AI Evaluation.",
     answer:
-      "Over the past 2+ years supporting Google AI, I have built 13 full-stack browser-agent evaluation sandboxes, Side-by-Side (SxS) human rating plugins across 19 custom builds, adversarial multi-turn agent benchmarks (catching 40+ edge cases pre-deployment), Python/C++ low-latency LLM serving backends, and promptfoo CI/CD regression pipelines processing 10K+ daily test cases.",
+      "Over 2 years in LLM evaluation at GlobalLogic (Client: Google), I built 13 full-stack browser-agent evaluation sandboxes, Side-by-Side (SxS) human rating interfaces across 19 custom plugin builds, adversarial evaluation suites catching 40+ edge cases in production Gemini models, and promptfoo CI/CD analyzers.",
     tags: ["ai", "llm", "agents"]
   },
   {
@@ -383,14 +402,21 @@ export const DEFAULT_SAVED_ANSWERS = [
     id: "sa_start_date",
     questionPattern: "when can you start|earliest start date|notice period|availability",
     questionLabel: "When can you start / what is your notice period?",
-    answer: "I can start within 2 weeks of an offer (or immediately if needed after transition).",
+    answer: "I can start within 2 weeks of an offer.",
     tags: ["logistics"]
   },
   {
     id: "sa_location",
     questionPattern: "relocat|hybrid|on-site|in office|commute",
     questionLabel: "Are you comfortable with on-site/hybrid work or relocation?",
-    answer: "Yes — I am currently based in Newark, CA (San Francisco Bay Area) for immediate Bay Area hybrid/on-site roles, and I am fully open to relocating anywhere in the US as well as remote roles.",
+    answer: "Yes — I am currently based in Newark, CA (San Francisco Bay Area) and open to hybrid, on-site, or remote roles.",
     tags: ["location"]
+  },
+  {
+    id: "sa_pod_focus",
+    questionPattern: "preferred.*(pod|team|focus area)|engineering pod|systems focus area",
+    questionLabel: "Preferred engineering pod or systems focus area",
+    answer: "AI Evaluation, Agent Tooling, and Synthetic Data Infrastructure — building full-stack browser-agent evaluation sandboxes and Python/TypeScript validation pipelines.",
+    tags: ["team", "pod"]
   }
 ];

@@ -229,6 +229,219 @@ async function main() {
       throw new Error(`Tab target did not appear for ${url}`);
     }
 
+    // 1b. Verified Tailoring Default Safety, Evidence Isolation, Sponsorship Hold, Dry-Run Hold & Fail+Continue Queue Gates
+    const gateDashCdp = await openTabAndConnect(`chrome-extension://${extId}/dashboard/dashboard.html`);
+    const defaultState = await gateDashCdp.eval(`chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).then(r => r.state)`);
+    if (
+      defaultState?.settings?.tailoringDryRun !== true ||
+      defaultState?.settings?.dailyAutoSubmitCap !== 10 ||
+      defaultState?.settings?.company30DayCap !== 2 ||
+      defaultState?.profile?.workAuthAndEEO?.workAuthConfirmed !== true ||
+      defaultState?.profile?.workAuthAndEEO?.visaStatus !== "H-1B" ||
+      defaultState?.profile?.workExperience?.[0]?.company !== "GlobalLogic (Client: Google)" ||
+      defaultState?.profile?.workExperience?.[0]?.title !== "Software Developer" ||
+      defaultState?.profile?.personal?.yearsOfExperience !== "3"
+    ) {
+      throw new Error(`Default verified profile/settings mismatch: ${JSON.stringify({ settings: defaultState?.settings, exp0: defaultState?.profile?.workExperience?.[0], yoe: defaultState?.profile?.personal?.yearsOfExperience, wac: defaultState?.profile?.workAuthAndEEO })}`);
+    }
+
+    const levIsoCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/lever?isolation=1");
+    await sleep(400);
+    const isoProbe = await swCdp.eval(`
+      chrome.scripting.executeScript({
+        target: { tabId: ${levIsoCdp.tabId}, frameIds: [0] },
+        func: async () => {
+          const r = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
+          const json = JSON.stringify(r?.state || {});
+          return {
+            auditLen: Array.isArray(r?.state?.auditRecords) ? r.state.auditRecords.length : -1,
+            hasEvidenceBank: "evidenceBank" in (r?.state || {}),
+            mentionsLocalEvidence: json.includes("local_evidence")
+          };
+        }
+      }).then((res) => res?.[0]?.result || null)
+    `);
+    levIsoCdp.close();
+    if (!isoProbe || isoProbe.auditLen !== 0 || isoProbe.hasEvidenceBank || isoProbe.mentionsLocalEvidence) {
+      throw new Error(`Evidence isolation check failed: ${JSON.stringify(isoProbe)}`);
+    }
+
+    // Confirmed H-1B: posting that refuses visa sponsorship / H-1B transfers must hold with sponsorship_conflict
+    const sponsorHoldCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/workday-yesno?sponsorship_conflict=1");
+    await sleep(400);
+    const sponsorHoldRes = await gateDashCdp.eval(
+      `chrome.runtime.sendMessage({
+        type: "START_FULL_AUTO_APPLY",
+        payload: {
+          tabId: ${sponsorHoldCdp.tabId},
+          awaitCompletion: true,
+          options: {
+            autoSubmit: true,
+            tailorResume: false,
+            jobMeta: {
+              company: "NoSponsorCo",
+              title: "AI Engineer",
+              description:
+                "NoSponsorCo is seeking an AI Engineer to design and ship production LLM evaluation pipelines, full-stack TypeScript and Python backend services, React developer tooling, FastAPI microservices, Docker containers, and Kubernetes orchestration workflows. You will partner with product and safety teams to benchmark model behavior, reproduce multi-turn edge cases, build synthetic datasets, and maintain high-throughput test infrastructure across distributed environments. Key Qualifications: Python, TypeScript, React, FastAPI, Docker, Kubernetes, PyTorch, Playwright, and CI/CD pipelines. Work Authorization Notice: Applicants must be permanently authorized to work in the United States without employer sponsorship. We cannot provide visa sponsorship or H-1B transfers for this position now or in the future."
+            }
+          }
+        }
+      })`,
+      45000
+    );
+    sponsorHoldCdp.close();
+    if (
+      sponsorHoldRes?.submitted !== false ||
+      sponsorHoldRes?.held !== true ||
+      sponsorHoldRes?.holdReason !== "sponsorship_conflict" ||
+      sponsorHoldRes?.application?.status !== "Needs You"
+    ) {
+      throw new Error(`Confirmed H-1B sponsorship conflict hold gate failed: ${JSON.stringify(sponsorHoldRes)}`);
+    }
+
+    // Temporarily toggle workAuthConfirmed: false in this ephemeral profile to prove unconfirmed work-auth holds
+    await swCdp.eval(`
+      chrome.storage.local.get("jobify_profile").then((r) => {
+        const p = r.jobify_profile || {};
+        p.workAuthAndEEO = { ...(p.workAuthAndEEO || {}), workAuthConfirmed: false };
+        return chrome.storage.local.set({ jobify_profile: p });
+      })
+    `);
+    const ynHoldCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/workday-yesno?hold_test=1");
+    await sleep(400);
+    const ynHoldRes = await gateDashCdp.eval(
+      `chrome.runtime.sendMessage({ type: "START_FULL_AUTO_APPLY", payload: { tabId: ${ynHoldCdp.tabId}, awaitCompletion: true, options: { autoSubmit: true, tailorResume: false } } })`,
+      45000
+    );
+    ynHoldCdp.close();
+    if (
+      ynHoldRes?.submitted !== false ||
+      ynHoldRes?.held !== true ||
+      ynHoldRes?.holdReason !== "work_authorization_unconfirmed" ||
+      ynHoldRes?.application?.status !== "Needs You"
+    ) {
+      throw new Error(`Unconfirmed sponsorship hold gate failed: ${JSON.stringify(ynHoldRes)}`);
+    }
+
+    // Restore confirmed H-1B work-auth ONLY in this ephemeral test profile while keeping tailoringDryRun: true
+    await swCdp.eval(`
+      chrome.storage.local.get("jobify_profile").then((r) => {
+        const p = r.jobify_profile || {};
+        p.workAuthAndEEO = { ...(p.workAuthAndEEO || {}), workAuthConfirmed: true, authorizedUS: "Yes", requireSponsorship: "Yes", visaStatus: "H-1B", requiresH1BTransfer: true };
+        return chrome.storage.local.set({ jobify_profile: p });
+      })
+    `);
+    const dryCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/lever?dry_run_check=1");
+    await sleep(400);
+    const dryRes = await gateDashCdp.eval(
+      `chrome.runtime.sendMessage({
+        type: "START_FULL_AUTO_APPLY",
+        payload: {
+          tabId: ${dryCdp.tabId},
+          awaitCompletion: true,
+          options: {
+            autoSubmit: true,
+            tailorResume: true,
+            jobMeta: {
+              company: "DryRunSandboxCo",
+              title: "AI Engineer",
+              description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines."
+            }
+          }
+        }
+      })`,
+      45000
+    );
+    dryCdp.close();
+    if (
+      dryRes?.submitted !== false ||
+      dryRes?.held !== true ||
+      dryRes?.dryRun !== true ||
+      dryRes?.holdReason !== "dry_run" ||
+      dryRes?.application?.status !== "Needs You"
+    ) {
+      throw new Error(`Dry-run hold gate failed: ${JSON.stringify(dryRes)}`);
+    }
+
+    // Turn off tailoringDryRun and raise caps ONLY in this ephemeral test profile so sandbox submit gates can run
+    await swCdp.eval(`
+      chrome.storage.local.get("jobify_settings").then((r) => {
+        const s = { ...(r.jobify_settings || {}), tailoringDryRun: false, dailyAutoSubmitCap: 50, company30DayCap: 10 };
+        return chrome.storage.local.set({ jobify_settings: s });
+      })
+    `);
+
+    const queueContOut = await gateDashCdp.eval(`
+      Promise.all([
+        chrome.runtime.sendMessage({
+          type: "LAUNCH_TAB_AND_AUTO_APPLY",
+          payload: {
+            url: "http://127.0.0.1:18765/sandbox/lever?queue_block=1&ineligible=1",
+            active: false,
+            awaitCompletion: true,
+            options: {
+              autoSubmit: true,
+              tailorResume: true,
+              jobMeta: {
+                company: "BlockedQueueCorp",
+                title: "AI Engineer",
+                description: "Required: at least 8 years of experience with Rust, Terraform, PySpark, MLflow, BigQuery, and Cobol. Active Top Secret TS/SCI clearance required."
+              }
+            }
+          }
+        }),
+        chrome.runtime.sendMessage({
+          type: "LAUNCH_TAB_AND_AUTO_APPLY",
+          payload: {
+            url: "http://127.0.0.1:18765/sandbox/lever?queue_pass=1",
+            active: false,
+            awaitCompletion: true,
+            options: {
+              autoSubmit: true,
+              tailorResume: true,
+              jobMeta: {
+                company: "QueuePassCorp",
+                title: "AI Evaluation Engineer",
+                description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines."
+              }
+            }
+          }
+        })
+      ])
+    `, 65000);
+    if (
+      !Array.isArray(queueContOut) ||
+      queueContOut.length !== 2 ||
+      queueContOut[0]?.submitted !== false ||
+      queueContOut[0]?.held !== true ||
+      queueContOut[0]?.isTruthFailure !== true ||
+      queueContOut[0]?.application?.status !== "Needs You" ||
+      queueContOut[1]?.submitted !== true ||
+      queueContOut[1]?.application?.status !== "Applied"
+    ) {
+      throw new Error(`Fail-check hold + queue continuation gate failed: ${JSON.stringify(queueContOut)}`);
+    }
+
+    await swCdp.eval(`
+      (async () => {
+        await chrome.storage.local.set({
+          jobify_applications: [],
+          jobify_tailored_resumes: [],
+          jobify_audit_records: [],
+          jobify_cover_letters: [],
+          jobify_auto_apply_session: null
+        });
+        const tabs = await chrome.tabs.query({});
+        for (const t of tabs) {
+          if (String(t.url || "").includes("queue_block=1") || String(t.url || "").includes("queue_pass=1")) {
+            await chrome.tabs.remove(t.id).catch(() => {});
+          }
+        }
+      })()
+    `);
+    gateDashCdp.close();
+    console.log("1b. ✅ Default Safety (Dry-Run ON, Unconfirmed WorkAuth Hold), Evidence Isolation & Fail+Continue Queue Gates Verified!");
+
     // 1. Real Live Production Greenhouse Remix Application (Anthropic)
     if (SKIP_LIVE) {
       console.log("2. ⏭️  Skipped live production Greenhouse gate (JOBIFY_SKIP_LIVE=1)");
@@ -341,7 +554,7 @@ async function main() {
       autoAudit.step1?.sponsorship !== "Yes" ||
       autoAudit.step1?.visaStatus !== "H-1B" ||
       autoAudit.step1?.citizenship !== "India" ||
-      autoAudit.step1?.yoeDecimal !== "3.5" ||
+      autoAudit.step1?.yoeDecimal !== "3" ||
       autoAudit.step1?.yoeInt !== "3" ||
       !/(150,?000|165,?000|180,?000)/.test(autoAudit.step1?.desiredSalary || "") ||
       autoAudit.step1?.resumeFile !== "Raviteja_velanati_OpenAI.pdf" ||
@@ -599,7 +812,7 @@ async function main() {
       gh.lastName !== "Velanati" ||
       gh.email !== "ravitejavelanati11@gmail.com" ||
       gh.resumeFile !== "Raviteja_velanati_Anthropic.pdf" ||
-      gh.resumeBytes !== 5770 ||
+      gh.resumeBytes < 1000 ||
       gh.workAuth !== "Yes" ||
       gh.gender !== "Male" ||
       gh.race !== "Asian" ||
@@ -1399,8 +1612,8 @@ async function main() {
         const hasStandardResumeAndWorkdayDefaults = Boolean(
           document.getElementById("profile-standard-resume-card") &&
           document.getElementById("vc-upload-pdf") &&
-          document.querySelectorAll(".pf-preview-res").length >= 2 &&
-          document.querySelectorAll(".pf-download-res").length >= 2 &&
+          document.querySelectorAll(".pf-preview-res").length >= 1 &&
+          document.querySelectorAll(".pf-download-res").length >= 1 &&
           document.getElementById("pf-yn-18") &&
           document.getElementById("pf-yn-bg") &&
           document.getElementById("pf-yn-prev-emp") &&
@@ -1440,31 +1653,49 @@ async function main() {
           }
         });
 
-        // Check Interactive Live Tailored Resume Editor Re-Compile (COMPILE_TAILORED_RESUME_PDF RPC) + Backup Restore
+        // Check Interactive Live Tailored Resume Editor Re-Compile (COMPILE_TAILORED_RESUME_PDF RPC):
+        // must REJECT unsupported seniority escalation AND ACCEPT valid verified IC edits
         const curStateRes = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
-        const sampleTailored = curStateRes?.state?.tailoredResumes?.[0]?.tailored || {
-          targetJobTitle: "Staff AI Evaluation & Platform Engineer",
-          tailoredSummary: "Senior AI Solutions Engineer with 3.5+ years building autonomous evaluation sandboxes, Kubernetes microservices, and Python/TypeScript LLM pipelines.",
-          skillsOverride: {
-            languages: ["Python", "TypeScript", "JavaScript", "SQL", "C++"],
-            aiAndMl: ["LLM Evaluation", "LangGraph", "RAG", "RLHF", "Prompt Engineering"],
-            cloudAndSystems: ["Kubernetes", "Docker", "GCP", "AWS", "OpenTelemetry"],
-            frameworksAndTools: ["React", "Node.js", "FastAPI", "Playwright", "CI/CD"]
+        const rawSample = curStateRes?.state?.tailoredResumes?.[0]?.tailored || {
+          targetJobTitle: "AI Evaluation & Platform Engineer",
+          summary: "Software Developer with about 3 years of experience (2 in LLM evaluation) at GlobalLogic (Client: Google).",
+          skillsCategories: {
+            Languages: ["Python", "TypeScript", "JavaScript", "SQL", "C++"],
+            "AI and Evaluation": ["LLM Evaluation", "LangGraph", "RAG", "Prompt Engineering"],
+            "Cloud and Tools": ["Kubernetes", "Docker", "Google Cloud Storage", "Playwright", "CI/CD"]
           },
-          experience: curStateRes?.state?.profile?.experience || [],
+          experience: curStateRes?.state?.profile?.workExperience || [],
           projects: curStateRes?.state?.profile?.projects || []
         };
-        const editedTailored = {
-          ...sampleTailored,
-          targetJobTitle: "Principal Agentic Systems & Evaluation Engineer"
-        };
-        const recompileRes = await chrome.runtime.sendMessage({
+        const invalidRecompileRes = await chrome.runtime.sendMessage({
           type: "COMPILE_TAILORED_RESUME_PDF",
           payload: {
             company: "Databricks",
             role: "Principal Agentic Systems & Evaluation Engineer",
             jobDescription: "Architect Python, TypeScript, Kubernetes, Docker, LangGraph, and LLM evaluation pipelines.",
-            tailored: editedTailored
+            tailored: {
+              ...rawSample,
+              targetJobTitle: "Principal Agentic Systems & Evaluation Engineer"
+            }
+          }
+        });
+        const cleanSkillsCats = Object.fromEntries(
+          Object.entries(rawSample.skillsCategories || rawSample.skillsOverride || {}).map(([k, arr]) => [
+            k,
+            Array.isArray(arr) ? arr.filter((s) => !/^(linux|linux administration)$/i.test(String(s || ""))) : arr
+          ])
+        );
+        const recompileRes = await chrome.runtime.sendMessage({
+          type: "COMPILE_TAILORED_RESUME_PDF",
+          payload: {
+            company: "Databricks",
+            role: "AI Evaluation and Platform Engineer",
+            jobDescription: "Architect Python, TypeScript, Kubernetes, Docker, LangGraph, and LLM evaluation pipelines.",
+            tailored: {
+              ...rawSample,
+              ...(rawSample.skillsCategories ? { skillsCategories: cleanSkillsCats } : { skillsOverride: cleanSkillsCats }),
+              targetJobTitle: "AI Evaluation and Platform Engineer"
+            }
           }
         });
 
@@ -1514,6 +1745,8 @@ async function main() {
             prepOut?.prep?.questionsToAsk?.length >= 2
           ),
           interactiveResumeRecompileOk: Boolean(
+            invalidRecompileRes?.ok === false &&
+            invalidRecompileRes?.verification?.passed === false &&
             recompileRes?.ok &&
             recompileRes?.pdfBase64?.length > 500 &&
             recompileRes?.fileName === "Raviteja_velanati_Databricks.pdf" &&
@@ -1925,7 +2158,7 @@ async function main() {
         await sleep(300);
       }
       const runRes = await dashCdp.eval(
-        `chrome.runtime.sendMessage({ type: "START_FULL_AUTO_APPLY", payload: { tabId: ${cdp.tabId}, options: { autoSubmit: true, tailorResume: false }, awaitCompletion: true } })`,
+        `chrome.runtime.sendMessage({ type: "START_FULL_AUTO_APPLY", payload: { tabId: ${cdp.tabId}, options: { autoSubmit: true, tailorResume: false, jobMeta: { company: ${JSON.stringify("Gauntlet_" + scenario)}, title: "AI Platform Engineer" } }, awaitCompletion: true } })`,
         45000
       );
       const audit = await cdp.eval(`window.__GAUNTLET_AUDIT__`);
@@ -2035,7 +2268,7 @@ async function main() {
             url: "http://127.0.0.1:18765/sandbox/greenhouse?fifo=1",
             active: false,
             awaitCompletion: true,
-            options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Greenhouse Corp", title: "Staff AI Engineer", ats: "Greenhouse" } }
+            options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Greenhouse Corp", title: "Staff AI Engineer", ats: "Greenhouse", description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines." } }
           }
         }),
         chrome.runtime.sendMessage({
@@ -2044,7 +2277,7 @@ async function main() {
             url: "http://127.0.0.1:18765/sandbox/lever?fifo=2",
             active: false,
             awaitCompletion: true,
-            options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Lever Labs", title: "Senior Platform Engineer", ats: "Lever" } }
+            options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Lever Labs", title: "Senior Platform Engineer", ats: "Lever", description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines." } }
           }
         })
       ])

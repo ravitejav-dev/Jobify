@@ -613,15 +613,19 @@ async function renderOverview(c) {
                     </td>
                     <td>
                       <span class="chip ${tone}">${esc(a.stepLabel || a.status || "In Flight")}</span>
+                      ${a.holdReason ? `<div style="font-size:10.5px;color:#b45309;margin-top:2px;font-weight:700;">Hold: ${esc(a.holdReason)}${a.isTruthFailure ? " (Truth Check)" : ""}</div>` : ""}
+                      ${a.mustHaveCoveragePct != null ? `<div style="font-size:10.5px;color:#475569;">Evidence: ${a.mustHaveCoveragePct}%${a.keywordCoveragePct != null ? ` · KW: ${a.keywordCoveragePct}%` : ""}</div>` : ""}
                       ${a.detail ? `<div style="font-size:11px;color:#64748b;margin-top:3px;">${esc(a.detail)}</div>` : ""}
                     </td>
                     <td>
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
                         <button type="button" class="btn sm secondary ov-trk-receipt" data-id="${esc(a.id)}">🧾 Receipt</button>
                         ${
-                          a.url && !matchesTsentaTab(a, "Submitted") && !matchesTsentaTab(a, "In Flight")
-                            ? `<button type="button" class="btn sm emerald ov-trk-retry" data-id="${esc(a.id)}">⚡ Apply</button>`
-                            : ""
+                          a.isTruthFailure
+                            ? `<button type="button" class="btn sm secondary trk-skip-hold" data-id="${esc(a.id)}">⏭️ Skip</button>`
+                            : a.url && !matchesTsentaTab(a, "Submitted") && !matchesTsentaTab(a, "In Flight")
+                              ? `<button type="button" class="btn sm emerald ov-trk-retry" data-id="${esc(a.id)}">⚡ Apply</button>`
+                              : ""
                         }
                         ${a.url ? `<a class="btn sm secondary" href="${esc(a.url)}" target="_blank">Open ↗</a>` : ""}
                       </div>
@@ -1118,10 +1122,14 @@ function renderTracker(c) {
                       <span class="chip indigo">${esc(a.ats || "Portal")}</span>
                       <div style="font-size:11px;color:#047857;margin-top:4px;font-family:monospace;font-weight:600;">📄 ${esc(a.resumeUsed || "Tailored PDF")}</div>
                     </td>
-                    <td><span class="chip green">${a.matchScore || 92}%</span></td>
+                    <td>
+                      <span class="chip green">${a.mustHaveCoveragePct ?? a.matchScore ?? 0}%</span>
+                      ${a.keywordCoveragePct != null ? `<div style="font-size:10.5px;color:#64748b;margin-top:2px;">KW: ${a.keywordCoveragePct}%</div>` : ""}
+                    </td>
                     <td>
                       <div style="margin-bottom:4px;">
                         <span class="chip ${badgeTone}">${esc(a.stepLabel || a.status || "Applied")}</span>
+                        ${a.holdReason ? `<span class="chip ${a.isTruthFailure ? "rose" : "amber"}" style="margin-left:4px;font-size:10.5px;">${esc(a.holdReason)}</span>` : ""}
                       </div>
                       <select class="select trk-stage-sel" data-id="${esc(a.id)}" style="width:165px;font-size:11.5px;padding:4px 8px;">
                         ${statuses
@@ -1131,14 +1139,17 @@ function renderTracker(c) {
                     </td>
                     <td>
                       <div style="font-size:11.5px;color:#475569;margin-bottom:4px;">${esc(a.detail || "")}</div>
+                      ${Array.isArray(a.gaps) && a.gaps.length ? `<div style="font-size:10.5px;color:#b45309;margin-bottom:4px;">Gaps: ${esc(a.gaps.join(", "))}</div>` : ""}
                       <input class="input trk-note-inp" data-id="${esc(a.id)}" value="${esc(a.notes || "")}" placeholder="Add interview note or referral contact..." style="font-size:11.5px;padding:5px 8px;" />
                     </td>
                     <td>
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
                         ${
-                          a.url && a.status !== "Applied" && a.status !== "In Flight"
-                            ? `<button class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}" title="Run Autonomous Background Auto-Apply">${a.status === "Failed" ? "🔄 Retry" : "🚀 Auto-Apply"}</button>`
-                            : ""
+                          a.isTruthFailure
+                            ? `<span class="chip rose" style="font-size:10.5px;">Truth Hold — Fix Evidence or Skip</span><button class="btn sm secondary trk-skip-hold" data-id="${esc(a.id)}">⏭️ Skip</button>`
+                            : a.url && a.status !== "Applied" && a.status !== "In Flight"
+                              ? `<button class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}" title="Run Autonomous Background Auto-Apply">${a.status === "Failed" ? "🔄 Retry" : a.holdReason ? "▶ Resume" : "🚀 Auto-Apply"}</button>`
+                              : ""
                         }
                         <button class="btn sm secondary trk-view-receipt" data-id="${esc(a.id)}">🧾 ${isExpanded ? "Hide" : "Receipt & Diff"}</button>
                         <button class="btn sm secondary trk-prep-btn" data-id="${esc(a.id)}" title="AI Interview Prep">🎤 Prep</button>
@@ -1318,6 +1329,25 @@ function renderTracker(c) {
     });
     await reloadState();
     renderTracker(c);
+  });
+
+  c.querySelectorAll(".trk-skip-hold").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await chrome.runtime.sendMessage({
+        type: "UPSERT_APPLICATION",
+        payload: {
+          application: {
+            id: btn.dataset.id,
+            status: "Skipped",
+            pipelineStage: "skipped",
+            stepLabel: "Skipped by user"
+          }
+        }
+      });
+      await reloadState();
+      renderCurrentView();
+      toast("⏭️ Application skipped.");
+    });
   });
 
   c.querySelectorAll(".trk-auto-apply").forEach((btn) => {
@@ -1559,15 +1589,32 @@ function renderResumeStudio(c) {
       <div class="form-row">
         <label class="field-lbl">Editable Experience Bullets (1 bullet per line)</label>
         ${(t.experience || [])
-          .map(
-            (exp, idx) => `
+          .map((exp, idx) => {
+            if (Array.isArray(exp.subProjects) && exp.subProjects.length > 0) {
+              return `
+          <div class="sub-box" style="margin-bottom:8px;">
+            <div style="font-weight:700;color:#0f172a;font-size:12.5px;margin-bottom:5px;">${esc(exp.company)} — ${esc(exp.title)} (${esc(exp.period)})</div>
+            ${exp.subProjects
+              .map(
+                (sp, spIdx) => `
+              <div style="margin-top:6px;">
+                <div style="font-size:11.5px;font-weight:700;color:#4338ca;margin-bottom:3px;">Project: ${esc(sp.name)} (${esc(sp.period)})</div>
+                <textarea class="textarea ed-exp-sub-bullets" data-exp-idx="${idx}" data-sp-idx="${spIdx}" style="min-height:72px;font-size:12px;">${esc(
+                  (sp.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || "")).join("\n")
+                )}</textarea>
+              </div>`
+              )
+              .join("")}
+          </div>`;
+            }
+            return `
           <div class="sub-box" style="margin-bottom:8px;">
             <div style="font-weight:700;color:#0f172a;font-size:12.5px;margin-bottom:5px;">${esc(exp.company)} — ${esc(exp.title)} (${esc(exp.period)})</div>
             <textarea class="textarea ed-exp-bullets" data-exp-idx="${idx}" style="min-height:95px;font-size:12px;">${esc(
-              (exp.bullets || []).join("\n")
+              (exp.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || "")).join("\n")
             )}</textarea>
-          </div>`
-          )
+          </div>`;
+          })
           .join("")}
       </div>
 
@@ -1579,7 +1626,7 @@ function renderResumeStudio(c) {
           <div class="sub-box" style="margin-bottom:8px;">
             <div style="font-weight:700;color:#0f172a;font-size:12.5px;margin-bottom:5px;">${esc(pr.name)} (${esc(pr.stack || "")})</div>
             <textarea class="textarea ed-proj-bullets" data-proj-idx="${idx}" style="min-height:68px;font-size:12px;">${esc(
-              (pr.bullets || []).join("\n")
+              (pr.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || "")).join("\n")
             )}</textarea>
           </div>`
           )
@@ -1613,23 +1660,41 @@ function renderResumeStudio(c) {
       });
       if (Object.keys(nextCats).length > 0) nextTailored.skillsCategories = nextCats;
 
+      out.querySelectorAll(".ed-exp-sub-bullets").forEach((ta) => {
+        const idx = Number(ta.dataset.expIdx);
+        const spIdx = Number(ta.dataset.spIdx);
+        const sp = nextTailored.experience?.[idx]?.subProjects?.[spIdx];
+        if (sp) {
+          const orig = sp.bullets || [];
+          sp.bullets = ta.value
+            .split("\n")
+            .map((line) => line.replace(/^[•\-*]\s*/, "").trim())
+            .filter(Boolean)
+            .map((text, bIdx) => (typeof orig[bIdx] === "object" && orig[bIdx] ? { ...orig[bIdx], text } : { text, evidenceIds: orig[0]?.evidenceIds || [] }));
+        }
+      });
+
       out.querySelectorAll(".ed-exp-bullets").forEach((ta) => {
         const idx = Number(ta.dataset.expIdx);
         if (nextTailored.experience?.[idx]) {
+          const orig = nextTailored.experience[idx].bullets || [];
           nextTailored.experience[idx].bullets = ta.value
             .split("\n")
             .map((line) => line.replace(/^[•\-*]\s*/, "").trim())
-            .filter(Boolean);
+            .filter(Boolean)
+            .map((text, bIdx) => (typeof orig[bIdx] === "object" && orig[bIdx] ? { ...orig[bIdx], text } : { text, evidenceIds: orig[0]?.evidenceIds || [] }));
         }
       });
 
       out.querySelectorAll(".ed-proj-bullets").forEach((ta) => {
         const idx = Number(ta.dataset.projIdx);
         if (nextTailored.projects?.[idx]) {
+          const orig = nextTailored.projects[idx].bullets || [];
           nextTailored.projects[idx].bullets = ta.value
             .split("\n")
             .map((line) => line.replace(/^[•\-*]\s*/, "").trim())
-            .filter(Boolean);
+            .filter(Boolean)
+            .map((text, bIdx) => (typeof orig[bIdx] === "object" && orig[bIdx] ? { ...orig[bIdx], text } : { text, evidenceIds: orig[0]?.evidenceIds || [] }));
         }
       });
 
@@ -2018,7 +2083,7 @@ function renderInterviewStudio(c) {
   c.querySelector("#btn-ip-generate")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     const company = c.querySelector("#ip-comp").value.trim() || "Anthropic";
-    const title = c.querySelector("#ip-role").value.trim() || "Senior AI & Platform Engineer";
+    const title = c.querySelector("#ip-role").value.trim() || "AI & Platform Engineer";
     const url = c.querySelector("#ip-url").value.trim();
     const description = c.querySelector("#ip-jd").value.trim();
 
@@ -2735,7 +2800,7 @@ function renderAutopilot(c) {
       payload: {
         job: {
           company: "Jobify AI Sandbox",
-          title: "Senior AI Platform Engineer",
+          title: "AI Platform Engineer",
           ats: "Greenhouse",
           url: targetSandboxUrl,
           tailorFirst: false
@@ -2958,7 +3023,7 @@ function renderVaultAndProfile(c) {
           <div><label class="field-lbl">Current Company</label><input class="input" id="pf-cur-comp" value="${esc(p.currentCompany || "")}" /></div>
         </div>
         <div class="grid-3 form-row">
-          <div><label class="field-lbl">Years of Experience</label><input class="input" id="pf-yoe" value="${esc(p.yearsOfExperience || "3.5")}" /></div>
+          <div><label class="field-lbl">Years of Experience</label><input class="input" id="pf-yoe" value="${esc(p.yearsOfExperience || "3")}" /></div>
           <div>
             <label class="field-lbl">Highest Degree Level</label>
             <select class="select" id="pf-degree">
@@ -3119,7 +3184,11 @@ function renderVaultAndProfile(c) {
         </div>
         <div class="form-row" style="display:grid;gap:8px;">
           <label class="toggle-row">
-            <span style="font-size:12.5px;color:#0f172a;">🎯 <strong>Auto-Submit Applications When Ready</strong> (click final Submit automatically)</span>
+            <span style="font-size:12.5px;color:#0f172a;">🧪 <strong>Dry-Run Tailoring Mode</strong> (prepare verified resume &amp; answers, hold before final submit)</span>
+            <input type="checkbox" id="vc-dry-run" ${set.tailoringDryRun !== false ? "checked" : ""} style="accent-color:#d97706;width:16px;height:16px;cursor:pointer;" />
+          </label>
+          <label class="toggle-row">
+            <span style="font-size:12.5px;color:#0f172a;">🎯 <strong>Auto-Submit Applications When Ready</strong> (click final Submit automatically when Dry-Run is OFF)</span>
             <input type="checkbox" id="vc-auto-sub" ${set.autoSubmitEnabled !== false ? "checked" : ""} style="accent-color:#059669;width:16px;height:16px;cursor:pointer;" />
           </label>
           <label class="toggle-row">
@@ -3323,6 +3392,7 @@ function renderVaultAndProfile(c) {
   });
 
   c.querySelector("#vc-save-btn").addEventListener("click", async () => {
+    const dryRunEnabled = c.querySelector("#vc-dry-run") ? Boolean(c.querySelector("#vc-dry-run").checked) : true;
     const autoSubEnabled = Boolean(c.querySelector("#vc-auto-sub")?.checked);
     const handsFreeEnabled = Boolean(c.querySelector("#vc-hands-free")?.checked);
     const dupGuardEnabled = Boolean(c.querySelector("#vc-dup-guard")?.checked);
@@ -3342,6 +3412,7 @@ function renderVaultAndProfile(c) {
         settings: {
           geminiApiKey: c.querySelector("#vc-api-key").value.trim(),
           defaultResumeVariant: c.querySelector("#vc-def-res").value,
+          tailoringDryRun: dryRunEnabled,
           autoSubmitEnabled: autoSubEnabled,
           autopilotMode: autoSubEnabled ? "full_auto" : "safe_review",
           handsFreePortalAutoApply: handsFreeEnabled,

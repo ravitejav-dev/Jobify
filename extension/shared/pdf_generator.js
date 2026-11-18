@@ -1,5 +1,5 @@
 // Dual-Engine ATS PDF Generator:
-// 1. Uses local Companion Server (pdflatex) at http://127.0.0.1:18765/api/compile-pdf when running for publication-grade LaTeX output.
+// 1. Uses local Companion Server (pdflatex) at http://127.0.0.1:18765/api/compile-pdf when running.
 // 2. Falls back automatically to a built-in pure-JS PDF 1.4 writer (Helvetica + Helvetica-Bold, selectable text, single-column ATS layout).
 
 function sanitizePdfText(str) {
@@ -40,7 +40,11 @@ function wrapTextLines(text, maxWidthPts, fontSize, isBold = false) {
   return lines;
 }
 
-export function formatCompanyResumeFileName(companyName, fallbackSuffix = "Resume") {
+function bulletText(b) {
+  return typeof b === "string" ? b : String(b?.text || "");
+}
+
+export function formatCompanyResumeFileName(companyName, fallbackSuffix = "Resume", personal = null) {
   const raw = String(companyName || "").trim();
   const isGeneric =
     !raw ||
@@ -54,160 +58,230 @@ export function formatCompanyResumeFileName(companyName, fallbackSuffix = "Resum
         .replace(/[^a-zA-Z0-9]+/g, "_")
         .replace(/^_+|_+$/g, "")
         .slice(0, 32);
-  return `Raviteja_velanati_${cleanComp || fallbackSuffix}.pdf`;
+  const first = String(personal?.firstName || "").replace(/[^a-zA-Z0-9]+/g, "");
+  const last = String(personal?.lastName || "").replace(/[^a-zA-Z0-9]+/g, "");
+  const prefix = first && last ? `${first}_${last.toLowerCase()}` : first || "Candidate";
+  return `${prefix}_${cleanComp || fallbackSuffix}.pdf`;
 }
 
-export function buildPureJsResumePdfBase64(tailored, profile) {
-  const p = profile.personal || {};
+export function buildPureJsResumePdfBase64(tailored, profile = {}) {
+  const p = { ...(profile.personal || {}), ...(tailored?.identity || {}) };
   const PAGE_W = 612; // 8.5 in
   const PAGE_H = 792; // 11 in
   const MARGIN_X = 34;
   const CONTENT_W = PAGE_W - MARGIN_X * 2;
 
-  const pages = [[]];
-  let y = PAGE_H - 30;
+  const renderAtScale = (scale) => {
+    const pages = [[]];
+    let y = PAGE_H - 26;
+    const currentOps = () => pages[pages.length - 1];
+    const ensureSpace = (needed) => {
+      if (y - needed < 22) {
+        pages.push([]);
+        y = PAGE_H - 28;
+      }
+    };
 
-  const currentOps = () => pages[pages.length - 1];
-  const ensureSpace = (needed) => {
-    if (y - needed < 26) {
-      pages.push([]);
-      y = PAGE_H - 32;
+    const sz = (base) => Number((base * scale).toFixed(2));
+
+    const drawText = (txt, x, yPos, size, bold = false) => {
+      const fontRef = bold ? "/F2" : "/F1";
+      currentOps().push(`BT ${fontRef} ${size.toFixed(1)} Tf 1 0 0 1 ${x.toFixed(1)} ${yPos.toFixed(1)} Tm (${sanitizePdfText(txt)}) Tj ET`);
+    };
+
+    const drawRightText = (txt, yPos, size, bold = false) => {
+      const w = estimateTextWidth(txt, size, bold);
+      drawText(txt, Math.max(MARGIN_X + 180, PAGE_W - MARGIN_X - w), yPos, size, bold);
+    };
+
+    const drawSectionHeader = (title) => {
+      ensureSpace(16 * scale);
+      y -= 3.2 * scale;
+      drawText(title.toUpperCase(), MARGIN_X, y, sz(8.8), true);
+      y -= 2.4 * scale;
+      currentOps().push(`0.2 0.25 0.35 RG 0.6 w ${MARGIN_X} ${y.toFixed(1)} m ${PAGE_W - MARGIN_X} ${y.toFixed(1)} l S`);
+      y -= 8.4 * scale;
+    };
+
+    // Header Name + Target Job Title + Contact (zero hardcoded personal defaults)
+    const fullName = String(p.fullName || "").trim();
+    if (fullName) {
+      const nameSize = sz(14.5);
+      const nameW = estimateTextWidth(fullName, nameSize, true);
+      drawText(fullName, Math.max(MARGIN_X, (PAGE_W - nameW) / 2), y, nameSize, true);
+      y -= 10.5 * scale;
     }
-  };
 
-  const drawText = (txt, x, yPos, size = 8.4, bold = false) => {
-    const fontRef = bold ? "/F2" : "/F1";
-    currentOps().push(`BT ${fontRef} ${size.toFixed(1)} Tf 1 0 0 1 ${x.toFixed(1)} ${yPos.toFixed(1)} Tm (${sanitizePdfText(txt)}) Tj ET`);
-  };
-
-  const drawRightText = (txt, yPos, size = 8.2, bold = false) => {
-    const w = estimateTextWidth(txt, size, bold);
-    drawText(txt, Math.max(MARGIN_X + 200, PAGE_W - MARGIN_X - w), yPos, size, bold);
-  };
-
-  const drawSectionHeader = (title) => {
-    ensureSpace(20);
-    y -= 4.5;
-    drawText(title.toUpperCase(), MARGIN_X, y, 9.2, true);
-    y -= 2.8;
-    currentOps().push(`0.2 0.25 0.35 RG 0.6 w ${MARGIN_X} ${y.toFixed(1)} m ${PAGE_W - MARGIN_X} ${y.toFixed(1)} l S`);
-    y -= 9.5;
-  };
-
-  // Header Name + Exact Target Job Title + Contact
-  const fullName = p.fullName || "Raviteja Velanati";
-  const nameW = estimateTextWidth(fullName, 15.5, true);
-  drawText(fullName, (PAGE_W - nameW) / 2, y, 15.5, true);
-  y -= 11.5;
-
-  const targetJobTitle = String(tailored?.targetJobTitle || "").trim();
-  if (targetJobTitle) {
-    const roleW = estimateTextWidth(targetJobTitle, 9.8, true);
-    drawText(targetJobTitle, Math.max(MARGIN_X, (PAGE_W - roleW) / 2), y, 9.8, true);
-    y -= 10.5;
-  }
-
-  const contactLine = [
-    `${p.city || "Newark"}, ${p.stateCode || "CA"}`,
-    p.email || "ravitejavelanati11@gmail.com",
-    p.phone || "(774) 810-8481",
-    (p.linkedin || "linkedin.com/in/raviteja-velanati").replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""),
-    (p.github || "github.com/ravitejav-dev").replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")
-  ].join("  |  ");
-  const contactW = estimateTextWidth(contactLine, 8.2, false);
-  drawText(contactLine, Math.max(MARGIN_X, (PAGE_W - contactW) / 2), y, 8.2, false);
-  y -= 7;
-
-  // Summary
-  drawSectionHeader("Summary");
-  const summaryText = tailored?.summary || profile.summaryShort || profile.summary || "";
-  for (const line of wrapTextLines(summaryText, CONTENT_W, 8.3, false)) {
-    ensureSpace(10);
-    drawText(line, MARGIN_X, y, 8.3, false);
-    y -= 9.5;
-  }
-
-  // Skills
-  drawSectionHeader("Skills");
-  const skillCats = tailored?.skillsCategories || profile.skillsCategories || {};
-  for (const [cat, items] of Object.entries(skillCats)) {
-    const lineStr = `${cat}: ${Array.isArray(items) ? items.join(", ") : items}`;
-    const wrapped = wrapTextLines(lineStr, CONTENT_W, 8.2, false);
-    for (let i = 0; i < wrapped.length; i++) {
-      ensureSpace(10);
-      drawText(wrapped[i], MARGIN_X, y, 8.2, false);
-      y -= 9.3;
+    const targetJobTitle = String(tailored?.targetJobTitle || "").trim();
+    if (targetJobTitle) {
+      const roleSize = sz(9.4);
+      const roleW = estimateTextWidth(targetJobTitle, roleSize, true);
+      drawText(targetJobTitle, Math.max(MARGIN_X, (PAGE_W - roleW) / 2), y, roleSize, true);
+      y -= 9.5 * scale;
     }
-  }
 
-  // Experience
-  drawSectionHeader("Experience");
-  const expList = tailored?.experience || (profile.workExperience || []).map((w) => ({
-    company: w.company,
-    title: w.title,
-    location: w.location,
-    period: `${w.startDateDisplay} - ${w.endDateDisplay}`,
-    bullets: w.highlights || []
-  }));
+    const cityState = p.location || [p.city, p.stateCode].filter(Boolean).join(", ");
+    const linkedinClean = String(p.linkedin || "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+    const githubClean = String(p.github || "").replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+    const contactParts = [cityState, p.phone, p.email, linkedinClean, githubClean].filter(Boolean);
+    if (contactParts.length > 0) {
+      const contactLine = contactParts.join("  |  ");
+      const cSize = sz(7.9);
+      const contactW = estimateTextWidth(contactLine, cSize, false);
+      drawText(contactLine, Math.max(MARGIN_X, (PAGE_W - contactW) / 2), y, cSize, false);
+      y -= 6 * scale;
+    }
 
-  for (const exp of expList) {
-    ensureSpace(22);
-    drawText(`${exp.company} - ${exp.title}`, MARGIN_X, y, 8.7, true);
-    drawRightText(`${exp.location ? exp.location + " | " : ""}${exp.period || ""}`, y, 8.1, false);
-    y -= 10.0;
-
-    for (const bullet of exp.bullets || []) {
-      const wrapped = wrapTextLines(bullet, CONTENT_W - 12, 8.2, false);
-      for (let i = 0; i < wrapped.length; i++) {
-        ensureSpace(9.5);
-        if (i === 0) drawText("-", MARGIN_X + 2, y, 8.2, true);
-        drawText(wrapped[i], MARGIN_X + 10, y, 8.2, false);
-        y -= 9.2;
+    // Summary
+    const summaryText = tailored?.summary || profile.summaryShort || profile.summary || "";
+    if (summaryText) {
+      drawSectionHeader("Summary");
+      const sSize = sz(8.0);
+      for (const line of wrapTextLines(summaryText, CONTENT_W, sSize, false)) {
+        ensureSpace(9 * scale);
+        drawText(line, MARGIN_X, y, sSize, false);
+        y -= 8.9 * scale;
       }
     }
-    y -= 2;
-  }
 
-  // Projects
-  const projList = (tailored?.projects || profile.projects || []).slice(0, 2);
-  if (projList.length > 0) {
-    drawSectionHeader("Projects");
-    for (const proj of projList) {
-      ensureSpace(18);
-      drawText(`${proj.name}${proj.stack ? ` (${proj.stack})` : ""}`, MARGIN_X, y, 8.5, true);
-      y -= 9.6;
-      for (const b of proj.bullets || []) {
-        const wrapped = wrapTextLines(b, CONTENT_W - 12, 8.1, false);
+    // Skills
+    const skillCats = tailored?.skillsCategories || profile.skillsCategories || {};
+    if (Object.keys(skillCats).length > 0) {
+      drawSectionHeader("Skills");
+      const skSize = sz(7.9);
+      for (const [cat, items] of Object.entries(skillCats)) {
+        const lineStr = `${cat}: ${Array.isArray(items) ? items.join(", ") : items}`;
+        const wrapped = wrapTextLines(lineStr, CONTENT_W, skSize, false);
         for (let i = 0; i < wrapped.length; i++) {
-          ensureSpace(9.5);
-          if (i === 0) drawText("-", MARGIN_X + 2, y, 8.1, true);
-          drawText(wrapped[i], MARGIN_X + 10, y, 8.1, false);
-          y -= 9.1;
+          ensureSpace(9 * scale);
+          drawText(wrapped[i], MARGIN_X, y, skSize, false);
+          y -= 8.7 * scale;
         }
       }
-      y -= 1.8;
+    }
+
+    // Experience (renders dated subProjects under a single role when present)
+    const expList =
+      tailored?.experience ||
+      (profile.workExperience || []).map((w) => ({
+        company: w.company,
+        title: w.title,
+        location: w.location,
+        period: w.period || `${w.startDateDisplay || ""} - ${w.endDateDisplay || ""}`.trim(),
+        subProjects: w.subProjects || null,
+        bullets: w.highlights || w.bullets || []
+      }));
+
+    if (expList.length > 0) {
+      drawSectionHeader("Experience");
+      const bSize = sz(7.9);
+      for (const exp of expList) {
+        ensureSpace(16 * scale);
+        const hdr = [exp.company, exp.title].filter(Boolean).join(" - ");
+        drawText(hdr, MARGIN_X, y, sz(8.4), true);
+        const rightMeta = [exp.location, exp.period].filter(Boolean).join(" | ");
+        if (rightMeta) drawRightText(rightMeta, y, sz(7.9), false);
+        y -= 9.0 * scale;
+
+        if (Array.isArray(exp.subProjects) && exp.subProjects.length > 0) {
+          for (const sp of exp.subProjects) {
+            ensureSpace(12 * scale);
+            drawText(`Project: ${sp.name}`, MARGIN_X + 4, y, sz(8.0), true);
+            if (sp.period) drawRightText(sp.period, y, sz(7.8), false);
+            y -= 8.6 * scale;
+            for (const b of sp.bullets || []) {
+              const wrapped = wrapTextLines(bulletText(b), CONTENT_W - 14, bSize, false);
+              for (let i = 0; i < wrapped.length; i++) {
+                ensureSpace(8.8 * scale);
+                if (i === 0) drawText("-", MARGIN_X + 4, y, bSize, true);
+                drawText(wrapped[i], MARGIN_X + 12, y, bSize, false);
+                y -= 8.5 * scale;
+              }
+            }
+            y -= 1.0 * scale;
+          }
+        } else {
+          for (const b of exp.bullets || []) {
+            const wrapped = wrapTextLines(bulletText(b), CONTENT_W - 12, bSize, false);
+            for (let i = 0; i < wrapped.length; i++) {
+              ensureSpace(8.8 * scale);
+              if (i === 0) drawText("-", MARGIN_X + 2, y, bSize, true);
+              drawText(wrapped[i], MARGIN_X + 10, y, bSize, false);
+              y -= 8.5 * scale;
+            }
+          }
+        }
+        y -= 1.5 * scale;
+      }
+    }
+
+    // Projects
+    const projList = (tailored?.projects || profile.projects || []).slice(0, 2);
+    if (projList.length > 0) {
+      drawSectionHeader("Projects");
+      const pbSize = sz(7.8);
+      for (const proj of projList) {
+        ensureSpace(14 * scale);
+        drawText(`${proj.name}${proj.stack ? ` (${proj.stack})` : ""}`, MARGIN_X, y, sz(8.1), true);
+        y -= 8.6 * scale;
+        for (const b of proj.bullets || []) {
+          const wrapped = wrapTextLines(bulletText(b), CONTENT_W - 12, pbSize, false);
+          for (let i = 0; i < wrapped.length; i++) {
+            ensureSpace(8.8 * scale);
+            if (i === 0) drawText("-", MARGIN_X + 2, y, pbSize, true);
+            drawText(wrapped[i], MARGIN_X + 10, y, pbSize, false);
+            y -= 8.4 * scale;
+          }
+        }
+        y -= 1.2 * scale;
+      }
+    }
+
+    // Education
+    const eduList = tailored?.education || profile.education || [];
+    if (eduList.length > 0) {
+      drawSectionHeader("Education");
+      for (const edu of eduList) {
+        ensureSpace(10 * scale);
+        const degText = edu.degreeShort
+          ? `${edu.degreeShort}, ${edu.fieldOfStudy || ""}`
+          : edu.degree || "";
+        const gpaText = edu.gpa ? ` (GPA ${edu.gpa}${edu.gpaScale ? `/${edu.gpaScale}` : ""})` : "";
+        drawText(`${edu.school} - ${degText}${gpaText}`, MARGIN_X, y, sz(8.0), true);
+        const eduPeriod = edu.period || (edu.startYear && edu.endYear ? `${edu.startYear} - ${edu.endYear}` : "");
+        if (eduPeriod) drawRightText(eduPeriod, y, sz(7.8), false);
+        y -= 8.8 * scale;
+      }
+    }
+
+    // Certifications
+    const certList = tailored?.certifications || profile.certifications || [];
+    if (certList.length > 0) {
+      drawSectionHeader("Certifications");
+      const cText = certList.join(" | ");
+      const cSize = sz(7.8);
+      for (const line of wrapTextLines(cText, CONTENT_W, cSize, false)) {
+        ensureSpace(8.8 * scale);
+        drawText(line, MARGIN_X, y, cSize, false);
+        y -= 8.4 * scale;
+      }
+    }
+
+    return pages;
+  };
+
+  // Try standard scale first; gently tighten to 0.90 only if slightly over 1 page.
+  // Excessively bloated resumes still spill onto page 2 so the verifier catches them.
+  for (const scale of [1.0, 0.94, 0.90]) {
+    const pages = renderAtScale(scale);
+    if (pages.length === 1) {
+      return assemblePdfFromPages(pages, PAGE_W, PAGE_H);
     }
   }
-
-  // Education
-  drawSectionHeader("Education");
-  for (const edu of profile.education || []) {
-    ensureSpace(12);
-    drawText(
-      `${edu.school} - ${edu.degreeShort || edu.degree}, ${edu.fieldOfStudy} (GPA ${edu.gpa}/${edu.gpaScale})`,
-      MARGIN_X,
-      y,
-      8.3,
-      true
-    );
-    drawRightText(`${edu.startYear} - ${edu.endYear}`, y, 8.1, false);
-    y -= 9.8;
-  }
-
-  return assemblePdfFromPages(pages, PAGE_W, PAGE_H);
+  return assemblePdfFromPages(renderAtScale(1.0), PAGE_W, PAGE_H);
 }
 
-export function buildPureJsCoverLetterPdfBase64(coverLetterText, meta, profile) {
+export function buildPureJsCoverLetterPdfBase64(coverLetterText, meta = {}, profile = {}) {
   const p = profile.personal || {};
   const PAGE_W = 612;
   const PAGE_H = 792;
@@ -228,16 +302,16 @@ export function buildPureJsCoverLetterPdfBase64(coverLetterText, meta, profile) 
     currentOps().push(`BT ${fontRef} ${size.toFixed(1)} Tf 1 0 0 1 ${x.toFixed(1)} ${yPos.toFixed(1)} Tm (${sanitizePdfText(txt)}) Tj ET`);
   };
 
-  drawText(p.fullName || "Raviteja Velanati", MARGIN_X, y, 15, true);
-  y -= 14;
-  drawText(
-    `${p.city || "Newark"}, ${p.stateCode || "CA"} | ${p.email || "ravitejavelanati11@gmail.com"} | ${p.phone || "(774) 810-8481"}`,
-    MARGIN_X,
-    y,
-    9.5,
-    false
-  );
-  y -= 8;
+  if (p.fullName) {
+    drawText(p.fullName, MARGIN_X, y, 15, true);
+    y -= 14;
+  }
+  const cityState = p.location || [p.city, p.stateCode].filter(Boolean).join(", ");
+  const contactLine = [cityState, p.email, p.phone].filter(Boolean).join(" | ");
+  if (contactLine) {
+    drawText(contactLine, MARGIN_X, y, 9.5, false);
+    y -= 8;
+  }
   currentOps().push(`0.2 0.25 0.35 RG 0.7 w ${MARGIN_X} ${y.toFixed(1)} m ${PAGE_W - MARGIN_X} ${y.toFixed(1)} l S`);
   y -= 22;
 
@@ -245,7 +319,7 @@ export function buildPureJsCoverLetterPdfBase64(coverLetterText, meta, profile) 
   drawText(dateStr, MARGIN_X, y, 10, false);
   y -= 18;
   if (meta?.company) {
-    drawText(`Hiring Team — ${meta.company}`, MARGIN_X, y, 10.5, true);
+    drawText(`Hiring Team - ${meta.company}`, MARGIN_X, y, 10.5, true);
     y -= 14;
   }
   if (meta?.role) {
@@ -268,12 +342,6 @@ export function buildPureJsCoverLetterPdfBase64(coverLetterText, meta, profile) 
 }
 
 function assemblePdfFromPages(pages, pageW, pageH) {
-  // Object IDs:
-  // 1: Catalog
-  // 2: Pages
-  // 3: Font Helvetica (/F1)
-  // 4: Font Helvetica-Bold (/F2)
-  // For each page i: pageObjId = 5 + i*2, contentObjId = 6 + i*2
   const objects = [];
   const pageIds = pages.map((_, idx) => 5 + idx * 2);
 
@@ -306,7 +374,6 @@ function assemblePdfFromPages(pages, pageW, pageH) {
   }
   pdf += `trailer\n<< /Size ${objects.length} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF`;
 
-  // Encode ASCII string to base64 safely in both Worker and Window contexts
   return btoa(pdf);
 }
 
