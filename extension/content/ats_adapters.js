@@ -78,50 +78,161 @@
     return "Career Portal";
   }
 
+  const US_STATE_ABBR = {
+    alabama: "AL", alaska: "AK", arizona: "AZ", arkansas: "AR", california: "CA", colorado: "CO",
+    connecticut: "CT", delaware: "DE", florida: "FL", georgia: "GA", hawaii: "HI", idaho: "ID",
+    illinois: "IL", indiana: "IN", iowa: "IA", kansas: "KS", kentucky: "KY", louisiana: "LA",
+    maine: "ME", maryland: "MD", massachusetts: "MA", michigan: "MI", minnesota: "MN", mississippi: "MS",
+    missouri: "MO", montana: "MT", nebraska: "NE", nevada: "NV", "new hampshire": "NH", "new jersey": "NJ",
+    "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND", ohio: "OH",
+    oklahoma: "OK", oregon: "OR", pennsylvania: "PA", "rhode island": "RI", "south carolina": "SC",
+    "south dakota": "SD", tennessee: "TN", texas: "TX", utah: "UT", vermont: "VT", virginia: "VA",
+    washington: "WA", "west virginia": "WV", wisconsin: "WI", wyoming: "WY", "district of columbia": "DC"
+  };
+
+  const INVALID_COMPANY_RE =
+    /^(|company|target\s+company|unknown(?:\s+company)?|united\s+states|usa|u\.?s\.?a?\.?|americas|north\s+america|california|san\s+francisco|remote|hybrid|careers?|jobs?|talent\s+community|career\s+portal|job\s+portal|icims|workday|greenhouse|lever|ashby|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|privacy\s+policy|data\s+privacy)$/i;
+
+  const INVALID_TITLE_RE =
+    /^(|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|enter\s+your\s+information|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|talent\s+community|privacy\s+policy|join\s+our\s+talent\s+community)$/i;
+
+  function cleanExtractedCompany(raw) {
+    return String(raw || "")
+      .replace(/^(?:careers?|jobs?|working)\s+(?:at|with)\s+/i, "")
+      .replace(/\s+(?:careers?|jobs?)$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function isValidExtractedCompany(raw) {
+    const cleaned = cleanExtractedCompany(raw);
+    if (!cleaned || cleaned.length < 2) return false;
+    return !INVALID_COMPANY_RE.test(cleaned);
+  }
+
+  function normalizeLocationString(raw) {
+    let s = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!s) return "";
+    s = s.replace(/,\s*(?:united\s+states|u\.?s\.?a?\.?)$/i, "").trim();
+    const parts = s.split(",").map((x) => x.trim()).filter(Boolean);
+    if (parts.length === 2) {
+      const abbr = US_STATE_ABBR[parts[1].toLowerCase()];
+      if (abbr) return `${parts[0]}, ${abbr}`;
+    }
+    return s;
+  }
+
+  function collectAccessibleSameOriginDocs(rootDoc = document, visited = new Set()) {
+    const docs = [];
+    if (!rootDoc || visited.has(rootDoc)) return docs;
+    visited.add(rootDoc);
+    docs.push(rootDoc);
+    try {
+      const frames = Array.from(
+        rootDoc.querySelectorAll?.("#icims_content_iframe, #grnhse_iframe, iframe[src*='icims' i], iframe") || []
+      );
+      for (const frame of frames) {
+        try {
+          const childDoc = frame.contentDocument || frame.contentWindow?.document;
+          if (childDoc && (childDoc.body || childDoc.documentElement) && !visited.has(childDoc)) {
+            docs.push(...collectAccessibleSameOriginDocs(childDoc, visited));
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return docs;
+  }
+
+  function detectGdprConsentRequirement(doc = document) {
+    const docs = collectAccessibleSameOriginDocs(doc);
+    for (const d of docs) {
+      const controls = Array.from(d.querySelectorAll?.("select, input[type='checkbox']") || []).filter((el) => {
+        if (el.disabled || isTrapOrSystemInput(el)) return false;
+        return !isInHiddenAncestor(el);
+      });
+      for (const el of controls) {
+        const ctx = getFieldContext(el);
+        const surround = (
+          el.closest("div, fieldset, form, section, li, tr")?.innerText ||
+          el.parentElement?.innerText ||
+          ""
+        ).slice(0, 600);
+        const sig = `${ctx.fullLabel || ""} ${el.id || ""} ${el.name || ""} ${surround} ${d.title || ""}`;
+        if (
+          /general\s+data\s+protection\s+regulation|\bgdpr\b|data\s+protection\s+regulation|consent\s+to\s+(?:the\s+)?processing\s+of\s+my\s+personal\s+data/i.test(
+            sig
+          )
+        ) {
+          if (el.tagName === "SELECT") {
+            const val = String(el.value || "").trim().toLowerCase();
+            const optText = String(el.options?.[el.selectedIndex]?.textContent || "").trim().toLowerCase();
+            if (
+              !val ||
+              val === "-1" ||
+              val === "0" ||
+              /select|selection|choose|--|\u2014/i.test(val) ||
+              !optText ||
+              /select|selection|choose|--|\u2014/i.test(optText)
+            ) {
+              return { required: true, reason: "GDPR consent dropdown requires explicit user selection." };
+            }
+          } else if (el.type === "checkbox" && !el.checked) {
+            return { required: true, reason: "GDPR consent checkbox requires explicit user confirmation." };
+          }
+        }
+      }
+    }
+    return { required: false, reason: null };
+  }
+
   function extractJobPostingJsonLd(doc = document) {
     try {
-      const scripts = Array.from(doc.querySelectorAll("script[type='application/ld+json']"));
-      for (const s of scripts) {
-        const raw = (s.textContent || "").trim();
-        if (!raw || !/JobPosting/i.test(raw)) continue;
-        let parsed = null;
-        try {
-          parsed = JSON.parse(raw);
-        } catch (_) {
-          continue;
-        }
-        const queue = Array.isArray(parsed) ? [...parsed] : [parsed];
-        while (queue.length > 0) {
-          const item = queue.shift();
-          if (!item || typeof item !== "object") continue;
-          if (Array.isArray(item["@graph"])) queue.push(...item["@graph"]);
-          const t = item["@type"];
-          const isJob = Array.isArray(t) ? t.some((x) => /JobPosting/i.test(String(x))) : /JobPosting/i.test(String(t || ""));
-          if (!isJob) continue;
-          const orgName =
-            typeof item.hiringOrganization === "string"
-              ? item.hiringOrganization
-              : item.hiringOrganization?.name || "";
-          const locObj = Array.isArray(item.jobLocation) ? item.jobLocation[0] : item.jobLocation;
-          const addr = locObj?.address || {};
-          const locStr = [addr.addressLocality, addr.addressRegion, addr.addressCountry]
-            .filter((x) => typeof x === "string" && x.trim())
-            .join(", ");
-          const rawDesc = String(item.description || "")
-            .replace(/<br\s*\/?>/gi, "\n")
-            .replace(/<\/(p|li|div|h[1-6])>/gi, "\n")
-            .replace(/<[^>]+>/g, " ")
-            .replace(/&nbsp;/gi, " ")
-            .replace(/&amp;/gi, "&")
-            .replace(/\s+\n/g, "\n")
-            .replace(/\n{3,}/g, "\n\n")
-            .trim();
-          return {
-            title: String(item.title || "").trim(),
-            company: String(orgName || "").trim(),
-            location: locStr || ( /TELECOMMUTE/i.test(String(item.jobLocationType || "")) ? "Remote" : "" ),
-            description: rawDesc
-          };
+      for (const targetDoc of collectAccessibleSameOriginDocs(doc)) {
+        const scripts = Array.from(targetDoc.querySelectorAll?.("script[type='application/ld+json']") || []);
+        for (const s of scripts) {
+          const raw = (s.textContent || "").trim();
+          if (!raw || !/JobPosting/i.test(raw)) continue;
+          let parsed = null;
+          try {
+            parsed = JSON.parse(raw);
+          } catch (_) {
+            continue;
+          }
+          const queue = Array.isArray(parsed) ? [...parsed] : [parsed];
+          while (queue.length > 0) {
+            const item = queue.shift();
+            if (!item || typeof item !== "object") continue;
+            if (Array.isArray(item["@graph"])) queue.push(...item["@graph"]);
+            const t = item["@type"];
+            const isJob = Array.isArray(t) ? t.some((x) => /JobPosting/i.test(String(x))) : /JobPosting/i.test(String(t || ""));
+            if (!isJob) continue;
+            const orgName =
+              typeof item.hiringOrganization === "string"
+                ? item.hiringOrganization
+                : item.hiringOrganization?.name || "";
+            const locObj = Array.isArray(item.jobLocation) ? item.jobLocation[0] : item.jobLocation;
+            const addr = locObj?.address || {};
+            const rawLocParts = [addr.addressLocality, addr.addressRegion];
+            if (!addr.addressLocality || !addr.addressRegion) rawLocParts.push(addr.addressCountry);
+            const locStr = normalizeLocationString(
+              rawLocParts.filter((x) => typeof x === "string" && x.trim()).join(", ")
+            );
+            const rawDesc = String(item.description || "")
+              .replace(/<br\s*\/?>/gi, "\n")
+              .replace(/<\/(p|li|div|h[1-6])>/gi, "\n")
+              .replace(/<[^>]+>/g, " ")
+              .replace(/&nbsp;/gi, " ")
+              .replace(/&amp;/gi, "&")
+              .replace(/\s+\n/g, "\n")
+              .replace(/\n{3,}/g, "\n\n")
+              .trim();
+            return {
+              title: String(item.title || "").trim(),
+              company: cleanExtractedCompany(orgName),
+              location: locStr || (/TELECOMMUTE/i.test(String(item.jobLocationType || "")) ? "Remote" : ""),
+              description: rawDesc
+            };
+          }
         }
       }
     } catch (_) {}
@@ -259,6 +370,38 @@
     return `Raviteja_velanati_${cleanComp || fallbackSuffix}.pdf`;
   }
 
+  function readCachedJobContext(host = "") {
+    try {
+      const raw = window.sessionStorage?.getItem?.("jobify_last_job_context");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && (!host || parsed.host === host) && isValidExtractedCompany(parsed.company)) {
+        return parsed;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function writeCachedJobContext(ctx) {
+    try {
+      if (!ctx || !isValidExtractedCompany(ctx.company) || INVALID_TITLE_RE.test(ctx.title || "")) return;
+      const desc = String(ctx.description || "");
+      if (desc.length < 120) return;
+      window.sessionStorage?.setItem?.(
+        "jobify_last_job_context",
+        JSON.stringify({
+          host: location.hostname,
+          company: ctx.company,
+          title: ctx.title,
+          location: ctx.location || "",
+          description: desc.slice(0, 14000),
+          url: ctx.url || location.href,
+          ts: Date.now()
+        })
+      );
+    } catch (_) {}
+  }
+
   function extractJobMetadata(doc = document) {
     const url = location.href;
     if (/^https?:\/\/mail\.google\.com\b/i.test(url)) {
@@ -268,6 +411,8 @@
         hasCandidateForm: false,
         isAuthWall: false,
         hasEmbeddedAtsIframe: false,
+        consentRequired: false,
+        captchaPresent: false,
         ats: "Web",
         company: "",
         title: "",
@@ -279,21 +424,40 @@
       };
     }
 
+    const docs = collectAccessibleSameOriginDocs(doc);
+    const childDocs = docs.slice(1);
+    const hasAccessibleSameOriginChild = childDocs.length > 0;
     const ats = detectATSPlatform(url, doc);
     const jsonLdJob = extractJobPostingJsonLd(doc);
+    const cachedCtx = readCachedJobContext(location.hostname);
 
     let company = "";
-    const metaSite = doc.querySelector("meta[property='og:site_name']")?.content?.trim();
-    const companyEl = doc.querySelector(
-      "[data-company-name], .company-name, .app-title + .company-name, [data-automation-id='companyName'], .posting-categories .company, [data-jobify-company]"
-    );
-    if (companyEl?.textContent?.trim()) {
-      company = companyEl.textContent.trim();
-    } else if (jsonLdJob?.company) {
-      company = jsonLdJob.company;
-    } else if (metaSite && !/greenhouse|lever|workday|ashby|linkedin|smartrecruiters|icims|workable/i.test(metaSite)) {
-      company = metaSite;
-    } else {
+    for (const d of docs) {
+      const companyEl = d.querySelector?.(
+        "[data-company-name], [data-jobify-company], .company-name, .app-title + .company-name, [data-automation-id='companyName'], .posting-categories .company"
+      );
+      if (companyEl?.textContent?.trim() && isValidExtractedCompany(companyEl.textContent)) {
+        company = cleanExtractedCompany(companyEl.textContent);
+        break;
+      }
+    }
+    if (!company && jsonLdJob?.company && isValidExtractedCompany(jsonLdJob.company)) {
+      company = cleanExtractedCompany(jsonLdJob.company);
+    }
+    if (!company) {
+      for (const d of docs) {
+        const metaSite = d.querySelector?.("meta[property='og:site_name']")?.content?.trim();
+        if (
+          metaSite &&
+          !/greenhouse|lever|workday|ashby|linkedin|smartrecruiters|icims|workable/i.test(metaSite) &&
+          isValidExtractedCompany(metaSite)
+        ) {
+          company = cleanExtractedCompany(metaSite);
+          break;
+        }
+      }
+    }
+    if (!company) {
       const ghForMatch = url.match(/[?&]for=([^&#]+)/i);
       const ghMatch = url.match(/greenhouse\.io\/([^/?#]+)/i);
       const levMatch = url.match(/jobs\.lever\.co\/([^/?#]+)/i);
@@ -312,38 +476,86 @@
         "";
       if (rawSlug) {
         const cleanKey = decodeURIComponent(rawSlug).toLowerCase().replace(/[^a-z0-9]/g, "");
-        company =
+        const slugCompany =
           BRAND_CASING_MAP[cleanKey] ||
           decodeURIComponent(rawSlug)
             .replace(/[-_]+/g, " ")
             .replace(/\b\w/g, (c) => c.toUpperCase());
+        if (isValidExtractedCompany(slugCompany)) company = cleanExtractedCompany(slugCompany);
       }
     }
     if (!company) {
-      const titleParts = (doc.title || "").split(/\s(?:[-|–—]|at|@)\s/i);
-      if (titleParts.length >= 2) company = titleParts[titleParts.length - 1].trim();
+      for (const d of [...childDocs, doc]) {
+        const titleParts = (d.title || "").split(/\s(?:[-|–—]|at|@)\s/i);
+        if (titleParts.length >= 2) {
+          const cand = cleanExtractedCompany(titleParts[titleParts.length - 1]);
+          if (isValidExtractedCompany(cand)) {
+            company = cand;
+            break;
+          }
+        }
+      }
     }
 
-    const titleEl = doc.querySelector(
-      "[data-jobify-title], h1.app-title, .job__title h1, .posting-headline h2, [data-automation-id='jobPostingHeader'], .job-details-jobs-unified-top-card__job-title, [data-ph-at-id='job-title'], h1"
-    );
-    let title =
-      titleEl?.textContent?.trim() ||
-      jsonLdJob?.title ||
-      doc.title.split(/\s(?:[-|–—]|@)\s/)[0]?.trim() ||
-      "Software / AI Engineer";
-    title = title.replace(/\s+/g, " ").slice(0, 140);
+    let rawTitle = "";
+    if (jsonLdJob?.title && !INVALID_TITLE_RE.test(jsonLdJob.title.trim())) {
+      rawTitle = jsonLdJob.title.trim();
+    } else {
+      for (const d of [...childDocs, doc]) {
+        const titleCandidates = Array.from(
+          d.querySelectorAll?.(
+            "[data-jobify-title], h1.app-title, .job__title h1, .iCIMS_Header, .posting-headline h2, [data-automation-id='jobPostingHeader'], .job-details-jobs-unified-top-card__job-title, [data-ph-at-id='job-title'], h1"
+          ) || []
+        );
+        const pickedEl = titleCandidates.find((el) => {
+          const t = (el.textContent || "").replace(/\s+/g, " ").trim();
+          return t && !INVALID_TITLE_RE.test(t);
+        });
+        if (pickedEl) {
+          rawTitle = pickedEl.textContent.trim();
+          break;
+        }
+      }
+      if (!rawTitle) {
+        for (const d of [...childDocs, doc]) {
+          const seg = (d.title || "").split(/\s(?:[-|–—]|@)\s/)[0]?.trim();
+          if (seg && !INVALID_TITLE_RE.test(seg)) {
+            rawTitle = seg;
+            break;
+          }
+        }
+      }
+    }
 
-    const locEl = doc.querySelector(
-      "[data-jobify-location], .job__location, .location, .posting-categories .location, [data-automation-id='locations'], [data-ph-at-id='job-location'], [class*='location']"
-    );
-    const locationStr = (locEl?.textContent?.replace(/\s+/g, " ").trim() || jsonLdJob?.location || "").slice(0, 100);
+    let title = rawTitle.replace(/\s+/g, " ").slice(0, 140);
+    let inferredLocFromTitle = "";
+    const inLocMatch = title.match(/^(.+?)\s+in\s+([A-Z][A-Za-z .]+,\s*(?:[A-Z]{2}|[A-Za-z ]+))$/);
+    if (inLocMatch) {
+      title = inLocMatch[1].trim();
+      inferredLocFromTitle = normalizeLocationString(inLocMatch[2]);
+    }
+
+    let domLoc = "";
+    for (const d of [...childDocs, doc]) {
+      const locEl = d.querySelector?.(
+        "[data-jobify-location], .job__location, .location, .posting-categories .location, [data-automation-id='locations'], [data-ph-at-id='job-location'], .iCIMS_JobHeaderData, [class*='location']"
+      );
+      const t = locEl?.textContent?.replace(/\s+/g, " ").trim();
+      if (t) {
+        domLoc = normalizeLocationString(t);
+        break;
+      }
+    }
+    const locationStr = (jsonLdJob?.location || domLoc || inferredLocFromTitle || "").slice(0, 100);
 
     const jdSelectors = [
       "[data-jobify-jd]",
       ".job__description",
       "#content .content",
       "#grnhse_app",
+      ".iCIMS_JobContent",
+      "[class*='iCIMS_Job']",
+      ".iCIMS_MainWrapper .iCIMS_InfoMsg_Job",
       "[data-automation-id='jobPostingDescription']",
       ".posting-page .section-wrapper",
       ".jobs-description__content",
@@ -353,52 +565,87 @@
       "main",
       "article"
     ];
-    let description = "";
-    for (const sel of jdSelectors) {
-      const el = doc.querySelector(sel);
-      if (el && el.innerText && el.innerText.trim().length > 180) {
-        description = el.innerText.trim();
-        break;
+    const descCandidates = [];
+    for (const d of [...childDocs, doc]) {
+      for (const sel of jdSelectors) {
+        const el = d.querySelector?.(sel);
+        const txt = (el?.innerText || el?.textContent || "").trim();
+        if (txt.length > 120) descCandidates.push(txt);
       }
     }
-    if (!description && jsonLdJob?.description?.length > 120) {
-      description = jsonLdJob.description;
+    if (jsonLdJob?.description?.length > 120) {
+      descCandidates.push(jsonLdJob.description);
     }
+    // Prefer rich job descriptions over short Talent Community / GDPR shells
+    const nonBoilerplate = descCandidates.filter(
+      (txt) => txt.length > 220 || !/talent\s+community|general\s+data\s+protection|returning\s+candidate/i.test(txt)
+    );
+    let description =
+      [...nonBoilerplate].sort((a, b) => b.length - a.length)[0] ||
+      [...descCandidates].sort((a, b) => b.length - a.length)[0] ||
+      "";
     if (!description) {
-      description = (doc.body?.innerText || "").slice(0, 12000);
+      const richestBody = [...childDocs, doc]
+        .map((d) => (d.body?.innerText || d.body?.textContent || "").trim())
+        .sort((a, b) => b.length - a.length)[0];
+      description = (richestBody || "").slice(0, 12000);
+    }
+
+    const uLow = url.toLowerCase();
+    const consentCheck = detectGdprConsentRequirement(doc);
+    const hardBlocker = detectHardBlockerChallenge(doc);
+    const hasPasswordInput = docs.some((d) =>
+      queryAllDeep(d, "input[type='password']").some(isVisibleAndEditable)
+    );
+    const hasEmailFirst = docs.some((d) => Boolean(detectEmailFirstAuthStep(d)));
+    const hasFileUpload = docs.some((d) => queryAllDeep(d, "input[type='file']").some(isActionableFileInput));
+    const hasCrossOriginEmbed = Boolean(doc.querySelector("#grnhse_iframe")) && !hasAccessibleSameOriginChild;
+    const hasEmbeddedAtsIframe = Boolean(
+      doc.querySelector(
+        "iframe[src*='greenhouse.io'], iframe[src*='ashbyhq.com'], iframe[src*='lever.co'], iframe[src*='workday'], iframe[src*='icims.com'], iframe[src*='smartrecruiters.com'], #icims_content_iframe, #grnhse_iframe"
+      )
+    );
+    const hasRealForm = docs.some((d) => hasRealCandidateFormFields(d));
+    const hasCandidateForm = hasFileUpload || hasCrossOriginEmbed || hasRealForm;
+    const isCareerUrl =
+      ats !== "Career Portal" ||
+      Boolean(jsonLdJob) ||
+      hasAccessibleSameOriginChild ||
+      /\/(jobs?|careers?|apply|application|positions?|openings?|postings?|requisitions?|opportunities|talent|sandbox|login|signin|sign-in|register|signup|auth|oauth)\b/i.test(uLow);
+    const hasApplyElements =
+      hasCandidateForm ||
+      Boolean(jsonLdJob) ||
+      docs.some((d) =>
+        Boolean(d.querySelector?.("[data-jobify-apply-btn], [data-automation-id='adventureButton'], [data-automation-id='jobPostingHeader']"))
+      );
+    const hasNonPasswordAuthGate =
+      !hasFileUpload &&
+      !hasRealForm &&
+      docs.some(
+        (d) =>
+          isOAuthProviderScreen(d) ||
+          Boolean(findEmailAuthChoiceButton(d)) ||
+          Boolean(detectEmailFirstAuthStep(d)) ||
+          Boolean(findSsoProviderChoiceButton(d))
+      );
+    const isAuthWall =
+      ((hasPasswordInput &&
+        (isCareerUrl ||
+          docs.some((d) => Boolean(d.querySelector?.("[data-automation-id*='password'], [data-automation-id*='signIn'], [data-jobify-auth]"))))) ||
+        hasNonPasswordAuthGate ||
+        (/\/(login|signin|sign-in|candidate-login)\b/i.test(uLow) && !hasFileUpload && !hasRealForm));
+
+    if (!isAuthWall && isValidExtractedCompany(company) && !INVALID_TITLE_RE.test(title) && description.length >= 120) {
+      writeCachedJobContext({ company, title, location: locationStr, description, url });
+    } else if ((isAuthWall || consentCheck.required) && cachedCtx) {
+      if (!isValidExtractedCompany(company)) company = cachedCtx.company;
+      if (!title || INVALID_TITLE_RE.test(title)) title = cachedCtx.title || title;
+      if (description.length < 120 && cachedCtx.description) description = cachedCtx.description;
     }
 
     const combinedJobText = `${title}\n${locationStr}\n${description}`;
     const compensation = extractCompensationFromJob(combinedJobText);
     const mentionsCoverLetter = doesJobMentionCoverLetter(description);
-
-    const uLow = url.toLowerCase();
-    const hasPasswordInput = queryAllDeep(doc, "input[type='password']").some(isVisibleAndEditable);
-    const hasFileUpload = queryAllDeep(doc, "input[type='file']").some(isActionableFileInput);
-    const hasEmbeddedAtsIframe = Boolean(
-      doc.querySelector("iframe[src*='greenhouse.io'], iframe[src*='ashbyhq.com'], iframe[src*='lever.co'], iframe[src*='workday'], iframe[src*='icims.com'], iframe[src*='smartrecruiters.com'], #icims_content_iframe, #grnhse_iframe")
-    );
-    const hasCandidateForm = hasFileUpload || hasEmbeddedAtsIframe || hasRealCandidateFormFields(doc);
-    const isCareerUrl =
-      ats !== "Career Portal" ||
-      Boolean(jsonLdJob) ||
-      /\/(jobs?|careers?|apply|application|positions?|openings?|postings?|requisitions?|opportunities|talent|sandbox|login|signin|sign-in|register|signup|auth|oauth)\b/i.test(uLow);
-    const hasApplyElements =
-      hasCandidateForm ||
-      Boolean(jsonLdJob) ||
-      Boolean(doc.querySelector("[data-jobify-apply-btn], [data-automation-id='adventureButton'], [data-automation-id='jobPostingHeader']"));
-    const hasNonPasswordAuthGate =
-      !hasFileUpload &&
-      !hasCandidateForm &&
-      (isOAuthProviderScreen(doc) ||
-        Boolean(findEmailAuthChoiceButton(doc)) ||
-        Boolean(detectEmailFirstAuthStep(doc)) ||
-        Boolean(findSsoProviderChoiceButton(doc)));
-    const isAuthWall =
-      (hasPasswordInput &&
-        (isCareerUrl ||
-          Boolean(doc.querySelector("[data-automation-id*='password'], [data-automation-id*='signIn'], [data-jobify-auth]")))) ||
-      hasNonPasswordAuthGate;
 
     // Distinguish directory/search boards from specific job postings & active forms (Simplify Copilot pattern)
     const isRootBoardUrl =
@@ -435,8 +682,10 @@
       hasCandidateForm,
       isAuthWall,
       hasEmbeddedAtsIframe,
+      consentRequired: consentCheck.required,
+      captchaPresent: Boolean(hardBlocker.captchaPresent || hardBlocker.blocked),
       ats,
-      company: company || "Company",
+      company: isValidExtractedCompany(company) ? cleanExtractedCompany(company) : "",
       title,
       location: locationStr,
       compensation,
@@ -701,7 +950,9 @@
       return root && root instanceof ShadowRoot ? root.host : null;
     };
     let cur = nextAncestor(el);
-    while (cur && cur !== document.documentElement) {
+    const ownerDocEl = el.ownerDocument?.documentElement || null;
+    const ownerWin = el.ownerDocument?.defaultView || window;
+    while (cur && cur !== document.documentElement && cur !== ownerDocEl) {
       // Allow localized hidden dropzone wrappers around <input type="file"> (e.g. React-Dropzone, Workday, Lever, Rippling)
       // while still rejecting hidden modals, hidden wizard steps/forms, or collapsed tabpanels containing other inputs.
       const isLocalizedFileWrapper =
@@ -713,7 +964,7 @@
         if (cur.getAttribute?.("aria-hidden") === "true" && cur.matches?.("[role='dialog'], [role='tabpanel']")) {
           return true;
         }
-        const cs = window.getComputedStyle(cur);
+        const cs = ownerWin.getComputedStyle(cur);
         if (cs.display === "none" || cs.visibility === "hidden") return true;
       }
       cur = nextAncestor(cur);
@@ -1057,9 +1308,19 @@
     const eeo = profile?.workAuthAndEEO || {};
     if (!q) return null;
     if (/sponsorship|require.*visa|need.*visa|future.*visa/i.test(q)) {
+      if (eeo.workAuthConfirmed !== true) {
+        const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+        if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        return null;
+      }
       return [eeo.requireSponsorship || "Yes"];
     }
     if (/authorized\s*to\s*work|legally\s*authorized|eligible\s*to\s*work|right\s*to\s*work/i.test(q)) {
+      if (eeo.workAuthConfirmed !== true) {
+        const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+        if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        return null;
+      }
       return [eeo.authorizedUS || "Yes"];
     }
     if (
@@ -1151,6 +1412,11 @@
       return ["None of the above", "No"];
     }
     if (/\bu\.?s\.?\s*person\b|export\s+control.*?(citizen|permanent\s*resident|asylee|refugee)/i.test(`${pLow} ${hLow}`)) {
+      if (eeo.workAuthConfirmed !== true) {
+        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        return { skip: true };
+      }
       return [eeo.requireSponsorship === "Yes" ? "No" : "Yes", "No"];
     }
     if (/export\s+controls?/i.test(`${pLow} ${hLow}`)) {
@@ -1209,18 +1475,43 @@
       ) &&
       !/require|need|future|will\s*you/i.test(pLow)
     ) {
+      if (eeo.workAuthConfirmed !== true) {
+        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        return { skip: true };
+      }
       return [eeo.visaStatus || "H-1B", "H-1B", "H1B", "H-1B Visa", "H-1B Specialty Occupation"];
     }
     if (/are\s+you\s+a\s+(u\.?s\.?\s*|united\s+states\s*)?(citizen|permanent\s+resident|national|green\s+card)/i.test(pLow)) {
+      if (eeo.workAuthConfirmed !== true) {
+        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        return { skip: true };
+      }
       return ["No"];
     }
     if (/citizenship|citizen\s*of|nationality|country\s*of\s*(citizenship|origin|nationality)/i.test(combinedLow)) {
+      if (eeo.workAuthConfirmed !== true) {
+        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        return { skip: true };
+      }
       return [eeo.citizenship || "India", "India", "Indian"];
     }
     if (/authorized\s*to\s*work|legally\s*authorized|eligible\s*to\s*work|right\s*to\s*work|legally\s*permitted\s*to\s*work/i.test(pLow)) {
+      if (eeo.workAuthConfirmed !== true) {
+        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        return { skip: true };
+      }
       return [eeo.authorizedUS || "Yes", "Yes"];
     }
     if (/sponsorship|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status/i.test(pLow)) {
+      if (eeo.workAuthConfirmed !== true) {
+        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        return { skip: true };
+      }
       return [eeo.requireSponsorship || "Yes", "Yes", eeo.visaStatus || "H-1B"];
     }
     if (
@@ -1462,21 +1753,19 @@
         /whole\s*number|integer/i.test(`${pLow} ${hLow}`);
       if (isDropdown) {
         return [
-          p.yearsOfExperienceRange || "3-4 years",
+          p.yearsOfExperienceRange || "about 3 years",
+          "3-4 years",
           "3 - 4 years",
-          "3-5 years",
-          "3 - 5 years",
-          "3+ years",
-          "3.5",
-          "3",
           "2-4 years",
-          "2-5 years"
+          "2-5 years",
+          "3+ years",
+          "3"
         ];
       }
       if (isIntegerOnly) {
         return [p.yearsOfExperienceInt || "3", "3"];
       }
-      return [p.yearsOfExperience || "3.5", p.yearsOfExperienceInt || "3", p.yearsOfExperienceRange || "3-4 years"];
+      return [p.yearsOfExperience || "3", p.yearsOfExperienceInt || "3", p.yearsOfExperienceRange || "about 3 years"];
     }
     if ((/\bschool\b|university|college|institution|alma\s*mater/i.test(pLow)) && !/\?/i.test(pLow)) {
       return [edu0.school];
@@ -2328,12 +2617,15 @@
       .map((h) => (h.innerText || h.textContent || "").trim())
       .join(" ")
       .slice(0, 1100);
+    const docUrl = String(doc.location?.href || location.href || "");
     const urlAuthHint = /login|signin|sign-in|register|signup|sign-up|auth|account|candidate|icims|oraclecloud|eightfold|successfactors|ultipro|taleo/i.test(
-      location.href
+      docUrl
     );
+    const hasGdprControl = detectGdprConsentRequirement(doc).required;
     if (
       !urlAuthHint &&
-      !/sign\s*in|log\s*in|create\s*(an?\s*)?account|register|sign\s*up|candidate\s*(login|portal)|enter\s*your\s*email|verify\s*your\s*email|welcome\s*back|start\s*your\s*application|continue\s*with\s*(your\s*)?email|apply\s*now/i.test(
+      !hasGdprControl &&
+      !/sign\s*in|log\s*in|returning\s*candidate|create\s*(an?\s*)?account|register|sign\s*up|candidate\s*(login|portal)|enter\s*your\s*email|verify\s*your\s*email|welcome\s*back|start\s*your\s*application|continue\s*with\s*(your\s*)?email|apply\s*now|general\s+data\s+protection|\bgdpr\b/i.test(
         headingsText
       )
     ) {
@@ -2351,7 +2643,7 @@
           .replace(/\s+/g, " ")
           .trim();
         return (
-          /^(continue(\s*with\s*email)?|next|sign\s*in|log\s*in|proceed|submit|send\s*(verification\s*|security\s*)?(code|pin)|verify(\s*email)?|get\s*started|start(\s*application)?|register|sign\s*up|check\s*email)$/i.test(
+          /^(continue(\s*with\s*email)?|next|enter|sign\s*in|log\s*in|proceed|submit|send\s*(verification\s*|security\s*)?(code|pin)|verify(\s*email)?|get\s*started|start(\s*application)?|register|sign\s*up|check\s*email)$/i.test(
             t
           ) && !/with\s+(google|linkedin|apple|microsoft|facebook|indeed)/i.test(t)
         );
@@ -2585,6 +2877,11 @@
   // Fills Email (+ Confirm Email), Password (+ Confirm/Verify Password), ALL Personal/Registration Fields (First/Last Name, Phone, Country, State, City, Zip, etc.),
   // expands/scrolls Terms boxes, accepts Privacy Modals, and checks all Consent/Terms checkboxes!
   async function autofillPortalAuth(credentials, profile = null, passwordOverride = null) {
+    // Never auto-accept GDPR personal-data processing consent without explicit user action
+    if (detectGdprConsentRequirement(document).required) {
+      return { filled: 0, passwordFieldsFilled: 0, isCreateMode: false, needsGdprConsentApproval: true };
+    }
+
     const activePassword = isPasswordTrustedHere(credentials)
       ? String(passwordOverride || resolvePortalPasswordForHost(credentials)).trim()
       : "";
@@ -2614,32 +2911,9 @@
       ? profile
       : {
           personal: {
-            firstName: "Raviteja",
-            lastName: "Velanati",
-            fullName: "Raviteja Velanati",
-            preferredName: "Ravi",
-            email: credentials.portalEmail,
-            phone: "(774) 810-8481",
-            phoneDigits: "7748108481",
-            phoneCountryCode: "+1",
-            streetAddress: "39861 Potrero Dr",
-            city: "Newark",
-            state: "California",
-            stateCode: "CA",
-            postalCode: "94560",
-            country: "United States",
-            locationDisplay: "Newark, California, United States",
-            linkedin: "https://www.linkedin.com/in/raviteja-velanati/",
-            github: "https://github.com/ravitejav-dev",
-            currentCompany: "GlobalLogic (Client: Google AI)",
-            currentTitle: "Senior AI Solutions Engineer"
+            email: credentials?.portalEmail || ""
           },
-          workAuthAndEEO: {
-            authorizedUS: "Yes",
-            requireSponsorship: "Yes",
-            howDidYouHear: "LinkedIn",
-            over18: "Yes"
-          }
+          workAuthAndEEO: {}
         };
 
     // 1. Fill all Email / Confirm Email / Username inputs
@@ -3196,6 +3470,24 @@
     let createdAccount = Boolean(authHistory?.createdAccount);
     let triedSignIn = Boolean(authHistory?.triedSignIn);
     let savedDomainPassword = null;
+
+    const blocker = detectHardBlockerChallenge(document);
+    if (blocker.blocked) {
+      return {
+        handled: false,
+        totalFilled: 0,
+        captchaBlocked: true,
+        reason: blocker.reason
+      };
+    }
+
+    if (detectGdprConsentRequirement(document).required) {
+      return {
+        handled: false,
+        totalFilled: 0,
+        needsGdprConsentApproval: true
+      };
+    }
 
     // Unrecognised site showing a password box: stop and let the user approve it first.
     if (
@@ -4622,7 +4914,8 @@
       (hasVisiblePassword ||
         isOAuthProviderScreen(doc) ||
         Boolean(findEmailAuthChoiceButton(doc)) ||
-        Boolean(detectEmailFirstAuthStep(doc)))
+        Boolean(detectEmailFirstAuthStep(doc)) ||
+        detectGdprConsentRequirement(doc).required)
     ) {
       return false;
     }
@@ -5041,7 +5334,7 @@
     return { nextBtn, submitBtn };
   }
 
-  async function clickWizardNextOrSubmit({ allowFinalSubmit = true } = {}) {
+  async function clickWizardNextOrSubmit({ allowFinalSubmit = false, gateDecision = null } = {}) {
     // 1. Blur any focused input & close stray dropdown overlays so blur-based React/Workday validators run
     try {
       if (document.activeElement && document.activeElement !== document.body) {
@@ -5055,15 +5348,17 @@
     } catch (_) {}
     await sleep(90);
 
+    const permitFinalSubmit = Boolean(allowFinalSubmit && (!gateDecision || gateDecision.allowSubmit === true));
+
     // 2. Find enabled Next/Submit button; if present in DOM but temporarily disabled by async validator, poll up to 1.6s
     let { nextBtn, submitBtn } = findWizardButtons({ includeDisabled: false });
-    if (!nextBtn && !(submitBtn && allowFinalSubmit)) {
+    if (!nextBtn && !(submitBtn && permitFinalSubmit)) {
       const disabledCheck = findWizardButtons({ includeDisabled: true });
-      if (disabledCheck.nextBtn || (disabledCheck.submitBtn && allowFinalSubmit)) {
+      if (disabledCheck.nextBtn || (disabledCheck.submitBtn && permitFinalSubmit)) {
         for (let waitIdx = 0; waitIdx < 8; waitIdx++) {
           await sleep(200);
           ({ nextBtn, submitBtn } = findWizardButtons({ includeDisabled: false }));
-          if (nextBtn || (submitBtn && allowFinalSubmit)) break;
+          if (nextBtn || (submitBtn && permitFinalSubmit)) break;
         }
       }
     }
@@ -5080,7 +5375,7 @@
       return { action: "next", buttonText: label, hadHtml5Invalid };
     }
 
-    if (submitBtn && allowFinalSubmit) {
+    if (submitBtn && permitFinalSubmit) {
       const label = (submitBtn.innerText || submitBtn.value || "Submit Application").replace(/\s+/g, " ").trim();
       const formEl = submitBtn.closest("form");
       const hadHtml5Invalid = Boolean(formEl && typeof formEl.checkValidity === "function" && !formEl.checkValidity());
@@ -5309,24 +5604,44 @@
   }
 
   function detectHardBlockerChallenge(doc = document) {
-    const captchaFrames = Array.from(
-      doc.querySelectorAll(
-        "iframe[src*='recaptcha' i], iframe[src*='hcaptcha' i], iframe[src*='challenges.cloudflare.com' i], .cf-turnstile"
-      )
-    ).filter((el) => {
-      if (!isElementVisible(el)) return false;
-      const src = el.getAttribute("src") || "";
-      // Ignore invisible reCAPTCHA v3 anchor badge pinned in corner unless an active challenge popup (bframe) is open
-      if (/recaptcha/i.test(src) && /anchor/i.test(src) && !el.closest("form, [class*='application'], [role='dialog']")) {
-        return false;
+    const docs = collectAccessibleSameOriginDocs(doc);
+    let captchaPresent = false;
+    for (const d of docs) {
+      const rawFrames = Array.from(
+        d.querySelectorAll?.(
+          "iframe[src*='recaptcha' i], iframe[src*='hcaptcha' i], iframe[src*='challenges.cloudflare.com' i], .cf-turnstile, .h-captcha, .g-recaptcha, [data-hcaptcha-widget-id]"
+        ) || []
+      );
+      const actionable = rawFrames.filter((el) => {
+        const src = el.getAttribute?.("src") || "";
+        const isHcaptchaOrTurnstile =
+          /hcaptcha|challenges\.cloudflare\.com/i.test(src) ||
+          el.classList?.contains("h-captcha") ||
+          el.classList?.contains("cf-turnstile") ||
+          el.hasAttribute?.("data-hcaptcha-widget-id");
+        // Ignore invisible corner reCAPTCHA v3 anchor badge outside forms/auth
+        if (/recaptcha/i.test(src) && /anchor/i.test(src) && !el.closest?.("form, [class*='application'], [role='dialog']")) {
+          return false;
+        }
+        if (isHcaptchaOrTurnstile) {
+          captchaPresent = true;
+          const r = el.getBoundingClientRect?.() || { width: 0, height: 0 };
+          return (
+            isElementVisible(el) ||
+            (r.width >= 45 && r.height >= 35) ||
+            Boolean(el.closest?.("form, [class*='login' i], [class*='auth' i], [class*='iCIMS'], main"))
+          );
+        }
+        captchaPresent = true;
+        if (!isElementVisible(el)) return false;
+        const r = el.getBoundingClientRect?.() || { width: 0, height: 0 };
+        return r.width >= 45 && r.height >= 35;
+      });
+      if (actionable.length > 0) {
+        return { blocked: true, captchaPresent: true, reason: "CAPTCHA / hCaptcha challenge requires manual verification" };
       }
-      const r = el.getBoundingClientRect();
-      return r.width >= 45 && r.height >= 35;
-    });
-    if (captchaFrames.length > 0) {
-      return { blocked: true, reason: "CAPTCHA challenge requires manual verification" };
     }
-    return { blocked: false, reason: null };
+    return { blocked: false, captchaPresent, reason: null };
   }
 
   function computeStepSignature(doc = document) {
@@ -5345,6 +5660,7 @@
   }
 
   function inspectAutonomousScreenState(profile = { personal: {}, workAuthAndEEO: {} }, topJobMeta = null) {
+    const docs = collectAccessibleSameOriginDocs(document);
     const meta = extractJobMetadata(document);
     const mergedMeta =
       topJobMeta?.description?.length > (meta.description?.length || 0)
@@ -5353,26 +5669,31 @@
             url: meta.url,
             isAuthWall: meta.isAuthWall,
             isRelevantPage: meta.isRelevantPage || topJobMeta.isRelevantPage,
-            hasEmbeddedAtsIframe: meta.hasEmbeddedAtsIframe
+            hasEmbeddedAtsIframe: meta.hasEmbeddedAtsIframe,
+            consentRequired: meta.consentRequired,
+            captchaPresent: meta.captchaPresent
           }
         : meta;
-    const isSubmittedConfirmation = detectSubmissionConfirmation(document);
-    const otpChallenge = detectOtpChallenge(document);
-    const pwVisible = queryAllDeep(document, "input[type='password']").filter(isVisibleAndEditable);
-    const hasGuestAuthBypass = Boolean(findGuestOrSkipAuthButton(document));
-    const hasEmailAuthGate = Boolean(findEmailAuthChoiceButton(document));
-    const ssoChoice = findSsoProviderChoiceButton(document, profile?.personal?.email || "ravitejavelanati11@gmail.com");
+    const isSubmittedConfirmation = docs.some((d) => detectSubmissionConfirmation(d));
+    const otpChallenge = docs.map((d) => detectOtpChallenge(d)).find((c) => c?.detected) || { detected: false };
+    const pwVisible = docs.flatMap((d) => queryAllDeep(d, "input[type='password']").filter(isVisibleAndEditable));
+    const hasGuestAuthBypass = docs.some((d) => Boolean(findGuestOrSkipAuthButton(d)));
+    const hasEmailAuthGate = docs.some((d) => Boolean(findEmailAuthChoiceButton(d)));
+    const ssoChoice = docs
+      .map((d) => findSsoProviderChoiceButton(d, profile?.personal?.email || "ravitejavelanati11@gmail.com"))
+      .find(Boolean) || null;
     const hasSsoAuthGate = Boolean(ssoChoice);
-    const isOAuthProviderPage = isOAuthProviderScreen(document);
-    const hasEmailFirstAuth = Boolean(detectEmailFirstAuthStep(document));
-    const hasCandidateForm = hasRealCandidateFormFields(document);
-    const hasApplyChoiceModal = Boolean(findApplyModalChoiceButton(document));
-    const needsEmailVerificationBanner = detectEmailVerificationBanner(document);
+    const isOAuthProviderPage = docs.some((d) => isOAuthProviderScreen(d));
+    const hasEmailFirstAuth = docs.some((d) => Boolean(detectEmailFirstAuthStep(d)));
+    const hasCandidateForm = meta.hasCandidateForm;
+    const hasApplyChoiceModal = docs.some((d) => Boolean(findApplyModalChoiceButton(d)));
+    const needsEmailVerificationBanner = docs.some((d) => detectEmailVerificationBanner(d));
     const authModeInfo = analyzeAuthPageMode(document);
+    const consentCheck = detectGdprConsentRequirement(document);
     const hasAuthLandingGate =
       !hasCandidateForm &&
-      (Array.from(document.querySelectorAll("[data-automation-id='signInContent']")).some(isElementVisible) ||
-        (Boolean(findCreateAccountSwitchLink(document) || findSignInSwitchLink(document)) &&
+      (docs.some((d) => Array.from(d.querySelectorAll?.("[data-automation-id='signInContent']") || []).some(isElementVisible)) ||
+        (docs.some((d) => Boolean(findCreateAccountSwitchLink(d) || findSignInSwitchLink(d))) &&
           /\/(login|signin|sign-in|register|signup|sign-up|auth|account|candidate-login|applyManually)\b/i.test(
             `${location.pathname || ""}${location.search || ""}${location.hash || ""}`
           )));
@@ -5385,13 +5706,14 @@
         hasSsoAuthGate ||
         isOAuthProviderPage ||
         hasEmailFirstAuth ||
+        consentCheck.required ||
         hasAuthLandingGate) &&
       (!hasCandidateForm || Boolean(document.querySelector("[data-jobify-auth-step-only='true']")));
 
     const inventory = extractFormFieldsInventory(profile, mergedMeta);
     const { nextBtn, submitBtn } = findWizardButtons({ includeDisabled: false });
     const disabledWizard = !nextBtn && !submitBtn ? findWizardButtons({ includeDisabled: true }) : { nextBtn: null, submitBtn: null };
-    const applyBtns = findApplyEntryCandidates(document);
+    const applyBtns = docs.flatMap((d) => findApplyEntryCandidates(d));
     const validationErrors = detectFormValidationErrors(document);
     const hardBlocker = detectHardBlockerChallenge(document);
 
@@ -5401,6 +5723,8 @@
       isSubmittedConfirmation,
       otpChallenge,
       isStandaloneAuthWall,
+      consentRequired: consentCheck.required,
+      captchaPresent: Boolean(hardBlocker.captchaPresent || hardBlocker.blocked),
       authMode: authModeInfo.mode,
       hasGuestAuthBypass,
       hasEmailAuthGate,
@@ -6329,6 +6653,7 @@
 
     const profile = state.profile || {};
     const p = profile.personal || {};
+    const savedAnswers = state.savedAnswers || [];
     const meta = options.topJobMeta || extractJobMetadata(document);
 
     // 1. Run clean deterministic autofill pass first (catches required custom controls & dropdowns without duplicating AI open-ended calls before DIAGNOSE_FORM_ERRORS)
@@ -6434,9 +6759,9 @@
 
       if (isComboboxInput(el)) continue;
 
+      const ctx = getFieldContext(el);
       const curVal = (el.value || "").trim();
       if (flagged && curVal) {
-        const ctx = getFieldContext(el);
         const errLow = getControlValidationErrorText(el, null, true).toLowerCase();
         const fallbackComp = Number(
           meta?.compensation?.midpoint ||
@@ -6461,13 +6786,30 @@
           if (setNativeValue(el, `https://${curVal}`)) healedCount++;
         }
       } else if (!curVal && flagged && el.tagName !== "SELECT" && el.type !== "radio") {
+        let matchedSavedVal = "";
+        const lblLow = String(ctx.fullLabel || "").toLowerCase();
+        for (const sa of savedAnswers) {
+          if (!sa?.questionPattern || !sa?.answer) continue;
+          try {
+            if (new RegExp(sa.questionPattern, "i").test(lblLow)) {
+              matchedSavedVal = sa.answer;
+              break;
+            }
+          } catch (_) {}
+        }
         const fallbackVal =
-          el.type === "url"
-            ? p.linkedin || p.github || "https://github.com/ravitejav-dev"
+          matchedSavedVal ||
+          (el.type === "url"
+            ? p.linkedin || p.github || ""
             : el.type === "number"
               ? String(p.yearsOfExperienceInt || "3")
-              : "Yes — authorized to work in the United States with 3.5+ years of production AI and software engineering experience.";
-        if (setNativeValue(el, fallbackVal)) healedCount++;
+              : "");
+        if (fallbackVal) {
+          if (setNativeValue(el, fallbackVal)) healedCount++;
+        } else {
+          const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+          if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        }
       }
     }
 
@@ -6571,6 +6913,9 @@
     findSsoProviderChoiceButton,
     isOAuthProviderScreen,
     isPasswordTrustedHere,
+    detectGdprConsentRequirement,
+    collectAccessibleSameOriginDocs,
+    isValidExtractedCompany,
     getUnresolvedYesNoQuestions,
     clearUnresolvedYesNoQuestions,
     performOAuthProviderStep,

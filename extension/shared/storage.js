@@ -17,6 +17,7 @@ export const STORAGE_KEYS = {
   APPLICATIONS: "jobify_applications",
   TAILORED_RESUMES: "jobify_tailored_resumes",
   COVER_LETTERS: "jobify_cover_letters",
+  AUDIT_RECORDS: "jobify_audit_records",
   AUTOPILOT_QUEUE: "jobify_autopilot_queue",
   AUTOPILOT_LOGS: "jobify_autopilot_logs",
   INTERVIEW_PREPS: "jobify_interview_preps",
@@ -40,11 +41,12 @@ async function loadOptionalLocalSecrets() {
   return cachedLocalSecrets;
 }
 
-export async function ensureInitialized() {
-  const secrets = await loadOptionalLocalSecrets();
-  const existing = await chrome.storage.local.get(Object.values(KEYS));
+/**
+ * Pure state migration helper (usable in both MV3 service worker and offline tests).
+ * Replaces outdated titles/roles/skills/summaries while preserving user-entered answers and custom uploads.
+ */
+export function migrateStoredState(existing = {}, secrets = {}) {
   const patch = {};
-
   const seededSettings = {
     ...DEFAULT_SETTINGS,
     ...(secrets.geminiApiKey ? { geminiApiKey: secrets.geminiApiKey } : {})
@@ -66,32 +68,64 @@ export async function ensureInitialized() {
     return out;
   };
 
-  if (!existing[KEYS.PROFILE]) {
+  const prevProfile = existing[KEYS.PROFILE];
+  const prevProfileVer = prevProfile?.profileSchemaVersion || 1;
+  const profileNeedsMigration = Boolean(prevProfile && prevProfileVer < PROFILE_SCHEMA_VERSION);
+
+  if (!prevProfile) {
     patch[KEYS.PROFILE] = DEFAULT_PROFILE;
-  } else if ((existing[KEYS.PROFILE].profileSchemaVersion || 1) < PROFILE_SCHEMA_VERSION) {
-    const prev = existing[KEYS.PROFILE];
-    const customResumes = (prev.resumes || []).filter((r) => r.customBase64);
+  } else if (profileNeedsMigration) {
+    const customResumes = (prevProfile.resumes || []).filter((r) => r.customBase64);
+    const mergedPersonal = mergePreservingUser(DEFAULT_PROFILE.personal, prevProfile.personal);
+    // Always overwrite corrected factual employment / experience fields on migration
+    mergedPersonal.currentCompany = DEFAULT_PROFILE.personal.currentCompany;
+    mergedPersonal.currentTitle = DEFAULT_PROFILE.personal.currentTitle;
+    mergedPersonal.yearsOfExperience = DEFAULT_PROFILE.personal.yearsOfExperience;
+    mergedPersonal.yearsOfExperienceInt = DEFAULT_PROFILE.personal.yearsOfExperienceInt;
+    mergedPersonal.yearsOfExperienceRange = DEFAULT_PROFILE.personal.yearsOfExperienceRange;
+    mergedPersonal.totalYearsNumeric = DEFAULT_PROFILE.personal.totalYearsNumeric;
+    mergedPersonal.headline = DEFAULT_PROFILE.personal.headline;
+
+    const mergedAuth = mergePreservingUser(DEFAULT_PROFILE.workAuthAndEEO, prevProfile.workAuthAndEEO);
+    mergedAuth.workAuthConfirmed = true;
+    mergedAuth.authorizedUS = "Yes";
+    mergedAuth.requireSponsorship = "Yes";
+    mergedAuth.visaStatus = "H-1B";
+    mergedAuth.requiresH1BTransfer = true;
+
     patch[KEYS.PROFILE] = {
       ...DEFAULT_PROFILE,
-      ...prev,
+      ...prevProfile,
       profileSchemaVersion: PROFILE_SCHEMA_VERSION,
-      personal: mergePreservingUser(DEFAULT_PROFILE.personal, prev.personal),
-      workAuthAndEEO: mergePreservingUser(DEFAULT_PROFILE.workAuthAndEEO, prev.workAuthAndEEO),
-      preferences: mergePreservingUser(DEFAULT_PROFILE.preferences, prev.preferences),
-      workExperience: Array.isArray(prev.workExperience) && prev.workExperience.length > 0 ? prev.workExperience : DEFAULT_PROFILE.workExperience,
-      projects: Array.isArray(prev.projects) && prev.projects.length > 0 ? prev.projects : DEFAULT_PROFILE.projects,
+      personal: mergedPersonal,
+      workAuthAndEEO: mergedAuth,
+      preferences: mergePreservingUser(DEFAULT_PROFILE.preferences, prevProfile.preferences),
+      summary: DEFAULT_PROFILE.summary,
+      summaryShort: DEFAULT_PROFILE.summaryShort,
+      skillsCategories: DEFAULT_PROFILE.skillsCategories,
+      allSkillsFlat: DEFAULT_PROFILE.allSkillsFlat,
+      workExperience: DEFAULT_PROFILE.workExperience,
+      projects: DEFAULT_PROFILE.projects,
+      education: DEFAULT_PROFILE.education,
+      certifications: DEFAULT_PROFILE.certifications,
       resumes: [...customResumes, ...DEFAULT_PROFILE.resumes]
     };
   }
 
-  if (!existing[KEYS.SETTINGS]) {
+  const prevSet = existing[KEYS.SETTINGS];
+  if (!prevSet) {
     patch[KEYS.SETTINGS] = seededSettings;
   } else {
-    const prevSet = existing[KEYS.SETTINGS];
     const needsSettingsMigration = (prevSet.settingsSchemaVersion || 1) < SETTINGS_SCHEMA_VERSION;
     const needsSecretKey = !prevSet.geminiApiKey && secrets.geminiApiKey;
     const hasRetiredOrSlowModel = /^gemini-(1\.5|2\.0|2\.5|3\.8-flash|3\.6-flash)/i.test(prevSet.primaryModel || "");
-    if (needsSettingsMigration || needsSecretKey || hasRetiredOrSlowModel || prevSet.autoSubmitEnabled === undefined) {
+    if (
+      needsSettingsMigration ||
+      needsSecretKey ||
+      hasRetiredOrSlowModel ||
+      prevSet.autoSubmitEnabled === undefined ||
+      prevSet.tailoringDryRun === undefined
+    ) {
       patch[KEYS.SETTINGS] = {
         ...DEFAULT_SETTINGS,
         ...prevSet,
@@ -101,6 +135,12 @@ export async function ensureInitialized() {
         fallbackChain: DEFAULT_SETTINGS.fallbackChain,
         autopilotMode: needsSettingsMigration ? "full_auto" : prevSet.autopilotMode || "full_auto",
         autoSubmitEnabled: prevSet.autoSubmitEnabled !== undefined ? prevSet.autoSubmitEnabled : true,
+        // Migration must set tailoringDryRun ON for existing installs
+        tailoringDryRun: needsSettingsMigration ? true : prevSet.tailoringDryRun !== false,
+        minMustHaveCoveragePct: prevSet.minMustHaveCoveragePct ?? DEFAULT_SETTINGS.minMustHaveCoveragePct,
+        dailyAutoSubmitCap: prevSet.dailyAutoSubmitCap ?? DEFAULT_SETTINGS.dailyAutoSubmitCap,
+        company30DayCap: prevSet.company30DayCap ?? DEFAULT_SETTINGS.company30DayCap,
+        maxJobAgeHours: prevSet.maxJobAgeHours ?? DEFAULT_SETTINGS.maxJobAgeHours,
         ...(needsSecretKey ? { geminiApiKey: secrets.geminiApiKey } : {})
       };
     }
@@ -122,19 +162,47 @@ export async function ensureInitialized() {
 
   if (!existing[KEYS.SAVED_ANSWERS]) {
     patch[KEYS.SAVED_ANSWERS] = DEFAULT_SAVED_ANSWERS;
-  } else if ((existing[KEYS.PROFILE]?.profileSchemaVersion || 1) < PROFILE_SCHEMA_VERSION) {
-    patch[KEYS.SAVED_ANSWERS] = existing[KEYS.SAVED_ANSWERS].map((sa) => {
-      const defMatch = DEFAULT_SAVED_ANSWERS.find((d) => d.id === sa.id);
-      return defMatch ? { ...sa, questionPattern: defMatch.questionPattern, answer: sa.id === "sa_salary" ? defMatch.answer : sa.answer } : sa;
+  } else if (profileNeedsMigration) {
+    const defaultById = new Map(DEFAULT_SAVED_ANSWERS.map((d) => [d.id, d]));
+    const updated = existing[KEYS.SAVED_ANSWERS].map((sa) => {
+      const defMatch = defaultById.get(sa.id);
+      if (!defMatch) return sa; // Preserve all user-entered custom answers untouched
+      const hasOldClaim = /\b(Senior\s+AI\s+Solutions|3\.5\+?|GlobalLogic\s*\(Client:\s*Google\s+AI\)|10K\+\s+daily)\b/i.test(
+        sa.answer || ""
+      );
+      return {
+        ...sa,
+        questionPattern: defMatch.questionPattern,
+        answer: hasOldClaim || sa.id === "sa_salary" ? defMatch.answer : sa.answer
+      };
     });
+    const seenIds = new Set(updated.map((sa) => sa.id));
+    for (const defSa of DEFAULT_SAVED_ANSWERS) {
+      if (!seenIds.has(defSa.id)) updated.push(defSa);
+    }
+    patch[KEYS.SAVED_ANSWERS] = updated;
   }
+
   if (!existing[KEYS.APPLICATIONS]) patch[KEYS.APPLICATIONS] = [];
-  if (!existing[KEYS.TAILORED_RESUMES]) patch[KEYS.TAILORED_RESUMES] = [];
+  if (!existing[KEYS.TAILORED_RESUMES]) {
+    patch[KEYS.TAILORED_RESUMES] = [];
+  } else if (profileNeedsMigration || existing[KEYS.TAILORED_RESUMES].some((r) => r?.verification?.passed !== true)) {
+    // Invalidate saved tailored resumes that lack a passing verification record
+    patch[KEYS.TAILORED_RESUMES] = existing[KEYS.TAILORED_RESUMES].filter((r) => r?.verification?.passed === true);
+  }
   if (!existing[KEYS.COVER_LETTERS]) patch[KEYS.COVER_LETTERS] = [];
+  if (!existing[KEYS.AUDIT_RECORDS]) patch[KEYS.AUDIT_RECORDS] = [];
   if (!existing[KEYS.INTERVIEW_PREPS]) patch[KEYS.INTERVIEW_PREPS] = [];
   if (!existing[KEYS.AUTOPILOT_QUEUE]) patch[KEYS.AUTOPILOT_QUEUE] = [];
   if (!existing[KEYS.AUTOPILOT_LOGS]) patch[KEYS.AUTOPILOT_LOGS] = [];
 
+  return patch;
+}
+
+export async function ensureInitialized() {
+  const secrets = await loadOptionalLocalSecrets();
+  const existing = await chrome.storage.local.get(Object.values(KEYS));
+  const patch = migrateStoredState(existing, secrets);
   if (Object.keys(patch).length > 0) {
     await chrome.storage.local.set(patch);
   }
@@ -151,10 +219,31 @@ export async function getAllState() {
     applications: raw[KEYS.APPLICATIONS],
     tailoredResumes: raw[KEYS.TAILORED_RESUMES],
     coverLetters: raw[KEYS.COVER_LETTERS],
+    auditRecords: raw[KEYS.AUDIT_RECORDS] || [],
     interviewPreps: raw[KEYS.INTERVIEW_PREPS] || [],
     autopilotQueue: raw[KEYS.AUTOPILOT_QUEUE],
     autopilotLogs: raw[KEYS.AUTOPILOT_LOGS]
   };
+}
+
+export async function saveAuditRecord(record) {
+  const state = await getAllState();
+  const list = [...(state.auditRecords || [])];
+  const existingIdx = record?.id ? list.findIndex((x) => x.id === record.id) : -1;
+  const entry = {
+    ...(existingIdx >= 0 ? list[existingIdx] : {}),
+    id: record?.id || `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    updatedAt: new Date().toISOString(),
+    createdAt: existingIdx >= 0 ? list[existingIdx].createdAt : new Date().toISOString(),
+    ...record
+  };
+  if (existingIdx >= 0) {
+    list[existingIdx] = entry;
+  } else {
+    list.unshift(entry);
+  }
+  await chrome.storage.local.set({ [KEYS.AUDIT_RECORDS]: list.slice(0, 100) });
+  return entry;
 }
 
 export async function updateProfile(nextProfile) {
@@ -223,7 +312,7 @@ export async function upsertApplication(appEntry) {
       stepLabel: appEntry.stepLabel || (appEntry.status === "Applied" ? "Submitted" : appEntry.status || "Bookmarked"),
       detail: appEntry.detail || appEntry.notes || "",
       matchScore: appEntry.matchScore ?? 92,
-      resumeUsed: appEntry.resumeUsed || formatCompanyResumeFileName(appEntry.company),
+      resumeUsed: appEntry.resumeUsed || formatCompanyResumeFileName(appEntry.company, "Resume", state.profile?.personal),
       resumeStatus: appEntry.resumeStatus || (appEntry.status === "Applied" ? "Attached" : "Ready"),
       coverLetterStatus: appEntry.coverLetterStatus || "Optional",
       fieldsReceipt: Array.isArray(appEntry.fieldsReceipt) ? appEntry.fieldsReceipt : [],
