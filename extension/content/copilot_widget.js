@@ -1183,18 +1183,33 @@
         }
       });
 
-      body.querySelector("#jb-btn-auth")?.addEventListener("click", async () => {
-        if (!creds.portalPassword) {
+      body.querySelector("#jb-btn-auth")?.addEventListener("click", async (clickEv) => {
+        let creds = appState.credentials || {};
+        if (!(creds.hasPortalPassword ?? Boolean(creds.portalPassword))) {
           showToast("Set Portal Password in Hub → Vault first", "warn");
           safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "vault" } });
           return;
+        }
+        if (!window.__JOBIFY_ADAPTERS__.isPasswordTrustedHere?.(creds)) {
+          // Unrecognised site: only a real click by the user, plus an explicit yes, unlocks the password here.
+          if (!clickEv.isTrusted) return;
+          const approved = window.confirm(
+            `Let Jobify type your portal password on ${location.hostname}?\n\nOnly approve this if you recognise it as the employer's real careers site.`
+          );
+          if (!approved) return;
+          const trustRes = await safeSendMessage({ type: "TRUST_PASSWORD_HOST" });
+          if (!trustRes?.ok) {
+            showToast(trustRes?.error || "Could not approve this site", "warn");
+            return;
+          }
+          await refreshStateAndAnalyze();
+          creds = appState?.credentials || {};
         }
         const screenNow = window.__JOBIFY_ADAPTERS__.inspectAutonomousScreenState?.(appState.profile, pageMeta);
         if (screenNow?.isStandaloneAuthWall && window.__JOBIFY_ADAPTERS__.performAutonomousAuth) {
           const authRes = await window.__JOBIFY_ADAPTERS__.performAutonomousAuth(creds, {}, appState.profile);
           if (authRes?.savedDomainPassword?.host && authRes?.savedDomainPassword?.password) {
             const nextDomainPw = {
-              ...(creds.domainPasswords || {}),
               [authRes.savedDomainPassword.host]: authRes.savedDomainPassword.password
             };
             await safeSendMessage({
@@ -1353,6 +1368,7 @@
 
     if (activeTab === "profile") {
       const hasSecretPw = Boolean(creds.portalPassword);
+      const pwHiddenHere = !hasSecretPw && Boolean(creds.hasPortalPassword);
       const copyPairs = [
         ["Full Name", p.fullName, p.fullName],
         ["Email", p.email, p.email],
@@ -1361,7 +1377,7 @@
         ["LinkedIn", p.linkedin, p.linkedin],
         ["GitHub", p.github, p.github],
         ["Portfolio", p.portfolio, p.portfolio],
-        ["Portal Password", hasSecretPw ? "••••••••••••" : "Not set", creds.portalPassword || ""]
+        ["Portal Password", hasSecretPw ? "••••••••••••" : pwHiddenHere ? "Hidden on this site" : "Not set", creds.portalPassword || ""]
       ];
 
       body.innerHTML = `
@@ -1710,8 +1726,10 @@
   // Jobify Web Platform <-> Chrome Extension Bridge
   function setupWebAppExtensionBridge() {
     if (!IS_TOP_FRAME) return false;
+    // Trust is decided by origin only. A page-controlled marker (e.g. a
+    // data-jobify-webapp attribute) must never enable this bridge: any website
+    // could set it and then read saved state or launch auto-apply.
     const isWebApp =
-      document.documentElement?.hasAttribute("data-jobify-webapp") ||
       (location.hostname === "127.0.0.1" && location.port === "18765" && (location.pathname === "/" || location.pathname.startsWith("/app"))) ||
       (location.hostname === "localhost" && location.port === "18765" && (location.pathname === "/" || location.pathname.startsWith("/app")));
     if (!isWebApp) return false;
@@ -1787,6 +1805,15 @@
         }
         if (data.type === "JOBIFY_WEB_GET_STATE") {
           const st = await safeSendMessage({ type: "GET_ALL_STATE" });
+          // The page only needs display data. Never hand passwords or API keys to page JS.
+          if (st?.state) {
+            const { credentials = {}, settings = {} } = st.state;
+            st.state = {
+              ...st.state,
+              credentials: { portalEmail: credentials.portalEmail || "" },
+              settings: { ...settings, geminiApiKey: settings.geminiApiKey ? "(set)" : "" }
+            };
+          }
           reply(st);
           return;
         }
