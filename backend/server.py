@@ -5691,6 +5691,7 @@ UNIVERSAL_AUTH_GAUNTLET_HTML = r"""<!DOCTYPE html>
       });
       document.getElementById("sap-accept-btn").addEventListener("click", () => {
         window.__GAUNTLET_AUDIT__.privacyModalAccepted = true;
+        document.getElementById("sap-open-privacy").textContent = "Data privacy statement accepted";
         const cb = document.getElementById("sap-priv-cb");
         cb.disabled = false;
         cb.checked = true;
