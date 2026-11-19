@@ -238,7 +238,7 @@ function openReceiptModal(app) {
     ? app.fieldsReceipt
     : [
         { label: "Full Name", value: STATE?.profile?.personal?.fullName || "Raviteja Velanati" },
-        { label: "Email", value: STATE?.credentials?.portalEmail || "ravitejavelanati11@gmail.com" },
+        { label: "Email", value: STATE?.credentials?.portalEmail || STATE?.profile?.personal?.email || "" },
         { label: "Phone", value: STATE?.profile?.personal?.phone || "(774) 418-6241" },
         { label: "Résumé PDF", value: app.resumeUsed || "Tailored 1-Page ATS PDF" },
         { label: "US Work Auth", value: STATE?.profile?.workAuthAndEEO?.authorizedUS || "Yes" },
@@ -1171,7 +1171,7 @@ function renderTracker(c) {
                                     ? receiptFields
                                     : [
                                         { label: "Full name", value: STATE.profile?.personal?.fullName || "Raviteja Velanati" },
-                                        { label: "Email", value: STATE.credentials?.portalEmail || "ravitejavelanati11@gmail.com" },
+                                        { label: "Email", value: STATE.credentials?.portalEmail || STATE.profile?.personal?.email || "" },
                                         { label: "Phone", value: STATE.profile?.personal?.phone || "(774) 418-6241" },
                                         { label: "Résumé", value: a.resumeUsed || "Tailored 1-Page PDF" },
                                         { label: "Authorized in US", value: "Yes" }

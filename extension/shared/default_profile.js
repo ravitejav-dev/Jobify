@@ -32,7 +32,7 @@ export const DEFAULT_SETTINGS = {
 };
 
 export const DEFAULT_CREDENTIALS_VAULT = {
-  portalEmail: "ravitejavelanati11@gmail.com",
+  portalEmail: "candidate@example.com",
   portalPassword: "", // Loaded from gitignored shared/local_secrets.json or entered once in Jobify Vault UI
   gmailAppPassword: "",
   autoFillPortalSignups: true
@@ -47,7 +47,7 @@ export const DEFAULT_PROFILE = {
     fullName: "Raviteja Velanati",
     preferredName: "Ravi",
     pronouns: "He/Him",
-    email: "ravitejavelanati11@gmail.com",
+    email: "candidate@example.com",
     phone: "(774) 810-8481",
     phoneDigits: "7748108481",
     phoneCountryCode: "+1",
