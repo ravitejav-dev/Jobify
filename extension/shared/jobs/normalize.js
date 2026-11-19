@@ -144,7 +144,7 @@ export function buildJob(raw, source, fetchedAt) {
     source: source.type,
     sourceId: source.id,
     sourceJobId: String(raw.sourceJobId),
-    url: raw.url,
+    url: String(raw.url || "").replace(/^http:\/\//i, "https://"),
     fetchedAt,
     title: String(raw.title || "").trim(),
     company: source.company,

@@ -276,7 +276,7 @@ function jobCard(job) {
       ${blocker ? `<p class="jblock">${icon("alert", 13)}${esc(blocker)}</p>` : `<p class="jstatus">${sponsorshipBadge(job)}${excl.excluded ? badge(excl.reason === "applied" ? "Already applied" : excl.reason === "skipped" ? "Skipped" : "Hidden", "warn") : tracked ? pill(statusOf(tracked)) : ""}${job.staleSince ? badge("Stale", "warn") : ""}</p>`}
       <div class="jcard-tools"><button data-save="${esc(job.id)}" aria-pressed="${saved}">${icon("bookmark", 14)}${saved ? "Saved" : "Save"}</button><button data-open="${esc(job.id)}">${icon("review", 14)}Details</button>${excl.reason === "applied" ? "" : `<button data-mark-applied="${esc(job.id)}">${icon("check", 14)}Applied</button>`}</div>
     </div>
-    <div class="jcard-foot">${avatar(job.company, "sm")}<strong>${esc(job.company)}</strong><span class="spacer"></span><button class="btn small ghosted" data-hide-job="${esc(job.id)}">Pass</button><button class="btn small dark" data-prepare-preview="${esc(job.id)}" ${blocker || !state.connected ? "disabled" : ""} title="${esc(blocker || (state.connected ? (autoNow ? "Auto-apply with every check" : "Prepare in dry run") : "Connect the extension first"))}">Apply</button></div>
+    <div class="jcard-foot">${avatar(job.company, "sm")}<strong>${esc(job.company)}</strong><span class="spacer"></span><a class="icon-btn small open-post" href="${esc(job.url)}" target="_blank" rel="noreferrer" aria-label="Open the original ${esc(job.company)} posting" title="Open original posting">${icon("external", 15)}</a><button class="btn small ghosted" data-hide-job="${esc(job.id)}">Pass</button><button class="btn small dark" data-prepare="${esc(job.id)}" ${blocker || !state.connected ? "disabled" : ""} title="${esc(blocker || (state.connected ? (autoNow ? "Auto-apply with every check" : "Prepare in dry run") : "Connect the extension first"))}">Apply</button></div>
   </article>`;
 }
 
@@ -465,6 +465,7 @@ const views = {
     return `${pageHead("Auto apply", "Jobs run one at a time. Role fit, sponsorship, consent and final checks run before anything is sent.", `<a class="btn" href="#/settings">${icon("settings", 14)}Safety settings</a>`)}${connectNote()}
       <div class="queue-grid"><section class="panel status-card ${dry ? "safe" : "live"}">${icon("shield", 24)}<div><h2>${dry ? "Dry run is on" : autoNow ? "Auto-submit is on" : "Auto-submit is paused"}</h2><p>${dry ? "Every application is prepared and held in Needs you. Nothing is submitted." : autoNow ? "Applications that pass every check are submitted." : "Applications are prepared and held before submit."}</p></div></section>
       ${state.run?.running ? liveRunCard() : section("Current run", "<p class='caption'>Nothing is running. Choose Apply on a job, or paste a link.</p>", canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn small" data-action="open-url-modal">${icon("plus", 14)}Add a link</button>` : "")}</div>
+      ${autoApplyPanel()}
       <div class="section-head"><h2>In flight <span class="count-inline">${flight.length}</span></h2>${IN_EXTENSION ? `<button class="btn small" data-action="resume-queue">Resume paused jobs</button>` : ""}</div>
       ${flight.length ? `<div class="apps-table">${flight.map(applicationRow).join("")}</div>` : `<section class="panel"><p class="caption">No jobs are being prepared.</p></section>`}`;
   },
@@ -534,8 +535,8 @@ const views = {
       ? `<div class="notice">${icon("shield")}<div>${dryRunOn ? `<strong>Dry run is on.</strong> Jobs are prepared and held in Needs you before final submit. Turn it off in <a href="#/settings">Settings</a> when you want Jobify to submit.` : autoSubmitOff ? `<strong>Auto-submit is off.</strong> Turn it on in <a href="#/settings">Settings</a> to allow verified submissions.` : `<strong>Work authorization is not confirmed.</strong> Confirm it in <a href="#/profile">Profile</a> so sponsorship questions do not hold.`}</div></div>`
       : "";
     const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${apps().filter((app) => statusOf(app) === status).length}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => `<article class="board-card">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${app.holdReason ? badge(holdLabel(app), "warn") : ""}</div></article>`).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
-    const headActions = `${canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small" data-action="open-log-app-modal">${icon("plus", 14)}Log application</button>` : ""}<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">Table</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`;
-    return `${pageHead("Tracker", "Every application with its status, the reason and the next step.", headActions)}${connectNote()}${submitNote}${liveRunCard()}${state.trackerView === "board" ? `<div class="board">${board}</div>` : applicationsTable()}`;
+    const headActions = `${canUse("CLEAR_APPLICATIONS") && apps().length ? `<button class="btn small ghosted" data-action="clear-apps">${icon("trash", 14)}Clear all</button>` : ""}${canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small" data-action="open-log-app-modal">${icon("plus", 14)}Log application</button>` : ""}<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">Table</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`;
+    return `${pageHead("Tracker", "Every application with its status, the reason and the next step.", headActions)}${connectNote()}${submitNote}${liveRunCard()}${failureInsights()}${state.trackerView === "board" ? `<div class="board">${board}</div>` : applicationsTable()}`;
   },
   resume() {
     const resumes = state.extension?.tailoredResumes || [];
@@ -875,6 +876,7 @@ async function syncExtension() {
       state.run = response?.autoApplyStatus || state.run;
       await fetchScoresFromExtension();
       if (IN_EXTENSION) {
+        state.autoConfig = (await extensionRequest("GET_AUTO_APPLY_CONFIG").catch(() => null))?.config || state.autoConfig;
         const diag = await extensionRequest("GET_DIAGNOSTICS_LOG").catch(() => null);
         if (diag?.ok && Array.isArray(diag.entries)) state.diagnostics = diag.entries;
       }
@@ -993,6 +995,69 @@ function openLogAppModal() {
   openModal(`<h2>Log external application</h2><p class="caption">Applications logged here are tracked in your pipeline and automatically hidden from Jobs.</p><form data-log-app><div class="form-grid"><label>Company<input name="company" placeholder="e.g. Stripe" required></label><label>Role title<input name="role" placeholder="e.g. Software Engineer" required></label><label class="span-2">Posting URL<input name="url" type="url" placeholder="https://..."></label><label>Location<input name="location" placeholder="Remote / City"></label><label>Stage<select name="status">${APP_STAGES.map((s) => `<option value="${esc(s)}" ${s === "Applied" ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label></div><div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button><button class="btn primary" type="submit">Save application</button></div></form>`);
 }
 
+const failingApps = () => apps().filter((app) => ["Failed", "Needs You"].includes(statusOf(app)));
+
+function failureGroups() {
+  const groups = new Map();
+  for (const app of failingApps()) {
+    const key = app.holdReason || (statusOf(app) === "Failed" ? "failed_" + String(app.stepLabel || app.detail || "unknown").toLowerCase().replace(/[^a-z]+/g, "_").slice(0, 40) : "needs_review");
+    if (!groups.has(key)) groups.set(key, { key, label: HOLD_TEXT[app.holdReason] || (app.holdReason ? app.holdReason.replace(/_/g, " ") : app.stepLabel || "Failed"), apps: [] });
+    groups.get(key).apps.push(app);
+  }
+  return [...groups.values()].sort((a, b) => b.apps.length - a.apps.length);
+}
+
+function autoApplyPanel() {
+  if (!canUse("SET_AUTO_APPLY_CONFIG")) return "";
+  const c = state.autoConfig || { enabled: false, minScore: 70, dailyCap: 10, intervalMinutes: 60, filters: {} };
+  const last = c.lastRun;
+  const hasFilters = c.filters && Object.keys(c.filters).length;
+  return `<form class="panel auto-form" data-auto-config><div class="panel-head"><h2>Auto Apply</h2>${badge(c.enabled ? "On" : "Off", c.enabled ? "ok" : "neutral")}</div>
+    <p class="caption">When on, Jobify picks unapplied jobs from your live feed that pass every check and meet your match score, then prepares them one at a time. ${state.extension?.settings?.tailoringDryRun === false ? "Dry run is off, so jobs that pass the final checks are submitted." : "Dry run is on, so each job is held for your review before submit."}</p>
+    <div class="form-grid">
+      <label class="toggle-row span-2"><input type="checkbox" name="enabled" ${c.enabled ? "checked" : ""}><span><strong>Run Auto Apply on a schedule</strong><small>Skips blocked roles, jobs you already applied to, and jobs below the match score.</small></span></label>
+      <label>Minimum match score<input name="minScore" type="number" min="0" max="100" value="${Number(c.minScore)}"></label>
+      <label>Jobs per day<input name="dailyCap" type="number" min="1" max="50" value="${Number(c.dailyCap)}"></label>
+      <label>Check every<select name="intervalMinutes">${[[30, "30 minutes"], [60, "hour"], [180, "3 hours"], [720, "12 hours"]].map(([v, l]) => `<option value="${v}" ${Number(c.intervalMinutes) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="toggle-row"><input type="checkbox" name="useFilters" ${hasFilters ? "checked" : ""}><span><strong>Use my current Browse filters</strong><small>${hasFilters ? "Saved filters are in use." : "Uses all live jobs."}</small></span></label>
+    </div>
+    <div class="form-actions"><button class="btn dark" type="submit">Save</button><button class="btn" type="button" data-action="run-auto-apply" ${state.connected ? "" : "disabled"}>${icon("play", 14)}Run now</button>${last ? `<span class="caption">Last run ${esc(ago(last.at))}: ${plural(last.queued, "job")} queued${last.reason ? ` · ${esc(last.reason)}` : ""}</span>` : ""}</div></form>`;
+}
+
+function failureInsights() {
+  const groups = failureGroups();
+  if (!groups.length) return "";
+  const total = failingApps().length;
+  return `<section class="panel insights"><div class="panel-head"><h2>What went wrong <span class="count-inline">${total}</span></h2><button class="btn small" data-action="failure-report">${icon("download", 14)}Download report</button></div>
+    <div class="insight-bars">${groups.slice(0, 8).map((group) => `<div class="insight"><div class="insight-top"><strong>${esc(group.label)}</strong><span>${group.apps.length}</span></div><div class="bar"><i style="width:${Math.round((group.apps.length / total) * 100)}%"></i></div><small>${esc(group.apps.slice(0, 3).map((app) => app.company).join(", "))}${group.apps[0]?.detail ? ` · ${esc(group.apps[0].detail.slice(0, 110))}` : ""}</small></div>`).join("")}</div></section>`;
+}
+
+function downloadFailureReport() {
+  const report = {
+    generatedAt: new Date().toISOString(),
+    totals: Object.fromEntries(["Submitted", "In Flight", "Needs You", "Failed", "Skipped", "Saved"].map((s) => [s, apps().filter((app) => statusOf(app) === s).length])),
+    groups: failureGroups().map((group) => ({
+      reason: group.key,
+      label: group.label,
+      count: group.apps.length,
+      examples: group.apps.slice(0, 20).map((app) => ({ company: app.company, role: app.role, ats: app.ats, url: app.url, status: app.status, stepLabel: app.stepLabel, detail: app.detail, updatedAt: app.updatedAt, unresolvedFields: (app.fieldResults || []).filter((f) => f.status === "unresolved").map((f) => ({ label: f.label, reason: f.reason })) }))
+    }))
+  };
+  const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `jobify-failure-report-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast("Failure report downloaded. It contains job details only, no passwords.");
+}
+
+function openClearAppsModal() {
+  const count = apps().length;
+  openModal(`<h2>Clear all ${plural(count, "application")}?</h2><p>This empties your tracker in this browser. It can't be undone. The jobs stay hidden in Browse jobs, so anything you applied to won't come back. Applications already sent to employers are not affected.</p>${failingApps().length ? `<p class="caption">${plural(failingApps().length, "application")} failed or need you. Download the failure report first if you want to keep a record.</p>` : ""}<div class="modal-actions">${failingApps().length ? `<button class="btn" data-action="failure-report">${icon("download", 14)}Download report</button>` : ""}<button class="btn" data-close-modal>Cancel</button><button class="btn danger-btn" data-action="confirm-clear-apps">Clear ${count}</button></div>`);
+}
+
 function bulkPreview(ids = [...state.checked]) {
   const jobs = ids.map((id) => scoredJob(findJob(id))).filter(Boolean);
   const eligible = jobs.filter((job) => !job.match.blockers.length);
@@ -1011,7 +1076,7 @@ async function prepareJobs(ids) {
     if (!response?.ok) throw new Error(response?.error || "The extension could not start this job.");
     queued++;
   }
-  toast(`${plural(queued, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}`);
+  toast(`${plural(queued, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}. Track progress in Tracker.`);
   state.checked.clear();
   await syncExtension();
 }
@@ -1191,7 +1256,22 @@ document.addEventListener("click", async (event) => {
     if (action === "palette") openPalette();
     if (action === "menu") document.body.classList.toggle("nav-open");
     if (action === "bulk") bulkPreview();
-    if (action === "bulk-top") bulkPreview(rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5).map((job) => job.id));
+    if (action === "bulk-top") await prepareJobs(rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5).map((job) => job.id));
+    if (action === "clear-apps") openClearAppsModal();
+    if (action === "confirm-clear-apps") {
+      const result = await extensionRequest("CLEAR_APPLICATIONS");
+      if (!result?.ok) throw new Error(result?.error || "Applications could not be cleared.");
+      $("#modal").close();
+      state.manualApplied = (await readUserLists()).manualApplied || [];
+      toast(`Cleared ${plural(result.cleared, "application")}. Those jobs stay hidden in Browse.`);
+      await syncExtension();
+    }
+    if (action === "failure-report") downloadFailureReport();
+    if (action === "run-auto-apply") {
+      const result = await extensionRequest("RUN_AUTO_APPLY_NOW");
+      toast(result?.result?.queued ? `Queued ${plural(result.result.queued, "job")}` : result?.result?.reason || "Nothing to queue right now");
+      await syncExtension();
+    }
     if (action === "print") window.print();
     if (action === "resume-queue") { const r = await extensionRequest("RESUME_PAUSED_QUEUE"); toast(`${plural(r?.resumed || 0, "paused job")} resumed`); await syncExtension(); }
     if (action === "stop") { await extensionRequest("JOBIFY_WEB_STOP_AUTO_APPLY"); toast("Stopping the current run"); }
@@ -1295,6 +1375,14 @@ document.addEventListener("submit", async (event) => {
       if (!resp?.ok) throw new Error(resp?.error || "Could not launch job URL.");
       toast(autoSubmit ? "Auto-applying to job URL..." : "Preparing job in dry run...");
       await syncExtension();
+    } else if (form.matches("[data-auto-config]")) {
+      const fd = new FormData(form);
+      const filters = fd.get("useFilters") === "on" ? Object.fromEntries(Object.entries(state.filters).filter(([key]) => !["hideApplied", "onlySaved", "onlyNew", "sortBy"].includes(key))) : {};
+      const resp = await extensionRequest("SET_AUTO_APPLY_CONFIG", { enabled: fd.get("enabled") === "on", minScore: Number(fd.get("minScore")), dailyCap: Number(fd.get("dailyCap")), intervalMinutes: Number(fd.get("intervalMinutes")), filters });
+      if (!resp?.ok) throw new Error(resp?.error || "Auto Apply settings could not be saved.");
+      state.autoConfig = resp.config;
+      toast(resp.config.enabled ? "Auto Apply is on" : "Auto Apply is off");
+      render();
     } else if (form.matches("[data-log-app]")) {
       const fd = new FormData(form);
       const status = String(fd.get("status") || "Applied");

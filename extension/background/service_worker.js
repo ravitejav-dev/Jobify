@@ -52,6 +52,7 @@ import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
 import { feedSummary } from "../shared/jobs/pipeline.js";
 import { JOB_SOURCES } from "../shared/jobs/registry.js";
+import { isJobExcluded } from "../shared/jobs/applied_match.js";
 import {
   TRUSTED_ATS_HOST_SUFFIXES,
   hostFromUrl,
@@ -232,7 +233,77 @@ chrome.runtime.onInstalled.addListener(async () => {
 }
 });
 
+// ===== Auto Apply: picks fitting jobs from the live feed on a schedule =====
+const AUTO_APPLY_CONFIG_KEY = "jobify_auto_apply_config";
+const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
+const AUTO_APPLY_ALARM = "jobify_auto_discovery";
+const DEFAULT_AUTO_APPLY_CONFIG = { enabled: false, minScore: 70, dailyCap: 10, intervalMinutes: 60, filters: {}, lastRun: null };
+
+async function getAutoApplyConfig() {
+  const stored = (await chrome.storage.local.get(AUTO_APPLY_CONFIG_KEY))[AUTO_APPLY_CONFIG_KEY];
+  return { ...DEFAULT_AUTO_APPLY_CONFIG, ...(stored || {}) };
+}
+
+async function scheduleAutoApply(config) {
+  await chrome.alarms.clear(AUTO_APPLY_ALARM);
+  if (config.enabled) await chrome.alarms.create(AUTO_APPLY_ALARM, { delayInMinutes: 1, periodInMinutes: Math.max(15, Number(config.intervalMinutes) || 60) });
+}
+
+function launchJobInBackground(job, appId) {
+  return enqueueAutoApplyTask(async () => {
+    await runLedger.dequeue(appId);
+    const latest = await getAllState();
+    const tab = await chrome.tabs.create({ url: job.url, active: false });
+    try {
+      await waitForTabComplete(tab.id, 18000);
+      await ensureTabScripts(tab.id);
+      const out = await runFullAutoApplyWorkflow(tab.id, {
+        _fromQueue: true,
+        silentBackground: true,
+        applicationId: appId,
+        autoSubmit: latest.settings?.tailoringDryRun === false && latest.settings?.autoSubmitEnabled !== false,
+        tailorResume: true,
+        jobMeta: { company: job.company, title: job.title, location: job.location, ats: job.ats, url: job.url, description: job.description, matchScore: job.matchScore ?? null }
+      });
+      if (!out?.blockedByCaptcha && !out?.pausedForOtp) chrome.tabs.remove(out?.tabId || tab.id).catch((err) => noteIgnoredError("worker:launchJobInBackground", err));
+      return out;
+    } catch (err) {
+      await upsertApplication({ id: appId, status: "Failed", pipelineStage: "failed", stepLabel: "Failed", detail: err?.message || "The job page could not be opened." });
+      chrome.tabs.remove(tab.id).catch((closeErr) => noteIgnoredError("worker:launchJobInBackground", closeErr));
+      return { ok: false, error: err?.message };
+    }
+  });
+}
+
+async function runAutoApplyDiscovery({ manual = false } = {}) {
+  const config = await getAutoApplyConfig();
+  if (!config.enabled && !manual) return { queued: 0, reason: "Auto Apply is off." };
+  const state = await getAllState();
+  const lists = (await chrome.storage.local.get(HUB_LISTS_KEY))[HUB_LISTS_KEY] || {};
+  const evidenceBank = resolveRuntimeEvidenceBank(await loadLocalEvidenceBank(), state);
+  const { jobs } = await getRankedJobs(state.profile, { ...(config.filters || {}), limit: 400 }, evidenceBank);
+  const today = new Date().toDateString();
+  const usedToday = (state.applications || []).filter((app) => app.autoDiscovered && new Date(app.createdAt || 0).toDateString() === today).length;
+  const room = Math.max(0, Number(config.dailyCap) - usedToday);
+  const picks = jobs
+    .filter((job) => !job.match?.blockers?.length && Number.isFinite(job.matchScore) && job.matchScore >= Number(config.minScore))
+    .filter((job) => !isJobExcluded(job, { applications: state.applications || [], manualApplied: lists.manualApplied || [], hiddenIds: lists.hiddenIds || [] }).excluded)
+    .slice(0, room);
+  for (const job of picks) {
+    const app = await upsertApplication({ company: job.company, role: job.title, location: job.location, ats: job.ats, url: job.url, status: "In Flight", pipelineStage: "in_flight", stepLabel: "Queued by Auto Apply", detail: `Picked automatically: ${job.matchScore}% evidence match.`, matchScore: job.matchScore, autoDiscovered: true });
+    await runLedger.enqueue({ id: app.id, url: job.url, jobMeta: { company: job.company, title: job.title, url: job.url }, options: {} });
+    launchJobInBackground(job, app.id).catch((err) => noteIgnoredError("worker:runAutoApplyDiscovery", err));
+  }
+  const lastRun = { at: new Date().toISOString(), considered: jobs.length, queued: picks.length, usedToday: usedToday + picks.length, reason: picks.length ? "" : room ? "No unapplied jobs met the match threshold." : "Daily limit reached." };
+  await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: { ...config, lastRun } });
+  return lastRun;
+}
+
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === AUTO_APPLY_ALARM) {
+    runAutoApplyDiscovery().catch((err) => noteIgnoredError("worker:autoApplyAlarm", err));
+    return;
+  }
   if (alarm.name === "jobify_autopilot_schedule") {
     await appendAutopilotLog("Scheduled Autopilot alarm triggered — processing queue.", "info");
     runAutopilotQueue().catch((err) => appendAutopilotLog(`Autopilot error: ${err.message}`, "error"));
@@ -3794,6 +3865,44 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         pendingAutoApplyCount = 0;
         await runLedger.clearQueue();
         return { ok: true, stopping: true };
+      }
+
+      case "GET_AUTO_APPLY_CONFIG": {
+        return { ok: true, config: await getAutoApplyConfig() };
+      }
+
+      case "SET_AUTO_APPLY_CONFIG": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const current = await getAutoApplyConfig();
+        const next = {
+          ...current,
+          enabled: Boolean(payload.enabled),
+          minScore: Math.min(100, Math.max(0, Number(payload.minScore ?? current.minScore))),
+          dailyCap: Math.min(50, Math.max(1, Number(payload.dailyCap ?? current.dailyCap))),
+          intervalMinutes: Math.min(1440, Math.max(15, Number(payload.intervalMinutes ?? current.intervalMinutes))),
+          filters: payload.filters && typeof payload.filters === "object" ? payload.filters : current.filters
+        };
+        await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: next });
+        await scheduleAutoApply(next);
+        return { ok: true, config: next };
+      }
+
+      case "RUN_AUTO_APPLY_NOW": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        return { ok: true, result: await runAutoApplyDiscovery({ manual: true }) };
+      }
+
+      case "CLEAR_APPLICATIONS": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const current = await getAllState();
+        const lists = (await chrome.storage.local.get(HUB_LISTS_KEY))[HUB_LISTS_KEY] || {};
+        // Cleared jobs stay hidden from Browse so nothing already applied to comes back.
+        const remembered = [...(lists.manualApplied || [])];
+        for (const app of current.applications || []) {
+          if (app.url || app.company) remembered.push({ id: app.id, url: app.url || "", company: app.company || "", title: app.role || "", markedAt: new Date().toISOString(), fromClear: true });
+        }
+        await chrome.storage.local.set({ [HUB_LISTS_KEY]: { ...lists, manualApplied: remembered }, [STORAGE_KEYS.APPLICATIONS]: [] });
+        return { ok: true, cleared: (current.applications || []).length };
       }
 
       case "GET_RUN_RECOVERY": {
