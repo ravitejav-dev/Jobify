@@ -218,7 +218,7 @@ async function main() {
   const PART_A_IDS = [
     "1b", "2", "3", "3b", "3c", "4", "5", "6", "6b", "lever",
     "6c", "6e", "6d", "6f", "6g", "6h", "7", "7b", "7c", "7d",
-    "7e", "7f", "7g", "7g-i", "7g-ii", "7h", "7i"
+    "7e", "7f", "7g", "7g-i", "7g-ii", "7h", "7i", "7j"
   ];
   const NEED_PART_A = shouldRunSection(PART_A_IDS);
 
@@ -2059,7 +2059,7 @@ async function main() {
 
     // 5c. Jobify Autonomous Platform (Tsenta + Jobright AI Edition at http://127.0.0.1:18765/) + White Theme + Interview Prep + Multi-Platform & 128 Staffing Agencies + Silent Background Pipeline Verification
     await runSection("7c", "Jobify Autonomous Web Platform (127.0.0.1:18765)", async () => {
-    const webAppCdp = await openTabAndConnect("http://127.0.0.1:18765/");
+    const webAppCdp = await openTabAndConnect("http://127.0.0.1:18765/legacy");
     let webAppAudit = null;
     for (let w = 0; w < 25; w++) {
       await sleep(300);
@@ -2323,6 +2323,45 @@ async function main() {
       throw new Error(`Jobify Autonomous Platform or Silent Pipeline verification failed: exceptions=${JSON.stringify(webAppCdp.exceptions)} webAppAudit=${JSON.stringify(webAppAudit)} flow=${JSON.stringify(autonomousFlowAudit)}`);
     }
     webAppCdp.close();
+    });
+
+    await runSection("7j", "New Web App, Bridge & Static Boundaries", async () => {
+    const appCdp = await openTabAndConnect("http://127.0.0.1:18765/#/tracker");
+    let appAudit = null;
+    for (let i = 0; i < 30; i++) {
+      await sleep(250);
+      appAudit = await appCdp.eval(`(async () => ({
+        connected: Boolean(document.querySelector(".connection.on")),
+        title: document.querySelector("main h1")?.innerText || "",
+        tabs: [...document.querySelectorAll("[role=tab]")].map((tab) => tab.firstChild.textContent),
+        counts: [...document.querySelectorAll("[role=tab] span")].reduce((sum, item) => sum + Number(item.textContent), 0),
+        navLinks: document.querySelectorAll(".sidebar nav a").length,
+        badProxy: (await fetch("/api/source-proxy?url=" + encodeURIComponent("https://example.com/"))).status,
+        secretFile: (await fetch("/shared/local_secrets.json")).status,
+        evidenceFile: (await fetch("/shared/local_evidence.json")).status,
+        traversal: (await fetch("/shared/..%2f..%2fmanifest.json")).status,
+        encodedSecret: (await fetch("/shared/jobs/..%2flocal_secrets.json")).status,
+        competitorCopy: /simplify|tsenta/i.test(document.documentElement.outerHTML)
+      }))()`);
+      if (appAudit?.connected && appAudit.counts > 0) break;
+    }
+    console.log("7j. ✅ New web app verified:", JSON.stringify(appAudit));
+    appCdp.close();
+    if (
+      !appAudit?.connected ||
+      appAudit.title !== "Tracker" ||
+      appAudit.tabs.join("|") !== "In Flight|Needs You|Submitted|Failed|Skipped" ||
+      appAudit.counts < 1 ||
+      appAudit.navLinks !== 9 ||
+      appAudit.badProxy !== 403 ||
+      appAudit.secretFile !== 404 ||
+      appAudit.evidenceFile !== 404 ||
+      appAudit.traversal !== 404 ||
+      appAudit.encodedSecret !== 404 ||
+      appAudit.competitorCopy
+    ) {
+      throw new Error(`New web app assertion failed: ${JSON.stringify(appAudit)}`);
+    }
     });
 
     // 7d. Universal Multi-Portal Login & Create-Account Hardening Gauntlet (Workday beecatcher + React focusout + click_filter reuse + duplicate recovery, Oracle Email-First + Consent Checkbox, SAP Privacy Modal + Password Policy Auto-Upgrade, and Manual Autofill Page Auth-Wall Continuation)
@@ -2654,7 +2693,7 @@ async function main() {
     await foreignCdp.eval(`document.documentElement.setAttribute("data-jobify-webapp", "true")`);
     const foreignAns = await foreignCdp.eval(askBridge, 8000);
     foreignCdp.close();
-    const trustedCdp = await openTabAndConnect("http://127.0.0.1:18765/");
+    const trustedCdp = await openTabAndConnect("http://127.0.0.1:18765/legacy");
     await sleep(1200);
     const trustedAns = await trustedCdp.eval(askBridge, 8000);
     trustedCdp.close();
