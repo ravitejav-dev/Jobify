@@ -6,19 +6,21 @@ import crypto from "node:crypto";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
-import { verifyTailoredResume, verifyCoverLetter, verifyScreeningAnswer, countPdfPages } from "../extension/shared/resume_verifier.js";
+import { verifyTailoredResume, verifyCoverLetter, verifyScreeningAnswer, countPdfPages, classifyWorkAuthorizationQuestion } from "../extension/shared/resume_verifier.js";
 import {
   analyzeJobPosting,
   mapRequirementsToEvidence,
   evaluateEligibility,
   runVerifiedTailoringPipeline,
   answerVerifiedApplicationQuestion,
-  evaluateFinalSubmitGate
+  evaluateFinalSubmitGate,
+  extractMinimumYearsRequired,
+  classifyJobSponsorshipAndWorkAuth
 } from "../extension/shared/verified_tailor.js";
 import { analyzeJobKeywords, scoreResumeATS, evaluateJobMatch } from "../extension/shared/ats_analyzer.js";
 import { buildPureJsResumePdfBase64 } from "../extension/shared/pdf_generator.js";
 import { migrateStoredState, STORAGE_KEYS } from "../extension/shared/storage.js";
-import { DEFAULT_SETTINGS, PROFILE_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION } from "../extension/shared/default_profile.js";
+import { DEFAULT_PROFILE, DEFAULT_SETTINGS, PROFILE_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION } from "../extension/shared/default_profile.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -986,7 +988,8 @@ function createDomEnvironment(url = "https://careers-americas.icims.com/jobs/255
     pageYOffset: 0,
     URL,
     CSS: { escape: (s) => String(s) },
-    navigator: { userAgent: "node-test" }
+    navigator: { userAgent: "node-test" },
+    __JOBIFY_WORK_AUTH_CLASSIFIER__: classifyWorkAuthorizationQuestion
   };
   winObj.window = winObj;
 
@@ -1564,6 +1567,7 @@ test("16. Confirmed H-1B rules handle sponsorship conflicts, compliance question
     const a = analyzeJobPosting({ company: "NoSponsorCo", title: "AI Engineer", description: desc }, h1bBank);
     const e = evaluateEligibility(a, mapRequirementsToEvidence(a, h1bBank), {});
     assert.equal(e.eligible, false);
+    assert.equal(e.decision, "skip");
     assert.equal(e.holdReason, "sponsorship_conflict");
   }
 
@@ -1777,4 +1781,219 @@ test("17. iCIMS regression gates: same-origin iframe, bad extraction hold, zero-
   assert.equal(loginScreen.hasCandidateForm, false);
   assert.equal(loginScreen.jobMeta.company, "Atlassian");
   assert.equal(loginScreen.jobMeta.pageType, "auth_wall");
+});
+
+test("18. Audit Findings 1 & 2: without-sponsorship returns No and employer-restriction holds across both answer paths", async () => {
+  const h1bBank = {
+    ...makeSyntheticEvidenceBank(),
+    workAuthorization: {
+      status: "confirmed",
+      authorizedToWorkInUS: true,
+      requiresSponsorship: true,
+      currentVisaStatus: "H-1B",
+      requiresH1BTransfer: true,
+      isUSCitizenOrPR: false
+    }
+  };
+  const h1bProfile = {
+    ...DEFAULT_PROFILE,
+    workAuthAndEEO: {
+      ...DEFAULT_PROFILE.workAuthAndEEO,
+      workAuthConfirmed: true,
+      authorizedUS: "Yes",
+      requireSponsorship: "Yes",
+      visaStatus: "H-1B",
+      requiresH1BTransfer: true,
+      citizenship: "India"
+    }
+  };
+
+  const dom = createDomEnvironment("https://boards.greenhouse.io/qualifyco/jobs/1801");
+  const adapters = dom.loadAdapters();
+
+  const cases = [
+    {
+      label: "Are you authorized to work in the US without sponsorship?",
+      expectedAction: "answer",
+      expectedAnswer: "No"
+    },
+    {
+      label: "Are you authorized to work in the United States without employer sponsorship now or in the future?",
+      expectedAction: "answer",
+      expectedAnswer: "No"
+    },
+    {
+      label: "Can you work in the US without visa sponsorship?",
+      expectedAction: "answer",
+      expectedAnswer: "No"
+    },
+    {
+      label: "Will you be able to work without sponsorship?",
+      expectedAction: "answer",
+      expectedAnswer: "No"
+    },
+    {
+      label: "Do you have unrestricted work authorization in the US?",
+      expectedAction: "hold",
+      expectedHoldReason: "employer_restricted_work_authorization"
+    },
+    {
+      label: "Are you authorized to work for any employer in the United States?",
+      expectedAction: "hold",
+      expectedHoldReason: "employer_restricted_work_authorization"
+    },
+    {
+      label: "Are you legally authorized to work in the United States?",
+      expectedAction: "answer",
+      expectedAnswer: "Yes"
+    }
+  ];
+
+  for (const row of cases) {
+    const shared = classifyWorkAuthorizationQuestion(row.label, h1bBank.workAuthorization, { hasOptions: true });
+    const adapterShared = adapters.classifyWorkAuthorizationQuestion(row.label, h1bBank.workAuthorization, { hasOptions: true });
+    assert.deepEqual(adapterShared, shared, `Shared classifier mismatch for: ${row.label}`);
+
+    const qaRes = await answerVerifiedApplicationQuestion({
+      questionCtx: { label: row.label, options: ["Yes", "No"] },
+      evidenceBank: h1bBank,
+      savedAnswers: []
+    });
+    const ctx = {
+      primaryLabel: row.label,
+      fullLabel: row.label,
+      helperText: "",
+      name: "work_auth_q",
+      id: "work_auth_q",
+      type: "select-one",
+      tagName: "SELECT"
+    };
+    const fieldRes = adapters.resolveDesiredValueForField(ctx, h1bProfile, null, null);
+    const ynRes = adapters.resolveBinaryYesNoFallback(row.label, h1bProfile);
+
+    if (row.expectedAction === "answer") {
+      assert.equal(qaRes.ok, true, `Expected answer for: ${row.label}`);
+      assert.equal(qaRes.answer, row.expectedAnswer, `QA wrong answer for: ${row.label}`);
+      assert.equal(Array.isArray(fieldRes), true, `Expected array from resolveDesiredValueForField for: ${row.label}`);
+      assert.equal(fieldRes[0], row.expectedAnswer, `Form field resolver mismatch for: ${row.label}`);
+      assert.equal(Array.isArray(ynRes), true, `Expected array from resolveBinaryYesNoFallback for: ${row.label}`);
+      assert.equal(ynRes[0], row.expectedAnswer, `Yes/No resolver mismatch for: ${row.label}`);
+    } else {
+      assert.equal(qaRes.ok, false, `Expected hold for: ${row.label}`);
+      assert.equal(qaRes.holdReason, row.expectedHoldReason, `Wrong holdReason for: ${row.label}`);
+      assert.equal(Boolean(fieldRes && fieldRes.skip === true), true, `Form field resolver should hold ({skip:true}) for: ${row.label}`);
+      assert.equal(ynRes, null, `Yes/No resolver should hold (null) for: ${row.label}`);
+    }
+  }
+});
+
+test("19. Audit Finding 3: restrictive no-sponsorship & citizenship sentences skip, allowed pass, ambiguous hold", () => {
+  const h1bBank = {
+    ...makeSyntheticEvidenceBank(),
+    workAuthorization: {
+      status: "confirmed",
+      authorizedToWorkInUS: true,
+      requiresSponsorship: true,
+      currentVisaStatus: "H-1B",
+      requiresH1BTransfer: true,
+      isUSCitizenOrPR: false
+    }
+  };
+  const baseStack = "Build distributed systems with Python, TypeScript, React, FastAPI, Docker, and Kubernetes. ";
+
+  const restrictiveCases = [
+    "We are not able to sponsor visas.",
+    "Sponsorship is not available for this role.",
+    "We do not sponsor.",
+    "Applicants must not require sponsorship now or in the future.",
+    "We will not transfer H-1B visas.",
+    "US citizens only.",
+    "Must be a U.S. citizen.",
+    "Green card holders only.",
+    "Applicants must be US citizens or permanent residents.",
+    "We are unable to provide immigration sponsorship.",
+    "Visa sponsorship is not provided.",
+    "We cannot sponsor H-1B visas.",
+    "No visa sponsorship available.",
+    "Applicants must be authorized to work in the United States without sponsorship.",
+    "No H-1B sponsorship or transfers."
+  ];
+
+  for (const sentence of restrictiveCases) {
+    const cls = classifyJobSponsorshipAndWorkAuth(baseStack + sentence, h1bBank.workAuthorization);
+    assert.equal(cls.code, "sponsorship_conflict", `Expected sponsorship_conflict for: ${sentence}`);
+    assert.equal(cls.decision, "skip", `Expected decision=skip for: ${sentence}`);
+    const analysis = analyzeJobPosting({ company: "TestCo", title: "Software Engineer", description: baseStack + sentence }, h1bBank);
+    const elig = evaluateEligibility(analysis, mapRequirementsToEvidence(analysis, h1bBank), {});
+    assert.equal(elig.eligible, false, `Expected ineligible for: ${sentence}`);
+    assert.equal(elig.decision, "skip", `Expected decision=skip for: ${sentence}`);
+    assert.equal(elig.holdReason, "sponsorship_conflict", `Expected sponsorship_conflict for: ${sentence}`);
+  }
+
+  const allowedCases = [
+    "We sponsor H-1B transfers.",
+    "Visa sponsorship is available.",
+    "Must be authorized to work in the United States."
+  ];
+
+  for (const sentence of allowedCases) {
+    const analysis = analyzeJobPosting({ company: "SponsorCo", title: "Software Engineer", description: baseStack + sentence }, h1bBank);
+    const elig = evaluateEligibility(analysis, mapRequirementsToEvidence(analysis, h1bBank), {});
+    assert.equal(elig.eligible, true, `Expected eligible for: ${sentence} (got ${elig.holdReason})`);
+  }
+
+  const ambiguousDesc =
+    baseStack +
+    "Work authorization with or without sponsorship considered; ITAR export control requirements may apply depending on project.";
+  const ambAnalysis = analyzeJobPosting({ company: "AmbCo", title: "Software Engineer", description: ambiguousDesc }, h1bBank);
+  const ambElig = evaluateEligibility(ambAnalysis, mapRequirementsToEvidence(ambAnalysis, h1bBank), {});
+  assert.equal(ambElig.eligible, false);
+  assert.equal(ambElig.decision, "hold");
+  assert.equal(ambElig.holdReason, "sponsorship_ambiguous");
+});
+
+test("20. Audit Finding 4: minimum-years extractor handles numbers, ranges, or-more, number words, and ignores age", () => {
+  const h1bBank = {
+    ...makeSyntheticEvidenceBank(),
+    workAuthorization: {
+      status: "confirmed",
+      authorizedToWorkInUS: true,
+      requiresSponsorship: true,
+      currentVisaStatus: "H-1B",
+      requiresH1BTransfer: true,
+      isUSCitizenOrPR: false
+    }
+  };
+  const baseStack = "Build LLM evaluation pipelines in Python, TypeScript, React, FastAPI, Docker, and Kubernetes. ";
+
+  const knockoutCases = [
+    { text: "5 years of experience required.", expectedMin: 5 },
+    { text: "5-7 years of software engineering experience.", expectedMin: 5 },
+    { text: "Four or more years of experience.", expectedMin: 4 },
+    { text: "4 or more years of experience.", expectedMin: 4 },
+    { text: "5 yrs experience in Python.", expectedMin: 5 },
+    { text: "At least five years of experience.", expectedMin: 5 },
+    { text: "Senior engineer with 8 years of experience.", expectedMin: 8 }
+  ];
+
+  for (const row of knockoutCases) {
+    assert.deepEqual(extractMinimumYearsRequired(baseStack + row.text), [row.expectedMin], `Extractor mismatch for: ${row.text}`);
+    const analysis = analyzeJobPosting({ company: "YearsCo", title: "Software Engineer", description: baseStack + row.text }, h1bBank);
+    const elig = evaluateEligibility(analysis, mapRequirementsToEvidence(analysis, h1bBank), {});
+    assert.equal(elig.eligible, false, `Expected knockout for: ${row.text}`);
+    assert.equal(elig.holdReason, "minimum_years_conflict", `Expected minimum_years_conflict for: ${row.text}`);
+  }
+
+  const allowedCases = [
+    { text: "3+ years of software engineering experience.", expectedYears: [3] },
+    { text: "2-3 years of software engineering experience.", expectedYears: [2] },
+    { text: "Applicants must be at least 18 years of age.", expectedYears: [] }
+  ];
+
+  for (const row of allowedCases) {
+    assert.deepEqual(extractMinimumYearsRequired(baseStack + row.text), row.expectedYears, `Allowed extractor mismatch for: ${row.text}`);
+    const analysis = analyzeJobPosting({ company: "AllowCo", title: "Software Engineer", description: baseStack + row.text }, h1bBank);
+    const elig = evaluateEligibility(analysis, mapRequirementsToEvidence(analysis, h1bBank), {});
+    assert.equal(elig.eligible, true, `Expected eligible for: ${row.text} (got ${elig.holdReason})`);
+  }
 });

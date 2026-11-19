@@ -1303,25 +1303,133 @@
     return true;
   }
 
+  function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, opts = {}) {
+    if (typeof window !== "undefined" && typeof window.__JOBIFY_WORK_AUTH_CLASSIFIER__ === "function") {
+      return window.__JOBIFY_WORK_AUTH_CLASSIFIER__(labelRaw, workAuth, opts);
+    }
+    const label = String(labelRaw || "").replace(/\s+/g, " ").trim();
+    if (!label) return { matched: false };
+
+    const isQuestion =
+      /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+        label
+      );
+    if (!isQuestion) return { matched: false };
+
+    const wa = workAuth && typeof workAuth === "object" ? workAuth : {};
+    const confirmed = wa.status === "confirmed" || wa.workAuthConfirmed === true;
+    if (!confirmed) {
+      return {
+        matched: true,
+        action: "hold",
+        holdReason: "work_authorization_unconfirmed",
+        answer: null,
+        candidates: null
+      };
+    }
+
+    const visaStatus = String(wa.currentVisaStatus || wa.visaStatus || "").trim();
+    const isH1b = /^h-?1b$/i.test(visaStatus);
+    const requiresSponsorship =
+      wa.requiresSponsorship === true ||
+      wa.requireSponsorship === "Yes" ||
+      wa.requiresVisaSponsorship === "Yes" ||
+      isH1b;
+    const authorizedUS = wa.authorizedToWorkInUS === true || wa.authorizedUS === "Yes" || isH1b;
+    const citizenship = String(wa.citizenship || "India").trim();
+
+    if (
+      requiresSponsorship &&
+      /\b(unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|(?:authori[sz]\w*|eligible|permitted|able)\s+to\s+work\s+for\s+any\s+employer|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+        label
+      )
+    ) {
+      return {
+        matched: true,
+        action: "hold",
+        holdReason: "employer_restricted_work_authorization",
+        answer: null,
+        candidates: null
+      };
+    }
+
+    if (
+      requiresSponsorship &&
+      ((!/\bwith\s+or\s+without\b/i.test(label) &&
+        /\bwithout\b[^?.;]{0,60}\b(?:sponsorship|visa|petition|transfer)\b/i.test(label)) ||
+        /\b(are\s+you\s+a\s+(?:u\.?s\.?\s*|united\s+states\s*)?(?:citizen|permanent\s+resident|national|green\s+card(?:\s+holder)?)|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee))\b/i.test(
+          label
+        ))
+    ) {
+      return { matched: true, action: "answer", category: "without_sponsorship_or_citizen", answer: "No", candidates: ["No"] };
+    }
+
+    if (
+      /\b(country\s+of\s+(?:citizenship|origin|nationality)|what\s+is\s+your\s+(?:citizenship|nationality)|citizenship|citizen\s+of|nationality)\b/i.test(
+        label
+      ) &&
+      !/\b(are\s+you\s+a|u\.?s\.?\s*citizen|united\s+states\s+citizen)\b/i.test(label)
+    ) {
+      return {
+        matched: true,
+        action: "answer",
+        category: "citizenship_country",
+        answer: citizenship || "India",
+        candidates: [citizenship || "India", "India", "Indian"]
+      };
+    }
+
+    if (
+      /\b(what\s*is\s*your\s*(?:current\s*)?(?:u\.?s\.?\s*)?(?:visa|immigration|work\s*authorization)\s*(?:type|status|classification|category)|current\s*(?:u\.?s\.?\s*)?visa|visa\s*(?:type|category|classification|status)|select\s*your\s*(?:current\s*)?visa|immigration\s*status)\b/i.test(
+        label
+      ) &&
+      !/\b(sponsorship|require|need|future|will\s*you)\b/i.test(label)
+    ) {
+      const v = visaStatus || "H-1B";
+      return {
+        matched: true,
+        action: "answer",
+        category: "visa_status",
+        answer: v,
+        candidates: [v, "H-1B", "H1B", "H-1B Visa", "H-1B Specialty Occupation"]
+      };
+    }
+
+    if (/\b(sponsorship|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status)\b/i.test(label)) {
+      const ans = requiresSponsorship ? "Yes" : "No";
+      return {
+        matched: true,
+        action: "answer",
+        category: "requires_sponsorship",
+        answer: ans,
+        candidates: requiresSponsorship ? ["Yes", visaStatus || "H-1B"] : ["No"]
+      };
+    }
+
+    if (
+      /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|right\s+to\s+work)\b/i.test(
+        label
+      )
+    ) {
+      const ans = authorizedUS ? "Yes" : "No";
+      return { matched: true, action: "answer", category: "work_authorized", answer: ans, candidates: [ans] };
+    }
+
+    return { matched: true, action: "hold", holdReason: "ambiguous_work_authorization_question", answer: null, candidates: null };
+  }
+
   function resolveBinaryYesNoFallback(labelRaw, profile = {}) {
     const q = String(labelRaw || "").toLowerCase();
+    const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
     const eeo = profile?.workAuthAndEEO || {};
     if (!q) return null;
-    if (/sponsorship|require.*visa|need.*visa|future.*visa/i.test(q)) {
-      if (eeo.workAuthConfirmed !== true) {
-        const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+    const waClass = classifyWorkAuthorizationQuestion(cleanLabel || labelRaw, eeo, { hasOptions: true });
+    if (waClass.matched) {
+      if (waClass.action === "hold") {
         if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
         return null;
       }
-      return [eeo.requireSponsorship || "Yes"];
-    }
-    if (/authorized\s*to\s*work|legally\s*authorized|eligible\s*to\s*work|right\s*to\s*work/i.test(q)) {
-      if (eeo.workAuthConfirmed !== true) {
-        const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
-        if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
-        return null;
-      }
-      return [eeo.authorizedUS || "Yes"];
+      return waClass.candidates || (waClass.answer ? [waClass.answer] : null);
     }
     if (
       /previously\s*(worked|employed|contracted|interned)|former\s*(employee|contractor|intern|worker)|currently\s*(employed|working)\s*(at|by|for)|relativ|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor|\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student|hispanic|latino|transgender|disabil|veteran/i.test(
@@ -1332,7 +1440,6 @@
     }
     // Unknown question (e.g. "Do you have a PhD?", "Willing to relocate?"): guessing
     // "Yes" could submit a false attestation. Leave it for the user instead.
-    const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
     if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
     return null;
   }
@@ -1467,52 +1574,16 @@
       return ["Yes"];
     }
 
-    // 2. Work Authorization, Visa Status, Citizenship, Sponsorship, Prior Employment, Relocation, Hybrid, Salary, Start Date
-    // (MUST run BEFORE geographic country/state/city matchers because work-auth labels contain "in the country where...")
-    if (
-      /what\s*is\s*your\s*(current\s*)?(u\.?s\.?\s*)?(visa|immigration|work\s*authorization)\s*(type|status|classification|category)|current\s*(u\.?s\.?\s*)?visa|visa\s*(type|category|classification|status)|select\s*your\s*(current\s*)?visa/i.test(
-        pLow
-      ) &&
-      !/require|need|future|will\s*you/i.test(pLow)
-    ) {
-      if (eeo.workAuthConfirmed !== true) {
+    // 2. Work Authorization, Visa Status, Citizenship, Sponsorship (via single shared classifier)
+    const waLabel = /citizenship|nationality/i.test(idNameLow) && !pLow ? idNameLow : ctx.primaryLabel || idNameLow;
+    const waClass = classifyWorkAuthorizationQuestion(waLabel, eeo, { hasOptions: true });
+    if (waClass.matched) {
+      if (waClass.action === "hold") {
         const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
-        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
         return { skip: true };
       }
-      return [eeo.visaStatus || "H-1B", "H-1B", "H1B", "H-1B Visa", "H-1B Specialty Occupation"];
-    }
-    if (/are\s+you\s+a\s+(u\.?s\.?\s*|united\s+states\s*)?(citizen|permanent\s+resident|national|green\s+card)/i.test(pLow)) {
-      if (eeo.workAuthConfirmed !== true) {
-        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
-        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
-        return { skip: true };
-      }
-      return ["No"];
-    }
-    if (/citizenship|citizen\s*of|nationality|country\s*of\s*(citizenship|origin|nationality)/i.test(combinedLow)) {
-      if (eeo.workAuthConfirmed !== true) {
-        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
-        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
-        return { skip: true };
-      }
-      return [eeo.citizenship || "India", "India", "Indian"];
-    }
-    if (/authorized\s*to\s*work|legally\s*authorized|eligible\s*to\s*work|right\s*to\s*work|legally\s*permitted\s*to\s*work/i.test(pLow)) {
-      if (eeo.workAuthConfirmed !== true) {
-        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
-        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
-        return { skip: true };
-      }
-      return [eeo.authorizedUS || "Yes", "Yes"];
-    }
-    if (/sponsorship|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status/i.test(pLow)) {
-      if (eeo.workAuthConfirmed !== true) {
-        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
-        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
-        return { skip: true };
-      }
-      return [eeo.requireSponsorship || "Yes", "Yes", eeo.visaStatus || "H-1B"];
+      return waClass.candidates || (waClass.answer ? [waClass.answer] : { skip: true });
     }
     if (
       /previously\s*(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i.test(
@@ -6895,6 +6966,8 @@
     extractCompensationFromJob,
     extractJobMetadata,
     isFieldRequired,
+    classifyWorkAuthorizationQuestion,
+    resolveBinaryYesNoFallback,
     resolveDesiredValueForField,
     resolveDesiredValueForLabel,
     setNativeValue,
