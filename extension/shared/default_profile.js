@@ -109,7 +109,8 @@ export const DEFAULT_PROFILE = {
     howDidYouHear: "LinkedIn",
     previouslyEmployedAtCompany: "No",
     over18: "Yes",
-    backgroundCheckConsent: "Yes"
+    backgroundCheckConsent: "",
+    backgroundCheckConfirmed: false
   },
 
   preferences: {

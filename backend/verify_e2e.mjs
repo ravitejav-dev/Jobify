@@ -286,7 +286,7 @@ async function main() {
         (async () => {
           const r = await chrome.storage.local.get(["jobify_profile", "jobify_settings"]);
           const p = r.jobify_profile || {};
-          p.workAuthAndEEO = { ...(p.workAuthAndEEO || {}), workAuthConfirmed: true, authorizedUS: "Yes", requireSponsorship: "Yes", visaStatus: "H-1B", requiresH1BTransfer: true };
+          p.workAuthAndEEO = { ...(p.workAuthAndEEO || {}), workAuthConfirmed: true, authorizedUS: "Yes", requireSponsorship: "Yes", visaStatus: "H-1B", requiresH1BTransfer: true, backgroundCheckConfirmed: true, backgroundCheckConsent: "Yes" };
           const s = { ...(r.jobify_settings || {}), tailoringDryRun: false, dailyAutoSubmitCap: 50, company30DayCap: 10 };
           await chrome.storage.local.set({ jobify_profile: p, jobify_settings: s });
         })()
@@ -302,6 +302,8 @@ async function main() {
       defaultState?.settings?.dailyAutoSubmitCap !== 10 ||
       defaultState?.settings?.company30DayCap !== 2 ||
       defaultState?.profile?.workAuthAndEEO?.workAuthConfirmed !== true ||
+      defaultState?.profile?.workAuthAndEEO?.backgroundCheckConsent !== "" ||
+      defaultState?.profile?.workAuthAndEEO?.backgroundCheckConfirmed !== false ||
       defaultState?.profile?.workAuthAndEEO?.visaStatus !== "H-1B" ||
       defaultState?.profile?.workExperience?.[0]?.company !== "GlobalLogic (Client: Google)" ||
       defaultState?.profile?.workExperience?.[0]?.title !== "Software Developer" ||
@@ -1510,10 +1512,49 @@ async function main() {
     authRegCdp.close();
     });
 
-    // 4i. MICROSOFT CAREERS MULTI-PROVIDER SSO ("Sign in with Google" / Microsoft / LinkedIn / Facebook) + GOOGLE OAUTH POPUP + PRIVACY CONSENT + AUTO-SUBMIT (Gate 6h)
-    await runSection("6h", "Microsoft SSO (/sandbox/microsoft-sso)", async () => {
+    // 4i. MICROSOFT CAREERS MULTI-PROVIDER SSO ("Sign in with Google" / Microsoft / LinkedIn / Facebook) + GOOGLE OAUTH POPUP + PRIVACY CONSENT HOLD + USER CONFIRM + AUTO-SUBMIT (Gate 6h)
+    await runSection("6h", "Microsoft SSO + Privacy Consent Hold (/sandbox/microsoft-sso)", async () => {
     const dashCdp = await getDashCdp();
     const msSsoCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/microsoft-sso");
+    const msSsoHoldRes = await dashCdp.eval(
+      `chrome.runtime.sendMessage({
+        type: "START_FULL_AUTO_APPLY",
+        payload: {
+          tabId: ${msSsoCdp.tabId},
+          awaitCompletion: true,
+          options: {
+            tailorResume: true,
+            autoSubmit: true
+          }
+        }
+      })`,
+      65000
+    );
+    const msSsoHoldAudit = await msSsoCdp.eval(`window.__MS_SSO_AUDIT__ || null`).catch(() => null);
+    if (
+      !msSsoHoldRes?.ok ||
+      msSsoHoldRes?.submitted !== false ||
+      msSsoHoldRes?.held !== true ||
+      msSsoHoldRes?.holdReason !== "consent_required" ||
+      msSsoHoldAudit?.navSignInTrapClicked !== false ||
+      msSsoHoldAudit?.applyClicked !== true ||
+      msSsoHoldAudit?.ssoProviderClicked !== "google" ||
+      msSsoHoldAudit?.oauthCompletedEmail !== "ravitejavelanati11@gmail.com" ||
+      msSsoHoldAudit?.privacyAccepted !== false
+    ) {
+      throw new Error(`Microsoft SSO consent hold gate failed: ${JSON.stringify({ msSsoHoldRes, msSsoHoldAudit })}`);
+    }
+
+    // Simulate explicit human consent on Stage 3 ("Agree & Continue"), then resume Stage 4 auto-apply
+    await msSsoCdp.eval(`(() => {
+      const cb = document.getElementById("ms-privacy-cb");
+      if (cb && !cb.checked) cb.click();
+      const btn = document.getElementById("ms-privacy-continue");
+      if (btn) btn.click();
+      return true;
+    })()`);
+    await sleep(450);
+
     const msSsoRes = await dashCdp.eval(
       `chrome.runtime.sendMessage({
         type: "START_FULL_AUTO_APPLY",
@@ -1529,7 +1570,9 @@ async function main() {
       65000
     );
     const msSsoAudit = await msSsoCdp.eval(`window.__MS_SSO_AUDIT__ || null`).catch(() => null);
-    console.log("6h. ✅ Microsoft Careers Multi-Provider SSO ('Sign in with Google') + Google OAuth Account Chooser Popup + Privacy Consent + Auto-Submit Verified:", JSON.stringify({
+    console.log("6h. ✅ Microsoft Careers Multi-Provider SSO ('Sign in with Google') + Google OAuth Popup + Privacy Consent Hold + Resume Verified:", JSON.stringify({
+      holdReason: msSsoHoldRes?.holdReason,
+      holdPrivacyAccepted: msSsoHoldAudit?.privacyAccepted,
       ok: msSsoRes?.ok,
       submitted: msSsoRes?.submitted,
       tailoredResumeFile: msSsoRes?.tailoredResumeFile,

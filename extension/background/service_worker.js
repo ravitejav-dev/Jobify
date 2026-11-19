@@ -1058,6 +1058,10 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
   let clickedApplyGate = false;
   let submittedAuthWall = false;
   let requiresCoverLetter = false;
+  let attachedResume = false;
+  let resumeAttachFailed = false;
+  let hasResumeInput = false;
+  let resumeUploaded = false;
   let bestMeta = null;
   const filledFieldsLog = [];
   const savedDomainPasswords = [];
@@ -1070,6 +1074,10 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
     if (r.clickedApplyGate) clickedApplyGate = true;
     if (r.submittedAuthWall) submittedAuthWall = true;
     if (r.requiresCoverLetter) requiresCoverLetter = true;
+    if (r.attachedResume) attachedResume = true;
+    if (r.resumeAttachFailed) resumeAttachFailed = true;
+    if (r.hasResumeInput) hasResumeInput = true;
+    if (r.resumeUploaded) resumeUploaded = true;
     if (r.savedDomainPassword?.host && r.savedDomainPassword?.password) {
       savedDomainPasswords.push(r.savedDomainPassword);
     }
@@ -1095,6 +1103,10 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
     clickedApplyGate,
     submittedAuthWall,
     requiresCoverLetter,
+    attachedResume,
+    resumeAttachFailed,
+    hasResumeInput,
+    resumeUploaded,
     jobMeta: bestMeta
   };
 }
@@ -1128,6 +1140,10 @@ async function executeMultiFrameAutofill(tabId, opts = {}) {
       clickedApplyGate: pass.clickedApplyGate || nextPass.clickedApplyGate,
       submittedAuthWall: nextPass.submittedAuthWall,
       requiresCoverLetter: pass.requiresCoverLetter || nextPass.requiresCoverLetter,
+      attachedResume: Boolean(pass.attachedResume || nextPass.attachedResume),
+      resumeAttachFailed: Boolean(pass.resumeAttachFailed || nextPass.resumeAttachFailed),
+      hasResumeInput: Boolean(pass.hasResumeInput || nextPass.hasResumeInput),
+      resumeUploaded: Boolean(pass.resumeUploaded || nextPass.resumeUploaded),
       jobMeta: nextPass.jobMeta || pass.jobMeta
     };
   }
@@ -1286,6 +1302,10 @@ async function inspectTabFrames(tabId, topJobMeta = null) {
       hasNextButton: false,
       hasSubmitButton: false,
       hasDisabledSubmit: false,
+      consentRequired: false,
+      consentButtonText: null,
+      hasResumeInput: false,
+      resumeUploaded: false,
       jobMeta: topJobMeta || {}
     };
   }
@@ -1326,6 +1346,7 @@ async function inspectTabFrames(tabId, topJobMeta = null) {
     validationErrors,
     hardBlocker: hardBlockerFrame?.hardBlocker || { blocked: false, reason: null },
     consentRequired: valid.some((v) => Boolean(v.consentRequired)),
+    consentButtonText: valid.find((v) => v.consentButtonText)?.consentButtonText || null,
     captchaPresent: valid.some((v) => Boolean(v.captchaPresent || v.hardBlocker?.blocked)),
     isStandaloneAuthWall:
       Boolean(authFrame) &&
@@ -1356,6 +1377,8 @@ async function inspectTabFrames(tabId, topJobMeta = null) {
     hasNextButton: valid.some((v) => v.hasNextButton),
     hasSubmitButton: valid.some((v) => v.hasSubmitButton),
     hasDisabledSubmit: valid.some((v) => v.hasDisabledSubmit),
+    hasResumeInput: valid.some((v) => Boolean(v.hasResumeInput)),
+    resumeUploaded: valid.some((v) => Boolean(v.resumeUploaded)),
     jobMeta: richestMetaFrame?.jobMeta || topFrame.jobMeta || topJobMeta || {}
   };
 }
@@ -1615,6 +1638,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   let eligibility = null;
   let evidenceBank = null;
   let resumeDiffItems = [];
+  let resumeUploadedInSession = false;
+  let resumeUploadFailedInSession = false;
   let authOrSubmitTriggerMs = Date.now();
   let activeJobMeta = options.jobMeta || {};
   const authHistory = { triedSignIn: false, createdAccount: false, verifiedEmailLink: false };
@@ -1954,7 +1979,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
 
     const buildHealOptions = (currentState) => ({
       resumeChoice: tailoredResume?.id || currentState.settings?.defaultResumeVariant || "one_page",
-      topJobMeta: jobMeta,
+      topJobMeta: { ...jobMeta, eligible: Boolean(eligibility?.eligible) },
       coverLetterRecord: tailoredCoverLetter,
       coverLetterText: tailoredCoverLetter?.coverLetter || "",
       coverLetterPdfPayload: tailoredCoverLetter?.pdfBase64
@@ -2227,10 +2252,10 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         });
       }
 
-      if (screen.consentRequired && (screen.isStandaloneAuthWall || screen.hasCandidateForm)) {
+      if (screen.consentRequired && !screen.isSubmittedConfirmation) {
         return await holdCurrentJob({
           holdReason: "consent_required",
-          detail: "Explicit GDPR / data-privacy consent selection is required before proceeding.",
+          detail: `Explicit GDPR / data-privacy consent${screen.consentButtonText ? ` ('${screen.consentButtonText}')` : ""} is required before proceeding.`,
           isTruthFailure: false,
           requirementMap: verificationRecord?.requirementMap || null,
           auditRecord: verificationRecord?.auditRecord || null
@@ -2458,6 +2483,15 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         });
 
         totalFilledFields += Number(fillPass?.filledCount || 0);
+        if (fillPass?.resumeAttachFailed) {
+          resumeUploadFailedInSession = true;
+        } else if (fillPass?.attachedResume) {
+          resumeUploadedInSession = true;
+          resumeUploadFailedInSession = false;
+        }
+        if (fillPass?.resumeUploaded) {
+          resumeUploadedInSession = true;
+        }
         if (Array.isArray(fillPass?.filledFieldsLog)) {
           collectedFieldsLog.push(...fillPass.filledFieldsLog);
         }
@@ -2475,7 +2509,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           pipelineStage: "filled",
           stepLabel: `Filled ${totalFilledFields} of ${Math.max(totalFilledFields, screen.inventory.totalFields)} fields`,
           detail: "All required fields & tailored résumé populated — preparing submission...",
-          resumeStatus: "Attached",
+          resumeStatus:
+            (resumeUploadedInSession || screen.resumeUploaded) && !resumeUploadFailedInSession ? "Attached" : "Pending",
           coverLetterStatus: tailoredCoverLetter ? "Attached" : "Optional",
           fieldsReceipt: partialReceipt.fields,
           filledCount: totalFilledFields
@@ -2502,6 +2537,16 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
 
       // Enforce mandatory final submit gate immediately before any Submit/Next action
       state = await getAllState();
+      const realAtsSupported = Boolean(
+        screen.hasCandidateForm ||
+          (screen.inventory?.totalFields || 0) > 0 ||
+          screen.hasNextButton ||
+          screen.hasSubmitButton
+      );
+      const needResumeHere = Boolean(screen.hasResumeInput || screen.hasSubmitButton || !screen.hasNextButton);
+      const realResumeUploaded = Boolean(
+        !resumeUploadFailedInSession && (resumeUploadedInSession || screen.resumeUploaded || !needResumeHere)
+      );
       const submitGate = evaluateFinalSubmitGate({
         jobMeta,
         state,
@@ -2512,8 +2557,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         eligibility,
         unresolvedQuestions,
         captchaBlocked: Boolean(screen.hardBlocker?.blocked),
-        atsSupported: true,
-        resumeUploaded: true,
+        atsSupported: realAtsSupported,
+        resumeUploaded: realResumeUploaded,
         options: { autoSubmit: requestedAutoSubmit }
       });
 
@@ -2568,6 +2613,17 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       ]);
 
       const actions = (navExec || []).map((e) => e?.result).filter(Boolean);
+      const consentBlockedAct = actions.find((a) => a.action === "blocked_consent");
+      if (consentBlockedAct) {
+        return await holdCurrentJob({
+          decision: "hold",
+          holdReason: consentBlockedAct.holdReason || "consent_required",
+          detail: `Explicit agreement button ('${consentBlockedAct.buttonText || "Agree"}') requires manual review before proceeding.`,
+          isTruthFailure: false,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
       const nextAct = actions.find((a) => a.action === "next");
       const submitAct = actions.find((a) => a.action === "submit");
       const hasDisabledSubmit = actions.some((a) => a.hasDisabledSubmit);
@@ -3261,6 +3317,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const res = await answerVerifiedApplicationQuestion({
           questionCtx,
           jobMeta: jobMeta || {},
+          eligibility: payload.eligibility || null,
           evidenceBank,
           savedAnswers: payload.forceAi ? [] : state.savedAnswers || [],
           settings: state.settings,

@@ -143,6 +143,35 @@
     return docs;
   }
 
+  const AGREEMENT_OR_TERMS_BUTTON_RE =
+    /^(i\s*agree(\s*(and|&)\s*continue)?|agree\s*(and|&)\s*continue|accept\s*(and|&)\s*continue|accept\s+(?:the\s+)?(?:terms|agreement|privacy|policy|consent)(?:\s+(?:and|&)\s+continue)?|agree\s+to\s+(?:the\s+)?(?:terms|privacy|policy|consent)|consent\s*(and|&)\s*continue|i\s*consent|i\s*accept(?:\s+(?:the\s+)?terms)?)$/i;
+
+  function findAgreementOrTermsButton(doc = document) {
+    for (const d of collectAccessibleSameOriginDocs(doc)) {
+      const btns = queryAllDeep(
+        d,
+        "button, input[type='submit'], input[type='button'], a[role='button'], [role='button']"
+      ).filter(
+        (b) =>
+          !isButtonDisabledState(b) &&
+          isElementVisible(b) &&
+          !isHeaderOrNavButton(b) &&
+          !b.closest(COOKIE_CONSENT_SELECTOR) &&
+          !b.closest("#jobify-copilot-host")
+      );
+      for (const b of btns) {
+        const rawTxt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
+          .replace(/[→›»↗⟶➔▶]+/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (rawTxt && AGREEMENT_OR_TERMS_BUTTON_RE.test(rawTxt)) {
+          return { button: b, buttonText: rawTxt };
+        }
+      }
+    }
+    return null;
+  }
+
   function detectGdprConsentRequirement(doc = document) {
     const docs = collectAccessibleSameOriginDocs(doc);
     for (const d of docs) {
@@ -181,6 +210,14 @@
           }
         }
       }
+    }
+    const agreeBtn = findAgreementOrTermsButton(doc);
+    if (agreeBtn) {
+      return {
+        required: true,
+        buttonText: agreeBtn.buttonText,
+        reason: `Agreement or terms button "${agreeBtn.buttonText}" requires explicit user consent.`
+      };
     }
     return { required: false, reason: null };
   }
@@ -580,6 +617,7 @@
     const nonBoilerplate = descCandidates.filter(
       (txt) => txt.length > 220 || !/talent\s+community|general\s+data\s+protection|returning\s+candidate/i.test(txt)
     );
+    const hasExplicitJdOnPage = Boolean(nonBoilerplate.length || descCandidates.length);
     let description =
       [...nonBoilerplate].sort((a, b) => b.length - a.length)[0] ||
       [...descCandidates].sort((a, b) => b.length - a.length)[0] ||
@@ -635,12 +673,28 @@
         hasNonPasswordAuthGate ||
         (/\/(login|signin|sign-in|candidate-login)\b/i.test(uLow) && !hasFileUpload && !hasRealForm));
 
-    if (!isAuthWall && isValidExtractedCompany(company) && !INVALID_TITLE_RE.test(title) && description.length >= 120) {
+    if (
+      !isAuthWall &&
+      !consentCheck.required &&
+      (!hasCandidateForm || hasExplicitJdOnPage) &&
+      isValidExtractedCompany(company) &&
+      !INVALID_TITLE_RE.test(title) &&
+      description.length >= 120
+    ) {
       writeCachedJobContext({ company, title, location: locationStr, description, url });
-    } else if ((isAuthWall || consentCheck.required) && cachedCtx) {
+    } else if (cachedCtx && (isAuthWall || consentCheck.required || (hasCandidateForm && !hasExplicitJdOnPage))) {
       if (!isValidExtractedCompany(company)) company = cachedCtx.company;
       if (!title || INVALID_TITLE_RE.test(title)) title = cachedCtx.title || title;
-      if (description.length < 120 && cachedCtx.description) description = cachedCtx.description;
+      const sameCompanyCtx =
+        !isValidExtractedCompany(company) ||
+        !cachedCtx.company ||
+        cachedCtx.company.toLowerCase() === company.toLowerCase();
+      if (
+        cachedCtx.description &&
+        (description.length < 120 || ((consentCheck.required || (hasCandidateForm && !hasExplicitJdOnPage)) && sameCompanyCtx))
+      ) {
+        description = cachedCtx.description;
+      }
     }
 
     const combinedJobText = `${title}\n${locationStr}\n${description}`;
@@ -1418,11 +1472,28 @@
     return { matched: true, action: "hold", holdReason: "ambiguous_work_authorization_question", answer: null, candidates: null };
   }
 
-  function resolveBinaryYesNoFallback(labelRaw, profile = {}) {
+  function findUserConfirmedSavedAnswer(labelRaw, savedAnswers = []) {
+    const label = String(labelRaw || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!label || !Array.isArray(savedAnswers)) return null;
+    for (const sa of savedAnswers) {
+      if (!sa?.questionPattern || !sa?.answer) continue;
+      if (!(sa.userConfirmed === true || !String(sa.id || "").startsWith("sa_"))) continue;
+      try {
+        if (new RegExp(sa.questionPattern, "i").test(label)) {
+          return String(sa.answer).trim();
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function resolveBinaryYesNoFallback(labelRaw, profile = {}, jobMeta = null, savedAnswers = []) {
     const q = String(labelRaw || "").toLowerCase();
     const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
     const eeo = profile?.workAuthAndEEO || {};
+    const listSaved = savedAnswers?.length ? savedAnswers : profile?.savedAnswers || [];
     if (!q) return null;
+
     const waClass = classifyWorkAuthorizationQuestion(cleanLabel || labelRaw, eeo, { hasOptions: true });
     if (waClass.matched) {
       if (waClass.action === "hold") {
@@ -1431,6 +1502,31 @@
       }
       return waClass.candidates || (waClass.answer ? [waClass.answer] : null);
     }
+
+    if (
+      /\b(background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen|essential\s*functions|perform\s+the\s+(?:duties|responsibilities|essential)|able\s+to\s+perform.*?(?:with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation|arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(?:ood|and)|certify\s+that.*?(?:true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(?:notice|policy|statement)|consent\s+to\s+(?:electronic|receive|processing|data)|\bai\s+policy\b)\b/i.test(
+        q
+      )
+    ) {
+      if (/background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen/i.test(q)) {
+        if (eeo.backgroundCheckConfirmed === true && eeo.backgroundCheckConsent) {
+          return [eeo.backgroundCheckConsent];
+        }
+      }
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      return null;
+    }
+
+    if (/\bmeet\s*(?:all\s*)?(?:the\s*)?(?:minimum|basic|required)\s*(?:qualifications?|requirements?)\b/i.test(q)) {
+      if (jobMeta?.eligible === true || profile?.eligibility?.eligible === true) {
+        return ["Yes"];
+      }
+      if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      return null;
+    }
+
     if (
       /previously\s*(worked|employed|contracted|interned)|former\s*(employee|contractor|intern|worker)|currently\s*(employed|working)\s*(at|by|for)|relativ|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor|\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student|hispanic|latino|transgender|disabil|veteran/i.test(
         q
@@ -1455,7 +1551,7 @@
   }
 
   // Order-safe label resolver verified against real Greenhouse, Ashby, Workday & Lever questions
-  function resolveDesiredValueForField(ctxOrLabel, profile, el = null, jobMeta = null) {
+  function resolveDesiredValueForField(ctxOrLabel, profile, el = null, jobMeta = null, savedAnswers = []) {
     const ctx =
       typeof ctxOrLabel === "string"
         ? { primaryLabel: ctxOrLabel, helperText: "", fullLabel: ctxOrLabel }
@@ -1465,11 +1561,13 @@
     const hLow = (ctx.helperText || "").toLowerCase();
     const idNameLow = `${el?.id || ""} ${el?.name || ""} ${el?.dataset?.automationId || ""} ${el?.autocomplete || ""}`.toLowerCase();
     const combinedLow = `${pLow} | ${idNameLow}`;
+    const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
 
     const p = profile?.personal || {};
     const eeo = profile?.workAuthAndEEO || {};
     const exp0 = (profile?.workExperience || [])[0] || {};
     const edu0 = (profile?.education || [])[0] || {};
+    const listSaved = savedAnswers?.length ? savedAnswers : profile?.savedAnswers || [];
 
     // 0. Guard against passwords, OTP boxes, site search, take-home URLs, and conditional follow-ups ("If yes, explain...")
     if (/password|search\s*jobs|keyword\s*search|filter\s*by/i.test(combinedLow)) return null;
@@ -1493,23 +1591,16 @@
       return [p.linkedin, p.github || p.portfolio].filter(Boolean);
     }
 
-    // 1. Legal / Arbitration / Consent / AI Policy / Sanctions / Export Control / Government / Auditor / Clearance / Non-Compete / Age / Background Check
+    // 1. Legal / Arbitration / Consent / AI Policy / Background Check (require user-confirmed saved answer)
     if (
-      /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(ood|and)|certify\s+that.*?(true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(notice|policy|statement)|consent\s+to\s+(electronic|receive|processing|data)/i.test(
+      /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(ood|and)|certify\s+that.*?(true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(notice|policy|statement)|consent\s+to\s+(electronic|receive|processing|data)|\bai\s+policy\b/i.test(
         pLow
       )
     ) {
-      return [
-        "I understand and agree",
-        "I will read the arbitration agreement",
-        "I confirm",
-        "I agree",
-        "I acknowledge",
-        "Yes"
-      ];
-    }
-    if (/\bai\s+policy\b/i.test(pLow)) {
-      return ["Yes", "I agree", "I acknowledge"];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      return { skip: true };
     }
     if (
       /sanctions|embargo|cuba|iran|north\s*korea|syria|crimea|citizen\s+or\s+resident\s+of\s+any\s+country\s+subject/i.test(
@@ -1518,15 +1609,7 @@
     ) {
       return ["None of the above", "No"];
     }
-    if (/\bu\.?s\.?\s*person\b|export\s+control.*?(citizen|permanent\s*resident|asylee|refugee)/i.test(`${pLow} ${hLow}`)) {
-      if (eeo.workAuthConfirmed !== true) {
-        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
-        if (cleanLabel && isFieldRequired(el, ctx)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
-        return { skip: true };
-      }
-      return [eeo.requireSponsorship === "Yes" ? "No" : "Yes", "No"];
-    }
-    if (/export\s+controls?/i.test(`${pLow} ${hLow}`)) {
+    if (/export\s+controls?/i.test(`${pLow} ${hLow}`) && !/\bu\.?s\.?\s*person\b|citizen|permanent\s*resident|asylee|refugee/i.test(`${pLow} ${hLow}`)) {
       return ["None of the above", "No"];
     }
     if (
@@ -1564,14 +1647,30 @@
       return [eeo.over18 || "Yes", "Yes"];
     }
     if (/background\s*(check|screen|investig)|drug\s*(test|screen)|reference\s*check|pre-?employment\s*screen/i.test(pLow)) {
-      return [eeo.backgroundCheckConsent || "Yes", "Yes", "I consent"];
+      if (eeo.backgroundCheckConfirmed === true && eeo.backgroundCheckConsent) {
+        return [eeo.backgroundCheckConsent];
+      }
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      return { skip: true };
+    }
+    if (/meet\s*(all\s*)?(the\s*)?(minimum|basic|required)\s*(qualifications?|requirements?)/i.test(pLow)) {
+      if (jobMeta?.eligible === true || profile?.eligibility?.eligible === true) {
+        return ["Yes"];
+      }
+      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      return { skip: true };
     }
     if (
-      /meet\s*(all\s*)?(the\s*)?(minimum|basic|required)\s*(qualifications?|requirements?)|essential\s*functions|perform\s+the\s+(duties|responsibilities|essential)|able\s+to\s+perform.*?(with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation/i.test(
+      /essential\s*functions|perform\s+the\s+(duties|responsibilities|essential)|able\s+to\s+perform.*?(with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation/i.test(
         pLow
       )
     ) {
-      return ["Yes"];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      return { skip: true };
     }
 
     // 2. Work Authorization, Visa Status, Citizenship, Sponsorship (via single shared classifier)
@@ -1579,7 +1678,6 @@
     const waClass = classifyWorkAuthorizationQuestion(waLabel, eeo, { hasOptions: true });
     if (waClass.matched) {
       if (waClass.action === "hold") {
-        const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
         if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
         return { skip: true };
       }
@@ -1870,9 +1968,6 @@
     if (/currently\s*enrolled.*student|are\s+you\s+currently\s+a\s+(full[- ]time\s+)?student/i.test(combinedLow)) {
       return ["No", "False"];
     }
-    if (/willing\s+to\s+(undergo|submit\s+to|complete)\s+.*?(background\s*check|drug\s*(test|screen))/i.test(combinedLow)) {
-      return ["Yes", "I consent", "True"];
-    }
 
     return null;
   }
@@ -2155,31 +2250,78 @@
   }
 
   async function attachBase64PdfToInput(fileInput, base64, fileName) {
-    if (!fileInput || !base64) return false;
-    const bin = atob(base64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const file = new File([bytes], fileName, {
-      type: "application/pdf",
-      lastModified: Date.now()
-    });
-    const dt = new DataTransfer();
-    dt.items.add(file);
+    if (!fileInput || !base64 || !fileName) return false;
     try {
-      const nativeFilesSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files")?.set;
-      if (nativeFilesSetter) {
-        nativeFilesSetter.call(fileInput, dt.files);
-      } else {
+      const bin = atob(base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      if (bytes.byteLength === 0) return false;
+      const file = new File([bytes], fileName, {
+        type: "application/pdf",
+        lastModified: Date.now()
+      });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      try {
+        const nativeFilesSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files")?.set;
+        if (nativeFilesSetter) {
+          nativeFilesSetter.call(fileInput, dt.files);
+        } else {
+          fileInput.files = dt.files;
+        }
+      } catch (_) {
         fileInput.files = dt.files;
       }
+      fileInput.dispatchEvent(new Event("input", { bubbles: true }));
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      fileInput.dispatchEvent(new Event("blur", { bubbles: true }));
+
+      const attachedFile = fileInput.files?.[0];
+      const verified = Boolean(
+        attachedFile &&
+          attachedFile.name === fileName &&
+          Number(attachedFile.size) === bytes.byteLength &&
+          bytes.byteLength > 0
+      );
+      if (verified) highlightFilledElement(fileInput.parentElement || fileInput);
+      return verified;
     } catch (_) {
-      fileInput.files = dt.files;
+      return false;
     }
-    fileInput.dispatchEvent(new Event("input", { bubbles: true }));
-    fileInput.dispatchEvent(new Event("change", { bubbles: true }));
-    fileInput.dispatchEvent(new Event("blur", { bubbles: true }));
-    highlightFilledElement(fileInput.parentElement || fileInput);
-    return true;
+  }
+
+  function detectResumeAttachmentState(doc = document, expectedFileName = "") {
+    const docs = collectAccessibleSameOriginDocs(doc);
+    let hasResumeInput = false;
+    for (const d of docs) {
+      const fileInputs = queryAllDeep(d, "input[type='file']").filter(isActionableFileInput);
+      const resumeInputs = fileInputs.filter((fi) => {
+        const ctx = getFieldContext(fi);
+        const lbl = ctx.fullLabel.toLowerCase();
+        return /resume|cv\b|curriculum|attach/i.test(lbl) || (fileInputs.length === 1 && !/cover\s*letter/i.test(lbl));
+      });
+      if (resumeInputs.length > 0) {
+        hasResumeInput = true;
+        for (const fi of resumeInputs) {
+          const attached = fi.files?.[0];
+          if (attached && Number(attached.size) > 0 && (!expectedFileName || attached.name === expectedFileName)) {
+            return { hasResumeInput: true, resumeUploaded: true, fileName: attached.name, size: Number(attached.size) };
+          }
+        }
+      }
+      const uploadedBadge = d.querySelector?.(
+        "[data-automation-id='file-upload-item-name'], [data-automation-id='file-upload-successful'], [data-jobify-resume-attached='true'], .ashby-application-form-file-upload-filename, .uploaded-file-name, .file-upload__filename"
+      );
+      if (uploadedBadge && (uploadedBadge.innerText || uploadedBadge.textContent || "").trim().length > 2) {
+        return {
+          hasResumeInput,
+          resumeUploaded: true,
+          fileName: (uploadedBadge.innerText || uploadedBadge.textContent || "").trim(),
+          size: null
+        };
+      }
+    }
+    return { hasResumeInput, resumeUploaded: false, fileName: "", size: 0 };
   }
 
   function isElementVisible(el) {
@@ -2447,9 +2589,7 @@
 
   // Execute Google / Microsoft / Generic OAuth Account Chooser, Identifier/Password Login & Consent Approval
   async function performOAuthProviderStep(credentials, profile = null, doc = document) {
-    const targetEmail = String(
-      credentials?.portalEmail || profile?.personal?.email || "ravitejavelanati11@gmail.com"
-    )
+    const targetEmail = String(credentials?.portalEmail || profile?.personal?.email || "ravitejavelanati11@gmail.com")
       .toLowerCase()
       .trim();
     const targetPassword = resolvePortalPasswordForHost(credentials).trim();
@@ -2462,7 +2602,7 @@
         "[data-jobify-oauth-account], [data-identifier], [data-email], [data-test-id], #tilesHolder [role='button'], #tilesHolder .table, li [role='link'], div[role='link'], div[role='button'], button, a"
       ).filter((el) => !el.disabled && isElementVisible(el) && !el.closest("#jobify-copilot-host"));
 
-      // Pass A: Exact match on user's email (e.g. ravitejavelanati11@gmail.com)
+      // Pass A: Exact match on user's configured email
       const exactTile = tileCandidates.find((el) => {
         const idAttr = (
           el.getAttribute("data-identifier") ||
@@ -4365,6 +4505,7 @@
   function findOpenEndedFields(profile = { personal: {}, workAuthAndEEO: {} }, jobMeta = null, options = {}) {
     const skipOptionalExtras = options.skipOptionalExtras !== false;
     const includeAllUnresolved = Boolean(options.includeAllUnresolved);
+    const savedAnswers = options.savedAnswers || [];
     const results = [];
     const candidates = queryAllDeep(
       document,
@@ -4393,7 +4534,7 @@
       const ctx = getFieldContext(el);
       if (!ctx.primaryLabel) continue;
       if (/cover\s*letter/i.test(ctx.primaryLabel)) continue;
-      const stdMatch = resolveDesiredValueForField(ctx, profile, el, jobMeta);
+      const stdMatch = resolveDesiredValueForField(ctx, profile, el, jobMeta, savedAnswers);
       if (stdMatch) continue; // Either matched by standard rule OR marked { skip: true }
 
       const required = isFieldRequired(el, ctx);
@@ -4581,7 +4722,7 @@
   async function fillCustomInteractiveControls(
     profile,
     jobMeta = null,
-    { forceOverwrite = false, fillOpenEndedWithAI = true, onlyNeededCleanMode = false } = {}
+    { forceOverwrite = false, fillOpenEndedWithAI = true, onlyNeededCleanMode = false, savedAnswers = [] } = {}
   ) {
     let filled = 0;
     const { ariaCheckboxes, ariaRadioGroups, buttonChoiceGroups } = scanCustomInteractiveGroups(document);
@@ -4602,7 +4743,7 @@
     // 2. Custom ARIA Radio Groups & Choice Button Groups
     for (const grp of [...ariaRadioGroups, ...buttonChoiceGroups]) {
       if (!forceOverwrite && grp.options.some((o) => o.selected)) continue;
-      let desired = resolveDesiredValueForField(grp.ctx, profile, grp.container, jobMeta);
+      let desired = resolveDesiredValueForField(grp.ctx, profile, grp.container, jobMeta, savedAnswers);
       if (desired?.skip) continue;
       const optTexts = grp.options.map((o) => o.text);
       const isBinYesNo = isBinaryYesNoOptionList(optTexts);
@@ -4610,7 +4751,7 @@
         desired = await askAiToPickOption(grp.label, optTexts, jobMeta, profile);
       }
       if (!desired && isBinYesNo) {
-        desired = resolveBinaryYesNoFallback(grp.label, profile);
+        desired = resolveBinaryYesNoFallback(grp.label, profile, jobMeta, savedAnswers);
       }
       if (!desired || desired.skip) continue;
       const wrappers = grp.options.map((o) => ({ el: o.el, innerText: o.text }));
@@ -5335,6 +5476,7 @@
 
     let nextBtn = null;
     let submitBtn = null;
+    let consentBtn = null;
 
     for (const b of btns) {
       if (
@@ -5358,11 +5500,16 @@
         continue;
       }
 
+      if (AGREEMENT_OR_TERMS_BUTTON_RE.test(txt)) {
+        if (!consentBtn) consentBtn = b;
+        continue;
+      }
+
       const isWdFooterNext = autoId === "bottom-navigation-next-button" || autoId === "pageFooterNextButton";
 
       if (
         b.hasAttribute("data-jobify-next") ||
-        (/^(next(\s*(step|page|section))?|continue(\s+to\s+[\w\s]+)?|(save|agree|accept|confirm)\s*(and|&)\s*continue|i\s*agree(\s*(and|&)\s*continue)?|accept\s+terms|proceed(\s+to\s+application)?|review(\s*application)?)$/i.test(
+        (/^(next(\s*(step|page|section))?|continue(\s+to\s+[\w\s]+)?|(save|confirm)\s*(and|&)\s*continue|proceed(\s+to\s+application)?|review(\s*application)?)$/i.test(
           txt
         ) &&
           !/submit/i.test(txt)) ||
@@ -5402,7 +5549,7 @@
       }
     }
 
-    return { nextBtn, submitBtn };
+    return { nextBtn, submitBtn, consentBtn };
   }
 
   async function clickWizardNextOrSubmit({ allowFinalSubmit = false, gateDecision = null } = {}) {
@@ -5418,6 +5565,15 @@
       }
     } catch (_) {}
     await sleep(90);
+
+    const consentReq = detectGdprConsentRequirement(document);
+    const { consentBtn } = findWizardButtons({ includeDisabled: false });
+    if (consentBtn || consentReq.required) {
+      const cLabel = consentBtn
+        ? (consentBtn.innerText || consentBtn.value || "Consent").replace(/\s+/g, " ").trim()
+        : consentReq.buttonText || "Consent Required";
+      return { action: "blocked_consent", holdReason: "consent_required", buttonText: cLabel };
+    }
 
     const permitFinalSubmit = Boolean(allowFinalSubmit && (!gateDecision || gateDecision.allowSubmit === true));
 
@@ -5787,6 +5943,7 @@
     const applyBtns = docs.flatMap((d) => findApplyEntryCandidates(d));
     const validationErrors = detectFormValidationErrors(document);
     const hardBlocker = detectHardBlockerChallenge(document);
+    const resumeState = detectResumeAttachmentState(document);
 
     return {
       url: location.href,
@@ -5795,6 +5952,7 @@
       otpChallenge,
       isStandaloneAuthWall,
       consentRequired: consentCheck.required,
+      consentButtonText: consentCheck.buttonText || null,
       captchaPresent: Boolean(hardBlocker.captchaPresent || hardBlocker.blocked),
       authMode: authModeInfo.mode,
       hasGuestAuthBypass,
@@ -5806,6 +5964,8 @@
       hasApplyChoiceModal,
       needsEmailVerificationBanner,
       hasCandidateForm,
+      resumeUploaded: resumeState.resumeUploaded,
+      hasResumeInput: resumeState.hasResumeInput,
       passwordCount: pwVisible.length,
       authErrorText: hasVisibleAuthError(),
       hasValidationErrors: validationErrors.hasErrors,
@@ -5958,17 +6118,21 @@
     });
 
     let attachedResume = false;
+    let resumeAttachFailed = false;
     let attachedCover = false;
+    let expectedResumeName = "";
     for (const fi of fileInputs) {
       const ctx = getFieldContext(fi);
       const lbl = ctx.fullLabel.toLowerCase();
       if (/cover\s*letter/i.test(lbl)) {
         const isReqCl = isFieldRequired(fi, ctx);
         if ((shouldAttachCoverLetter || isReqCl) && coverLetterPdfPayload?.base64 && (forceOverwrite || !fi.files?.length)) {
-          await attachBase64PdfToInput(fi, coverLetterPdfPayload.base64, coverLetterPdfPayload.fileName);
-          attachedCover = true;
-          filledCount++;
-          await reportStep(`Cover Letter PDF (${coverLetterPdfPayload.fileName})`);
+          const okCl = await attachBase64PdfToInput(fi, coverLetterPdfPayload.base64, coverLetterPdfPayload.fileName);
+          if (okCl) {
+            attachedCover = true;
+            filledCount++;
+            await reportStep(`Cover Letter PDF (${coverLetterPdfPayload.fileName})`);
+          }
         }
       } else if (/resume|cv\b|curriculum|attach/i.test(lbl) || fileInputs.length === 1) {
         if (resumePdfPayload?.base64 && (forceOverwrite || !fi.files?.length)) {
@@ -5977,10 +6141,15 @@
             resumePdfPayload.fileName !== "Raviteja_velanati_Resume.pdf"
               ? resumePdfPayload.fileName
               : formatCompanyResumeFileName(meta?.company);
-          await attachBase64PdfToInput(fi, resumePdfPayload.base64, attachFileName);
-          attachedResume = true;
-          filledCount++;
-          await reportStep(`Resume PDF (${attachFileName})`);
+          expectedResumeName = attachFileName;
+          const okRes = await attachBase64PdfToInput(fi, resumePdfPayload.base64, attachFileName);
+          if (okRes) {
+            attachedResume = true;
+            filledCount++;
+            await reportStep(`Resume PDF (${attachFileName})`);
+          } else {
+            resumeAttachFailed = true;
+          }
         }
       }
     }
@@ -5998,7 +6167,8 @@
       const customControlsFilled = await fillCustomInteractiveControls(profile, meta, {
         forceOverwrite: cascadePass === 0 ? forceOverwrite : false,
         fillOpenEndedWithAI,
-        onlyNeededCleanMode
+        onlyNeededCleanMode,
+        savedAnswers
       });
       if (customControlsFilled > 0) {
         filledCount += customControlsFilled;
@@ -6024,7 +6194,7 @@
         visitedCombos.add(combo);
         if (!(cascadePass === 0 && forceOverwrite) && hasComboboxSelection(combo)) continue;
         const ctx = getFieldContext(combo);
-        const resolved = resolveDesiredValueForField(ctx, profile, combo, meta);
+        const resolved = resolveDesiredValueForField(ctx, profile, combo, meta, savedAnswers);
         if (resolved?.skip) continue;
         const isWorkdayQuestionCombo = Boolean(
           combo.closest("[data-automation-id*='question' i], [data-automation-id*='formField'], .application-question, fieldset")
@@ -6070,7 +6240,7 @@
             handledRadioGroups.add(groupKey);
             continue;
           }
-          let desired = resolveDesiredValueForField(ctx, profile, el, meta);
+          let desired = resolveDesiredValueForField(ctx, profile, el, meta, savedAnswers);
           const radioWrappers = radios.map((r) => ({
             radio: r,
             innerText: getChoiceOptionLabel(r) || `${r.value || ""}`
@@ -6081,7 +6251,7 @@
             desired = await askAiToPickOption(ctx.primaryLabel, radioOptTexts, meta, profile);
           }
           if (!desired && isBinYesNo) {
-            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile);
+            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, meta, savedAnswers);
           }
           if (desired && !desired.skip) {
             const chosenWrap = findMatchingOptionElement(radioWrappers, desired);
@@ -6106,7 +6276,7 @@
               continue;
             }
             const groupReq = isFieldRequired(el, cbGroup.groupCtx);
-            let desired = resolveDesiredValueForField(cbGroup.groupCtx, profile, el, meta);
+            let desired = resolveDesiredValueForField(cbGroup.groupCtx, profile, el, meta, savedAnswers);
             const wrappers = cbGroup.checkboxes.map((cb) => ({
               cb,
               innerText: getChoiceOptionLabel(cb)
@@ -6117,7 +6287,7 @@
               desired = await askAiToPickOption(cbGroup.groupCtx.primaryLabel, cbOptTexts, meta, profile);
             }
             if (!desired && isBinYesNo) {
-              desired = resolveBinaryYesNoFallback(cbGroup.groupCtx.primaryLabel, profile);
+              desired = resolveBinaryYesNoFallback(cbGroup.groupCtx.primaryLabel, profile, meta, savedAnswers);
             }
             if (desired && !desired.skip) {
               const chosen = findMatchingOptionElement(wrappers, desired);
@@ -6161,7 +6331,7 @@
           continue;
         }
 
-        let desired = resolveDesiredValueForField(ctx, profile, el, meta);
+        let desired = resolveDesiredValueForField(ctx, profile, el, meta, savedAnswers);
         if (desired?.skip) continue;
 
         if (el.tagName === "SELECT") {
@@ -6174,7 +6344,7 @@
             desired = await askAiToPickOption(ctx.primaryLabel, validOpts, meta, profile);
           }
           if (!desired && isBinYesNo) {
-            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile);
+            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, meta, savedAnswers);
           }
           if (!desired) continue;
           if (sequentialOneByOne) {
@@ -6211,7 +6381,8 @@
     const openQuestions = findOpenEndedFields(profile, meta, {
       skipOptionalExtras: !includeAllUnresolvedOpenEnded,
       onlyRequiredOpenEnded: onlyNeededCleanMode,
-      includeAllUnresolved: includeAllUnresolvedOpenEnded
+      includeAllUnresolved: includeAllUnresolvedOpenEnded,
+      savedAnswers
     });
     const usedSavedIds = new Set();
     const pendingAiQuestions = [];
@@ -6282,6 +6453,7 @@
     }
 
     const postInventory = extractFormFieldsInventory(profile, meta);
+    const resumeState = detectResumeAttachmentState(document, expectedResumeName);
 
     return {
       filledCount,
@@ -6289,6 +6461,10 @@
       extractedFieldsCount: preInventory.totalFields,
       remainingEmptyRequired: postInventory.emptyRequiredCount,
       requiresCoverLetter: preInventory.requiresCoverLetter,
+      attachedResume,
+      resumeAttachFailed,
+      hasResumeInput: resumeState.hasResumeInput,
+      resumeUploaded: Boolean((attachedResume && !resumeAttachFailed) || resumeState.resumeUploaded),
       openQuestionsCount: openQuestions.length,
       clickedApplyGate: gate.clickedApplyGate,
       submittedAuthWall,
@@ -6979,6 +7155,7 @@
     extractFormFieldsInventory,
     collectLiveFormDiagnostics,
     attachBase64PdfToInput,
+    detectResumeAttachmentState,
     autofillPortalAuth,
     performAutonomousAuth,
     findGuestOrSkipAuthButton,

@@ -337,6 +337,7 @@ export async function answerApplicationQuestionWithGemini(questionCtx, jobMeta, 
   const res = await answerVerifiedApplicationQuestion({
     questionCtx,
     jobMeta,
+    eligibility: extraOptions.eligibility || null,
     evidenceBank,
     savedAnswers,
     settings,
