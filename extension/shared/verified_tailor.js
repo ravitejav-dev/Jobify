@@ -6,6 +6,7 @@ import {
   verifyTailoredResume,
   verifyCoverLetter,
   verifyScreeningAnswer,
+  classifyWorkAuthorizationQuestion,
   buildTechRegistry,
   resolveSkillEntry,
   findTechMentions,
@@ -165,6 +166,133 @@ const INVALID_COMPANY_RE =
 const INVALID_TITLE_RE =
   /^(|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|talent\s+community|privacy\s+policy|join\s+our\s+talent\s+community)$/i;
 
+const NUMBER_WORD_MAP = {
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20
+};
+
+function parseYearsToken(tok) {
+  const clean = String(tok || "").trim().toLowerCase();
+  if (!clean) return NaN;
+  if (/^\d{1,2}$/.test(clean)) return parseInt(clean, 10);
+  return Object.prototype.hasOwnProperty.call(NUMBER_WORD_MAP, clean) ? NUMBER_WORD_MAP[clean] : NaN;
+}
+
+const NUM_TOKEN_SRC = "(?:\\d{1,2}|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)";
+const EXP_DOMAIN_WORDS_SRC = "(?:experience|exp\\b|software|engineering|development|industry|work|programming|coding)";
+
+export function extractMinimumYearsRequired(description = "") {
+  const src = String(description || "");
+  if (!src) return [];
+  const results = [];
+
+  const rangeRe = new RegExp(
+    `\\b(${NUM_TOKEN_SRC})\\s*(?:-|–|—|to)\\s*(${NUM_TOKEN_SRC})\\+?\\s*(?:years?|yrs?)\\s+(?:(?:of|in|with)\\s+)?(?:[a-z0-9/+.#-]+\\s+){0,5}?${EXP_DOMAIN_WORDS_SRC}\\b`,
+    "gi"
+  );
+  const remaining = src.replace(rangeRe, (full, lowTok, _highTok, offset) => {
+    const windowAfter = src.slice(offset, offset + full.length + 18);
+    if (!/\b(?:of\s+age|years?\s+old|yrs?\s+old)\b/i.test(windowAfter)) {
+      const yrs = parseYearsToken(lowTok);
+      if (!Number.isNaN(yrs)) results.push(yrs);
+    }
+    return " ".repeat(full.length);
+  });
+
+  const singleRe = new RegExp(
+    `\\b(?:(?:at\\s+least|minimum(?:\\s+of)?|min\\.?|requires?|requiring|with|have|having|bring|possess)\\s+)?(${NUM_TOKEN_SRC})(?:\\+|\\s+or\\s+more|\\s+plus)?\\s*(?:years?|yrs?)\\s+(?:(?:of|in|with)\\s+)?(?:[a-z0-9/+.#-]+\\s+){0,5}?${EXP_DOMAIN_WORDS_SRC}\\b`,
+    "gi"
+  );
+  for (const m of remaining.matchAll(singleRe)) {
+    const windowAfter = remaining.slice(m.index || 0, (m.index || 0) + m[0].length + 18);
+    if (/\b(?:of\s+age|years?\s+old|yrs?\s+old)\b/i.test(windowAfter)) continue;
+    const yrs = parseYearsToken(m[1]);
+    if (!Number.isNaN(yrs)) results.push(yrs);
+  }
+  return results;
+}
+
+export function classifyJobSponsorshipAndWorkAuth(description = "", workAuthorization = {}) {
+  const src = String(description || "");
+  if (!src) return null;
+
+  const noSponsorPatterns = [
+    /\b(?:do\s+not|does\s+not|did\s+not|don'?t|doesn'?t|will\s+not|won'?t|can\s*not|cannot|can'?t|(?:are|is)\s+not\s+able\s+to|not\s+able\s+to|unable\s+to|not\s+willing\s+to)\s+sponsor\b/i,
+    /\b(?:do\s+not|does\s+not|did\s+not|don'?t|doesn'?t|will\s+not|won'?t|can\s*not|cannot|can'?t|(?:are|is)\s+not\s+able\s+to|not\s+able\s+to|unable\s+to|not\s+willing\s+to)\s+(?:offer|provide|support|transfer|sponsor|process|file|handle|accept)\s+(?:[a-z0-9-]+\s+){0,4}?(?:sponsorship|visas?|h-?1b(?:\s+visas?|\s+transfers?)?|transfers?|petitions?)\b/i,
+    /\b(?:visa\s+|immigration\s+|employer\s+|h-?1b\s+)?(?:sponsorship|transfers?)\b[^.?!;\n]{0,45}\b(?:is\s+|are\s+|will\s+be\s+)?(?:not\s+(?:available|offered|provided|supported|possible|permitted|considered)|unavailable)\b/i,
+    /\b(?:no\s+(?:visa\s+|work\s+|employer\s+|immigration\s+|h-?1b\s+)?(?:sponsorship|transfers?)|(?:must|should|may)\s+not\s+(?:require|need)\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship|not\s+(?:require|need)\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship\s+now\s+or\s+in\s+the\s+future|not\s+(?:be\s+)?eligible\s+for\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship)\b/i,
+    /(?:^|[^a-z])(?<!\bwith\s+or\s+)without\b[^.?!;\n]{0,35}\b(?:visa\s+|work\s+|employer\s+|immigration\s+|company\s+|current\s+or\s+future\s+)?sponsorship\b/i,
+    /\b(?:(?:u\.?s\.?a?\.?|united\s+states)\s+citizens?\s+only|green\s+card\s+holders?\s+only|permanent\s+residents?\s+only|green\s+card\s+or\s+(?:u\.?s\.?a?\.?|united\s+states)\s+citizens?\s+only|(?:must\s+be|applicants?\s+must\s+be|candidates?\s+must\s+be|requires?\s+(?:that\s+)?(?:applicants?|candidates?)\s+be|open\s+only\s+to)\s+(?:a\s+|an\s+)?(?:u\.?s\.?a?\.?|united\s+states)\s+(?:citizens?|nationals?|permanent\s+residents?|persons?)|(?:u\.?s\.?a?\.?|united\s+states)\s+citizenship\s+(?:is\s+)?required)\b/i
+  ];
+
+  const ambiguousPatterns = [
+    /\bwith\s+or\s+without\s+(?:visa\s+|employer\s+)?sponsorship\b/i,
+    /\b(?:sponsorship\s+(?:is\s+|may\s+be\s+)?(?:considered\s+on\s+a\s+case[- ]by[- ]case|case[- ]by[- ]case|limited|selective|not\s+guaranteed|depends?\s+on|subject\s+to|evaluated\s+individually|available\s+only\s+for\s+select)|(?:limited|selective|case[- ]by[- ]case)\s+(?:visa\s+|h-?1b\s+)?sponsorship|sponsorship\s+may\s+be\s+(?:considered|available)|on\s+a\s+case[- ]by[- ]case\s+basis[^.?!;\n]{0,40}sponsorship)\b/i,
+    /\b(?:itar|ear\b\s+export(?:\s+control)?)\b/i
+  ];
+
+  const isRestrictive = noSponsorPatterns.some((re) => re.test(src));
+  const isAmbiguous = ambiguousPatterns.some((re) => re.test(src));
+  const workAuthStatus = workAuthorization?.status || "unconfirmed";
+  const requiresSponsorship = Boolean(workAuthorization?.requiresSponsorship);
+
+  const asksWorkAuthOrSponsor =
+    isRestrictive ||
+    isAmbiguous ||
+    /\b(sponsorship|visa\s+sponsor|h-?1b|authorized\s+to\s+work|work\s+authorization|green\s*card|permanent\s+resident|u\.?s\.?\s*citizen)\b/i.test(
+      src
+    );
+  if (!asksWorkAuthOrSponsor) return null;
+
+  if (workAuthStatus !== "confirmed") {
+    return {
+      code: "work_authorization_unconfirmed",
+      decision: "hold",
+      message: "Job posting mentions work authorization / sponsorship, which is unconfirmed ([ASK]) in evidence bank.",
+      isTruthFailure: false
+    };
+  }
+
+  if (isRestrictive && requiresSponsorship) {
+    return {
+      code: "sponsorship_conflict",
+      decision: "skip",
+      message: "Job posting does not sponsor visas/H-1B transfers or requires US citizenship/PR.",
+      isTruthFailure: true
+    };
+  }
+
+  if (isAmbiguous && requiresSponsorship) {
+    return {
+      code: "sponsorship_ambiguous",
+      decision: "hold",
+      message: "Job posting has ambiguous sponsorship or export-control wording; held for manual review.",
+      isTruthFailure: false
+    };
+  }
+
+  return null;
+}
+
 /**
  * Step 1: Analyze job posting requirements, keywords, and knockout conditions.
  */
@@ -209,46 +337,14 @@ export function analyzeJobPosting(jobMeta = {}, evidenceBank = {}, settings = {}
     });
   }
 
-  // Check knockout items in JD
-  const asksWorkAuthOrSponsor =
-    /\b(sponsorship|visa\s+sponsor|cannot\s+sponsor|will\s+not\s+sponsor|do\s+not\s+(?:offer|provide)\s+(?:visa\s+)?sponsorship|no\s+(?:visa\s+|h-?1b\s+)?sponsorship|unable\s+to\s+sponsor|cannot\s+support\s+h-?1b|no\s+h-?1b(?:\s+transfer)?|not\s+eligible\s+for\s+(?:visa\s+)?sponsorship|authorized\s+to\s+work|work\s+authorization|u\.?s\.?\s*citizen(?:ship)?\s*(?:only|required)|permanent\s+resident|green\s+card|itar|ear\b)\b/i.test(
-      description
-    );
-  const workAuthStatus = evidenceBank?.workAuthorization?.status || "unconfirmed";
+  const sponsorshipKo = classifyJobSponsorshipAndWorkAuth(description, evidenceBank?.workAuthorization);
+  if (sponsorshipKo) knockouts.push(sponsorshipKo);
 
-  if (asksWorkAuthOrSponsor) {
-    if (workAuthStatus !== "confirmed") {
-      knockouts.push({
-        code: "work_authorization_unconfirmed",
-        message: "Job posting mentions work authorization / sponsorship, which is unconfirmed ([ASK]) in evidence bank.",
-        isTruthFailure: false
-      });
-    } else {
-      const noSponsor =
-        /\b((?:do|does|will|can)\s*not\s+(?:offer|provide|sponsor|support)\s+(?:any\s+)?(?:visa\s+|work\s+|employer\s+|h-?1b\s+)?(?:sponsorship|transfers?)|cannot\s+(?:offer|provide|sponsor|support)\s+(?:any\s+)?(?:visa\s+|work\s+|employer\s+|h-?1b\s+)?(?:sponsorship|transfers?)|unable\s+to\s+(?:offer|provide|sponsor|support)\s+(?:any\s+)?(?:visa\s+|work\s+|employer\s+|h-?1b\s+)?(?:sponsorship|transfers?)|cannot\s+sponsor|will\s+not\s+sponsor|no\s+(?:visa\s+|h-?1b\s+)?sponsorship|unable\s+to\s+sponsor|without\s+(?:visa\s+|employer\s+)?sponsorship|not\s+eligible\s+for\s+(?:visa\s+)?sponsorship|cannot\s+support\s+h-?1b|no\s+h-?1b(?:\s+transfer)?|u\.?s\.?\s*citizen(?:ship)?\s*(?:only|required)|must\s+be\s+a\s+u\.?s\.?\s*(?:citizen|permanent\s+resident)|green\s+card\s+or\s+u\.?s\.?\s*citizen\s+only)\b/i.test(
-          description
-        );
-      if (noSponsor && evidenceBank.workAuthorization.requiresSponsorship) {
-        knockouts.push({
-          code: "sponsorship_conflict",
-          message: "Job posting does not sponsor visas/H-1B transfers or requires US citizenship/PR.",
-          isTruthFailure: true
-        });
-      }
-    }
-  }
-
-  // Minimum years experience check (>= 4 years exceeds verified "about 3 years"), avoiding age compliance like "at least 18 years of age"
-  const yearsMatches = [
-    ...description.matchAll(
-      /\b(?:at\s+least|minimum(?:\s+of)?|requires?)\s+(\d{1,2})\+?\s*(?:years?|yrs?)\s+(?:(?:of|in)\s+)?(?:[a-z0-9/+.#-]+\s+){0,4}(?:experience|software|engineering|industry|work|development)\b|\b(\d{1,2})\+\s*(?:years?|yrs?)\s+(?:(?:of|in)\s+)?(?:[a-z0-9/+.#-]+\s+){0,4}(?:experience|software|engineering|industry|work|development)\b/gi
-    )
-  ];
-  for (const ym of yearsMatches) {
-    const yrs = parseInt(ym[1] || ym[2], 10);
+  for (const yrs of extractMinimumYearsRequired(description)) {
     if (yrs >= 4) {
       knockouts.push({
         code: "minimum_years_conflict",
+        decision: "hold",
         message: `Posting requires ${yrs}+ years of experience (verified experience is about 3 years).`,
         isTruthFailure: true
       });
@@ -430,7 +526,7 @@ export function evaluateEligibility(analysis = {}, reqMap = {}, state = {}, opti
     const first = analysis.knockouts[0];
     return {
       eligible: false,
-      decision: "hold",
+      decision: first.decision || "hold",
       holdReason: first.code,
       detail: first.message,
       isTruthFailure: Boolean(first.isTruthFailure)
@@ -1196,40 +1292,32 @@ export async function answerVerifiedApplicationQuestion({
     } catch (_) {}
   }
 
-  // Check work authorization immediately before calling model; answer deterministically if H-1B confirmed
-  const isWorkAuthQ = /\b(work\s*authori[sz]\w*|legally\s*authori[sz]\w*|authorized\s+to\s+work|sponsorship|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|right\s*to\s*work)\b/i.test(
-    label
-  );
-  if (isWorkAuthQ) {
-    if (bank.workAuthorization?.status !== "confirmed") {
+  // Finding 1 & 2: Single shared work-authorization & employer-restriction classifier
+  const hasOpts = Array.isArray(questionCtx?.options) && questionCtx.options.length > 0;
+  const waClass = classifyWorkAuthorizationQuestion(label, bank.workAuthorization, { hasOptions: hasOpts });
+  if (waClass.matched) {
+    if (waClass.action === "hold") {
       return {
         ok: false,
         decision: "hold",
-        holdReason: "work_authorization_unconfirmed",
+        holdReason: waClass.holdReason,
         isTruthFailure: false,
-        detail: `Work authorization / sponsorship status is unconfirmed ([ASK]) for "${label}".`
+        detail: waClass.detail
       };
     }
-    if (/^h-?1b$/i.test(String(bank.workAuthorization.currentVisaStatus || ""))) {
-      const hasOpts = Array.isArray(questionCtx?.options) && questionCtx.options.length > 0;
-      let deterministicAns = null;
-      if (/\b(are\s+you\s+a\s+(?:u\.?s\.?\s*)?(?:citizen|permanent\s+resident|green\s+card)|authorized\s+to\s+work\s+without\s+sponsorship)\b/i.test(label)) {
-        deterministicAns = "No";
-      } else if (/\b(sponsorship|require.*visa|need.*visa|future.*visa|h-?1b\s*transfer)\b/i.test(label)) {
-        deterministicAns = hasOpts
-          ? "Yes"
-          : "Yes — currently on an H-1B visa and will require an H-1B transfer sponsored by the employer.";
-      } else if (/\b(visa\s*(?:type|status|classification|category)|current\s*(?:u\.?s\.?\s*)?visa|immigration\s*status)\b/i.test(label)) {
-        deterministicAns = "H-1B";
-      } else if (/\b(work\s*authori[sz]\w*|legally\s*authori[sz]\w*|authorized\s+to\s+work|right\s+to\s*work)\b/i.test(label)) {
-        deterministicAns = "Yes";
+    if (waClass.answer) {
+      const ver = verifyScreeningAnswer({ answer: waClass.answer, source: "evidence_bank" }, questionCtx, bank, savedAnswers);
+      if (ver.passed) {
+        return { ok: true, answer: waClass.answer, source: "evidence_bank", verification: ver };
       }
-      if (deterministicAns) {
-        const ver = verifyScreeningAnswer({ answer: deterministicAns, source: "evidence_bank" }, questionCtx, bank, savedAnswers);
-        if (ver.passed) {
-          return { ok: true, answer: deterministicAns, source: "evidence_bank", verification: ver };
-        }
-      }
+      return {
+        ok: false,
+        decision: "hold",
+        holdReason: ver.blockers[0]?.code || "unverified_screening_answer",
+        isTruthFailure: true,
+        verification: ver,
+        detail: ver.blockers.map((b) => b.message).join("; ")
+      };
     }
   }
 

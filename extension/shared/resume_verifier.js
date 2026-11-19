@@ -1293,6 +1293,156 @@ export function verifyCoverLetter(coverLetterPayload, evidenceBank, options = {}
 }
 
 /**
+ * Single shared classifier for work authorization, sponsorship, visa status, citizenship,
+ * and employer-restriction screening questions across QA generation, verification, and form autofill.
+ */
+export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, { hasOptions = true } = {}) {
+  const label = normalizeWhitespace(labelRaw || "");
+  if (!label) return { matched: false };
+
+  const isQuestion =
+    /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+      label
+    );
+  if (!isQuestion) return { matched: false };
+
+  const wa = workAuth && typeof workAuth === "object" ? workAuth : {};
+  const confirmed = wa.status === "confirmed" || wa.workAuthConfirmed === true;
+  if (!confirmed) {
+    return {
+      matched: true,
+      action: "hold",
+      holdReason: "work_authorization_unconfirmed",
+      answer: null,
+      candidates: null,
+      detail: `Work authorization / sponsorship status is unconfirmed ([ASK]) for "${label}".`
+    };
+  }
+
+  const visaStatus = String(wa.currentVisaStatus || wa.visaStatus || "").trim();
+  const isH1b = /^h-?1b$/i.test(visaStatus);
+  const requiresSponsorship =
+    wa.requiresSponsorship === true ||
+    wa.requireSponsorship === "Yes" ||
+    wa.requiresVisaSponsorship === "Yes" ||
+    isH1b;
+  const authorizedUS = wa.authorizedToWorkInUS === true || wa.authorizedUS === "Yes" || isH1b;
+  const citizenship = String(wa.citizenship || "India").trim();
+
+  // Finding 2: Employer-restricted / unrestricted work authorization -> HOLD on H-1B
+  if (
+    requiresSponsorship &&
+    /\b(unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|(?:authori[sz]\w*|eligible|permitted|able)\s+to\s+work\s+for\s+any\s+employer|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+      label
+    )
+  ) {
+    return {
+      matched: true,
+      action: "hold",
+      holdReason: "employer_restricted_work_authorization",
+      answer: null,
+      candidates: null,
+      detail: `Employer-unrestricted work authorization is held for "${label}" because H-1B status is tied to the sponsoring employer.`
+    };
+  }
+
+  // Finding 1: Any "without sponsorship" wording or US Citizen / PR / Green Card / US Person -> "No"
+  if (
+    requiresSponsorship &&
+    ((!/\bwith\s+or\s+without\b/i.test(label) &&
+      /\bwithout\b[^?.;]{0,60}\b(?:sponsorship|visa|petition|transfer)\b/i.test(label)) ||
+      /\b(are\s+you\s+a\s+(?:u\.?s\.?\s*|united\s+states\s*)?(?:citizen|permanent\s+resident|national|green\s+card(?:\s+holder)?)|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee))\b/i.test(
+        label
+      ))
+  ) {
+    return {
+      matched: true,
+      action: "answer",
+      category: "without_sponsorship_or_citizen",
+      answer: "No",
+      candidates: ["No"]
+    };
+  }
+
+  // Country of citizenship / nationality
+  if (
+    /\b(country\s+of\s+(?:citizenship|origin|nationality)|what\s+is\s+your\s+(?:citizenship|nationality)|citizenship|citizen\s+of|nationality)\b/i.test(
+      label
+    ) &&
+    !/\b(are\s+you\s+a|u\.?s\.?\s*citizen|united\s+states\s+citizen)\b/i.test(label)
+  ) {
+    return {
+      matched: true,
+      action: "answer",
+      category: "citizenship_country",
+      answer: citizenship || "India",
+      candidates: [citizenship || "India", "India", "Indian"]
+    };
+  }
+
+  // Current visa type / status
+  if (
+    /\b(what\s*is\s*your\s*(?:current\s*)?(?:u\.?s\.?\s*)?(?:visa|immigration|work\s*authorization)\s*(?:type|status|classification|category)|current\s*(?:u\.?s\.?\s*)?visa|visa\s*(?:type|category|classification|status)|select\s*your\s*(?:current\s*)?visa|immigration\s*status)\b/i.test(
+      label
+    ) &&
+    !/\b(sponsorship|require|need|future|will\s*you)\b/i.test(label)
+  ) {
+    const v = visaStatus || "H-1B";
+    return {
+      matched: true,
+      action: "answer",
+      category: "visa_status",
+      answer: v,
+      candidates: [v, "H-1B", "H1B", "H-1B Visa", "H-1B Specialty Occupation"]
+    };
+  }
+
+  // Sponsorship / H-1B transfer requirement
+  if (/\b(sponsorship|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status)\b/i.test(label)) {
+    const wantsProse =
+      !hasOptions &&
+      /\b(describe|explain|detail|elaborate|please\s+provide|current\s+visa\s+status\s+and\s+sponsorship)\b/i.test(label);
+    const ans = requiresSponsorship
+      ? wantsProse
+        ? "Yes — currently on an H-1B visa and will require an H-1B transfer sponsored by the employer."
+        : "Yes"
+      : "No";
+    return {
+      matched: true,
+      action: "answer",
+      category: "requires_sponsorship",
+      answer: ans,
+      candidates: requiresSponsorship ? ["Yes", visaStatus || "H-1B"] : ["No"]
+    };
+  }
+
+  // General US work authorization
+  if (
+    /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|right\s+to\s+work)\b/i.test(
+      label
+    )
+  ) {
+    const ans = authorizedUS ? "Yes" : "No";
+    return {
+      matched: true,
+      action: "answer",
+      category: "work_authorized",
+      answer: ans,
+      candidates: [ans]
+    };
+  }
+
+  return {
+    matched: true,
+    action: "hold",
+    holdReason: "ambiguous_work_authorization_question",
+    answer: null,
+    candidates: null,
+    detail: `Ambiguous work-authorization question "${label}" held for manual review.`
+  };
+}
+
+/**
  * Verify a screening / application question answer against the evidence bank and saved user answers.
  */
 export function verifyScreeningAnswer(answerPayload, questionCtx = {}, evidenceBank = {}, savedAnswers = []) {
@@ -1314,58 +1464,49 @@ export function verifyScreeningAnswer(answerPayload, questionCtx = {}, evidenceB
     return { passed: false, blockers, warnings };
   }
 
-  // Saved user answers with exact label/pattern match are user-confirmed unless they violate hard work-auth unconfirmed guard
-  const asksWorkAuthOrVisa =
-    /\b(work\s*authori[sz]\w*|legally\s*authori[sz]\w*|authorized\s+to\s+work|sponsorship|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|right\s*to\s*work)\b/i.test(
-      label
-    );
-  if (asksWorkAuthOrVisa && evidenceBank.workAuthorization?.status !== "confirmed") {
-    blockers.push({
-      code: "work_authorization_unconfirmed",
-      message: `Work authorization / sponsorship is unconfirmed in evidence bank for "${label}".`,
-      location: "answer"
-    });
-    return { passed: false, blockers, warnings };
-  }
-
-  if (asksWorkAuthOrVisa && evidenceBank.workAuthorization?.status === "confirmed") {
-    const wa = evidenceBank.workAuthorization;
-    const isH1b = /^h-?1b$/i.test(String(wa.currentVisaStatus || ""));
-    const lowLbl = label.toLowerCase();
+  const hasOpts = Array.isArray(questionCtx?.options) && questionCtx.options.length > 0;
+  const waClass = classifyWorkAuthorizationQuestion(label, evidenceBank?.workAuthorization, { hasOptions: hasOpts });
+  if (waClass.matched) {
+    if (waClass.action === "hold") {
+      blockers.push({
+        code: waClass.holdReason || "work_authorization_unconfirmed",
+        message: waClass.detail || `Work authorization question held for "${label}".`,
+        location: "answer"
+      });
+      return { passed: false, blockers, warnings };
+    }
     const lowAns = answerText.toLowerCase();
-    if (isH1b && wa.requiresSponsorship) {
-      if (/\b(authorized\s+to\s+work\s+without\s+sponsorship|are\s+you\s+a\s+(?:u\.?s\.?\s*)?(?:citizen|permanent\s+resident|green\s+card))\b/i.test(lowLbl)) {
-        if (/^(yes|true)\b/i.test(lowAns) || /\b(?:u\.?s\.?\s*citizen|permanent\s+resident|without\s+sponsorship)\b/i.test(lowAns)) {
-          blockers.push({
-            code: "sponsorship_answer_contradicts_evidence",
-            message: `Answer "${answerText}" contradicts confirmed H-1B status requiring employer H-1B transfer.`,
-            location: "answer"
-          });
-        }
-      } else if (/\b(sponsorship|require.*visa|need.*visa|future.*visa|h-?1b\s*transfer)\b/i.test(lowLbl)) {
-        if (/^no\b|\b(do\s+not\s+require|don'?t\s+require|no\s+sponsorship|not\s+need)\b/i.test(lowAns)) {
-          blockers.push({
-            code: "sponsorship_answer_contradicts_evidence",
-            message: `Answer "${answerText}" falsely denies sponsorship need; confirmed status is H-1B requiring transfer sponsorship.`,
-            location: "answer"
-          });
-        }
-      } else if (/\b(visa\s*(?:type|status|classification|category)|current\s*(?:u\.?s\.?\s*)?visa|immigration\s*status)\b/i.test(lowLbl)) {
-        if (!/\bh-?1b\b/i.test(lowAns) || /\b(f-?1|opt|stem\s+opt|citizen|permanent\s+resident|green\s+card)\b/i.test(lowAns)) {
-          blockers.push({
-            code: "contradicted_work_authorization",
-            message: `Visa status answer "${answerText}" must reflect confirmed H-1B status.`,
-            location: "answer"
-          });
-        }
-      } else if (/\b(work\s*authori[sz]\w*|legally\s*authori[sz]\w*|authorized\s+to\s+work|right\s+to\s+work)\b/i.test(lowLbl)) {
-        if (/^no\b/i.test(lowAns)) {
-          blockers.push({
-            code: "work_auth_answer_contradicts_evidence",
-            message: `Work authorization answer "${answerText}" contradicts confirmed H-1B work authorization.`,
-            location: "answer"
-          });
-        }
+    if (waClass.category === "without_sponsorship_or_citizen") {
+      if (/^(yes|true)\b/i.test(lowAns) || /\b(?:u\.?s\.?\s*citizen|permanent\s+resident|without\s+sponsorship)\b/i.test(lowAns)) {
+        blockers.push({
+          code: "sponsorship_answer_contradicts_evidence",
+          message: `Answer "${answerText}" contradicts confirmed H-1B status requiring employer H-1B transfer.`,
+          location: "answer"
+        });
+      }
+    } else if (waClass.category === "requires_sponsorship") {
+      if (/^no\b|\b(do\s+not\s+require|don'?t\s+require|no\s+sponsorship|not\s+need)\b/i.test(lowAns)) {
+        blockers.push({
+          code: "sponsorship_answer_contradicts_evidence",
+          message: `Answer "${answerText}" falsely denies sponsorship need; confirmed status is H-1B requiring transfer sponsorship.`,
+          location: "answer"
+        });
+      }
+    } else if (waClass.category === "visa_status") {
+      if (!/\bh-?1b\b/i.test(lowAns) || /\b(f-?1|opt|stem\s+opt|citizen|permanent\s+resident|green\s+card)\b/i.test(lowAns)) {
+        blockers.push({
+          code: "contradicted_work_authorization",
+          message: `Visa status answer "${answerText}" must reflect confirmed H-1B status.`,
+          location: "answer"
+        });
+      }
+    } else if (waClass.category === "work_authorized") {
+      if (/^no\b/i.test(lowAns)) {
+        blockers.push({
+          code: "work_auth_answer_contradicts_evidence",
+          message: `Work authorization answer "${answerText}" contradicts confirmed H-1B work authorization.`,
+          location: "answer"
+        });
       }
     }
   }
