@@ -140,16 +140,16 @@
         gap: "4px",
         marginTop: "5px",
         marginBottom: "4px",
-        padding: "3px 9px",
+        padding: "4px 10px",
         fontSize: "11.5px",
-        fontWeight: "600",
+        fontWeight: "650",
         fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
-        color: "var(--jf-accent)",
-        background: "var(--jf-accent-soft)",
-        border: "1px solid var(--jf-accent-soft)",
+        color: "#0f766e",
+        background: "#e6f7f5",
+        border: "1px solid #99f6e4",
         borderRadius: "999px",
         cursor: "pointer",
-        boxShadow: "0 1px 2px rgba(15, 23, 42, 0.05)"
+        boxShadow: "0 1px 2px rgba(15, 23, 42, 0.06)"
       });
 
       badge.addEventListener("click", async (e) => {
@@ -343,25 +343,46 @@
     return { filledCount };
   }
 
+  function canonicalWidgetUrl(raw = "") {
+    try {
+      const u = new URL(raw);
+      const host = u.hostname.toLowerCase().replace(/^www\./, "").replace(/^boards\.greenhouse\.io$/, "job-boards.greenhouse.io");
+      const jid = u.searchParams.get("gh_jid");
+      const p = u.pathname.replace(/\/+$/, "").replace(/\/(?:apply|application|job-application)$/i, "");
+      return jid ? `${host}${p}#gh_jid=${jid}` : `${host}${p}`;
+    } catch (_) {
+      return String(raw || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
+    }
+  }
+
   function getTrackedStatusForPage() {
     if (!appState?.applications?.length) return null;
-    const cleanUrl = location.href.split("#")[0];
-    const match = appState.applications.find((a) => a.url && a.url.split("#")[0] === cleanUrl);
+    const cleanUrl = canonicalWidgetUrl(location.href);
+    const match = appState.applications.find((a) => a.url && canonicalWidgetUrl(a.url) === cleanUrl);
     return match?.status || null;
   }
 
   function buildStyles() {
     return `
       :host {
-        --jf-font: "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
-        --jf-bg: #f5f4ef; --jf-surface: #ffffff; --jf-surface-2: #eeede6; --jf-surface-3: #e4e3da;
-        --jf-ink: #171b1c; --jf-ink-2: #41494c; --jf-muted: #5c6467; --jf-line: #dcdad1; --jf-line-strong: #bdbbb0;
-        --jf-accent: #0b6152; --jf-accent-soft: #dcefe9; --jf-on-accent: #ffffff;
-        --jf-ok: #17653f; --jf-ok-soft: #dff1e5; --jf-warn: #805000; --jf-warn-soft: #f8ecd2;
-        --jf-danger: #a42b2b; --jf-danger-soft: #f9e2df; --jf-info: #205a91; --jf-info-soft: #e0ecf7;
+        --jf-font: "Inter", "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+        --jf-bg: #f8fafc; --jf-surface: #ffffff; --jf-surface-2: #eef2f6; --jf-surface-3: #e2e8f0;
+        --jf-ink: #0f172a; --jf-ink-2: #334155; --jf-muted: #4b5563; --jf-line: #e2e8f0; --jf-line-strong: #cbd5e1;
+        --jf-accent: #0f766e; --jf-accent-soft: #e6f7f5; --jf-on-accent: #ffffff;
+        --jf-ok: #15803d; --jf-ok-soft: #dcfce7; --jf-warn: #92400e; --jf-warn-soft: #fef3c7;
+        --jf-danger: #b91c1c; --jf-danger-soft: #fee2e2; --jf-info: #1d4ed8; --jf-info-soft: #dbeafe;
         all: initial;
         font-family: var(--jf-font);
         color: var(--jf-ink);
+      }
+      @media (prefers-color-scheme: dark) {
+        :host {
+          --jf-bg: #090d12; --jf-surface: #11161f; --jf-surface-2: #18202c; --jf-surface-3: #243041;
+          --jf-ink: #f8fafc; --jf-ink-2: #cbd5e1; --jf-muted: #94a3b8; --jf-line: #1f2937; --jf-line-strong: #334155;
+          --jf-accent: #2dd4bf; --jf-accent-soft: #113433; --jf-on-accent: #042f2e;
+          --jf-ok: #4ade80; --jf-ok-soft: #113022; --jf-warn: #fbbf24; --jf-warn-soft: #36250b;
+          --jf-danger: #f87171; --jf-danger-soft: #3b1719; --jf-info: #60a5fa; --jf-info-soft: #152847;
+        }
       }
       * { box-sizing: border-box; }
 
@@ -1921,6 +1942,19 @@
             type: "UPDATE_PROFILE",
             payload: data.payload || {}
           });
+          reply(res);
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_GET_SCORES") {
+          const res = await safeSendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 2000 } });
+          const scores = (res?.jobs || [])
+            .filter((j) => j?.match)
+            .map((j) => [j.id, j.match]);
+          reply({ ok: Boolean(res?.ok), scores });
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_COMPILE_COVER_LETTER_PDF") {
+          const res = await safeSendMessage({ type: "COMPILE_COVER_LETTER_PDF", payload: data.payload || {} });
           reply(res);
           return;
         }

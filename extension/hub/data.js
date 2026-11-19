@@ -85,10 +85,29 @@ export async function writeUserLists(lists) {
   }
 }
 
-export function loadLiveFeed(previous, onProgress, customSources = []) {
+export async function loadLiveFeed(previous, onProgress, customSources = []) {
   const extra = IN_EXTENSION
     ? (customSources || []).filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && s?.slug)
     : [];
+  if (IN_EXTENSION) {
+    let listener = null;
+    try {
+      if (onProgress && chrome.storage?.onChanged) {
+        listener = (changes, area) => {
+          if (area === "local" && changes.jobify_feed_progress?.newValue) {
+            onProgress(changes.jobify_feed_progress.newValue);
+          }
+        };
+        chrome.storage.onChanged.addListener(listener);
+      }
+      const resp = await chrome.runtime.sendMessage({ type: "REFRESH_JOB_FEED", payload: { customSources: extra } });
+      if (resp?.ok && resp?.feed) return resp.feed;
+    } catch (err) {
+      console.warn("Worker feed refresh fallback to direct fetch:", err);
+    } finally {
+      if (listener) chrome.storage.onChanged.removeListener(listener);
+    }
+  }
   const existingIds = new Set(JOB_SOURCES.map((s) => s.id));
   const mergedSources = [...JOB_SOURCES, ...extra.filter((s) => !existingIds.has(s.id))];
   return refreshJobFeed({ fetchImpl: sourceFetch, sources: mergedSources, previous, onProgress, concurrency: 6, timeoutMs: 12000 });
@@ -133,6 +152,10 @@ const emit = (type, payload) => listeners.forEach((listener) => listener(type, p
 const RUNTIME_MAP = {
   JOBIFY_WEB_PING: async () => ({ ok: true, connected: true }),
   JOBIFY_WEB_GET_STATE: () => chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }),
+  JOBIFY_WEB_GET_SCORES: async () => {
+    const res = await chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 2000 } });
+    return { ok: Boolean(res?.ok), scores: (res?.jobs || []).filter((j) => j?.match).map((j) => [j.id, j.match]) };
+  },
   JOBIFY_WEB_AUTO_APPLY: (payload) => chrome.runtime.sendMessage({ type: "LAUNCH_TAB_AND_AUTO_APPLY", payload: { active: false, ...payload } }),
   JOBIFY_WEB_UPSERT_APPLICATION: (payload) => chrome.runtime.sendMessage({ type: "UPSERT_APPLICATION", payload }),
   JOBIFY_WEB_DELETE_APPLICATION: (payload) => chrome.runtime.sendMessage({ type: "DELETE_APPLICATION", payload }),
@@ -141,6 +164,15 @@ const RUNTIME_MAP = {
   JOBIFY_WEB_UPDATE_PROFILE: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_PROFILE", payload }),
   JOBIFY_WEB_UPDATE_SETTINGS: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_SETTINGS", payload }),
   JOBIFY_WEB_GET_RESUME_PDF: (payload) => chrome.runtime.sendMessage({ type: "GET_RESUME_PDF_BYTES", payload }),
+  JOBIFY_WEB_TAILOR_RESUME: (payload) => chrome.runtime.sendMessage({ type: "TAILOR_RESUME", payload }),
+  JOBIFY_WEB_GENERATE_COVER_LETTER: (payload) => chrome.runtime.sendMessage({ type: "GENERATE_COVER_LETTER", payload }),
+  JOBIFY_WEB_COMPILE_COVER_LETTER_PDF: (payload) => chrome.runtime.sendMessage({ type: "COMPILE_COVER_LETTER_PDF", payload }),
+  JOBIFY_WEB_GENERATE_INTERVIEW_PREP: (payload) => chrome.runtime.sendMessage({ type: "GENERATE_INTERVIEW_PREP", payload }),
+  UPSERT_SAVED_ANSWER: (payload) => chrome.runtime.sendMessage({ type: "UPSERT_SAVED_ANSWER", payload }),
+  DELETE_SAVED_ANSWER: (payload) => chrome.runtime.sendMessage({ type: "DELETE_SAVED_ANSWER", payload }),
+  UPDATE_CREDENTIALS: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_CREDENTIALS", payload }),
+  RESTORE_STATE_BACKUP: (payload) => chrome.runtime.sendMessage({ type: "RESTORE_STATE_BACKUP", payload }),
+  GET_DIAGNOSTICS_LOG: () => chrome.runtime.sendMessage({ type: "GET_DIAGNOSTICS_LOG" }),
   CONFIRM_CONSENT: (payload) => chrome.runtime.sendMessage({ type: "CONFIRM_CONSENT", payload }),
   RESUME_PAUSED_QUEUE: () => chrome.runtime.sendMessage({ type: "RESUME_PAUSED_QUEUE" })
 };

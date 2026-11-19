@@ -108,7 +108,7 @@ async function main() {
       ["popup", "popup/popup.html", [[360, 620]], [null]],
       ["sidepanel", "sidepanel/sidepanel.html", [[360, 780], [768, 1024]], [null]],
       ["dashboard", "dashboard/dashboard.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["overview", "jobs", "autopilot", "tracker", "vault", "resume", "cover", "interview", "network"]],
-      ["hub", "hub/index.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["today", "jobs", "tracker", "review", "resume", "profile", "sources", "settings"]]
+      ["hub", "hub/index.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["today", "jobs", "tracker", "review", "resume", "interview", "profile", "sources", "settings"]]
     ]) {
       const c = await openTab(`chrome-extension://${extId}/${rel}`);
       await sleep(1200);

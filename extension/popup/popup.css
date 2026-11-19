@@ -2,15 +2,15 @@
 html, body { margin: 0; background: var(--jf-bg); color: var(--jf-ink); font: 13px/1.4 var(--jf-font); }
 body { width: 360px; max-width: 100%; }
 h1, h2, p { margin: 0; }
-button { min-height: 36px; padding: 6px 10px; border: 1px solid var(--jf-line-strong); border-radius: var(--jf-radius-s); background: var(--jf-surface); color: var(--jf-ink); font: 600 12.5px var(--jf-font); cursor: pointer; transition: background var(--jf-fast) var(--jf-ease); }
+button { min-height: 36px; padding: 6px 10px; border: 1px solid var(--jf-line-strong); border-radius: var(--jf-radius-s); background: var(--jf-surface); color: var(--jf-ink); font: 600 12.5px var(--jf-font); cursor: pointer; transition: background var(--jf-fast) var(--jf-ease), box-shadow var(--jf-fast) var(--jf-ease); }
 button:hover { background: var(--jf-surface-2); }
 button:disabled { opacity: .55; cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--jf-focus); outline-offset: 2px; }
-.popup-shell { display: grid; gap: 10px; padding: 12px; }
+.popup-shell { display: grid; gap: 10px; padding: 13px; }
 .hdr, .row, .brand, .hdr-actions { display: flex; align-items: center; }
 .hdr, .row { justify-content: space-between; gap: 8px; }
 .brand { gap: 8px; min-width: 0; }
-.logo { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--jf-accent); color: var(--jf-on-accent); font-weight: 800; }
+.logo { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--jf-accent); color: var(--jf-on-accent); font-weight: 800; box-shadow: var(--jf-shadow-1); }
 h1 { font-size: 15px; }
 #candidate-line { max-width: 120px; overflow: hidden; color: var(--jf-muted); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
 .hdr-actions { gap: 4px; }
@@ -21,7 +21,7 @@ h1 { font-size: 15px; }
 .live.warn { background: var(--jf-warn-soft); }
 .live p { color: var(--jf-ink-2); font-size: 12px; }
 .danger { color: var(--jf-danger); }
-.page-card, .safety, .stats { border: 1px solid var(--jf-line); border-radius: var(--jf-radius-m); background: var(--jf-surface); }
+.page-card, .safety, .stats { border: 1px solid var(--jf-line); border-radius: var(--jf-radius-m); background: var(--jf-surface); box-shadow: var(--jf-shadow-1); }
 .page-card { display: grid; gap: 8px; padding: 12px; }
 .tag { padding: 2px 6px; border-radius: 4px; background: var(--jf-surface-2); color: var(--jf-ink-2); font-size: 11px; font-weight: 650; }
 .tag.strong { background: var(--jf-accent-soft); color: var(--jf-accent); }

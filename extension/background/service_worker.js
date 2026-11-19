@@ -51,6 +51,7 @@ import { createRunLedger, jobKeyFromUrl } from "../shared/run_ledger.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
 import { feedSummary } from "../shared/jobs/pipeline.js";
+import { JOB_SOURCES } from "../shared/jobs/registry.js";
 import {
   TRUSTED_ATS_HOST_SUFFIXES,
   hostFromUrl,
@@ -3263,6 +3264,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "RESTORE_STATE_BACKUP": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Only extension pages may restore backups." };
         const nextState = await restoreStateBackup(payload.backup || payload);
         return { ok: true, state: nextState };
       }
@@ -3578,6 +3580,39 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "GET_JOB_FEED_HEALTH": {
         const { feed, stale, refreshing } = await getJobFeed({ forceRefresh: Boolean(payload?.forceRefresh) });
         return { ok: true, stale, refreshing, summary: feedSummary(feed), health: feed.health };
+      }
+
+      case "REFRESH_JOB_FEED": {
+        const extra = Array.isArray(payload?.customSources)
+          ? payload.customSources
+              .filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
+              .map((s) => ({
+                id: `${s.type}:${s.slug}`,
+                type: s.type,
+                slug: String(s.slug),
+                company: String(s.company || s.slug).slice(0, 60)
+              }))
+          : [];
+        const existingIds = new Set(JOB_SOURCES.map((s) => s.id));
+        const mergedSources = [...JOB_SOURCES, ...extra.filter((s) => !existingIds.has(s.id))];
+        let lastWrittenAt = 0;
+        const { feed } = await getJobFeed({
+          forceRefresh: true,
+          sources: mergedSources,
+          onProgress: (progress) => {
+            const now = Date.now();
+            if (now - lastWrittenAt > 250 || progress.completed === progress.total) {
+              lastWrittenAt = now;
+              chrome.storage.local.set({ jobify_feed_progress: progress }).catch((err) => noteIgnoredError("worker:feedProgress", err));
+            }
+          }
+        });
+        return { ok: true, feed, summary: feedSummary(feed) };
+      }
+
+      case "GET_DIAGNOSTICS_LOG": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Diagnostics are only available in extension pages." };
+        return { ok: true, entries: getIgnoredErrors() };
       }
 
       case "ENQUEUE_AUTOPILOT": {

@@ -19,7 +19,7 @@ import { classifyRoleFit } from "../verified_tailor.js";
 export const FEED_FRESH_MS = 15 * 60 * 1000;
 const ENGINEERING_NOUN_RE = /\b(engineer|engineering|developer|scientist|swe|sde|mts|member of technical staff)\b/i;
 const TITLE_RE = /\b(software|full[- ]?stack|back[- ]?end|front[- ]?end|platform|machine learning|ml|ai|llm|data engineer|data scientist|applied scientist|research engineer|forward deployed|site reliability|sre|devops|cloud engineer|infrastructure engineer|systems engineer|security engineer|member of technical staff|mts|swe|sde)\b/i;
-const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b|policy|student|part[- ]time)/i;
+const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b|policy|student|part[- ]time|rf and technical surveillance|countermeasures|offensive security|physical security|firmware|silicon|\basic\b|\brtl\b|field response)/i;
 const MAX_PER_SOURCE = 60;
 const DETAILS_PER_SOURCE = 24;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -341,7 +341,7 @@ export function explainEmptyQuery(feed, filters = {}) {
 
 const scoreCache = new Map();
 let scoreCacheOwner = "";
-const MAX_SCORED_PER_QUERY = 220;
+const MAX_SCORED_PER_QUERY = 2000;
 
 function scoreOwner(profile, evidenceBank) {
   return JSON.stringify([profile?.skills, profile?.preferences, evidenceBank?.version, evidenceBank?.evidence?.length, evidenceBank?.skills]);
@@ -363,15 +363,18 @@ function sponsorshipBlockers(job, evidenceBank = null) {
 }
 
 export function scoreJob(job, profile = {}, evidenceBank = null) {
+  const baseBlockers = sponsorshipBlockers(job, evidenceBank);
   if (job.descriptionStatus !== "full") {
-    return { score: null, matched: [], gaps: [], blockers: [], note: "Full job description is not loaded yet." };
+    return { score: null, matched: [], gaps: [], blockers: baseBlockers, note: "Full job description is not loaded yet." };
   }
   const result = evaluateJobMatch({ title: job.title, company: job.company, location: job.location, description: job.description }, profile, evidenceBank);
-  const blockers = [...sponsorshipBlockers(job, evidenceBank), ...(result.dealbreakers || [])];
+  const blockers = [...baseBlockers, ...(result.dealbreakers || [])];
   const requirementCount = (result.keywords?.matched?.length || 0) + (result.keywords?.missing?.length || 0);
+  const hasMeaningfulSignals = (result.keywords?.matched?.length || 0) > 0 || (result.gaps?.length || 0) > 0;
+  const scorable = requirementCount >= 3 && hasMeaningfulSignals;
   return {
-    score: requirementCount >= 3 ? result.matchScore : null,
-    ...(requirementCount >= 3 ? {} : { note: "The posting lists too few checkable requirements to score." }),
+    score: scorable ? result.matchScore : null,
+    ...(scorable ? {} : { note: "Too few checkable engineering requirements matched to score." }),
     matched: (result.keywords?.matched || []).slice(0, 10).map((item) => item.keyword),
     gaps: (result.gaps || []).slice(0, 8).map((gap) => gap.requirement || gap.canonical || String(gap)),
     blockers: [...new Set(blockers)].slice(0, 5)

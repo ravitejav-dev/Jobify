@@ -2384,7 +2384,7 @@ async function main() {
       appAudit.title !== "Tracker" ||
       appAudit.tabs.join("|") !== "All|Needs You|In Flight|Submitted|Failed|Skipped|Saved" ||
       appAudit.counts < 1 ||
-      appAudit.navLinks !== 8 ||
+      appAudit.navLinks !== 9 ||
       appAudit.badProxy !== 403 ||
       appAudit.secretFile !== 404 ||
       appAudit.evidenceFile !== 404 ||

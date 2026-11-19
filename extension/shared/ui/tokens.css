@@ -4,17 +4,17 @@
   --jf-font: "Inter", "Plus Jakarta Sans", "Avenir Next", "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --jf-font-display: "Plus Jakarta Sans", "Avenir Next", "Segoe UI Variable Display", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
   --jf-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  --jf-bg: #f6f8fa;
+  --jf-bg: #f8fafc;
   --jf-surface: #ffffff;
-  --jf-surface-2: #eef2f6;
+  --jf-surface-2: #f1f5f9;
   --jf-surface-3: #e2e8f0;
   --jf-ink: #0f172a;
   --jf-ink-2: #334155;
-  --jf-muted: #4b5563;
+  --jf-muted: #475569;
   --jf-line: #e2e8f0;
   --jf-line-strong: #cbd5e1;
   --jf-accent: #0f766e;
-  --jf-accent-hover: #115e59;
+  --jf-accent-hover: #0d5e58;
   --jf-accent-soft: #e6f7f5;
   --jf-on-accent: #ffffff;
   --jf-ok: #15803d;
@@ -33,11 +33,11 @@
   --jf-space-5: 24px;
   --jf-space-6: 32px;
   --jf-space-7: 48px;
-  --jf-radius-s: 7px;
-  --jf-radius-m: 11px;
+  --jf-radius-s: 8px;
+  --jf-radius-m: 12px;
   --jf-radius-l: 16px;
-  --jf-shadow-1: 0 1px 2px rgb(15 23 42 / 5%), 0 1px 1px rgb(15 23 42 / 3%);
-  --jf-shadow-2: 0 12px 32px rgb(15 23 42 / 10%), 0 2px 6px rgb(15 23 42 / 5%);
+  --jf-shadow-1: 0 1px 2px rgb(15 23 42 / 4%), 0 1px 1px rgb(15 23 42 / 3%);
+  --jf-shadow-2: 0 12px 30px rgb(15 23 42 / 9%), 0 2px 6px rgb(15 23 42 / 4%);
   --jf-ease: cubic-bezier(.2, .7, .2, 1);
   --jf-fast: 150ms;
   --jf-base: 220ms;
@@ -45,9 +45,9 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --jf-bg: #0b0f14;
-  --jf-surface: #121821;
-  --jf-surface-2: #1a2230;
+  --jf-bg: #090d12;
+  --jf-surface: #11161f;
+  --jf-surface-2: #18202c;
   --jf-surface-3: #243041;
   --jf-ink: #f8fafc;
   --jf-ink-2: #cbd5e1;
@@ -67,16 +67,16 @@
   --jf-info: #60a5fa;
   --jf-info-soft: #152847;
   --jf-focus: #5eead4;
-  --jf-shadow-1: 0 1px 2px rgb(0 0 0 / 35%);
-  --jf-shadow-2: 0 16px 38px rgb(0 0 0 / 50%);
+  --jf-shadow-1: 0 1px 2px rgb(0 0 0 / 38%);
+  --jf-shadow-2: 0 16px 38px rgb(0 0 0 / 52%);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --jf-bg: #0b0f14;
-    --jf-surface: #121821;
-    --jf-surface-2: #1a2230;
+    --jf-bg: #090d12;
+    --jf-surface: #11161f;
+    --jf-surface-2: #18202c;
     --jf-surface-3: #243041;
     --jf-ink: #f8fafc;
     --jf-ink-2: #cbd5e1;
@@ -96,8 +96,8 @@
     --jf-info: #60a5fa;
     --jf-info-soft: #152847;
     --jf-focus: #5eead4;
-    --jf-shadow-1: 0 1px 2px rgb(0 0 0 / 35%);
-    --jf-shadow-2: 0 16px 38px rgb(0 0 0 / 50%);
+    --jf-shadow-1: 0 1px 2px rgb(0 0 0 / 38%);
+    --jf-shadow-2: 0 16px 38px rgb(0 0 0 / 52%);
   }
 }
 
