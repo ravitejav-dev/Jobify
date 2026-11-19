@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { classifySponsorship, hasExactPostingUrl, htmlToText, locationScope, makePostedAt } from "../extension/shared/jobs/normalize.js";
 import { parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseLeverList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
-import { fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
+import { explainEmptyQuery, fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
 import { isAllowedSourceUrl, JOB_SOURCES } from "../extension/shared/jobs/registry.js";
 
@@ -136,7 +136,8 @@ test("queries exclude unknown dates from recency and never claim sponsorship by 
   assert.equal(job.salaryDisplay, "");
   assert.equal(hasExactPostingUrl(job), true);
   assert.equal(queryJobs(feed, { maxHoursAgo: 720 }).length, 0);
-  assert.equal(queryJobs(feed, { sponsorship: "H-1B Sponsor" }).length, 0);
+  assert.equal(queryJobs(feed, { sponsorship: "sponsors" }).length, 0);
+  assert.equal(queryJobs(feed, { sponsorship: "H-1B Sponsor" }).length, 1);
   assert.equal(queryJobs(feed, {}).length, 1);
 });
 
@@ -182,3 +183,24 @@ test("registry is valid, proxy rules are narrow, and production code has no job 
   assert.equal(server.includes("jobs-guest"), false);
   assert.equal(server.includes('os.environ.get("JOBIFY_SEED_JOBS") == "1"'), true);
 });
+
+test("filters keep jobs with unlisted values and explain empty results", () => {
+  const base = { title: "Software Engineer", company: "Acme", ats: "Greenhouse", source: "greenhouse", location: "San Francisco, CA", workMode: "Unknown", employmentType: "", minimumYears: null, description: "", descriptionStatus: "missing", postedAt: { ageHours: 5 }, sponsorship: { status: "unknown" } };
+  const feed = {
+    jobs: [
+      { ...base, id: "a" },
+      { ...base, id: "b", employmentType: "Contract", minimumYears: 6, sponsorship: { status: "does_not_sponsor" }, postedAt: { ageHours: 100 } },
+      { ...base, id: "c", employmentType: "Full-time", minimumYears: 2, location: "Remote - US", workMode: "Remote" },
+      { ...base, id: "d", title: "Staff Software Engineer", location: "Austin, TX" }
+    ]
+  };
+  const pick = (filters) => queryJobs(feed, { ...filters, skipScoring: true }).map((job) => job.id).sort();
+  assert.deepEqual(pick({ maxHoursAgo: 24, sponsorship: "H-1B Sponsor", roleType: "Full-Time", experienceRange: "2-3" }), ["a", "c"]);
+  assert.deepEqual(pick({ location: "Bay Area" }), ["a", "b"]);
+  assert.deepEqual(pick({ workMode: "Remote" }), ["a", "b", "c", "d"]);
+  assert.deepEqual(pick({ experienceRange: "6+" }), ["a", "b", "c", "d"]);
+  const reasons = explainEmptyQuery(feed, { sponsorship: "sponsors", maxHoursAgo: 24 });
+  assert.equal(pick({ sponsorship: "sponsors", maxHoursAgo: 24 }).length, 0);
+  assert.deepEqual(reasons.map((item) => [item.key, item.wouldShow]), [["sponsorship", 3], ["maxHoursAgo", 0]]);
+});
+

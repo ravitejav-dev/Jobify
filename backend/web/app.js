@@ -1,5 +1,5 @@
 import { icon } from "/shared/ui/icons.js";
-import { clearCachedFeed, extensionRequest, feedSummary, isFeedFresh, JOB_SOURCES, loadJobDetail, loadLiveFeed, local, onExtensionEvent, queryJobs, readCachedFeed, writeCachedFeed } from "./data.js";
+import { clearCachedFeed, explainEmptyQuery, extensionRequest, feedSummary, isFeedFresh, JOB_SOURCES, loadJobDetail, loadLiveFeed, local, onExtensionEvent, queryJobs, readCachedFeed, writeCachedFeed } from "./data.js";
 
 const NAV = [
   ["overview", "Overview", "home"], ["today", "Today", "today"], ["jobs", "Jobs", "jobs"], ["review", "Application Review", "review"],
@@ -122,10 +122,10 @@ const views = {
       <form class="filters" data-filters><label class="search">${icon("search")}<span class="sr-only">Search jobs</span><input id="job-search" name="query" value="${esc(state.filters.query)}" placeholder="Search title, company or location"></label>
       <label>Posted<select name="maxHoursAgo">${options([["0", "Any date"], ["24", "Past day"], ["72", "Past 3 days"], ["168", "Past week"], ["720", "Past 30 days"]], state.filters.maxHoursAgo)}</select></label>
       <label>Work mode<select name="workMode">${options([["ALL", "Any"], ["Remote", "Remote"], ["Hybrid", "Hybrid"], ["On-site", "On-site"]], state.filters.workMode)}</select></label>
-      <label>Sponsorship<select name="sponsorship">${options([["ALL", "Any"], ["not_blocked", "Not blocked"], ["sponsors", "Sponsors"], ["unknown", "Unknown"]], state.filters.sponsorship)}</select></label>
+      <label>Sponsorship<select name="sponsorship">${options([["ALL", "Any"], ["not_blocked", "Not ruled out for visa holders"], ["sponsors", "Posting says it sponsors"], ["unknown", "Not mentioned"]], state.filters.sponsorship)}</select></label>
       <label>Source<select name="platform">${options([["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"]], state.filters.platform)}</select></label></form>
       <div class="saved-row"><button class="btn small" data-action="save-filter">Save filters</button>${state.savedFilters.map((item, index) => `<button class="chip" data-saved-filter="${index}">${esc(item.name)}</button>`).join("")}${state.checked.size ? `<button class="btn small primary" data-action="bulk">Review ${state.checked.size} selected</button>` : ""}</div>
-      <div class="split ${selected ? "has-detail" : ""}"><section class="job-list" aria-label="Job results">${visible.map((job) => jobCard(job)).join("") || (state.loading ? skeleton() : empty("No matching jobs", "Clear a filter or refresh sources.", `<button class="btn" data-action="clear-filters">Clear filters</button>`))}${jobs.length > visible.length ? `<button class="btn load-more" data-action="more">Show more</button>` : ""}</section><aside class="job-detail" aria-label="Job details">${jobDetail(selected)}</aside></div>`;
+      <div class="split ${selected ? "has-detail" : ""}"><section class="job-list" aria-label="Job results">${visible.map((job) => jobCard(job)).join("") || (state.loading ? skeleton() : emptyFilters())}${jobs.length > visible.length ? `<button class="btn load-more" data-action="more">Show more</button>` : ""}</section><aside class="job-detail" aria-label="Job details">${jobDetail(selected)}</aside></div>`;
   },
   review(id) {
     const job = scoredJob(findJob(id || state.selectedId));
@@ -173,6 +173,12 @@ const views = {
     return `${pageHead("Settings", "Display choices here. Safety settings stay in the extension Hub.")}<div class="two-pane"><section class="panel"><h2>Appearance</h2><div class="segmented" role="group" aria-label="Theme">${[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([value, label]) => `<button data-theme-choice="${value}" aria-pressed="${(local.get("themeChoice", "system")) === value}">${label}</button>`).join("")}</div></section><section class="panel"><h2>Safety status</h2>${[["Extension", state.connected ? "Connected" : "Not connected"], ["Dry run", !state.connected ? "Unknown" : settings.tailoringDryRun === false ? "Off" : "On"], ["Gemini key", !state.connected ? "Unknown" : settings.geminiApiKey ? "Saved" : "Not saved"]].map(([k, v]) => `<div class="kv"><span>${k}</span><strong>${esc(v)}</strong></div>`).join("")}</section><section class="panel"><h2>Local data</h2><p class="caption">The job cache contains public postings only.</p><button class="btn" data-action="clear-cache">Clear job cache</button></section></div>`;
   }
 };
+
+function emptyFilters() {
+  const reasons = explainEmptyQuery(state.feed, state.filters).filter((item) => item.wouldShow > 0).slice(0, 3);
+  const actions = reasons.map((item) => `<button class="btn" data-drop-filter="${item.key}">Remove ${esc(item.label.toLowerCase())} · show ${item.wouldShow}</button>`).join("");
+  return empty("No jobs match these filters", `${plural(state.feed?.jobs.length || 0, "live job")} are loaded.${reasons.length ? " Removing one filter would help." : ""}`, `<div class="detail-actions">${actions}<button class="btn" data-action="clear-filters">Clear all filters</button></div>`);
+}
 
 function applicationRow(app) {
   const timeline = (app.timeline || []).slice(0, 3);
@@ -346,8 +352,9 @@ document.addEventListener("click", async (event) => {
   const target = event.target.closest("button, a");
   if (event.target.matches?.("dialog")) event.target.close();
   if (!target) return;
-  const { action, open, save, tab, savedFilter, themeChoice, prepare, queue, command } = target.dataset;
+  const { action, open, save, tab, savedFilter, themeChoice, prepare, queue, command, dropFilter } = target.dataset;
   try {
+    if (dropFilter) { state.filters[dropFilter] = DEFAULT_FILTERS[dropFilter]; local.set("filters", state.filters); render(); }
     if (open) openJob(open);
     if (save) toggleSaved(save);
     if (tab) { state.trackerTab = tab; render(); }

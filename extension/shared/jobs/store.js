@@ -1,6 +1,6 @@
 // Stale-while-revalidate cache for the live feed. Extension pages and the service worker use
 // chrome.storage; other runtimes keep the feed in memory.
-import { FEED_FRESH_MS, queryJobs, refreshJobFeed } from "./pipeline.js";
+import { explainEmptyQuery, FEED_FRESH_MS, queryJobs, refreshJobFeed } from "./pipeline.js";
 
 export const JOB_FEED_STORAGE_KEY = "jobify_job_feed_v2";
 let memoryFeed = null;
@@ -43,7 +43,8 @@ export async function getJobFeed({ forceRefresh = false, now = Date.now, ...opti
 
 export async function getRankedJobs(profile = {}, filters = {}, evidenceBank = null) {
   const { feed, stale, refreshing } = await getJobFeed({ forceRefresh: Boolean(filters.forceRefresh) });
-  return { jobs: queryJobs(feed, filters, profile, evidenceBank), health: feed.health, fetchedAt: feed.fetchedAt, stale, refreshing };
+  const jobs = queryJobs(feed, filters, profile, evidenceBank);
+  return { jobs, total: feed.jobs.length, emptyReasons: jobs.length ? [] : explainEmptyQuery(feed, filters), health: feed.health, fetchedAt: feed.fetchedAt, stale, refreshing };
 }
 
 export function resetJobFeedForTests() {
