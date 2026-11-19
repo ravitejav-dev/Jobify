@@ -2367,7 +2367,7 @@ async function main() {
         title: document.querySelector("main h1")?.innerText || "",
         tabs: [...document.querySelectorAll("[role=tab]")].map((tab) => tab.firstChild.textContent),
         counts: [...document.querySelectorAll("[role=tab] span")].reduce((sum, item) => sum + Number(item.textContent), 0),
-        navLinks: document.querySelectorAll(".sidebar nav a").length,
+        navLinks: document.querySelectorAll(".topnav a").length,
         badProxy: (await fetch("/api/source-proxy?url=" + encodeURIComponent("https://example.com/"))).status,
         secretFile: (await fetch("/shared/local_secrets.json")).status,
         evidenceFile: (await fetch("/shared/local_evidence.json")).status,

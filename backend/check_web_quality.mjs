@@ -12,7 +12,7 @@ const PORT = 18781;
 const CDP = 9345;
 const PROFILE = path.join(ROOT, ".tmp_chrome_web_quality");
 const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].filter(Boolean).find((p) => fs.existsSync(p));
-const ROUTES = ["overview", "today", "jobs", "review", "tracker", "resume", "profile", "sources", "settings"];
+const ROUTES = ["overview", "today", "jobs", "queue", "tracker", "network", "profile", "resume", "interview", "agencies", "review", "sources", "settings"];
 const SIZES = [[360, 780], [768, 1024], [1440, 900], [1920, 1080]];
 const THEMES = ["light", "dark"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -49,7 +49,7 @@ try {
   await page.send("Page.enable");
   await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/#/jobs` });
   let jobs = 0;
-  for (let i = 0; i < 180 && !jobs; i++) { await sleep(500); jobs = await page.eval(`document.querySelector(".progress") ? 0 : document.querySelectorAll(".job-card").length`).catch(() => 0); }
+  for (let i = 0; i < 180 && !jobs; i++) { await sleep(500); jobs = await page.eval(`document.querySelector(".progress") ? 0 : document.querySelectorAll(".jcard[data-job]").length`).catch(() => 0); }
   if (!jobs) throw new Error("Web app loaded no live jobs");
   for (const theme of THEMES) {
     await page.eval(`localStorage.setItem("jobify.theme", ${JSON.stringify(theme)}); document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
@@ -58,7 +58,7 @@ try {
       for (const route of ROUTES) {
         await page.eval(`location.hash = "#/${route}"`);
         await sleep(180);
-        if (route === "jobs" && width >= 1100) { await page.eval(`document.querySelector("[data-open]")?.click()`); await sleep(900); }
+        if (route === "jobs" && width >= 1100) { await page.eval(`document.querySelector("[data-open]")?.click()`); await sleep(900); const drawerAudit = await page.eval(AUDIT); results.push({ route: "job-drawer", width, theme, overflow: drawerAudit.overflow, issues: drawerAudit.issues }); await page.eval(`document.getElementById("modal")?.close()`); }
         const audit = await page.eval(AUDIT);
         results.push({ route, width, theme, overflow: audit.overflow, issues: audit.issues });
         if (route === "overview" || route === "jobs" || route === "sources" || width === 1440) {
