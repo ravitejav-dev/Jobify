@@ -143,8 +143,29 @@
     return docs;
   }
 
-  const AGREEMENT_OR_TERMS_BUTTON_RE =
-    /^(i\s*agree(\s*(and|&)\s*continue)?|agree\s*(and|&)\s*continue|accept\s*(and|&)\s*continue|accept\s+(?:the\s+)?(?:terms|agreement|privacy|policy|consent)(?:\s+(?:and|&)\s+continue)?|agree\s+to\s+(?:the\s+)?(?:terms|privacy|policy|consent)|consent\s*(and|&)\s*continue|i\s*consent|i\s*accept(?:\s+(?:the\s+)?terms)?)$/i;
+  // Any control whose label agrees, accepts, consents or acknowledges needs the user, whatever else it says
+  // ("I agree and submit", a bare "Accept" on a Next-styled footer button). Cookie banners are handled separately.
+  const AGREEMENT_OR_TERMS_BUTTON_RE = /\b(?:agree|accept|consent|acknowledge)\b/i;
+  const COOKIE_BUTTON_TEXT_RE = /\bcookies?\b/i;
+
+  function isAgreementOrTermsButtonText(text = "") {
+    const clean = String(text).replace(/\s+/g, " ").trim();
+    return Boolean(clean) && AGREEMENT_OR_TERMS_BUTTON_RE.test(clean) && !COOKIE_BUTTON_TEXT_RE.test(clean);
+  }
+
+  const NON_RESUME_UPLOAD_RE =
+    /cover\s*letter|cover[_-]letter|transcript|portfolio|writing[\s_-]*sample|work[\s_-]*sample|certificat|diploma|references?\b|recommendation|photo|headshot|passport|additional\s+(?:document|file)|other\s+(?:document|file)/i;
+  const EXPLICIT_RESUME_UPLOAD_RE = /resume|résumé|\bcv\b|curriculum/i;
+
+  function isResumeUploadLabel(label = "", fileInputCount = 0) {
+    if (EXPLICIT_RESUME_UPLOAD_RE.test(label)) return true;
+    if (NON_RESUME_UPLOAD_RE.test(label)) return false;
+    return /attach/i.test(label) || fileInputCount === 1;
+  }
+
+  function looksLikeNonResumeUpload(text = "") {
+    return NON_RESUME_UPLOAD_RE.test(text) && !EXPLICIT_RESUME_UPLOAD_RE.test(text);
+  }
 
   function findAgreementOrTermsButton(doc = document) {
     for (const d of collectAccessibleSameOriginDocs(doc)) {
@@ -164,7 +185,7 @@
           .replace(/[→›»↗⟶➔▶]+/g, "")
           .replace(/\s+/g, " ")
           .trim();
-        if (rawTxt && AGREEMENT_OR_TERMS_BUTTON_RE.test(rawTxt)) {
+        if (isAgreementOrTermsButtonText(rawTxt)) {
           return { button: b, buttonText: rawTxt };
         }
       }
@@ -2298,27 +2319,33 @@
       const resumeInputs = fileInputs.filter((fi) => {
         const ctx = getFieldContext(fi);
         const lbl = ctx.fullLabel.toLowerCase();
-        return /resume|cv\b|curriculum|attach/i.test(lbl) || (fileInputs.length === 1 && !/cover\s*letter/i.test(lbl));
+        return isResumeUploadLabel(lbl, fileInputs.length);
       });
       if (resumeInputs.length > 0) {
         hasResumeInput = true;
         for (const fi of resumeInputs) {
           const attached = fi.files?.[0];
-          if (attached && Number(attached.size) > 0 && (!expectedFileName || attached.name === expectedFileName)) {
+          const nameMatches = expectedFileName
+            ? attached?.name === expectedFileName
+            : !looksLikeNonResumeUpload(attached?.name || "");
+          if (attached && Number(attached.size) > 0 && nameMatches) {
             return { hasResumeInput: true, resumeUploaded: true, fileName: attached.name, size: Number(attached.size) };
           }
         }
       }
-      const uploadedBadge = d.querySelector?.(
-        "[data-automation-id='file-upload-item-name'], [data-automation-id='file-upload-successful'], [data-jobify-resume-attached='true'], .ashby-application-form-file-upload-filename, .uploaded-file-name, .file-upload__filename"
+      const uploadedBadges = Array.from(
+        d.querySelectorAll?.(
+          "[data-automation-id='file-upload-item-name'], [data-automation-id='file-upload-successful'], [data-jobify-resume-attached='true'], .ashby-application-form-file-upload-filename, .uploaded-file-name, .file-upload__filename"
+        ) || []
       );
-      if (uploadedBadge && (uploadedBadge.innerText || uploadedBadge.textContent || "").trim().length > 2) {
-        return {
-          hasResumeInput,
-          resumeUploaded: true,
-          fileName: (uploadedBadge.innerText || uploadedBadge.textContent || "").trim(),
-          size: null
-        };
+      for (const badge of uploadedBadges) {
+        const badgeText = (badge.innerText || badge.textContent || "").trim();
+        if (badgeText.length <= 2 || looksLikeNonResumeUpload(badgeText)) continue;
+        const fieldText = (
+          badge.closest?.("[data-automation-id*='formField' i], .field, .form-group, fieldset")?.innerText || ""
+        ).slice(0, 300);
+        if (looksLikeNonResumeUpload(fieldText)) continue;
+        return { hasResumeInput, resumeUploaded: true, fileName: badgeText, size: null };
       }
     }
     return { hasResumeInput, resumeUploaded: false, fileName: "", size: 0 };
@@ -2652,14 +2679,15 @@
 
       return (
         btns.find((b) => {
-          if (b.id === "submit_approve_access" || b.id === "acceptButton" || b.hasAttribute("data-jobify-oauth-consent")) {
-            return true;
-          }
           const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
             .replace(/[→›»↗⟶➔▶]+/g, "")
             .replace(/\s+/g, " ")
             .trim();
-          return /^(continue(\s+as\s+.+)?|allow(\s+access)?|accept(\s*(&|and)\s*continue)?|authorize(\s+app)?|confirm|yes,?\s*i'?m\s*in|yes|agree(\s*(&|and)\s*continue)?)$/i.test(
+          if (isAgreementOrTermsButtonText(txt)) return false;
+          if (b.id === "submit_approve_access" || b.id === "acceptButton" || b.hasAttribute("data-jobify-oauth-consent")) {
+            return true;
+          }
+          return /^(continue(\s+as\s+.+)?|allow(\s+access)?|authorize(\s+app)?|confirm|yes,?\s*i'?m\s*in|yes)$/i.test(
             txt
           );
         }) || null
@@ -3029,61 +3057,6 @@
     return max12 ? `Jb9@${tag}Qx4m` : `Jb9@${tag}Qx47mKp2z`;
   }
 
-  // Handle SAP SuccessFactors & enterprise portals where clicking "Read and accept the data privacy statement" opens an Accept dialog
-  async function acceptPrivacyModalIfRequired(doc = document) {
-    let clicked = 0;
-    const findDialogAcceptBtn = () => {
-      const dialogs = Array.from(
-        doc.querySelectorAll("[role='dialog'], [aria-modal='true'], dialog[open], .ui-dialog, .modal.show, .modal.in, [data-jobify-terms-modal]")
-      ).filter((d) => isElementVisible(d) && !d.closest(COOKIE_CONSENT_SELECTOR) && !d.matches(COOKIE_CONSENT_SELECTOR));
-      for (const dlg of dialogs) {
-        const dlgTxt = (dlg.innerText || "").slice(0, 1200);
-        if (!/privacy|terms|consent|data\s+protection|statement|agreement|acknowledge/i.test(dlgTxt)) continue;
-        const btn = Array.from(
-          dlg.querySelectorAll("button, input[type='button'], input[type='submit'], a[role='button'], [role='button']")
-        ).find((b) => {
-          if (isButtonDisabledState(b) || !isElementVisible(b)) return false;
-          const t = (b.innerText || b.value || b.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
-          return /^(accept|i\s*accept|agree|i\s*agree|acknowledge|confirm|accept\s*&\s*close)$/i.test(t);
-        });
-        if (btn) return btn;
-      }
-      return null;
-    };
-
-    let acceptBtn = findDialogAcceptBtn();
-    if (!acceptBtn) {
-      // Look for SAP SuccessFactors "Read and accept the data privacy statement *" trigger link next to disabled/unselected consent control
-      const privacyOpenTriggers = Array.from(
-        doc.querySelectorAll("a, button, span[role='button'], [role='link'], [onclick*='privacy' i], [id*='privacy' i]")
-      ).filter((el) => {
-        if (!isElementVisible(el) || isHeaderOrNavButton(el)) return false;
-        const href = (el.getAttribute("href") || "").trim();
-        // Do NOT click external new-tab PDF/policy links; only in-page modal triggers!
-        if (/^https?:\/\//i.test(href) && el.getAttribute("target") === "_blank") return false;
-        const t = (el.innerText || el.textContent || "")
-          .replace(/[\s*:.*→›»↗⟶➔▶]+$/g, "")
-          .replace(/\s+/g, " ")
-          .trim();
-        return /^(read\s+and\s+accept(\s+the)?\s+(data\s+)?privacy(\s+statement)?|view\s+and\s+accept\s+(terms|privacy)|read\s+data\s+privacy\s+statement)$/i.test(
-          t
-        );
-      });
-      if (privacyOpenTriggers.length > 0) {
-        clickElementAndInner(privacyOpenTriggers[0], { bypassCooldown: true });
-        await sleep(320);
-        acceptBtn = findDialogAcceptBtn();
-      }
-    }
-
-    if (acceptBtn) {
-      clickElementAndInner(acceptBtn, { bypassCooldown: true });
-      clicked++;
-      await sleep(220);
-    }
-    return clicked;
-  }
-
   // Sharp Portal Login & Full Account Creation Filler:
   // Fills Email (+ Confirm Email), Password (+ Confirm/Verify Password), ALL Personal/Registration Fields (First/Last Name, Phone, Country, State, City, Zip, etc.),
   // expands/scrolls Terms boxes, accepts Privacy Modals, and checks all Consent/Terms checkboxes!
@@ -3219,7 +3192,7 @@
       }
     }
 
-    // 4. Expand "Read More" / Scrollable Terms containers + Accept Privacy Modal if required (e.g. Workday wd5, SAP SuccessFactors)
+    // 4. Expand "Read More" / Scrollable Terms containers (privacy Accept dialogs are left for the user)
     const expandBtns = Array.from(
       document.querySelectorAll("[data-automation-id='createAccountExpandButton'], button, a[role='button'], [role='button']")
     ).filter((b) => isElementVisible(b) && /^(read\s*more|view\s*terms|expand(\s*terms)?|show\s*terms)$/i.test((b.innerText || "").trim()));
@@ -3240,9 +3213,6 @@
         box.dispatchEvent(new Event("scroll", { bubbles: true }));
       } catch (_) {}
     }
-
-    const modalAccepted = await acceptPrivacyModalIfRequired(document);
-    filled += modalAccepted;
 
     // 5. Check all Terms / Privacy / Consent / Account Creation Checkboxes (both native <input type="checkbox"> and custom [role="checkbox"])
     const checkboxes = queryAllDeep(document, "input[type='checkbox']").filter(
@@ -3285,9 +3255,6 @@
         filled++;
       }
     }
-
-    // Re-check if clicking a consent checkbox popped open a SAP SuccessFactors / enterprise privacy acceptance dialog
-    filled += await acceptPrivacyModalIfRequired(document);
 
     return {
       filled,
@@ -5500,7 +5467,7 @@
         continue;
       }
 
-      if (AGREEMENT_OR_TERMS_BUTTON_RE.test(txt)) {
+      if (isAgreementOrTermsButtonText(txt)) {
         if (!consentBtn) consentBtn = b;
         continue;
       }
@@ -6134,7 +6101,7 @@
             await reportStep(`Cover Letter PDF (${coverLetterPdfPayload.fileName})`);
           }
         }
-      } else if (/resume|cv\b|curriculum|attach/i.test(lbl) || fileInputs.length === 1) {
+      } else if (isResumeUploadLabel(lbl, fileInputs.length)) {
         if (resumePdfPayload?.base64 && (forceOverwrite || !fi.files?.length)) {
           const attachFileName =
             resumePdfPayload.fileName?.startsWith("Raviteja_velanati_") &&
@@ -6774,6 +6741,7 @@
 
       if (info.kind === "file" || el.type === "file") {
         const isCl = info.inputType === "cover_letter_file";
+        if (!isCl && looksLikeNonResumeUpload(info.label || "")) continue;
         const payload = isCl ? extraPayloads.coverLetterPdfPayload : extraPayloads.resumePdfPayload;
         if (payload?.base64) {
           const fname = isCl ? payload.fileName : payload.fileName || formatCompanyResumeFileName(meta?.company);

@@ -2264,7 +2264,7 @@ async function main() {
       await sleep(300);
     }
 
-    const runGauntletScenario = async (scenario, manualAutofill = false) => {
+    const runGauntletScenario = async (scenario, manualAutofill = false, humanConsent = null) => {
       const url = `http://127.0.0.1:18765/sandbox/universal-auth-gauntlet?scenario=${scenario}`;
       const cdp = await openTabAndConnect(url);
       for (let i = 0; i < 20; i++) {
@@ -2303,13 +2303,28 @@ async function main() {
         if (!st?.status?.running) break;
         await sleep(300);
       }
-      const runRes = await dashCdp.eval(
+      const startRun = () => dashCdp.eval(
         `chrome.runtime.sendMessage({ type: "START_FULL_AUTO_APPLY", payload: { tabId: ${cdp.tabId}, options: { autoSubmit: true, tailorResume: false, jobMeta: { company: ${JSON.stringify("Gauntlet_" + scenario)}, title: "AI Platform Engineer" } }, awaitCompletion: true } })`,
         45000
       );
+      let runRes = await startRun();
+      let holdRes = null;
+      let holdAudit = null;
+      if (humanConsent) {
+        holdRes = runRes;
+        holdAudit = await cdp.eval(`window.__GAUNTLET_AUDIT__`);
+        await cdp.eval(humanConsent);
+        await sleep(300);
+        for (let wIdle = 0; wIdle < 30; wIdle++) {
+          const st = await dashCdp.eval(`chrome.runtime.sendMessage({ type: "GET_AUTO_APPLY_STATUS" })`).catch(() => null);
+          if (!st?.status?.running) break;
+          await sleep(300);
+        }
+        runRes = await startRun();
+      }
       const audit = await cdp.eval(`window.__GAUNTLET_AUDIT__`);
       cdp.close();
-      return { runRes, audit };
+      return { runRes, audit, holdRes, holdAudit };
     };
 
     // Temporarily set a 10-char password when testing sap_privacy_modal so the >=15-char policy auto-upgrade triggers deterministically
@@ -2323,7 +2338,12 @@ async function main() {
         await chrome.storage.local.set({ jobify_credentials_vault: next });
       })
     `);
-    const sapOut = await runGauntletScenario("sap_privacy_modal", false);
+    // The privacy statement must hold first; only a simulated human accept lets the run continue.
+    const sapOut = await runGauntletScenario("sap_privacy_modal", false, `(() => {
+      document.getElementById("sap-open-privacy").click();
+      document.getElementById("sap-accept-btn").click();
+      return true;
+    })()`);
     const savedVaultAfterSap = await swCdp.eval(`chrome.storage.local.get("jobify_credentials_vault").then(r => r.jobify_credentials_vault)`);
     await swCdp.eval(`chrome.storage.local.set({ jobify_credentials_vault: ${JSON.stringify(origVault)} })`);
 
@@ -2351,6 +2371,11 @@ async function main() {
       !oracleOut.audit?.submitted ||
       oracleOut.audit.emailFirstStepCompleted !== true ||
       oracleOut.audit.emailFirstConsentChecked !== true ||
+      sapOut.holdRes?.submitted !== false ||
+      sapOut.holdRes?.held !== true ||
+      sapOut.holdRes?.holdReason !== "consent_required" ||
+      sapOut.holdAudit?.privacyModalAccepted !== false ||
+      sapOut.holdAudit?.submitted !== false ||
       !sapOut.audit?.submitted ||
       sapOut.audit.privacyModalOpened !== true ||
       sapOut.audit.privacyModalAccepted !== true ||

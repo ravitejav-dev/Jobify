@@ -2377,3 +2377,88 @@ test("23. Audit Findings 7 & 8: screening assumptions held unless verified/user-
   assert.equal(seededPatch[STORAGE_KEYS.CREDENTIALS].portalEmail, "local.candidate@example.org");
   assert.equal(seededPatch[STORAGE_KEYS.PROFILE].personal.email, "local.candidate@example.org");
 });
+
+test("24. Audit Finding 6: any agreement wording is blocked, including submit-styled and Next-styled buttons", async () => {
+  const footerNext = { "data-automation-id": "bottom-navigation-next-button" };
+  const cases = [
+    ["I agree to the terms", {}],
+    ["I agree to the terms", { type: "submit" }],
+    ["I agree and submit", { type: "submit" }],
+    ["Accept and submit", { type: "submit" }],
+    ["Agree and apply", { type: "submit" }],
+    ["I accept and confirm", { type: "submit" }],
+    ["Accept terms and conditions", { type: "submit", id: "btn-submit" }],
+    ["I Agree to the Terms", { attrs: footerNext }],
+    ["Accept", { attrs: footerNext }],
+    ["Agree", { attrs: { "data-automation-id": "pageFooterNextButton" } }],
+    ["Read and accept the data privacy statement", { attrs: { role: "button" } }],
+    ["Acknowledge and continue", { attrs: footerNext }]
+  ];
+  const build = (text, props) => {
+    const dom = createDomEnvironment("https://careers.example.com/consent-variants");
+    const form = dom.el("form", { id: "application_form" });
+    form.appendChild(dom.el("input", { id: "first_name", name: "first_name", type: "text" }));
+    const button = dom.el("button", { type: "button", text, ...props });
+    form.appendChild(button);
+    dom.doc.body.appendChild(form);
+    return { dom, button, adapters: dom.loadAdapters() };
+  };
+
+  for (const [text, props] of cases) {
+    const { dom, button, adapters } = build(text, props);
+    const found = adapters.findWizardButtons();
+    assert.equal(found.consentBtn, button, `'${text}' must be treated as consent`);
+    assert.equal(found.nextBtn, null, `'${text}' must not be Next`);
+    assert.equal(found.submitBtn, null, `'${text}' must not be Submit`);
+    assert.equal(adapters.detectGdprConsentRequirement(dom.doc).required, true, `'${text}' must require consent`);
+    for (const args of [{ allowFinalSubmit: false }, { allowFinalSubmit: true, gateDecision: { allowSubmit: true } }]) {
+      const result = await adapters.clickWizardNextOrSubmit(args);
+      assert.equal(result.action, "blocked_consent", `'${text}' must be blocked`);
+      assert.equal(result.holdReason, "consent_required");
+      assert.equal(button.clickCount, 0, `'${text}' must never be clicked`);
+    }
+  }
+
+  for (const [text, key] of [["Next", "nextBtn"], ["Continue", "nextBtn"], ["Submit Application", "submitBtn"]]) {
+    const { button, adapters } = build(text, {});
+    const found = adapters.findWizardButtons();
+    assert.equal(found[key], button, `'${text}' must stay a normal wizard button`);
+    assert.equal(found.consentBtn, null);
+  }
+  const cookie = build("Accept Cookies", {});
+  assert.equal(cookie.adapters.findWizardButtons().consentBtn, null);
+  assert.equal(cookie.adapters.detectGdprConsentRequirement(cookie.dom.doc).required, false);
+});
+
+test("25. Audit Finding 5: another document never counts as the resume", () => {
+  const stateFor = (label, name, fileName) => {
+    const dom = createDomEnvironment("https://boards.greenhouse.io/uploads/jobs/2501");
+    const form = dom.el("form", { id: "application_form" });
+    form.appendChild(dom.el("label", { text: label, attrs: { for: "upload_1" } }));
+    const input = dom.el("input", { id: "upload_1", name, type: "file" });
+    input.files = fileName ? [{ name: fileName, size: 1234 }] : [];
+    form.appendChild(input);
+    dom.doc.body.appendChild(form);
+    return dom.loadAdapters().detectResumeAttachmentState(dom.doc);
+  };
+
+  for (const [label, fileName] of [
+    ["Attach your cover letter", "cover.pdf"],
+    ["Cover letter", "cover.pdf"],
+    ["Transcript", "transcript.pdf"],
+    ["Attach portfolio", "portfolio.pdf"],
+    ["Upload a file", "cover_letter.pdf"]
+  ]) {
+    assert.equal(stateFor(label, "document", fileName).resumeUploaded, false, `${label} / ${fileName}`);
+  }
+  assert.equal(stateFor("Resume / CV", "resume", "Candidate.pdf").resumeUploaded, true);
+  assert.equal(stateFor("Upload a file", "document", "Candidate.pdf").resumeUploaded, true);
+
+  const badgeState = (text) => {
+    const dom = createDomEnvironment("https://example.wd1.myworkdayjobs.com/en-US/x/job/1");
+    dom.doc.body.appendChild(dom.el("div", { attrs: { "data-automation-id": "file-upload-item-name" }, text }));
+    return dom.loadAdapters().detectResumeAttachmentState(dom.doc);
+  };
+  assert.equal(badgeState("cover_letter.pdf").resumeUploaded, false);
+  assert.equal(badgeState("Candidate_Resume.pdf").resumeUploaded, true);
+});
