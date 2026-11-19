@@ -92,6 +92,11 @@ export function migrateStoredState(existing = {}, secrets = {}) {
     mergedAuth.requireSponsorship = "Yes";
     mergedAuth.visaStatus = "H-1B";
     mergedAuth.requiresH1BTransfer = true;
+    const prevConfirmedBg = Boolean(prevProfile?.workAuthAndEEO?.backgroundCheckConfirmed);
+    mergedAuth.backgroundCheckConfirmed = prevConfirmedBg;
+    mergedAuth.backgroundCheckConsent = prevConfirmedBg
+      ? prevProfile?.workAuthAndEEO?.backgroundCheckConsent || ""
+      : "";
 
     patch[KEYS.PROFILE] = {
       ...DEFAULT_PROFILE,
@@ -109,6 +114,18 @@ export function migrateStoredState(existing = {}, secrets = {}) {
       education: DEFAULT_PROFILE.education,
       certifications: DEFAULT_PROFILE.certifications,
       resumes: [...customResumes, ...DEFAULT_PROFILE.resumes]
+    };
+  } else if (
+    prevProfile.workAuthAndEEO?.backgroundCheckConfirmed === undefined &&
+    prevProfile.workAuthAndEEO?.backgroundCheckConsent !== ""
+  ) {
+    patch[KEYS.PROFILE] = {
+      ...prevProfile,
+      workAuthAndEEO: {
+        ...prevProfile.workAuthAndEEO,
+        backgroundCheckConsent: "",
+        backgroundCheckConfirmed: false
+      }
     };
   }
 

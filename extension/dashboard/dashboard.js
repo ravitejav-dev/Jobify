@@ -3110,8 +3110,9 @@ function renderVaultAndProfile(c) {
           <div>
             <label class="field-lbl">Background Check Consent?</label>
             <select class="select" id="pf-yn-bg">
-              <option value="Yes" ${eeo.backgroundCheckConsent !== "No" ? "selected" : ""}>Yes</option>
-              <option value="No" ${eeo.backgroundCheckConsent === "No" ? "selected" : ""}>No</option>
+              <option value="" ${!eeo.backgroundCheckConfirmed || !eeo.backgroundCheckConsent ? "selected" : ""}>Not confirmed (Hold)</option>
+              <option value="Yes" ${eeo.backgroundCheckConfirmed && eeo.backgroundCheckConsent === "Yes" ? "selected" : ""}>Yes</option>
+              <option value="No" ${eeo.backgroundCheckConfirmed && eeo.backgroundCheckConsent === "No" ? "selected" : ""}>No</option>
             </select>
           </div>
           <div>
@@ -3364,6 +3365,7 @@ function renderVaultAndProfile(c) {
     // Workday & ATS Automatic Yes/No Screening Defaults
     next.workAuthAndEEO.over18 = c.querySelector("#pf-yn-18").value;
     next.workAuthAndEEO.backgroundCheckConsent = c.querySelector("#pf-yn-bg").value;
+    next.workAuthAndEEO.backgroundCheckConfirmed = Boolean(next.workAuthAndEEO.backgroundCheckConsent);
     next.workAuthAndEEO.previouslyEmployedAtCompany = c.querySelector("#pf-yn-prev-emp").value;
     next.workAuthAndEEO.relativesAtCompany = c.querySelector("#pf-yn-relatives").value;
     next.workAuthAndEEO.nonCompeteRestriction = c.querySelector("#pf-yn-noncompete").value;

@@ -6,7 +6,13 @@ import crypto from "node:crypto";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
-import { verifyTailoredResume, verifyCoverLetter, verifyScreeningAnswer, countPdfPages, classifyWorkAuthorizationQuestion } from "../extension/shared/resume_verifier.js";
+import {
+  verifyTailoredResume,
+  verifyCoverLetter,
+  verifyScreeningAnswer,
+  countPdfPages,
+  classifyWorkAuthorizationQuestion
+} from "../extension/shared/resume_verifier.js";
 import {
   analyzeJobPosting,
   mapRequirementsToEvidence,
@@ -20,7 +26,13 @@ import {
 import { analyzeJobKeywords, scoreResumeATS, evaluateJobMatch } from "../extension/shared/ats_analyzer.js";
 import { buildPureJsResumePdfBase64 } from "../extension/shared/pdf_generator.js";
 import { migrateStoredState, STORAGE_KEYS } from "../extension/shared/storage.js";
-import { DEFAULT_PROFILE, DEFAULT_SETTINGS, PROFILE_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION } from "../extension/shared/default_profile.js";
+import {
+  DEFAULT_CREDENTIALS_VAULT,
+  DEFAULT_PROFILE,
+  DEFAULT_SETTINGS,
+  PROFILE_SCHEMA_VERSION,
+  SETTINGS_SCHEMA_VERSION
+} from "../extension/shared/default_profile.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -683,6 +695,7 @@ function createDomEnvironment(url = "https://careers-americas.icims.com/jobs/255
       this.placeholder = props.placeholder || "";
       this.autocomplete = props.autocomplete || "";
       this.maxLength = props.maxLength;
+      this.files = props.files || [];
       this.clickCount = 0;
       this.classList = new FakeClassList(this);
 
@@ -967,17 +980,9 @@ function createDomEnvironment(url = "https://careers-americas.icims.com/jobs/255
       clipPath: el?.style?.clipPath || "",
       color: "rgb(0,0,0)"
     }),
-    setTimeout: (fn, ms, ...args) => {
-      const t = setTimeout(fn, ms, ...args);
-      if (t && typeof t.unref === "function") t.unref();
-      return t;
-    },
+    setTimeout: (fn, ms, ...args) => setTimeout(fn, ms, ...args),
     clearTimeout,
-    requestAnimationFrame: (cb) => {
-      const t = setTimeout(cb, 0);
-      if (t && typeof t.unref === "function") t.unref();
-      return t;
-    },
+    requestAnimationFrame: (cb) => setTimeout(cb, 0),
     scrollTo() {},
     scrollBy() {},
     innerHeight: 900,
@@ -989,15 +994,56 @@ function createDomEnvironment(url = "https://careers-americas.icims.com/jobs/255
     URL,
     CSS: { escape: (s) => String(s) },
     navigator: { userAgent: "node-test" },
+    atob: (b64) => Buffer.from(String(b64 || ""), "base64").toString("binary"),
+    btoa: (bin) => Buffer.from(String(bin || ""), "binary").toString("base64"),
     __JOBIFY_WORK_AUTH_CLASSIFIER__: classifyWorkAuthorizationQuestion
   };
   winObj.window = winObj;
+
+  class FakeFile {
+    constructor(parts = [], name = "", opts = {}) {
+      this.name = String(name || "");
+      this.type = String(opts?.type || "");
+      let total = 0;
+      for (const p of parts || []) {
+        if (p && typeof p.byteLength === "number") total += p.byteLength;
+        else if (typeof p === "string") total += Buffer.byteLength(p);
+      }
+      this.size = total;
+    }
+  }
+
+  class FakeDataTransfer {
+    constructor() {
+      this._items = [];
+      this.items = {
+        add: (f) => { this._items.push(f); }
+      };
+    }
+    get files() {
+      const arr = [...this._items];
+      arr.item = (i) => arr[i] || null;
+      return arr;
+    }
+  }
+
+  class FakeEvent {
+    constructor(type, opts = {}) {
+      this.type = type;
+      this.bubbles = Boolean(opts.bubbles);
+      this.target = null;
+    }
+  }
 
   function loadAdapters(chromeMock = undefined) {
     const src = fs.readFileSync(path.join(ROOT, "extension/content/ats_adapters.js"), "utf8");
     const sandbox = {
       ...winObj,
       chrome: chromeMock,
+      File: FakeFile,
+      DataTransfer: FakeDataTransfer,
+      Event: FakeEvent,
+      Uint8Array,
       console,
       Promise,
       Set,
@@ -1090,6 +1136,11 @@ async function loadServiceWorkerRuntime({ syntheticBank, initialStorage = {}, on
           return [{ frameId: 0, result }];
         }
         const fStr = String(func || "");
+        if (fStr.includes("runFrameAutofill") && adapters?.runFrameAutofill) {
+          const frameOpts = Array.isArray(args) ? args[0] : {};
+          const result = await adapters.runFrameAutofill(frameOpts);
+          return [{ frameId: 0, result }];
+        }
         if (fStr.includes("__JOBIFY_ADAPTERS_LOADED__") || fStr.includes("window.__JOBIFY_ADAPTERS__")) {
           return [{ frameId: 0, result: true }];
         }
@@ -1160,19 +1211,27 @@ test("12. Every runtime auto-submit path is blocked when evaluateFinalSubmitGate
   });
   const form = dom.el("form", { id: "application_form" });
   const fnInput = dom.el("input", { id: "first_name", name: "first_name", type: "text" });
+  const resumeInput = dom.el("input", { id: "resume_file", name: "resume", type: "file" });
   const submitBtn = dom.el("button", { type: "submit", text: "Submit Application" });
   let submitClicks = 0;
   submitBtn.addEventListener("click", () => {
     submitClicks++;
   });
   form.appendChild(fnInput);
+  form.appendChild(resumeInput);
   form.appendChild(submitBtn);
   dom.doc.body.appendChild(compEl);
   dom.doc.body.appendChild(titleEl);
   dom.doc.body.appendChild(jdEl);
   dom.doc.body.appendChild(form);
 
-  const adapters = dom.loadAdapters();
+  let swRef = null;
+  const adapters = dom.loadAdapters({
+    runtime: {
+      id: "test-ext",
+      sendMessage: (msg) => swRef.sendMessage(msg)
+    }
+  });
 
   // Direct content-script submit guard checks (runtime, no source-text check)
   const blockedDefault = await adapters.clickWizardNextOrSubmit();
@@ -1199,6 +1258,7 @@ test("12. Every runtime auto-submit path is blocked when evaluateFinalSubmitGate
     },
     onGetAdaptersForTab: () => adapters
   });
+  swRef = sw;
 
   try {
     // Path 1: START_FULL_AUTO_APPLY (tailorResume: true, autoSubmit: true) -> blocked by dry_run gate
@@ -1868,8 +1928,8 @@ test("18. Audit Findings 1 & 2: without-sponsorship returns No and employer-rest
       type: "select-one",
       tagName: "SELECT"
     };
-    const fieldRes = adapters.resolveDesiredValueForField(ctx, h1bProfile, null, null);
-    const ynRes = adapters.resolveBinaryYesNoFallback(row.label, h1bProfile);
+    const fieldRes = adapters.resolveDesiredValueForField(ctx, h1bProfile, null, null, []);
+    const ynRes = adapters.resolveBinaryYesNoFallback(row.label, h1bProfile, null, []);
 
     if (row.expectedAction === "answer") {
       assert.equal(qaRes.ok, true, `Expected answer for: ${row.label}`);
@@ -1996,4 +2056,305 @@ test("20. Audit Finding 4: minimum-years extractor handles numbers, ranges, or-m
     const elig = evaluateEligibility(analysis, mapRequirementsToEvidence(analysis, h1bBank), {});
     assert.equal(elig.eligible, true, `Expected eligible for: ${row.text} (got ${elig.holdReason})`);
   }
+});
+
+test("21. Audit Finding 5: missing or unverified resume attachment holds with resume_upload_failed", async () => {
+  const bank = {
+    ...makeSyntheticEvidenceBank(),
+    workAuthorization: {
+      status: "confirmed",
+      authorizedToWorkInUS: true,
+      requiresSponsorship: true,
+      currentVisaStatus: "H-1B",
+      requiresH1BTransfer: true,
+      isUSCitizenOrPR: false
+    }
+  };
+
+  // Case A: Form has NO resume <input type="file"> and NO uploaded-resume indicator -> must hold with resume_upload_failed
+  const domNoFile = createDomEnvironment("https://boards.greenhouse.io/noresume/jobs/2101");
+  const titleA = domNoFile.el("h1", { attrs: { "data-jobify-title": "" }, text: "AI Engineer" });
+  const compA = domNoFile.el("div", { attrs: { "data-company-name": "NoResumeCo" }, text: "NoResumeCo" });
+  const jdA = domNoFile.el("div", {
+    attrs: { "data-jobify-jd": "" },
+    text: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines."
+  });
+  const formA = domNoFile.el("form", { id: "application_form" });
+  const fnA = domNoFile.el("input", { id: "first_name", name: "first_name", type: "text" });
+  const submitA = domNoFile.el("button", { type: "submit", text: "Submit Application" });
+  let clicksA = 0;
+  submitA.addEventListener("click", () => { clicksA++; });
+  formA.appendChild(fnA);
+  formA.appendChild(submitA);
+  domNoFile.doc.body.appendChild(compA);
+  domNoFile.doc.body.appendChild(titleA);
+  domNoFile.doc.body.appendChild(jdA);
+  domNoFile.doc.body.appendChild(formA);
+
+  const adaptersA = domNoFile.loadAdapters();
+  const swA = await loadServiceWorkerRuntime({
+    syntheticBank: bank,
+    initialStorage: {
+      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tailoringDryRun: false, autoSubmitEnabled: true }
+    },
+    onGetAdaptersForTab: () => adaptersA
+  });
+  try {
+    const resA = await swA.sendMessage({
+      type: "START_FULL_AUTO_APPLY",
+      payload: {
+        tabId: 2101,
+        awaitCompletion: true,
+        options: {
+          tailorResume: true,
+          autoSubmit: true,
+          jobMeta: { company: "NoResumeCo", title: "AI Engineer", description: jdA.innerText }
+        }
+      }
+    });
+    assert.equal(resA.submitted, false);
+    assert.equal(resA.held, true);
+    assert.equal(resA.holdReason, "resume_upload_failed");
+    assert.equal(clicksA, 0);
+  } finally {
+    swA.restore();
+  }
+
+  // Case B: <input type="file"> silently rejects FileList assignment -> verify attachBase64PdfToInput returns false & holds with resume_upload_failed
+  const domBrokenFile = createDomEnvironment("https://boards.greenhouse.io/brokenfile/jobs/2102");
+  const titleB = domBrokenFile.el("h1", { attrs: { "data-jobify-title": "" }, text: "AI Engineer" });
+  const compB = domBrokenFile.el("div", { attrs: { "data-company-name": "BrokenFileCo" }, text: "BrokenFileCo" });
+  const jdB = domBrokenFile.el("div", {
+    attrs: { "data-jobify-jd": "" },
+    text: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines."
+  });
+  const formB = domBrokenFile.el("form", { id: "application_form" });
+  const fnB = domBrokenFile.el("input", { id: "first_name", name: "first_name", type: "text" });
+  const brokenResInput = domBrokenFile.el("input", { id: "resume_file", name: "resume", type: "file" });
+  Object.defineProperty(brokenResInput, "files", {
+    configurable: true,
+    get: () => [],
+    set: () => {}
+  });
+  const submitB = domBrokenFile.el("button", { type: "submit", text: "Submit Application" });
+  let clicksB = 0;
+  submitB.addEventListener("click", () => { clicksB++; });
+  formB.appendChild(fnB);
+  formB.appendChild(brokenResInput);
+  formB.appendChild(submitB);
+  domBrokenFile.doc.body.appendChild(compB);
+  domBrokenFile.doc.body.appendChild(titleB);
+  domBrokenFile.doc.body.appendChild(jdB);
+  domBrokenFile.doc.body.appendChild(formB);
+
+  let swBRef = null;
+  const adaptersB = domBrokenFile.loadAdapters({
+    runtime: {
+      id: "test-ext",
+      sendMessage: (msg) => swBRef.sendMessage(msg)
+    }
+  });
+  assert.equal(await adaptersB.attachBase64PdfToInput(brokenResInput, bank._stdPdfBase64, "Jordan_Taylor.pdf"), false);
+
+  const swB = await loadServiceWorkerRuntime({
+    syntheticBank: bank,
+    initialStorage: {
+      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tailoringDryRun: false, autoSubmitEnabled: true }
+    },
+    onGetAdaptersForTab: () => adaptersB
+  });
+  swBRef = swB;
+  try {
+    const resB = await swB.sendMessage({
+      type: "START_FULL_AUTO_APPLY",
+      payload: {
+        tabId: 2102,
+        awaitCompletion: true,
+        options: {
+          tailorResume: true,
+          autoSubmit: true,
+          jobMeta: { company: "BrokenFileCo", title: "AI Engineer", description: jdB.innerText }
+        }
+      }
+    });
+    assert.equal(resB.submitted, false);
+    assert.equal(resB.held, true);
+    assert.equal(resB.holdReason, "resume_upload_failed");
+    assert.equal(clicksB, 0);
+  } finally {
+    swB.restore();
+  }
+});
+
+test("22. Audit Finding 6: 'I agree', 'Accept terms', and 'Agree and continue' buttons are never clicked (dryRun true & false)", async () => {
+  const bank = {
+    ...makeSyntheticEvidenceBank(),
+    workAuthorization: {
+      status: "confirmed",
+      authorizedToWorkInUS: true,
+      requiresSponsorship: true,
+      currentVisaStatus: "H-1B",
+      requiresH1BTransfer: true,
+      isUSCitizenOrPR: false
+    }
+  };
+
+  for (const buttonText of ["I agree", "Accept terms", "Agree and continue"]) {
+    const dom = createDomEnvironment("https://careers.example.com/consent-step");
+    const compEl = dom.el("div", { attrs: { "data-company-name": "ConsentCo" }, text: "ConsentCo" });
+    const titleEl = dom.el("h1", { attrs: { "data-jobify-title": "" }, text: "AI Engineer" });
+    const jdEl = dom.el("div", {
+      attrs: { "data-jobify-jd": "" },
+      text: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines."
+    });
+    const form = dom.el("form", { id: "application_form" });
+    const fnInput = dom.el("input", { id: "first_name", name: "first_name", type: "text" });
+    const resInput = dom.el("input", { id: "resume_file", name: "resume", type: "file" });
+    const agreeBtn = dom.el("button", { type: "button", text: buttonText });
+    form.appendChild(fnInput);
+    form.appendChild(resInput);
+    form.appendChild(agreeBtn);
+    dom.doc.body.appendChild(compEl);
+    dom.doc.body.appendChild(titleEl);
+    dom.doc.body.appendChild(jdEl);
+    dom.doc.body.appendChild(form);
+
+    const adapters = dom.loadAdapters();
+    const btns = adapters.findWizardButtons();
+    assert.equal(btns.nextBtn, null, `Consent button '${buttonText}' must not be classified as Next`);
+    assert.equal(btns.consentBtn, agreeBtn, `Consent button '${buttonText}' should be detected as consentBtn`);
+
+    const clickDry = await adapters.clickWizardNextOrSubmit({ allowFinalSubmit: false });
+    assert.equal(clickDry.action, "blocked_consent");
+    assert.equal(clickDry.holdReason, "consent_required");
+    assert.equal(agreeBtn.clickCount, 0);
+
+    const clickLive = await adapters.clickWizardNextOrSubmit({ allowFinalSubmit: true, gateDecision: { allowSubmit: true } });
+    assert.equal(clickLive.action, "blocked_consent");
+    assert.equal(clickLive.holdReason, "consent_required");
+    assert.equal(agreeBtn.clickCount, 0);
+
+    for (const dryRunMode of [true, false]) {
+      const sw = await loadServiceWorkerRuntime({
+        syntheticBank: bank,
+        initialStorage: {
+          [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tailoringDryRun: dryRunMode, autoSubmitEnabled: true }
+        },
+        onGetAdaptersForTab: () => adapters
+      });
+      try {
+        const res = await sw.sendMessage({
+          type: "START_FULL_AUTO_APPLY",
+          payload: {
+            tabId: 2201,
+            awaitCompletion: true,
+            options: {
+              tailorResume: true,
+              autoSubmit: true,
+              jobMeta: { company: "ConsentCo", title: "AI Engineer", description: jdEl.innerText }
+            }
+          }
+        });
+        assert.equal(res.submitted, false, `Button '${buttonText}' (dryRun=${dryRunMode}) must not submit`);
+        assert.equal(res.held, true);
+        assert.equal(res.holdReason, "consent_required");
+        assert.equal(agreeBtn.clickCount, 0, `Button '${buttonText}' (dryRun=${dryRunMode}) must have 0 clicks`);
+      } finally {
+        sw.restore();
+      }
+    }
+  }
+});
+
+test("23. Audit Findings 7 & 8: screening assumptions held unless verified/user-confirmed and no hard-coded personal email", async () => {
+  const h1bBank = {
+    ...makeSyntheticEvidenceBank(),
+    workAuthorization: {
+      status: "confirmed",
+      authorizedToWorkInUS: true,
+      requiresSponsorship: true,
+      currentVisaStatus: "H-1B",
+      requiresH1BTransfer: true,
+      isUSCitizenOrPR: false
+    }
+  };
+  const baseProfile = {
+    ...DEFAULT_PROFILE,
+    workAuthAndEEO: {
+      ...DEFAULT_PROFILE.workAuthAndEEO,
+      workAuthConfirmed: true
+    }
+  };
+
+  const dom = createDomEnvironment("https://boards.greenhouse.io/qualifyco/jobs/2301");
+  const adapters = dom.loadAdapters();
+
+  // Finding 7a: Minimum qualifications held without verified eligible:true, answered Yes when eligible:true
+  const minQualLabel = "Do you meet the minimum qualifications and degree requirements for this role?";
+  const minQualUnverified = await answerVerifiedApplicationQuestion({
+    questionCtx: { label: minQualLabel, options: ["Yes", "No"] },
+    jobMeta: { company: "TestCo", title: "Engineer" },
+    evidenceBank: h1bBank
+  });
+  assert.equal(minQualUnverified.ok, false);
+  assert.equal(minQualUnverified.holdReason, "minimum_qualifications_unverified");
+  assert.equal(adapters.resolveBinaryYesNoFallback(minQualLabel, baseProfile, { eligible: false }, []), null);
+
+  const minQualVerified = await answerVerifiedApplicationQuestion({
+    questionCtx: { label: minQualLabel, options: ["Yes", "No"] },
+    jobMeta: { company: "TestCo", title: "Engineer" },
+    eligibility: { eligible: true },
+    evidenceBank: h1bBank
+  });
+  assert.equal(minQualVerified.ok, true);
+  assert.equal(minQualVerified.answer, "Yes");
+  assert.deepEqual(Array.from(adapters.resolveBinaryYesNoFallback(minQualLabel, baseProfile, { eligible: true }, []) || []), ["Yes"]);
+
+  // Finding 7b: Essential functions & background check consent default to empty/hold unless user-confirmed
+  assert.equal(DEFAULT_PROFILE.workAuthAndEEO.backgroundCheckConsent, "");
+  assert.equal(DEFAULT_PROFILE.workAuthAndEEO.backgroundCheckConfirmed, false);
+
+  const essentialLabel = "Can you perform the essential functions of this job with or without reasonable accommodation?";
+  const essHold = await answerVerifiedApplicationQuestion({
+    questionCtx: { label: essentialLabel, options: ["Yes", "No"] },
+    evidenceBank: h1bBank,
+    savedAnswers: [{ id: "sa_ess", questionPattern: "essential functions", answer: "Yes" }]
+  });
+  assert.equal(essHold.ok, false);
+  assert.equal(essHold.holdReason, "consent_unconfirmed");
+  assert.equal(
+    adapters.resolveBinaryYesNoFallback(essentialLabel, baseProfile, null, [{ id: "sa_ess", questionPattern: "essential functions", answer: "Yes" }]),
+    null
+  );
+
+  const confirmedSaved = [{ id: "custom_ess", questionPattern: "essential functions", answer: "Yes", userConfirmed: true }];
+  const essConfirmed = await answerVerifiedApplicationQuestion({
+    questionCtx: { label: essentialLabel, options: ["Yes", "No"] },
+    evidenceBank: h1bBank,
+    savedAnswers: confirmedSaved
+  });
+  assert.equal(essConfirmed.ok, true);
+  assert.equal(essConfirmed.answer, "Yes");
+  assert.deepEqual(Array.from(adapters.resolveBinaryYesNoFallback(essentialLabel, baseProfile, null, confirmedSaved) || []), ["Yes"]);
+
+  const bgLabel = "Are you willing to undergo a pre-employment background check?";
+  const bgHold = await answerVerifiedApplicationQuestion({
+    questionCtx: { label: bgLabel, options: ["Yes", "No"] },
+    evidenceBank: h1bBank,
+    savedAnswers: []
+  });
+  assert.equal(bgHold.ok, false);
+  assert.equal(bgHold.holdReason, "consent_unconfirmed");
+  assert.equal(adapters.resolveBinaryYesNoFallback(bgLabel, baseProfile, null, []), null);
+
+  // Migration strips unconfirmed backgroundCheckConsent from older stored profiles
+  const migratedPatch = migrateStoredState({
+    [STORAGE_KEYS.PROFILE]: {
+      profileSchemaVersion: PROFILE_SCHEMA_VERSION,
+      personal: { ...DEFAULT_PROFILE.personal },
+      workAuthAndEEO: { workAuthConfirmed: true, backgroundCheckConsent: "Yes" }
+    }
+  });
+  assert.equal(migratedPatch[STORAGE_KEYS.PROFILE].workAuthAndEEO.backgroundCheckConsent, "");
+  assert.equal(migratedPatch[STORAGE_KEYS.PROFILE].workAuthAndEEO.backgroundCheckConfirmed, false);
 });

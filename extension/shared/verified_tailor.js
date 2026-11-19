@@ -1255,6 +1255,12 @@ CANDIDATE_EVIDENCE: ${JSON.stringify(confirmedEvidence.slice(0, 18).map((e) => (
   };
 }
 
+function isConsentOrProtectedScreeningQuestion(label = "") {
+  return /\b(background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen|essential\s*functions|perform\s+the\s+(?:duties|responsibilities|essential)|able\s+to\s+perform.*?(?:with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation|arbitrat|read\s+and\s+underst(?:ood|and)|privacy\s*(?:notice|policy|statement)|consent\s+to\s+(?:electronic|receive|processing|data)|terms\s+of\s+the\s+agreement|\bai\s+policy\b|acknowledge\s+and\s+agree)\b/i.test(
+    label
+  );
+}
+
 /**
  * Verified screening answer generator (evidence bank or user-saved answers only; holds on unsupported/unconfirmed).
  */
@@ -1264,17 +1270,22 @@ export async function answerVerifiedApplicationQuestion({
   evidenceBank = null,
   savedAnswers = [],
   settings = {},
-  callGeminiFn = null
+  callGeminiFn = null,
+  eligibility = null
 } = {}) {
   const bank = evidenceBank || (await loadLocalEvidenceBank());
   const label = normalizeWhitespace(questionCtx?.label || "");
+  const isProtectedConsentOrFunc = isConsentOrProtectedScreeningQuestion(label);
 
-  // 1. Check saved user answers first (exact pattern match, no options mismatch)
+  // 1. Check saved user answers first (for consent / essential functions, ONLY accept user-confirmed entries)
   for (const sa of savedAnswers || []) {
     if (!sa.questionPattern) continue;
+    if (isProtectedConsentOrFunc && !(sa.userConfirmed === true || !String(sa.id || "").startsWith("sa_"))) {
+      continue;
+    }
     try {
       const re = new RegExp(sa.questionPattern, "i");
-      if (re.test(label.toLowerCase()) && !(questionCtx.options || []).length) {
+      if (re.test(label.toLowerCase()) && (!(questionCtx.options || []).length || isProtectedConsentOrFunc)) {
         const candidate = { answer: sa.answer, source: "saved_vault", matchedLabel: sa.questionLabel };
         const ver = verifyScreeningAnswer(candidate, questionCtx, bank, savedAnswers);
         if (ver.passed) {
@@ -1319,6 +1330,39 @@ export async function answerVerifiedApplicationQuestion({
         detail: ver.blockers.map((b) => b.message).join("; ")
       };
     }
+  }
+
+  // Finding 7: Minimum qualifications only from verified eligibility result; consent & essential functions only from confirmed saved answer
+  if (/\bmeet\s*(?:all\s*)?(?:the\s*)?(?:minimum|basic|required)\s*(?:qualifications?|requirements?)\b/i.test(label)) {
+    const resolvedElig =
+      eligibility && typeof eligibility.eligible === "boolean"
+        ? eligibility
+        : typeof jobMeta?.eligible === "boolean"
+          ? { eligible: jobMeta.eligible }
+          : null;
+    if (resolvedElig?.eligible === true) {
+      const ver = verifyScreeningAnswer({ answer: "Yes", source: "eligibility" }, questionCtx, bank, savedAnswers);
+      if (ver.passed) {
+        return { ok: true, answer: "Yes", source: "eligibility", verification: ver };
+      }
+    }
+    return {
+      ok: false,
+      decision: "hold",
+      holdReason: "minimum_qualifications_unverified",
+      isTruthFailure: false,
+      detail: `Minimum qualifications attestation requires passing job eligibility for "${label}".`
+    };
+  }
+
+  if (isProtectedConsentOrFunc) {
+    return {
+      ok: false,
+      decision: "hold",
+      holdReason: "consent_unconfirmed",
+      isTruthFailure: false,
+      detail: `Consent or essential-functions question "${label}" requires a saved user-confirmed answer.`
+    };
   }
 
   if (typeof callGeminiFn !== "function") {
