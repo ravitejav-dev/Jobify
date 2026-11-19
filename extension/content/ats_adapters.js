@@ -6,6 +6,17 @@
   if (window.__JOBIFY_ADAPTERS_LOADED__) return;
   window.__JOBIFY_ADAPTERS_LOADED__ = true;
 
+  const ignoredErrors = [];
+  function noteIgnoredError(scope, error) {
+    const message = String(error?.message || error || "Unknown error")
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+      .replace(/\+?\d[\d ().-]{7,}\d/g, "[number]")
+      .slice(0, 240);
+    ignoredErrors.push({ at: new Date().toISOString(), scope, message });
+    if (ignoredErrors.length > 40) ignoredErrors.shift();
+  }
+
+
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function detectATSPlatform(url = location.href, doc = document) {
@@ -137,9 +148,13 @@
           if (childDoc && (childDoc.body || childDoc.documentElement) && !visited.has(childDoc)) {
             docs.push(...collectAccessibleSameOriginDocs(childDoc, visited));
           }
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:collectAccessibleSameOriginDocs", err);
+}
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:collectAccessibleSameOriginDocs", err);
+}
     return docs;
   }
 
@@ -161,6 +176,79 @@
     const role = (button?.getAttribute?.("role") || "").toLowerCase();
     if (!["checkbox", "radio", "switch"].includes(role)) return true;
     return BARE_AGREEMENT_TEXT_RE.test(String(text).replace(/\s+/g, " ").trim());
+  }
+
+  const ADAPTER_SCHEMA_VERSION = "2026.11";
+  const ADAPTER_VERSIONS = {
+    workday: "workday-2",
+    greenhouse: "greenhouse-2",
+    lever: "lever-2",
+    ashby: "ashby-2",
+    icims: "icims-2",
+    smartrecruiters: "smartrecruiters-1",
+    generic: "generic-2"
+  };
+
+  let confirmedConsentKeys = new Set();
+
+  function consentKey(label = "", host = location.hostname) {
+    const clean = String(label).replace(/[*\s]+/g, " ").trim().toLowerCase().slice(0, 220);
+    return `${String(host).toLowerCase()}|${clean}`;
+  }
+
+  function setConsentConfirmations(keys = []) {
+    confirmedConsentKeys = new Set((Array.isArray(keys) ? keys : []).map(String));
+    return confirmedConsentKeys.size;
+  }
+
+  async function refreshConsentConfirmations() {
+    try {
+      const stored = await chrome.storage?.local?.get?.("jobify_consent_confirmations");
+      if (Array.isArray(stored?.jobify_consent_confirmations)) setConsentConfirmations(stored.jobify_consent_confirmations);
+    } catch (err) {
+      noteIgnoredError("adapters:refreshConsentConfirmations", err);
+    }
+  }
+
+  function isMarketingOptIn(text = "") {
+    return /marketing|newsletter|promotional|job alerts?|text messages?|\bsms\b|future (?:roles|opportunities)/i.test(text);
+  }
+
+  function isConsentText(text = "") {
+    return CONSENT_CHECKBOX_REGEX.test(text) && !NEGATIVE_CHECKBOX_REGEX.test(text);
+  }
+
+  function consentControlLabel(el) {
+    const ctx = getFieldContext(el);
+    const ownText = el.tagName === "INPUT" ? "" : el.getAttribute("aria-label") || el.innerText || el.textContent || "";
+    return String(ownText || getChoiceOptionLabel(el) || ctx.primaryLabel || ctx.fullLabel || "").replace(/\s+/g, " ").trim();
+  }
+
+  function mayAutoCheckControl(el, text = "") {
+    if (!isConsentText(text)) return true;
+    return confirmedConsentKeys.has(consentKey(consentControlLabel(el)));
+  }
+
+  function detectUnconfirmedConsentItems(doc = document) {
+    const items = [];
+    for (const d of collectAccessibleSameOriginDocs(doc)) {
+      const controls = queryAllDeep(d, "input[type='checkbox'], [role='checkbox'], [role='switch']").filter(
+        (el) => !el.disabled && el.getAttribute("aria-disabled") !== "true" && !isTrapOrSystemInput(el) && !isInHiddenAncestor(el)
+      );
+      for (const el of controls) {
+        const checked = el.tagName === "INPUT" ? el.checked : isCustomOptionSelected(el);
+        if (checked) continue;
+        const ctx = getFieldContext(el);
+        const label = consentControlLabel(el);
+        const text = `${label} ${ctx.fullLabel || ""}`;
+        if (!isConsentText(text) || isMarketingOptIn(text)) continue;
+        const key = consentKey(label);
+        if (!confirmedConsentKeys.has(key) && !items.some((item) => item.key === key)) {
+          items.push({ key, host: location.hostname, label: label.slice(0, 220) });
+        }
+      }
+    }
+    return items;
   }
 
   const NON_RESUME_UPLOAD_RE =
@@ -303,7 +391,9 @@
           }
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:raw", err);
+}
     return null;
   }
 
@@ -446,7 +536,9 @@
       if (parsed && (!host || parsed.host === host) && isValidExtractedCompany(parsed.company)) {
         return parsed;
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:readCachedJobContext", err);
+}
     return null;
   }
 
@@ -467,7 +559,9 @@
           ts: Date.now()
         })
       );
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:writeCachedJobContext", err);
+}
   }
 
   function extractJobMetadata(doc = document) {
@@ -796,7 +890,9 @@
         target.style.outline = origOutline;
         target.style.transition = origTransition;
       }, 2400);
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:highlightFilledElement", err);
+}
   }
 
   // React 16-19 / Angular / Vue native value setter (MV3 Isolated-World safe + React 17/18/19 focusout blur validation)
@@ -806,7 +902,9 @@
     try {
       el.focus();
       el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:setNativeValue", err);
+}
 
     const proto =
       el instanceof HTMLTextAreaElement
@@ -852,7 +950,9 @@
     el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     try {
       el.blur();
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:setNativeValue", err);
+}
     highlightFilledElement(el);
     return true;
   }
@@ -870,7 +970,9 @@
         clientX = Math.round(r.left + r.width / 2);
         clientY = Math.round(r.top + r.height / 2);
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:dispatchRealClick", err);
+}
     const opts = { bubbles: true, cancelable: true, view: window, button: 0, clientX, clientY };
     el.dispatchEvent(new PointerEvent("pointerdown", opts));
     el.dispatchEvent(new MouseEvent("mousedown", opts));
@@ -890,7 +992,9 @@
     // Step 1: Single native .click() first (avoids mousedown + click double-toggling custom React/MUI wrappers)
     try {
       el.click();
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:clickCheckboxOrRadioReliably", err);
+}
     if (isCheckboxOrRadioChecked(el)) return true;
 
     // Step 2: Click explicit <label for="...">
@@ -921,7 +1025,9 @@
     if (customBox && customBox !== el) {
       try {
         customBox.click();
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:clickCheckboxOrRadioReliably", err);
+}
     }
     if (isCheckboxOrRadioChecked(el)) return true;
 
@@ -973,7 +1079,9 @@
       }
       const wrapLbl = el.closest?.("label");
       if (wrapLbl) lblTxt += ` ${wrapLbl.textContent || ""}`;
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:isTrapOrSystemInput", err);
+}
     if (
       lblTxt &&
       /for\s+robots\s+only|do\s+not\s+(enter|fill|complete)(\s+if\s+you'?re\s+human)?|if\s+you('?re|\s+are)\s+human|leave\s+this\s+(field\s+)?(blank|empty)|bot\s+trap|honeypot/i.test(
@@ -1337,7 +1445,9 @@
       const afterContent = window.getComputedStyle(node, "::after")?.content || "";
       const beforeContent = window.getComputedStyle(node, "::before")?.content || "";
       if (afterContent.includes("*") || beforeContent.includes("*")) return true;
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:hasCssRequiredMarker", err);
+}
     return false;
   }
 
@@ -1513,7 +1623,9 @@
         if (new RegExp(sa.questionPattern, "i").test(label)) {
           return String(sa.answer).trim();
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:findUserConfirmedSavedAnswer", err);
+}
     }
     return null;
   }
@@ -2089,7 +2201,9 @@
     let inserted = false;
     try {
       inserted = document.execCommand("insertText", false, queryText);
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:typeIntoAutocompleteInput", err);
+}
     if (!inserted || inp.value !== queryText) {
       const p2 = inp.value;
       if (setter) setter.call(inp, queryText);
@@ -2111,7 +2225,9 @@
 
     try {
       comboEl.scrollIntoView({ block: "nearest" });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:fillComboboxControl", err);
+}
 
     // Step 1: Open menu cleanly & poll up to 5 ticks for async Workday wd-popup portals
     comboEl.focus();
@@ -2132,7 +2248,9 @@
       if (waitTick === 1 && comboEl.tagName === "BUTTON") {
         try {
           comboEl.click();
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:fillComboboxControl", err);
+}
         comboEl.dispatchEvent(
           new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true })
         );
@@ -2167,7 +2285,9 @@
           if (resp?.ok && resp.answer) {
             candidates = [resp.answer];
           }
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:fillComboboxControl", err);
+}
       }
 
       if (!candidates && isBinaryYesNoOptionList(optionLabels)) {
@@ -2185,7 +2305,9 @@
             chosen.dispatchEvent(
               new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true })
             );
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:fillComboboxControl", err);
+}
           await sleep(60);
         }
         highlightFilledElement(comboEl);
@@ -2379,13 +2501,17 @@
       try {
         const matches = node.querySelectorAll?.(selector) || [];
         for (const m of matches) out.push(m);
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:visit", err);
+}
       try {
         const allNodes = node.querySelectorAll?.("*") || [];
         for (const el of allNodes) {
           if (el.shadowRoot) visit(el.shadowRoot);
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:visit", err);
+}
     };
     visit(root);
     return out;
@@ -3071,6 +3197,7 @@
   // Fills Email (+ Confirm Email), Password (+ Confirm/Verify Password), ALL Personal/Registration Fields (First/Last Name, Phone, Country, State, City, Zip, etc.),
   // expands/scrolls Terms boxes, accepts Privacy Modals, and checks all Consent/Terms checkboxes!
   async function autofillPortalAuth(credentials, profile = null, passwordOverride = null) {
+    await refreshConsentConfirmations();
     // Never auto-accept GDPR personal-data processing consent without explicit user action
     if (detectGdprConsentRequirement(document).required) {
       return { filled: 0, passwordFieldsFilled: 0, isCreateMode: false, needsGdprConsentApproval: true };
@@ -3096,7 +3223,9 @@
             if (desc?.set) desc.set.call(rawInp, "");
             else rawInp.value = "";
             rawInp.dispatchEvent(new Event("input", { bubbles: true }));
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:autofillPortalAuth", err);
+}
         }
       }
     }
@@ -3221,7 +3350,9 @@
       try {
         box.scrollTop = box.scrollHeight;
         box.dispatchEvent(new Event("scroll", { bubbles: true }));
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:module", err);
+}
     }
 
     // 5. Check all Terms / Privacy / Consent / Account Creation Checkboxes (both native <input type="checkbox"> and custom [role="checkbox"])
@@ -3235,6 +3366,7 @@
       if (NEGATIVE_CHECKBOX_REGEX.test(optTxt) || /remember\s*me|keep\s*me\s*signed|show\s*password/i.test(optTxt)) {
         continue;
       }
+      if (!mayAutoCheckControl(cb, optTxt)) continue;
       if (
         !isCheckboxOrRadioChecked(cb) &&
         (cb.hasAttribute("data-jobify-auth-consent") ||
@@ -3257,6 +3389,7 @@
       const ctx = getFieldContext(acb);
       const optTxt = `${getChoiceOptionLabel(acb)} ${ctx.fullLabel} ${acb.dataset?.automationId || ""}`;
       if (NEGATIVE_CHECKBOX_REGEX.test(optTxt) || /remember\s*me|keep\s*me\s*signed|show\s*password/i.test(optTxt)) continue;
+      if (!mayAutoCheckControl(acb, optTxt)) continue;
       if (
         isFieldRequired(acb, ctx) ||
         /agree|terms|privacy|create|consent|accept|acknowledge|policy|18\s*years|age|authorize|confirm|statement/i.test(optTxt)
@@ -3498,7 +3631,9 @@
         active.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
         active.blur?.();
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:submitAuthControlReliably", err);
+}
     await sleep(90);
 
     const urlBefore = location.href;
@@ -3515,7 +3650,9 @@
                 !/telemetry|analytics|beacon|datadog|splunk|sentry|metrics/i.test(String(e.name || ""))
             ).length;
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:countSameOriginAuthRequests", err);
+}
       return 0;
     };
     const resCountBefore = countSameOriginAuthRequests();
@@ -3525,7 +3662,9 @@
     };
     try {
       doc.addEventListener("submit", onFormSubmitCapture, { capture: true, once: true });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:onFormSubmitCapture", err);
+}
 
     const didNetworkOrSubmitFire = () => {
       if (formSubmitFired) return true;
@@ -3554,7 +3693,9 @@
       await sleep(750);
       try {
         doc.removeEventListener("submit", onFormSubmitCapture, { capture: true });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:didNetworkOrSubmitFire", err);
+}
       const pwNow = queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length;
       const busy = Boolean(
         doc.querySelector("[aria-busy='true'], [data-automation-id='loadingSpinner'], [class*='loading' i], [class*='spinner' i]")
@@ -3578,7 +3719,9 @@
       ) {
         try {
           sibSubmit.click();
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:didNetworkOrSubmitFire", err);
+}
       }
       return true;
     }
@@ -3589,7 +3732,9 @@
     await sleep(750);
     try {
       doc.removeEventListener("submit", onFormSubmitCapture, { capture: true });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:didNetworkOrSubmitFire", err);
+}
     const pwAfter = queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length;
     const isBusy =
       isButtonDisabledState(authBtn) ||
@@ -3612,7 +3757,9 @@
         } else {
           parentForm.requestSubmit();
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:didNetworkOrSubmitFire", err);
+}
     }
     return true;
   }
@@ -3789,7 +3936,9 @@
           document.documentElement.removeAttribute("data-jobify-last-window-open");
           try {
             ssoChoice.element.setAttribute("data-jobify-sso-clicked-ts", String(Date.now()));
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:performAutonomousAuth", err);
+}
           const ssoHref = extractElementHref(ssoChoice.element);
           clickElementAndInner(ssoChoice.element, { bypassCooldown: true });
           totalFilled++;
@@ -3928,6 +4077,11 @@
     const isCreateMode = fillRes.isCreateMode || modeAnalysis.isCreateMode;
 
     await sleep(120);
+    const authConsentItems = detectUnconfirmedConsentItems(document);
+    if (authConsentItems.length) {
+      return { handled: true, filled: totalFilled, needsGdprConsentApproval: true, consentItems: authConsentItems, createdAccount, triedSignIn };
+    }
+
     let authBtn = findAuthSubmitButton(isCreateMode);
     if (!authBtn) {
       for (let w = 0; w < 4; w++) {
@@ -4062,6 +4216,10 @@
         const signupRes = await autofillPortalAuth(credentials, profile, currentPasswordUsed);
         totalFilled += signupRes.filled;
         await sleep(120);
+        const createConsentItems = detectUnconfirmedConsentItems(document);
+        if (createConsentItems.length) {
+          return { handled: true, filled: totalFilled, needsGdprConsentApproval: true, consentItems: createConsentItems, createdAccount, triedSignIn };
+        }
         let createBtn = findAuthSubmitButton(true);
         if (!createBtn) {
           for (let w = 0; w < 4; w++) {
@@ -4472,7 +4630,9 @@
           return [resp.answer];
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:cleanOptions", err);
+}
     if (isBinaryYesNoOptionList(cleanOptions)) {
       return resolveBinaryYesNoFallback(label, profile || {});
     }
@@ -4710,6 +4870,7 @@
       const ctx = getFieldContext(cb);
       const optTxt = `${getChoiceOptionLabel(cb)} ${ctx.fullLabel}`;
       const req = isFieldRequired(cb, ctx);
+      if (!mayAutoCheckControl(cb, optTxt)) continue;
       if (!NEGATIVE_CHECKBOX_REGEX.test(optTxt) && (CONSENT_CHECKBOX_REGEX.test(optTxt) || req)) {
         dispatchRealClick(cb);
         highlightFilledElement(cb);
@@ -4963,7 +5124,9 @@
       el.setAttribute?.("data-jobify-apply-clicked-ts", String(now));
       el.setAttribute?.("data-jobify-apply-clicked-sig", actionSig);
       el.scrollIntoView({ block: "center", behavior: "instant" });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:actionSig", err);
+}
 
     const stripBlankTargetOnAnchor = (node) => {
       const anchor = node?.tagName === "A" ? node : node?.closest?.("a");
@@ -4972,7 +5135,9 @@
       if (anchor.getAttribute("target") === "_blank" && rawHref && !/^javascript:|^#/i.test(rawHref)) {
         try {
           anchor.removeAttribute("target");
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:rawHref", err);
+}
       }
     };
 
@@ -4989,7 +5154,9 @@
       if (wdFilter !== el && (el.tagName === "BUTTON" || el.tagName === "A")) {
         try {
           el.click();
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:rawHref", err);
+}
       }
       return;
     }
@@ -5001,7 +5168,9 @@
       try {
         innerAction.setAttribute?.("data-jobify-apply-clicked-ts", String(now));
         innerAction.setAttribute?.("data-jobify-apply-clicked-sig", actionSig);
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:rawHref", err);
+}
       stripBlankTargetOnAnchor(innerAction);
       dispatchRealClick(innerAction);
       return;
@@ -5292,7 +5461,9 @@
     if (embeddedIframe) {
       try {
         embeddedIframe.scrollIntoView({ block: "center", behavior: "instant" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:navigateIfStuckOnSameView", err);
+}
     }
 
     // 3. Otherwise find the primary Apply / Apply Now entry button on the job posting
@@ -5409,7 +5580,9 @@
     if (embeddedIframe) {
       try {
         embeddedIframe.scrollIntoView({ block: "center", behavior: "instant" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:ensureApplicationFormOpen", err);
+}
       return { hasControls: false, clickedApplyGate: false };
     }
 
@@ -5540,16 +5713,19 @@
       if (wdClickFilter && isElementVisible(wdClickFilter)) {
         dispatchRealClick(wdClickFilter);
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:clickWizardNextOrSubmit", err);
+}
     await sleep(90);
 
     const consentReq = detectGdprConsentRequirement(document);
+    const consentItems = detectUnconfirmedConsentItems(document);
     const { consentBtn } = findWizardButtons({ includeDisabled: false });
-    if (consentBtn || consentReq.required) {
+    if (consentBtn || consentReq.required || consentItems.length) {
       const cLabel = consentBtn
         ? (consentBtn.innerText || consentBtn.value || "Consent").replace(/\s+/g, " ").trim()
-        : consentReq.buttonText || "Consent Required";
-      return { action: "blocked_consent", holdReason: "consent_required", buttonText: cLabel };
+        : consentReq.buttonText || consentItems[0]?.label || "Consent Required";
+      return { action: "blocked_consent", holdReason: "consent_required", buttonText: cLabel, consentItems };
     }
 
     const permitFinalSubmit = Boolean(allowFinalSubmit && (!gateDecision || gateDecision.allowSubmit === true));
@@ -5573,7 +5749,9 @@
       const hadHtml5Invalid = Boolean(formEl && typeof formEl.checkValidity === "function" && !formEl.checkValidity());
       try {
         nextBtn.scrollIntoView({ block: "center" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:label", err);
+}
       await sleep(80);
       dispatchRealClick(nextBtn);
       return { action: "next", buttonText: label, hadHtml5Invalid };
@@ -5585,7 +5763,9 @@
       const hadHtml5Invalid = Boolean(formEl && typeof formEl.checkValidity === "function" && !formEl.checkValidity());
       try {
         submitBtn.scrollIntoView({ block: "center" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:label", err);
+}
       await sleep(100);
       dispatchRealClick(submitBtn);
       return { action: "submit", buttonText: label, hadHtml5Invalid };
@@ -5930,6 +6110,7 @@
       isStandaloneAuthWall,
       consentRequired: consentCheck.required,
       consentButtonText: consentCheck.buttonText || null,
+      consentItems: detectUnconfirmedConsentItems(document),
       captchaPresent: Boolean(hardBlocker.captchaPresent || hardBlocker.blocked),
       authMode: authModeInfo.mode,
       hasGuestAuthBypass,
@@ -5977,6 +6158,7 @@
     onProgress = null,
     jobMeta = null
   }) {
+    await refreshConsentConfirmations();
     let filledCount = 0;
     let submittedAuthWall = false;
     let savedDomainPassword = null;
@@ -6030,7 +6212,9 @@
           window.scrollTo({ top: origTop, behavior: "instant" });
           await sleep(20);
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:reportStep", err);
+}
     }
 
     // Extract structured field inventory BEFORE filling so we know exact fields & cover letter requirement
@@ -6284,6 +6468,7 @@
           if (
             !el.checked &&
             !NEGATIVE_CHECKBOX_REGEX.test(optionText) &&
+            mayAutoCheckControl(el, optionText) &&
             (CONSENT_CHECKBOX_REGEX.test(optionText) || req)
           ) {
             if (clickCheckboxOrRadioReliably(el)) {
@@ -6327,7 +6512,9 @@
           if (sequentialOneByOne) {
             try {
               el.scrollIntoView({ block: "nearest" });
-            } catch (_) {}
+            } catch (err) {
+  noteIgnoredError("adapters:module", err);
+}
           }
           if (selectBestOption(el, desired)) {
             filledCount++;
@@ -6340,7 +6527,9 @@
           if (sequentialOneByOne) {
             try {
               el.scrollIntoView({ block: "nearest" });
-            } catch (_) {}
+            } catch (err) {
+  noteIgnoredError("adapters:module", err);
+}
           }
           if (setNativeValue(el, desired[0])) {
             filledCount++;
@@ -6376,7 +6565,9 @@
               usedSavedIds.add(sa.id);
               break;
             }
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:module", err);
+}
         }
       }
       if (matchedAnswer) {
@@ -6431,8 +6622,27 @@
 
     const postInventory = extractFormFieldsInventory(profile, meta);
     const resumeState = detectResumeAttachmentState(document, expectedResumeName);
+    const unconfirmedConsent = detectUnconfirmedConsentItems(document);
+    const fieldResults = (postInventory.fields || []).map((field) => {
+      const isFile = /_file$/.test(field.kind || "");
+      const needsConsent = unconfirmedConsent.some((item) => item.label && field.label && item.label.startsWith(field.label.slice(0, 40)));
+      let reason = null;
+      if (!field.currentlyFilled && needsConsent) reason = "Needs your explicit consent";
+      else if (!field.currentlyFilled && isFile && !field.isCoverLetter) reason = resumeAttachFailed ? "Resume attachment could not be verified" : "No resume was attached";
+      else if (!field.currentlyFilled && field.required) reason = "No verified answer is saved";
+      return {
+        label: field.label,
+        kind: field.kind,
+        required: Boolean(field.required),
+        status: field.currentlyFilled ? "filled" : reason ? "unresolved" : "optional_empty",
+        reason
+      };
+    });
+    const platform = String(meta?.ats || detectATSPlatform()).toLowerCase().replace(/[^a-z]/g, "");
 
     return {
+      adapter: { schema: ADAPTER_SCHEMA_VERSION, platform, version: ADAPTER_VERSIONS[platform] || ADAPTER_VERSIONS.generic },
+      fieldResults,
       filledCount,
       filledFieldsLog,
       extractedFieldsCount: preInventory.totalFields,
@@ -6463,7 +6673,9 @@
       const id = `jb_ref_${refSeq++}`;
       try {
         el.setAttribute("data-jobify-ref", id);
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:assignRef", err);
+}
       return id;
     };
 
@@ -6747,7 +6959,9 @@
 
       try {
         el.scrollIntoView({ block: "nearest" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:applyAiFormRepairs", err);
+}
 
       if (info.kind === "file" || el.type === "file") {
         const isCl = info.inputType === "cover_letter_file";
@@ -6762,6 +6976,7 @@
 
       if (info.kind === "checkbox" || rep.action === "check") {
         if (valStr.toLowerCase() === "false") continue;
+        if (!mayAutoCheckControl(el, `${consentControlLabel(el)} ${info.label || ""}`)) continue;
         if (el.tagName === "INPUT" && el.type === "checkbox") {
           if (!el.checked && clickCheckboxOrRadioReliably(el)) {
             highlightFilledElement(el);
@@ -6855,7 +7070,9 @@
           try {
             el.dataset.jobifyAiRepaired = "1";
             el.dispatchEvent(new Event("blur", { bubbles: true }));
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:chosen", err);
+}
           applied++;
         }
       }
@@ -6872,7 +7089,9 @@
       if (typeof chrome !== "undefined" && chrome.runtime?.id) {
         stateResp = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:healFormValidationErrors", err);
+}
     const state = stateResp?.state;
     if (!state) return { healedCount: 0, remainingErrors: detectFormValidationErrors(document) };
 
@@ -6909,7 +7128,9 @@
           payload: { variantOrId: selectedResumeId, company: meta?.company || "" }
         });
         if (pdfResp?.ok) resumePdfPayload = pdfResp;
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:healFormValidationErrors", err);
+}
     }
 
     // 3. Invoke Gemini AI Form Error Doctor whenever any field is invalid/empty or page errors remain!
@@ -6928,7 +7149,9 @@
             sleep(15000).then(() => null)
           ]);
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:healFormValidationErrors", err);
+}
 
       if (doctorResp?.ok && Array.isArray(doctorResp.diagnosis?.repairs) && doctorResp.diagnosis.repairs.length > 0) {
         analysisSummary = doctorResp.diagnosis.analysisSummary || "";
@@ -6952,7 +7175,9 @@
       if (el.getAttribute("aria-invalid") === "true") return true;
       try {
         if (typeof el.validity === "object" && el.validity && !el.validity.valid) return true;
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:isControlFlaggedInvalid", err);
+}
       return Boolean(getControlValidationErrorText(el, null, true));
     };
 
@@ -6976,7 +7201,7 @@
           continue;
         }
         const optTxt = `${getChoiceOptionLabel(el)} ${getFieldLabelText(el)}`;
-        if (!el.checked && !NEGATIVE_CHECKBOX_REGEX.test(optTxt)) {
+        if (!el.checked && !NEGATIVE_CHECKBOX_REGEX.test(optTxt) && mayAutoCheckControl(el, optTxt)) {
           if (clickCheckboxOrRadioReliably(el)) healedCount++;
         }
         continue;
@@ -7020,7 +7245,9 @@
               matchedSavedVal = sa.answer;
               break;
             }
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:curVal", err);
+}
         }
         const fallbackVal =
           matchedSavedVal ||
@@ -7046,7 +7273,9 @@
       );
       try {
         firstErrNode?.scrollIntoView({ block: "center", behavior: "smooth" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:curVal", err);
+}
     }
 
     return {
@@ -7066,7 +7295,9 @@
       if (typeof chrome !== "undefined" && chrome.runtime?.id) {
         stateResp = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:runFrameAutofill", err);
+}
     const state = stateResp?.state;
     if (!state) return { filledCount: 0, filledFieldsLog: [] };
 
@@ -7083,7 +7314,9 @@
           });
           if (pdfResp?.ok) resumePdfPayload = pdfResp;
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:frameCompany", err);
+}
     }
 
     const latestCl =
@@ -7142,6 +7375,9 @@
     isOAuthProviderScreen,
     isPasswordTrustedHere,
     detectGdprConsentRequirement,
+    detectUnconfirmedConsentItems,
+    setConsentConfirmations,
+    getIgnoredErrors: () => [...ignoredErrors],
     collectAccessibleSameOriginDocs,
     isValidExtractedCompany,
     getUnresolvedYesNoQuestions,

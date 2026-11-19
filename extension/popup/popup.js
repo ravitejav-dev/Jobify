@@ -1,3 +1,4 @@
+import { noteIgnoredError } from "../shared/diagnostics.js";
 // Jobify Toolbar Popup Controller — Clean Simplify-Style Quick Actions
 function setStatus(msg) {
   const el = document.getElementById("status-msg");
@@ -188,7 +189,7 @@ async function initPopup() {
     if (/^https?:/i.test(tab.url || "")) {
       await chrome.runtime.sendMessage({ type: "ENSURE_CONTENT_SCRIPTS", payload: { tabId: tab.id } }).catch(() => null);
     }
-    await chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_COPILOT_DRAWER", payload: { open: true } }).catch(() => {});
+    await chrome.tabs.sendMessage(tab.id, { type: "TOGGLE_COPILOT_DRAWER", payload: { open: true } }).catch((err) => noteIgnoredError("popup:launchAutoApplyFromPopup", err));
     window.close();
   });
 

@@ -1,3 +1,4 @@
+import { noteIgnoredError } from "../shared/diagnostics.js";
 // Jobify Full-Page Career Hub Controller (White Edition + Full Autonomous Suite)
 import { scoreResumeATS } from "../shared/ats_analyzer.js";
 import { buildNetworkCopilotPathways, STAFFING_AGENCIES_DIRECTORY, fetchPersonalizedRecommendations } from "../shared/job_feeds.js";
@@ -346,6 +347,32 @@ async function renderCurrentView() {
   if (currentView === "vault") return renderVaultAndProfile(c);
 }
 
+function confirmBulkApply(jobs) {
+  const eligible = jobs.filter((job) => !job.match?.blockers?.length && !["does_not_sponsor", "citizenship_or_clearance"].includes(job.sponsorship?.status));
+  const held = jobs.filter((job) => !eligible.includes(job));
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "bulk-preview";
+    dialog.setAttribute("aria-label", "Review applications before queueing");
+    dialog.innerHTML = `
+      <h2>Review ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} before queueing</h2>
+      <p>Each job still goes through verification. Dry run, sponsorship, consent and final submit checks are not skipped.</p>
+      <ul>${eligible.map((job) => `<li><strong>${esc(job.title)}</strong> · ${esc(job.company)} · ${esc(job.sponsorship?.label || "Sponsorship unknown")}</li>`).join("") || "<li>No jobs can be queued.</li>"}</ul>
+      ${held.length ? `<h3>Left out</h3><ul>${held.map((job) => `<li><strong>${esc(job.title)}</strong> · ${esc(job.match?.blockers?.[0] || job.sponsorship?.label || "Blocked")}</li>`).join("")}</ul>` : ""}
+      <div class="bulk-preview-actions"><button type="button" class="btn secondary" data-bulk="cancel">Cancel</button><button type="button" class="btn primary" data-bulk="ok" ${eligible.length ? "" : "disabled"}>Queue ${eligible.length}</button></div>`;
+    document.body.appendChild(dialog);
+    const done = (value) => {
+      dialog.close();
+      dialog.remove();
+      resolve(value);
+    };
+    dialog.querySelector('[data-bulk="cancel"]').addEventListener("click", () => done([]));
+    dialog.querySelector('[data-bulk="ok"]').addEventListener("click", () => done(eligible));
+    dialog.addEventListener("cancel", () => done([]));
+    dialog.showModal();
+  });
+}
+
 function matchChip(job) {
   return Number.isFinite(job?.matchScore)
     ? `<span class="chip green" title="${esc([...(job.match?.matched || []).slice(0, 5), ...(job.match?.blockers || [])].join(", "))}">${job.matchScore}% evidence match</span>`
@@ -369,11 +396,15 @@ async function fetchLiveJobsHelper(filterPayload) {
     if (Array.isArray(resp?.jobs) && resp.jobs.length > 0) {
       jobs = resp.jobs;
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("dashboard:fetchLiveJobsHelper", err);
+}
   if (jobs.length === 0) {
     try {
       jobs = await fetchPersonalizedRecommendations(STATE?.profile || {}, filterPayload);
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("dashboard:fetchLiveJobsHelper", err);
+}
   }
   return jobs;
 }
@@ -488,7 +519,7 @@ async function renderOverview(c) {
         </div>
         <div style="display:flex;gap:8px;align-items:center;">
           <button type="button" class="btn ${allTop5Started ? "btn-started" : "emerald"}" id="btn-apply-top-5" ${top5Jobs.length === 0 || allTop5Started ? "disabled" : ""}>
-            ${allTop5Started ? "✓ All 5 Applications Started" : `⚡ Apply to All ${top5Jobs.length || 5}`}
+            ${allTop5Started ? "Queued for verification" : `Review ${top5Jobs.length || 5} for queue`}
           </button>
         </div>
       </div>
@@ -809,9 +840,15 @@ async function renderOverview(c) {
 
   c.querySelector("#btn-apply-top-5")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
+    const pendingTop = top5Jobs.filter((j) => {
+      const ts = getJobTrackState(j, STATE.applications || []);
+      return !ts.isSubmitted && !ts.isStarted;
+    });
+    const approvedTop = await confirmBulkApply(pendingTop);
+    if (!approvedTop.length) return;
     btn.classList.remove("emerald");
     btn.classList.add("btn-started");
-    btn.textContent = "✓ All 5 Applications Started";
+    btn.textContent = "Queued for verification";
     btn.disabled = true;
     c.querySelectorAll(".ov-job-apply").forEach((b) => {
       b.classList.remove("emerald");
@@ -819,12 +856,8 @@ async function renderOverview(c) {
       b.textContent = "✓ Application Started";
       b.disabled = true;
     });
-    for (const j of top5Jobs) {
-      const ts = getJobTrackState(j, STATE.applications || []);
-      if (ts.isSubmitted || ts.isStarted) continue;
-      await startJobApplicationInstant(j, null);
-    }
-    toast(`🚀 Started all ${top5Jobs.length} top matches! Track live below.`);
+    for (const j of approvedTop) await startJobApplicationInstant(j, null);
+    toast(`Queued ${approvedTop.length} for verification. Track them below.`);
     renderOverview(c);
   });
 
@@ -1283,7 +1316,9 @@ function renderTracker(c) {
       inp.focus();
       try {
         inp.setSelectionRange(pos, pos);
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("dashboard:module", err);
+}
     }
   });
 
@@ -2599,16 +2634,14 @@ async function renderLiveJobs(c) {
     const indices = [...selectedJobIndexes];
     if (indices.length === 0) return;
     const btn = e.currentTarget;
+    const approved = await confirmBulkApply(indices.map((idx) => cachedLiveJobs[idx]).filter(Boolean));
+    if (!approved.length) return;
     btn.disabled = true;
-    btn.textContent = `✓ Starting ${indices.length} Applications...`;
-    for (const idx of indices) {
-      const j = cachedLiveJobs[idx];
-      if (!j) continue;
-      await startJobApplicationInstant(j, null);
-    }
+    btn.textContent = `Queueing ${approved.length}...`;
+    for (const j of approved) await startJobApplicationInstant(j, null);
     selectedJobIndexes.clear();
     btn.disabled = false;
-    toast(`✓ Started ${indices.length} applications — all tracked in Tracker!`);
+    toast(`Queued ${approved.length} for verification. Track them in Tracker.`);
     renderJobCardsGrid();
     syncBatchButton();
   });
@@ -2786,7 +2819,9 @@ function renderAutopilot(c) {
       try {
         hostComp = new URL(url).hostname.replace(/^www\./, "").split(".")[0];
         hostComp = hostComp.charAt(0).toUpperCase() + hostComp.slice(1);
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("dashboard:urls", err);
+}
       await chrome.runtime.sendMessage({
         type: "ENQUEUE_AUTOPILOT",
         payload: { job: { company: hostComp, title: "AI / Software Engineer", url } }
@@ -2802,7 +2837,9 @@ function renderAutopilot(c) {
     try {
       const health = await fetch(`${companionUrl}/api/health`, { method: "GET" });
       if (health.ok) targetSandboxUrl = `${companionUrl}/sandbox/greenhouse`;
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("dashboard:urls", err);
+}
 
     await chrome.runtime.sendMessage({
       type: "ENQUEUE_AUTOPILOT",

@@ -1,3 +1,4 @@
+import { noteIgnoredError } from "./diagnostics.js";
 // Unified Chrome Storage Manager for Jobify Copilot
 import {
   PROFILE_SCHEMA_VERSION,
@@ -36,7 +37,9 @@ async function loadOptionalLocalSecrets() {
         return cachedLocalSecrets;
       }
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("storage:loadOptionalLocalSecrets", err);
+}
   cachedLocalSecrets = {};
   return cachedLocalSecrets;
 }
@@ -53,7 +56,9 @@ async function loadOptionalLocalEvidenceIdentity() {
         return cachedLocalEvidenceIdentity;
       }
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("storage:parsed", err);
+}
   cachedLocalEvidenceIdentity = {};
   return cachedLocalEvidenceIdentity;
 }

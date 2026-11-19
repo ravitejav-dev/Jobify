@@ -36,16 +36,87 @@
     "tabs",
     "sidePanel",
     "alarms",
-    "notifications",
-    "clipboardWrite",
     "contentSettings"
   ],
   "host_permissions": [
-    "<all_urls>"
+    "https://*.myworkdayjobs.com/*",
+    "https://*.myworkdaysite.com/*",
+    "https://*.myworkday.com/*",
+    "https://*.workday.com/*",
+    "https://*.greenhouse.io/*",
+    "https://*.lever.co/*",
+    "https://*.ashbyhq.com/*",
+    "https://*.smartrecruiters.com/*",
+    "https://*.icims.com/*",
+    "https://*.rippling.com/*",
+    "https://*.bamboohr.com/*",
+    "https://*.taleo.net/*",
+    "https://*.successfactors.com/*",
+    "https://*.successfactors.eu/*",
+    "https://*.jobvite.com/*",
+    "https://*.workable.com/*",
+    "https://*.ultipro.com/*",
+    "https://*.ukg.com/*",
+    "https://*.paylocity.com/*",
+    "https://*.dayforcehcm.com/*",
+    "https://*.eightfold.ai/*",
+    "https://*.avature.net/*",
+    "https://*.breezy.hr/*",
+    "https://*.recruitee.com/*",
+    "https://*.teamtailor.com/*",
+    "https://*.applytojob.com/*",
+    "https://*.pinpointhq.com/*",
+    "https://*.phenompeople.com/*",
+    "https://accounts.google.com/*",
+    "https://login.live.com/*",
+    "https://login.microsoftonline.com/*",
+    "https://appleid.apple.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://boards-api.greenhouse.io/*",
+    "https://api.ashbyhq.com/*",
+    "https://api.lever.co/*",
+    "https://api.smartrecruiters.com/*",
+    "https://generativelanguage.googleapis.com/*"
   ],
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
+      "matches": [
+        "https://*.myworkdayjobs.com/*",
+        "https://*.myworkdaysite.com/*",
+        "https://*.myworkday.com/*",
+        "https://*.workday.com/*",
+        "https://*.greenhouse.io/*",
+        "https://*.lever.co/*",
+        "https://*.ashbyhq.com/*",
+        "https://*.smartrecruiters.com/*",
+        "https://*.icims.com/*",
+        "https://*.rippling.com/*",
+        "https://*.bamboohr.com/*",
+        "https://*.taleo.net/*",
+        "https://*.successfactors.com/*",
+        "https://*.successfactors.eu/*",
+        "https://*.jobvite.com/*",
+        "https://*.workable.com/*",
+        "https://*.ultipro.com/*",
+        "https://*.ukg.com/*",
+        "https://*.paylocity.com/*",
+        "https://*.dayforcehcm.com/*",
+        "https://*.eightfold.ai/*",
+        "https://*.avature.net/*",
+        "https://*.breezy.hr/*",
+        "https://*.recruitee.com/*",
+        "https://*.teamtailor.com/*",
+        "https://*.applytojob.com/*",
+        "https://*.pinpointhq.com/*",
+        "https://*.phenompeople.com/*",
+        "https://accounts.google.com/*",
+        "https://login.live.com/*",
+        "https://login.microsoftonline.com/*",
+        "https://appleid.apple.com/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
       "js": [
         "content/ats_adapters.js",
         "content/copilot_widget.js"
@@ -54,14 +125,8 @@
       "all_frames": true
     }
   ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "assets/*",
-        "dashboard/dashboard.html",
-        "sandbox/*"
-      ],
-      "matches": ["<all_urls>"]
-    }
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
   ]
 }

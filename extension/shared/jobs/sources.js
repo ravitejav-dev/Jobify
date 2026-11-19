@@ -1,4 +1,5 @@
-[
+// Public job sources shared by the extension and local server. Keep this value valid JSON.
+export default [
   {
     "id": "greenhouse:anthropic",
     "type": "greenhouse",
@@ -278,4 +279,4 @@
     "tenant": "mastercard",
     "site": "CorporateCareers"
   }
-]
+];

@@ -2505,8 +2505,8 @@ def development_seed_jobs() -> list:
     return LIVE_JOBS_CACHE["jobs"]
 
 
-JOB_SOURCES_PATH = Path(__file__).resolve().parent.parent / "extension" / "shared" / "jobs" / "sources.json"
-JOB_SOURCES = json.loads(JOB_SOURCES_PATH.read_text(encoding="utf-8"))
+JOB_SOURCES_PATH = Path(__file__).resolve().parent.parent / "extension" / "shared" / "jobs" / "sources.js"
+JOB_SOURCES = json.loads(JOB_SOURCES_PATH.read_text(encoding="utf-8").split("export default ", 1)[1].rstrip().rstrip(";"))
 
 
 def is_allowed_source_url(raw_url: str) -> bool:

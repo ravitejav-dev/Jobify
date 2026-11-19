@@ -1,3 +1,4 @@
+import { noteIgnoredError } from "../shared/diagnostics.js";
 // Jobify MV3 Background Service Worker — Autonomous Full Auto-Apply, Dual-Engine Gmail OTP & Multi-Frame Autofill
 import {
   STORAGE_KEYS,
@@ -45,6 +46,8 @@ import {
   generateCoverLetterPdf,
   formatCompanyResumeFileName
 } from "../shared/pdf_generator.js";
+import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
+import { createRunLedger, jobKeyFromUrl } from "../shared/run_ledger.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
 import { feedSummary } from "../shared/jobs/pipeline.js";
@@ -82,6 +85,48 @@ let currentAutoApplyStatus = {
   updatedAt: 0
 };
 
+const runLedger = createRunLedger();
+const CONSENT_CONFIRMATIONS_KEY = "jobify_consent_confirmations";
+const recoveryReady = recoverInterruptedAutoApply();
+
+async function getConsentConfirmations() {
+  const stored = await chrome.storage.local.get(CONSENT_CONFIRMATIONS_KEY);
+  return Array.isArray(stored?.[CONSENT_CONFIRMATIONS_KEY]) ? stored[CONSENT_CONFIRMATIONS_KEY] : [];
+}
+
+async function syncConsentConfirmations(tabId) {
+  await executeAdapterAcrossTab(tabId, "setConsentConfirmations", [await getConsentConfirmations()], { timeoutMs: 2500 });
+}
+
+async function recoverInterruptedAutoApply() {
+  try {
+    const recovery = await runLedger.recoverAfterRestart();
+    const run = recovery.interruptedRun;
+    if (run) {
+      const unconfirmed = recovery.unresolvedSubmissions.some((item) => item.runId === run.runId);
+      const detail = unconfirmed
+        ? "The browser stopped Jobify after a submit attempt. Check the site before trying again."
+        : "The browser stopped Jobify before this run finished. Review the page, then start it again.";
+      if (run.url) await upsertApplication({
+        url: run.url,
+        company: run.company,
+        role: run.title,
+        status: "Needs You",
+        pipelineStage: "needs_you",
+        stepLabel: unconfirmed ? "Held: submission_unconfirmed" : "Held: interrupted_by_restart",
+        holdReason: unconfirmed ? "submission_unconfirmed" : "interrupted_by_restart",
+        detail
+      });
+      currentAutoApplyStatus = { ...currentAutoApplyStatus, running: false, stage: "needs_review", stepLabel: "Run interrupted", detail, updatedAt: Date.now() };
+      await chrome.storage.local.set({ [STORAGE_KEYS.AUTO_APPLY_SESSION]: currentAutoApplyStatus });
+    }
+    return recovery;
+  } catch (err) {
+    noteIgnoredError("worker:recoverInterruptedAutoApply", err);
+    return null;
+  }
+}
+
 function enqueueAutoApplyTask(taskFn) {
   const scheduledGen = autoApplyQueueGeneration;
   const wasBusy = Boolean(autoApplyRunning || pendingAutoApplyCount > 0);
@@ -98,7 +143,7 @@ function enqueueAutoApplyTask(taskFn) {
   };
 
   const nextPromise = autoApplyExecutionChain.then(runNext, runNext);
-  autoApplyExecutionChain = nextPromise.catch(() => {});
+  autoApplyExecutionChain = nextPromise.catch((err) => noteIgnoredError("worker:runNext", err));
   return nextPromise;
 }
 
@@ -131,7 +176,9 @@ async function allowCareerPortalPopups() {
     try {
       const st = await getAllState();
       approved = normalizeApprovedHosts(st?.credentials?.trustedPasswordHosts);
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:allowCareerPortalPopups", err);
+}
     // Drops every rule this extension set before, including the old browser-wide <all_urls> allow.
     await new Promise((resolve) => popups.clear({}, () => { void chrome.runtime.lastError; resolve(); }));
     const patterns = [
@@ -142,7 +189,9 @@ async function allowCareerPortalPopups() {
     for (const primaryPattern of new Set(patterns)) {
       popups.set({ primaryPattern, setting: "allow" }, () => { void chrome.runtime.lastError; });
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("worker:allowCareerPortalPopups", err);
+}
 }
 allowCareerPortalPopups();
 
@@ -150,10 +199,10 @@ chrome.runtime.onInstalled.addListener(async () => {
   await ensureInitialized();
   allowCareerPortalPopups();
   if (chrome.sidePanel?.setPanelBehavior) {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch((err) => noteIgnoredError("worker:allowCareerPortalPopups", err));
   }
   try {
-    const tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] });
+    const tabs = await chrome.tabs.query({ url: chrome.runtime.getManifest().content_scripts[0].matches });
     for (const t of tabs) {
       if (t.id && !/^https:\/\/mail\.google\.com/i.test(t.url || "")) {
         chrome.scripting
@@ -161,10 +210,12 @@ chrome.runtime.onInstalled.addListener(async () => {
             target: { tabId: t.id, allFrames: true },
             files: ["content/ats_adapters.js", "content/copilot_widget.js"]
           })
-          .catch(() => {});
+          .catch((err) => noteIgnoredError("worker:allowCareerPortalPopups", err));
       }
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("worker:allowCareerPortalPopups", err);
+}
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
@@ -184,11 +235,13 @@ async function broadcastAutoApplyProgress(tabId, patch) {
   };
   try {
     await chrome.storage.local.set({ [STORAGE_KEYS.AUTO_APPLY_SESSION]: currentAutoApplyStatus });
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("worker:broadcastAutoApplyProgress", err);
+}
   if (tabId) {
     chrome.tabs
       .sendMessage(tabId, { type: "AUTO_APPLY_PROGRESS", payload: currentAutoApplyStatus })
-      .catch(() => {});
+      .catch((err) => noteIgnoredError("worker:broadcastAutoApplyProgress", err));
   }
   try {
     const webTabs = await chrome.tabs.query({
@@ -198,10 +251,12 @@ async function broadcastAutoApplyProgress(tabId, patch) {
       if (wt.id && wt.id !== tabId) {
         chrome.tabs
           .sendMessage(wt.id, { type: "AUTO_APPLY_PROGRESS", payload: currentAutoApplyStatus })
-          .catch(() => {});
+          .catch((err) => noteIgnoredError("worker:broadcastAutoApplyProgress", err));
       }
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("worker:broadcastAutoApplyProgress", err);
+}
 }
 
 async function arrayBufferToBase64(buffer) {
@@ -295,7 +350,9 @@ async function waitForTabSettle(tabId, minWaitMs = 380, maxWaitMs = 5000) {
     } else if (minWaitMs > 500) {
       await sleep(Math.min(220, minWaitMs - 420));
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("worker:waitForTabSettle", err);
+}
 }
 
 async function ensureTabScripts(tabId) {
@@ -361,11 +418,15 @@ async function installWindowOpenCaptureHook(tabId) {
                   const abs = new URL(String(url), location.href).href;
                   document.documentElement.setAttribute("data-jobify-last-window-open", abs);
                 }
-              } catch (_) {}
+              } catch (err) {
+  noteIgnoredError("worker:installWindowOpenCaptureHook", err);
+}
               return typeof origOpen === "function" ? origOpen.call(this, url, ...rest) : null;
             };
           }
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("worker:installWindowOpenCaptureHook", err);
+}
       }
     }),
     900,
@@ -752,7 +813,9 @@ async function fetchOtpFromSignedInChromeGmail({ targetEmail = "", sinceEpochMs 
               const txt = await r.text();
               if (txt && txt.includes("<feed")) xmlPayloads.push(txt);
             }
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("worker:fetchOtpFromSignedInChromeGmail", err);
+}
         }
         const domPreview = (document.body?.innerText || "").slice(0, 8000);
         return { xmlPayloads, domPreview };
@@ -799,7 +862,7 @@ async function fetchOtpFromSignedInChromeGmail({ targetEmail = "", sinceEpochMs 
     return { ok: false, otp: null };
   } finally {
     if (createdTempTab && gmailTabId) {
-      chrome.tabs.remove(gmailTabId).catch(() => {});
+      chrome.tabs.remove(gmailTabId).catch((err) => noteIgnoredError("worker:issued", err));
     }
   }
 }
@@ -817,7 +880,9 @@ async function fetchOtpDualEngine(state, { tabUrl = "", sinceEpochMs = 0, sender
           return { ok: true, otp: sData.otp, subject: sData.subject, from: sData.from, source: "sandbox" };
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:fetchOtpDualEngine", err);
+}
   }
 
   // 2. Companion Python IMAP OTP Endpoint (when Gmail App Password is active)
@@ -843,7 +908,9 @@ async function fetchOtpDualEngine(state, { tabUrl = "", sinceEpochMs = 0, sender
           return { ok: true, otp: data.otp, subject: data.subject, from: data.from, source: "imap" };
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:fetchOtpDualEngine", err);
+}
   }
 
   // 3. Zero-Backend Signed-In Chrome Gmail Session Reader
@@ -904,7 +971,9 @@ async function fetchVerificationLinkDualEngine(state, { tabUrl = "", sinceEpochM
           };
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:fetchVerificationLinkDualEngine", err);
+}
   }
 
   // 2. Companion Python IMAP Endpoint
@@ -936,7 +1005,9 @@ async function fetchVerificationLinkDualEngine(state, { tabUrl = "", sinceEpochM
           };
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:fetchVerificationLinkDualEngine", err);
+}
   }
 
   // 3. Zero-Backend Signed-In Chrome Gmail Session Reader
@@ -967,7 +1038,9 @@ async function fetchVerificationLinkDualEngine(state, { tabUrl = "", sinceEpochM
               const t = await r.text();
               if (t && t.includes("<feed")) xmlPayloads.push(t);
             }
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("worker:fetchVerificationLinkDualEngine", err);
+}
         }
         const domHrefs = Array.from(document.querySelectorAll("a[href^='http']"))
           .map((a) => a.href)
@@ -999,10 +1072,11 @@ async function fetchVerificationLinkDualEngine(state, { tabUrl = "", sinceEpochM
         return { ok: true, verificationUrl: domUrl, subject: "Gmail Session", source: "chrome_gmail_dom" };
       }
     }
-  } catch (_) {
-  } finally {
+  } catch (err) {
+  noteIgnoredError("worker:issued", err);
+} finally {
     if (createdTempTab && gmailTabId) {
-      chrome.tabs.remove(gmailTabId).catch(() => {});
+      chrome.tabs.remove(gmailTabId).catch((err) => noteIgnoredError("worker:issued", err));
     }
   }
 
@@ -1022,7 +1096,7 @@ async function activateEmailVerificationLink(verificationUrl) {
     return false;
   } finally {
     if (tempTabId) {
-      chrome.tabs.remove(tempTabId).catch(() => {});
+      chrome.tabs.remove(tempTabId).catch((err) => noteIgnoredError("worker:activateEmailVerificationLink", err));
     }
   }
 }
@@ -1066,6 +1140,8 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
   let resumeUploaded = false;
   let bestMeta = null;
   const filledFieldsLog = [];
+  const fieldResults = [];
+  let adapter = null;
   const savedDomainPasswords = [];
 
   for (const entry of results || []) {
@@ -1084,6 +1160,8 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
       savedDomainPasswords.push(r.savedDomainPassword);
     }
     if (Array.isArray(r.filledFieldsLog)) filledFieldsLog.push(...r.filledFieldsLog);
+    if (Array.isArray(r.fieldResults)) fieldResults.push(...r.fieldResults);
+    if (r.adapter && !adapter) adapter = r.adapter;
     if (r.jobMeta && (!bestMeta || r.filledCount > 0)) bestMeta = r.jobMeta;
   }
 
@@ -1095,12 +1173,16 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
         nextMap[item.host] = item.password;
       }
       await updateCredentials({ domainPasswords: nextMap });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:execFn", err);
+}
   }
 
   return {
     filledCount,
     filledFieldsLog,
+    fieldResults,
+    adapter,
     openQuestionsCount,
     clickedApplyGate,
     submittedAuthWall,
@@ -1269,6 +1351,7 @@ async function waitForActionableJobScreen(tabId, topJobMeta = null, maxWaitMs = 
 
 async function inspectTabFrames(tabId, topJobMeta = null) {
   const state = await getAllState();
+  await syncConsentConfirmations(tabId);
   const frameResults = await executeAdapterAcrossTab(
     tabId,
     "inspectAutonomousScreenState",
@@ -1442,7 +1525,7 @@ function findSpawnedChildTab(openerTabId, sinceMs) {
     for (let j = 1; j < matched.length; j++) {
       const dup = matched[j];
       if (dup.id && dup.id !== primary.id) {
-        chrome.tabs.remove(dup.id).catch(() => {});
+        chrome.tabs.remove(dup.id).catch((err) => noteIgnoredError("worker:findSpawnedChildTab", err));
         const idx = recentSpawnedTabs.findIndex((t) => t.id === dup.id);
         if (idx >= 0) recentSpawnedTabs.splice(idx, 1);
       }
@@ -1466,11 +1549,13 @@ async function notifyOpenerTabHandoff(prevTabId, newTabId, silentBackground = fa
         updatedAt: Date.now()
       }
     })
-    .catch(() => {});
+    .catch((err) => noteIgnoredError("worker:notifyOpenerTabHandoff", err));
   if (!silentBackground) {
     try {
       await chrome.tabs.update(newTabId, { active: true });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:notifyOpenerTabHandoff", err);
+}
   }
 }
 
@@ -1522,7 +1607,9 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
       if (tInfo?.status === "loading") {
         await waitForTabComplete(tabId, 5500);
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:bestApply", err);
+}
 
     await ensureTabScripts(tabId);
     const screen = await inspectTabFrames(tabId, jobMeta);
@@ -1591,7 +1678,9 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
         try {
           await chrome.tabs.update(tabId, { url: candidateHref });
           await waitForTabComplete(tabId, 9500);
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("worker:mRes", err);
+}
       }
     }
   }
@@ -1606,6 +1695,13 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
 // End-to-End Autonomous Full Auto-Apply Workflow:
 // Pull Job Details -> Tailor Resume (+ Cover Letter if needed) -> Click Apply / Modal Apply Manually -> SSO Email Gate -> Create Account / Login (+ Verify Password + Email Link/OTP) -> Extract & Cleanly Fill 1-by-1 -> Next -> Auto-Submit
 async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
+  await recoveryReady;
+  const result = await runFullAutoApplyWorkflowInner(initialTabId, options);
+  if (result?.submitted) await runLedger.confirmLastRun();
+  return result;
+}
+
+async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
   if (!initialTabId) {
     return { ok: false, error: "No active job tab provided." };
   }
@@ -1628,11 +1724,21 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   autoApplyRunning = true;
   activeAutoApplyTabId = initialTabId;
   autoApplyAbortFlag = false;
+  const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  await runLedger.beginRun({
+    runId,
+    tabId: initialTabId,
+    url: options.jobMeta?.url || "",
+    company: options.jobMeta?.company || "",
+    title: options.jobMeta?.title || ""
+  });
   const silentBackground = Boolean(options.silentBackground);
   const startedAtMs = Date.now();
   let tabId = initialTabId;
   let totalFilledFields = 0;
   const collectedFieldsLog = [];
+  let latestFieldResults = [];
+  let latestAdapter = null;
   let state = null;
   let tailoredResume = null;
   let tailoredCoverLetter = null;
@@ -1648,7 +1754,9 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   const swKeepAliveTimer = setInterval(() => {
     try {
       chrome.runtime.getPlatformInfo(() => {});
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:runFullAutoApplyWorkflow", err);
+}
   }, 12000);
 
   const syncInFlightApplication = async (appPatch = {}, progressPatch = null) => {
@@ -1729,7 +1837,9 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
     if (!silentBackground) {
       try {
         await chrome.tabs.update(tabId, { active: true });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("worker:pollAndActivateVerificationLink", err);
+}
     }
     await ensureTabScripts(tabId);
 
@@ -1798,6 +1908,9 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           stepLabel,
           detail,
           holdReason,
+          fieldResults: latestFieldResults,
+          adapter: latestAdapter,
+          consentItems: extraReturn.consentItems || [],
           isTruthFailure: Boolean(isTruthFailure),
           mustHaveCoveragePct: requirementMap?.mustHaveCoveragePct ?? auditRecord?.mustHaveCoveragePct ?? null,
           keywordCoveragePct: requirementMap?.keywordCoveragePct ?? auditRecord?.keywordCoveragePct ?? null,
@@ -2132,8 +2245,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             detail: `Logged ${jobMeta.company || "Role"} as Applied (${receipt.totalFields} fields filled).`
           }
         );
-        chrome.action.setBadgeText({ text: "✓", tabId }).catch(() => {});
-        chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId }).catch(() => {});
+        chrome.action.setBadgeText({ text: "✓", tabId }).catch((err) => noteIgnoredError("worker:driveChildOAuthOrPortalTab", err));
+        chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId }).catch((err) => noteIgnoredError("worker:driveChildOAuthOrPortalTab", err));
         return {
           ok: true,
           submitted: true,
@@ -2362,8 +2475,9 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             holdReason: captchaBlockedAuth ? "captcha_blocked" : "consent_required",
             detail: captchaBlockedAuth
               ? "CAPTCHA challenge detected on portal login/auth screen."
-              : "GDPR / personal-data consent requires explicit user approval.",
+              : "This sign-in step needs your explicit consent.",
             isTruthFailure: false,
+            extraReturn: { consentItems: (authExec || []).flatMap((e) => e?.result?.consentItems || []) },
             requirementMap: verificationRecord?.requirementMap || null,
             auditRecord: verificationRecord?.auditRecord || null
           });
@@ -2395,7 +2509,9 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               ...domainPwUpdates
             };
             state.credentials = await updateCredentials({ domainPasswords: nextDomainPasswords });
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("worker:module", err);
+}
         }
 
         // Wait briefly in case clicking "Sign in with Google" spawns an OAuth popup window/tab
@@ -2422,7 +2538,9 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
                 active: !silentBackground
               });
               childTabAfterAuth = { id: openedPopup.id, openerTabId: tabId, createdAt: Date.now() };
-            } catch (_) {}
+            } catch (err) {
+  noteIgnoredError("worker:module", err);
+}
           }
         }
 
@@ -2497,6 +2615,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         if (Array.isArray(fillPass?.filledFieldsLog)) {
           collectedFieldsLog.push(...fillPass.filledFieldsLog);
         }
+        if (Array.isArray(fillPass?.fieldResults)) latestFieldResults = fillPass.fieldResults;
+        if (fillPass?.adapter) latestAdapter = fillPass.adapter;
         const partialReceipt = buildSubmissionReceipt(
           jobMeta,
           state,
@@ -2610,18 +2730,37 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
 
       const allowFinalSubmit = Boolean(submitGate.allowSubmit);
 
+      const submitJobKey = allowFinalSubmit ? jobKeyFromUrl(jobMeta.url || screen.url || "") : "";
+      if (submitJobKey) {
+        const intent = await runLedger.markSubmitIntent(runId, submitJobKey, jobMeta.url || screen.url || "");
+        if (!intent.allowed) {
+          return await holdCurrentJob({
+            holdReason: "submission_unconfirmed",
+            detail: "An earlier run may already have submitted this application. Check the site before trying again.",
+            isTruthFailure: false,
+            requirementMap: verificationRecord?.requirementMap || null,
+            auditRecord: verificationRecord?.auditRecord || null
+          });
+        }
+      }
+
       const navExec = await executeAdapterAcrossTab(tabId, "clickWizardNextOrSubmit", [
         { allowFinalSubmit, gateDecision: submitGate }
       ]);
 
       const actions = (navExec || []).map((e) => e?.result).filter(Boolean);
+      if (submitJobKey) {
+        if (actions.some((a) => a.action === "submit")) await runLedger.markSubmitClicked(runId, submitJobKey);
+        else await runLedger.clearPendingIntent(runId, submitJobKey);
+      }
       const consentBlockedAct = actions.find((a) => a.action === "blocked_consent");
       if (consentBlockedAct) {
         return await holdCurrentJob({
           decision: "hold",
           holdReason: consentBlockedAct.holdReason || "consent_required",
-          detail: `Explicit agreement button ('${consentBlockedAct.buttonText || "Agree"}') requires manual review before proceeding.`,
+          detail: `Your consent is required for "${consentBlockedAct.buttonText || "this agreement"}".`,
           isTruthFailure: false,
+          extraReturn: { consentItems: consentBlockedAct.consentItems || [] },
           requirementMap: verificationRecord?.requirementMap || null,
           auditRecord: verificationRecord?.auditRecord || null
         });
@@ -2735,8 +2874,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             }
           );
 
-          chrome.action.setBadgeText({ text: "✓", tabId }).catch(() => {});
-          chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId }).catch(() => {});
+          chrome.action.setBadgeText({ text: "✓", tabId }).catch((err) => noteIgnoredError("worker:actions", err));
+          chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId }).catch((err) => noteIgnoredError("worker:actions", err));
 
           return {
             ok: true,
@@ -2802,7 +2941,9 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           ) {
             try {
               tailoredCoverLetter = await buildAndSaveCoverLetter(jobMeta, state, "Concise & Technical");
-            } catch (_) {}
+            } catch (err) {
+  noteIgnoredError("worker:module", err);
+}
           }
 
           await broadcastAutoApplyProgress(tabId, {
@@ -2945,6 +3086,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
     return { ok: false, error: err?.message || String(err), totalFilledFields };
   } finally {
     clearInterval(swKeepAliveTimer);
+    await runLedger.finishRun(runId);
     autoApplyRunning = false;
     activeAutoApplyTabId = null;
   }
@@ -3004,10 +3146,10 @@ async function runAutopilotQueue() {
         });
 
         if (execResp?.tabId && execResp.tabId !== workerTabId) {
-          chrome.tabs.remove(execResp.tabId).catch(() => {});
+          chrome.tabs.remove(execResp.tabId).catch((err) => noteIgnoredError("worker:runAutopilotQueue", err));
         }
         if (workerTabId && !execResp?.blockedByCaptcha && !execResp?.pausedForOtp) {
-          chrome.tabs.remove(workerTabId).catch(() => {});
+          chrome.tabs.remove(workerTabId).catch((err) => noteIgnoredError("worker:runAutopilotQueue", err));
         }
 
         const updatedState = await getAllState();
@@ -3038,7 +3180,7 @@ async function runAutopilotQueue() {
         );
       } catch (stepErr) {
         if (workerTabId) {
-          chrome.tabs.remove(workerTabId).catch(() => {});
+          chrome.tabs.remove(workerTabId).catch((err) => noteIgnoredError("worker:runAutopilotQueue", err));
         }
         const updatedState = await getAllState();
         const q2 = [...updatedState.autopilotQueue];
@@ -3140,17 +3282,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const referrals = buildNetworkCopilotPathways(jobMeta.company, jobMeta.title);
         if (sender?.tab?.id) {
           if (jobMeta.pageType === "job_board" || jobMeta.pageType === "other") {
-            chrome.action.setBadgeText({ text: "", tabId: sender.tab.id }).catch(() => {});
+            chrome.action.setBadgeText({ text: "", tabId: sender.tab.id }).catch((err) => noteIgnoredError("worker:ANALYZE_JOB_PAGE", err));
           } else {
             chrome.action
               .setBadgeText({ text: match.holdReason ? "HOLD" : `${match.matchScore}%`, tabId: sender.tab.id })
-              .catch(() => {});
+              .catch((err) => noteIgnoredError("worker:ANALYZE_JOB_PAGE", err));
             chrome.action
               .setBadgeBackgroundColor({
                 color: match.holdReason ? "#ef4444" : match.matchScore >= 80 ? "#10b981" : match.matchScore >= 60 ? "#f59e0b" : "#ef4444",
                 tabId: sender.tab.id
               })
-              .catch(() => {});
+              .catch((err) => noteIgnoredError("worker:ANALYZE_JOB_PAGE", err));
           }
         }
         return { ok: true, match, atsScore, referrals };
@@ -3505,7 +3647,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // If user explicitly requested foreground tab focus, create tab immediately; otherwise create when FIFO slot starts so background tabs never pile up!
         let preCreatedTab = shouldFocusTab ? await chrome.tabs.create({ url: jobUrl, active: true }) : null;
 
+        const queueId = queuedApp?.id || `queue_${Date.now()}`;
+        await runLedger.enqueue({ id: queueId, url: jobUrl, jobMeta: jbMeta, options: payload.options || {}, active: shouldFocusTab });
         const runTask = async () => {
+          await runLedger.dequeue(queueId);
           const latestState = await getAllState();
           const createdTab = preCreatedTab || (await chrome.tabs.create({ url: jobUrl, active: shouldFocusTab }));
           try {
@@ -3529,9 +3674,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               !out?.pausedForOtp
             ) {
               if (out?.tabId && out.tabId !== createdTab.id) {
-                chrome.tabs.remove(out.tabId).catch(() => {});
+                chrome.tabs.remove(out.tabId).catch((err) => noteIgnoredError("worker:runTask", err));
               }
-              chrome.tabs.remove(createdTab.id).catch(() => {});
+              chrome.tabs.remove(createdTab.id).catch((err) => noteIgnoredError("worker:runTask", err));
             }
             return { ...out, tabId: out?.tabId || createdTab.id };
           } catch (err) {
@@ -3542,10 +3687,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 pipelineStage: "failed",
                 stepLabel: "Failed",
                 detail: err?.message || "Portal navigation failed"
-              }).catch(() => {});
+              }).catch((err) => noteIgnoredError("worker:runTask", err));
             }
             if (silentBackground && payload.keepTabOpen !== true) {
-              chrome.tabs.remove(createdTab.id).catch(() => {});
+              chrome.tabs.remove(createdTab.id).catch((err) => noteIgnoredError("worker:runTask", err));
             }
             throw err;
           }
@@ -3555,7 +3700,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const out = await enqueueAutoApplyTask(runTask);
           return { ...out, tabId: out?.tabId || preCreatedTab?.id || null, application: out?.application || queuedApp };
         }
-        enqueueAutoApplyTask(runTask).catch(() => {});
+        enqueueAutoApplyTask(runTask).catch((err) => noteIgnoredError("worker:runTask", err));
         return {
           ok: true,
           started: true,
@@ -3571,7 +3716,70 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         autoApplyAbortFlag = true;
         autoApplyQueueGeneration++;
         pendingAutoApplyCount = 0;
+        await runLedger.clearQueue();
         return { ok: true, stopping: true };
+      }
+
+      case "GET_RUN_RECOVERY": {
+        await recoveryReady;
+        const ledger = await runLedger.read();
+        return { ok: true, activeRun: ledger.activeRun, queue: ledger.queue, unresolvedSubmissions: Object.entries(ledger.submitIntents).map(([jobKey, item]) => ({ jobKey, ...item })) };
+      }
+
+      case "RESUME_PAUSED_QUEUE": {
+        await recoveryReady;
+        const items = await runLedger.takePausedQueue();
+        for (const item of items) {
+          await runLedger.enqueue(item);
+          enqueueAutoApplyTask(async () => {
+            await runLedger.dequeue(item.id);
+            const tab = await chrome.tabs.create({ url: item.url, active: Boolean(item.active) });
+            await waitForTabComplete(tab.id, 18000);
+            await ensureTabScripts(tab.id);
+            return runFullAutoApplyWorkflow(tab.id, { ...item.options, _fromQueue: true, applicationId: item.id, jobMeta: item.jobMeta });
+          }).catch((err) => noteIgnoredError("worker:RESUME_PAUSED_QUEUE", err));
+        }
+        return { ok: true, resumed: items.length };
+      }
+
+      case "RESOLVE_SUBMISSION_UNCERTAINTY": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        await runLedger.clearSubmitIntent(String(payload.jobKey || ""));
+        return { ok: true };
+      }
+
+      case "CONFIRM_CONSENT": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Consent can only be confirmed in Jobify." };
+        const key = String(payload.key || "");
+        if (!/^[a-z0-9.:-]+\|.{3,}$/.test(key)) return { ok: false, error: "Invalid consent item." };
+        const next = [...new Set([...(await getConsentConfirmations()), key])];
+        await chrome.storage.local.set({ [CONSENT_CONFIRMATIONS_KEY]: next });
+        return { ok: true, confirmations: next.length };
+      }
+
+      case "GET_DIAGNOSTICS": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const ledger = await runLedger.read();
+        const { feed } = await getJobFeed();
+        return {
+          ok: true,
+          version: chrome.runtime.getManifest().version,
+          status: { running: currentAutoApplyStatus.running, stage: currentAutoApplyStatus.stage, detail: redactDiagnosticText(currentAutoApplyStatus.detail || "") },
+          recovery: { active: Boolean(ledger.activeRun), queued: ledger.queue.length, unresolvedSubmissions: Object.keys(ledger.submitIntents).length },
+          feed: feedSummary(feed),
+          ignoredErrors: getIgnoredErrors()
+        };
+      }
+
+      case "ENABLE_SITE_ACCESS": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const origin = new URL(String(payload.url || "")).origin;
+        const id = `jobify_${origin.replace(/[^a-z0-9]/gi, "_")}`;
+        const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
+        if (!existing.length) {
+          await chrome.scripting.registerContentScripts([{ id, matches: [`${origin}/*`], js: ["content/ats_adapters.js", "content/copilot_widget.js"], allFrames: true, runAt: "document_idle", persistAcrossSessions: true }]);
+        }
+        return { ok: true, origin };
       }
 
       case "GET_AUTO_APPLY_STATUS": {

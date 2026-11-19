@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import re
 import subprocess
 import symtable
 import sys
@@ -30,6 +31,18 @@ def undefined_names(path: Path) -> list[str]:
     return sorted(found)
 
 
+EMPTY_CATCH = re.compile(r"catch\\s*(?:\\([^)]*\\))?\\s*\\{\\s*\\}|\\.catch\\(\\(\\s*\\w*\\s*\\)\\s*=>\\s*\\{\\s*\\}\\)")
+
+
+def empty_catches() -> list[str]:
+    found = []
+    for path in sorted((ROOT / "extension").rglob("*.js")):
+        count = len(EMPTY_CATCH.findall(path.read_text(encoding="utf-8")))
+        if count:
+            found.append(f"{path.relative_to(ROOT)}: {count} empty catch block(s)")
+    return found
+
+
 def main() -> int:
     tracked = subprocess.run(["git", "ls-files", "*.py"], cwd=ROOT, capture_output=True, text=True, check=True)
     failures = 0
@@ -43,7 +56,10 @@ def main() -> int:
         for name in names:
             print(f"{rel}: undefined name: {name}")
             failures += 1
-    print(f"Python static check: {failures} problem(s)")
+    for line in empty_catches():
+        print(line)
+        failures += 1
+    print(f"Static check: {failures} problem(s)")
     return 1 if failures else 0
 
 
