@@ -5,11 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Jobify</title>
   <meta name="description" content="A careful command center for verified job applications.">
-  <script>
-    try { const t = localStorage.getItem("jobify.theme"); if (t) document.documentElement.dataset.theme = t; } catch { /* Theme falls back to the system setting. */ }
-  </script>
+  <script src="/hub/boot.js"></script>
   <link rel="stylesheet" href="/shared/ui/tokens.css">
-  <link rel="stylesheet" href="/web/styles.css">
+  <link rel="stylesheet" href="/hub/styles.css">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -23,6 +21,6 @@
   <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
   <dialog id="palette" class="palette" aria-label="Command palette"></dialog>
   <dialog id="modal" class="modal" aria-label="Dialog"></dialog>
-  <script type="module" src="/web/app.js"></script>
+  <script type="module" src="/hub/app.js"></script>
 </body>
 </html>

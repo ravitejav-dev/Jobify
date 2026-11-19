@@ -10,6 +10,7 @@ import {
   SAMPLE_PROFILE_NAME
 } from "./default_profile.js";
 import { formatCompanyResumeFileName } from "./pdf_generator.js";
+import { jobKeyFromUrl } from "./run_ledger.js";
 
 export const STORAGE_KEYS = {
   PROFILE: "jobify_profile",
@@ -381,12 +382,10 @@ export async function updateCredentials(partialCreds) {
 export async function upsertApplication(appEntry) {
   const state = await getAllState();
   const apps = [...state.applications];
-  const normalizedUrl = (appEntry.url || "").split("#")[0];
-  const idx = apps.findIndex(
-    (a) =>
-      (appEntry.id && a.id === appEntry.id) ||
-      (normalizedUrl && (a.url || "").split("#")[0] === normalizedUrl)
-  );
+  // Tracking parameters (iframe flags, referral IDs) must not create a second row for the same job.
+  const keyOf = (url) => jobKeyFromUrl(String(url || "").replace(/\/(?:confirmation|thanks?|submitted)\/?$/i, ""));
+  const jobKey = appEntry.url ? keyOf(appEntry.url) : "";
+  const idx = apps.findIndex((a) => (appEntry.id && a.id === appEntry.id) || (jobKey && a.url && keyOf(a.url) === jobKey));
 
   const now = new Date().toISOString();
   if (idx >= 0) {
