@@ -329,11 +329,18 @@ function sparkBars(buckets) {
   return `<span class="spark" aria-hidden="true">${buckets.map((item) => `<i style="height:${Math.max(8, Math.round((item.count / max) * 100))}%"></i>`).join("")}</span>`;
 }
 
+function canAutoSubmitNow() {
+  const s = state.extension?.settings || {};
+  return s.tailoringDryRun === false && s.autoSubmitEnabled !== false;
+}
+
 function decisionCard(app) {
   const items = (app.consentItems || []).slice(0, 2);
+  const autoNow = canAutoSubmitNow();
   const actions = [
     ...items.map((item) => (IN_EXTENSION ? `<button class="btn small" data-consent="${esc(item.key)}" title="${esc(item.label)}">I consent: ${esc(item.label.slice(0, 32))}</button>` : "")),
-    `<a class="btn small" href="#/review">${icon("review", 14)}Resolve</a>`,
+    app.url && canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn small primary" data-retry-app="${esc(app.id)}">${icon("play", 14)}${autoNow ? "Auto-apply" : "Re-run"}</button>` : "",
+    `<a class="btn small" href="#/review/${encodeURIComponent(app.id)}">${icon("review", 14)}Resolve</a>`,
     app.url ? `<a class="btn small ghost" href="${esc(app.url)}" target="_blank" rel="noreferrer">${icon("external", 14)}Open</a>` : "",
     canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small ghost" data-skip-app="${esc(app.id)}">Skip</button>` : ""
   ].join("");
@@ -447,27 +454,41 @@ const views = {
       <div id="jobs-dynamic-area">${jobsResultsHtml(jobs, hiddenAppliedCount)}</div>`;
   },
   review(id) {
-    const job = scoredJob(findJob(id || state.selectedId));
-    const app = job ? appFor(job) : apps().find((item) => statusOf(item) === "Needs You") || apps()[0];
+    const appById = id ? apps().find((item) => item.id === id) : null;
+    const directJob = id ? findJob(id) : null;
+    const matchedJob = directJob || (appById?.url ? (state.feed?.jobs || []).find((j) => j.url === appById.url) : null) || (!appById ? findJob(state.selectedId) : null);
+    const job = matchedJob ? scoredJob(matchedJob) : null;
+    const app = appById || (job ? appFor(job) : apps().find((item) => statusOf(item) === "Needs You") || apps()[0]);
     if (!job && !app) return `${pageHead("Application Review", "Check every requirement, answer and consent before anything is sent.")}${empty("Pick a job to review", "Open a role from Jobs, then choose Review & prepare.", `<a class="btn primary" href="#/jobs">Browse jobs</a>`)}`;
     const fields = app?.fieldResults || [];
     const unresolved = fields.filter((field) => field.status === "unresolved");
     const dryRun = state.extension?.settings?.tailoringDryRun !== false;
+    const autoNow = canAutoSubmitNow();
+    const workAuthConfirmed = state.extension?.profile?.workAuth?.workAuthConfirmed === true;
     const checks = [
       ["Live posting loaded", Boolean(job?.url || app?.url)],
       ["Role fits your level", !job?.match?.blockers?.length],
+      ["Work authorization confirmed", workAuthConfirmed],
       ["Resume verified", /verified|attached/i.test(app?.resumeStatus || "")],
       ["No unresolved fields", Boolean(app) && !unresolved.length],
       ["Consent items cleared", Boolean(app) && !(app.consentItems || []).length],
-      ["Dry run safety on", dryRun]
+      [dryRun ? "Dry run ON (holds before submit)" : "Auto-submit ready (Dry run OFF)", autoNow]
     ];
     const done = checks.filter(([, ok]) => ok).length;
     const targetUrl = job?.url || app?.url || "";
+    const runBtn = canUse("JOBIFY_WEB_AUTO_APPLY") && targetUrl
+      ? (job
+          ? `<button class="btn primary" data-prepare="${esc(job.id)}" ${state.connected && !job.match.blockers.length ? "" : "disabled"}>${icon("play", 15)}${autoNow ? "Auto-apply now" : "Prepare in dry run"}</button>`
+          : `<button class="btn primary" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 15)}${autoNow ? "Auto-apply now" : "Prepare in dry run"}</button>`)
+      : "";
     const actions = [
-      job && canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn primary" data-prepare="${esc(job.id)}" ${state.connected && !job.match.blockers.length ? "" : "disabled"}>${icon("play", 15)}Prepare in dry run</button>` : "",
+      runBtn,
       targetUrl ? `<a class="btn" href="${esc(targetUrl)}" target="_blank" rel="noreferrer">${icon("external", 15)}Open posting</a>` : ""
     ].join("");
-    return `<div class="review-head">${avatar(job?.company || app.company, "lg")}<div><p class="eyebrow">${esc(job?.company || app.company)}</p><h1>${esc(job?.title || app.role)}</h1><p>${app ? pill(statusOf(app)) : ""} ${esc(app?.detail || "Review requirements and resume diff before submitting.")}</p></div><div class="head-actions">${actions}</div></div>${connectNote()}
+    const gateNote = state.connected && (dryRun || !autoNow || !workAuthConfirmed)
+      ? `<div class="notice">${icon("shield")}<div>${dryRun ? `<strong>Dry run mode is ON.</strong> Applications are prepared and held before submit. <a href="#/settings">Turn off Dry run in Settings</a> when you want Jobify to submit.` : !autoNow ? `<strong>Auto-submit is paused.</strong> <a href="#/settings">Enable Auto-submit in Settings</a> to submit.` : `<strong>Work authorization is unconfirmed.</strong> <a href="#/profile">Confirm it in Profile &amp; Vault</a> so roles asking about sponsorship don't hold.`}</div></div>`
+      : "";
+    return `<div class="review-head">${avatar(job?.company || app.company, "lg")}<div><p class="eyebrow">${esc(job?.company || app.company)}</p><h1>${esc(job?.title || app.role)}</h1><p>${app ? pill(statusOf(app)) : ""} ${esc(app?.detail || "Review requirements and resume diff before submitting.")}</p></div><div class="head-actions">${actions}</div></div>${connectNote()}${gateNote}
       <div class="review-grid">
         <section class="panel checklist"><div class="panel-head"><h2>Final checklist</h2>${ring(Math.round((done / checks.length) * 100), 48)}</div><ul class="checks">${checks.map(([label, ok]) => `<li class="${ok ? "ok" : ""}">${icon(ok ? "check" : "clock")}<span>${esc(label)}</span></li>`).join("")}</ul></section>
         ${section("Requirements", job ? `${job.match.blockers.length ? `<h3>Blockers</h3>${listItems(job.match.blockers, "", "bad")}` : ""}<div class="two-col"><div><h3>Matched</h3>${listItems(job.match.matched, "No verified matches yet.")}</div><div><h3>Gaps</h3>${listItems(job.match.gaps, "No gaps found.", "bad")}</div></div>` : "<p class='caption'>Open this role from Jobs to view live posting requirements.</p>")}
@@ -485,9 +506,15 @@ const views = {
       .filter((app) => !q || `${app.company} ${app.role} ${app.location}`.toLowerCase().includes(q))
       .sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
     const counts = Object.fromEntries(tabs.map((tab) => [tab, tab === "All" ? apps().length : apps().filter((app) => statusOf(app) === tab).length]));
+    const dryRunOn = state.extension?.settings?.tailoringDryRun !== false;
+    const autoSubmitOff = state.extension?.settings?.autoSubmitEnabled === false;
+    const workAuthConfirmed = state.extension?.profile?.workAuth?.workAuthConfirmed === true;
+    const submitNote = state.connected && (dryRunOn || autoSubmitOff || !workAuthConfirmed)
+      ? `<div class="notice">${icon("shield")}<div>${dryRunOn ? `<strong>Dry run mode is ON.</strong> Jobs are prepared and held in <strong>Needs You</strong> before final submit. Turn off Dry run in <a href="#/settings">Settings</a>, then click <strong>Auto-apply</strong> on any held job to submit.` : autoSubmitOff ? `<strong>Auto-submit is OFF.</strong> Enable it in <a href="#/settings">Settings</a> to allow verified submissions.` : `<strong>Work authorization is not confirmed yet.</strong> Confirm it in <a href="#/profile">Profile &amp; Vault</a> so sponsorship/work-auth questions do not hold your applications.`}</div></div>`
+      : "";
     const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${counts[status]}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => `<article class="board-card">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${app.holdReason ? badge(holdLabel(app), "warn") : ""}</div></article>`).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
     const headActions = `${canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn primary small" data-action="open-log-app-modal">${icon("plus", 14)}Log application</button>` : ""}<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">List</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`;
-    return `${pageHead("Tracker", "Every application with stage controls, receipts, and automatic Jobs exclusion.", headActions)}${connectNote()}${liveRunCard()}
+    return `${pageHead("Tracker", "Every application with stage controls, receipts, and automatic Jobs exclusion.", headActions)}${connectNote()}${submitNote}${liveRunCard()}
       <div class="tracker-tools"><div class="tabs" role="tablist" aria-label="Application status">${tabs.map((tab) => `<button role="tab" aria-selected="${tab === state.trackerTab}" data-tab="${tab}">${tab}<span>${counts[tab]}</span></button>`).join("")}</div><label class="search compact">${icon("search")}<span class="sr-only">Search tracker</span><input id="tracker-search" value="${esc(state.trackerQuery)}" placeholder="Search company or role"></label></div>
       ${state.trackerView === "board" ? `<div class="board">${board}</div>` : `<section class="panel flush">${items.map(applicationRow).join("") || empty(`Nothing in ${state.trackerTab}`, "Applications move here as Jobify prepares them, or log external roles above.")}</section>`}`;
   },
@@ -651,6 +678,7 @@ const views = {
         ${section("Appearance", `<div class="segmented" role="group" aria-label="Theme">${[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([value, label]) => `<button data-theme-choice="${value}" aria-pressed="${local.get("themeChoice", "system") === value}">${label}</button>`).join("")}</div><p class="caption" style="margin-top:10px;">Shortcuts: <kbd>/</kbd> Search jobs · <kbd>⌘K</kbd> Command palette · <kbd>g</kbd> <kbd>j</kbd> Jobs</p>`)}
         <form id="settings-safety-form" class="panel"><div class="panel-head"><h2>Automation Safety</h2>${badge(dryRunOn ? "Dry run ON" : "Dry run OFF", dryRunOn ? "ok" : "warn")}</div>
           <label class="toggle-row"><input type="checkbox" name="tailoringDryRun" ${dryRunOn ? "checked" : ""}><span><strong>Dry run mode</strong><small>Always hold before final submit so you can inspect the tailored resume and answers.</small></span></label>
+          <label class="toggle-row"><input type="checkbox" name="autoSubmitEnabled" ${settings.autoSubmitEnabled !== false ? "checked" : ""}><span><strong>Allow final auto-submit (when Dry run is OFF)</strong><small>Submit automatically only after verified resume, work auth, sponsorship, and consent checks pass.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="allowSeniorTitles" ${settings.allowSeniorTitles ? "checked" : ""}><span><strong>Allow Senior / Staff titles</strong><small>Turn off to hold roles above your verified years of experience.</small></span></label>
           <label class="stack-label"><span>Gemini API key (stored locally in Chrome)</span><input name="geminiApiKey" type="password" placeholder="${settings.geminiApiKey ? "Saved — enter new key to replace" : "AIza..."}" autocomplete="off"></label>
           <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save safety settings</button></div>
@@ -672,8 +700,11 @@ function applicationRow(app) {
   const open = state.expanded.has(app.id);
   const timeline = (app.timeline || []).slice(0, 6);
   const fields = app.fieldResults || [];
+  const autoNow = canAutoSubmitNow();
+  const canRetry = status !== "Submitted" && status !== "In Flight" && Boolean(app.url) && canUse("JOBIFY_WEB_AUTO_APPLY");
   const stageOptions = APP_STAGES.map((stage) => `<option value="${esc(stage)}" ${app.status === stage ? "selected" : ""}>${esc(stage)}</option>`).join("");
   const actions = [
+    canRetry ? `<button class="btn small ${autoNow ? "primary" : ""}" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 13)}${autoNow ? "Auto-apply" : "Re-run"}</button>` : "",
     canUse("JOBIFY_WEB_UPSERT_APPLICATION")
       ? `<select class="stage-select" data-app-status="${esc(app.id)}" aria-label="Status for ${esc(app.role || "application")} at ${esc(app.company || "")}">${stageOptions}</select>`
       : "",
@@ -682,7 +713,7 @@ function applicationRow(app) {
     canUse("JOBIFY_WEB_DELETE_APPLICATION") ? `<button class="icon-btn ghost small" data-del-app="${esc(app.id)}" aria-label="Delete ${esc(app.role || "application")}">${icon("trash", 15)}</button>` : ""
   ].join("");
   return `<article class="app-row ${open ? "open" : ""}"><button class="app-main" data-expand="${esc(app.id)}" aria-expanded="${open}">${avatar(app.company)}<span class="app-text"><strong>${esc(app.role || "Role")}</strong><small>${esc(app.company || "Company")}${app.location ? ` · ${esc(app.location)}` : ""}</small></span><span class="app-status">${pill(status)}${app.holdReason ? `<small>${esc(holdLabel(app))}</small>` : ""}</span><span class="app-time">${esc(ago(app.updatedAt))}</span></button><div class="app-actions">${actions}</div>
-    ${open ? `<div class="app-expand">${app.detail ? `<p>${esc(app.detail)}</p>` : ""}<div class="two-col"><div><h3>Timeline</h3>${timeline.length ? `<ol class="timeline">${timeline.map((item) => `<li><time>${esc(when(item.date))}</time>${esc(item.event)}</li>`).join("")}</ol>` : "<p class='caption'>No events yet.</p>"}</div><div><h3>Fields</h3>${fields.length ? `<p class="caption">${fields.filter((f) => f.status === "filled").length} filled · ${fields.filter((f) => f.status === "unresolved").length} need you</p>${fields.filter((f) => f.status === "unresolved").slice(0, 5).map((f) => `<div class="kv"><span>${esc(f.label)}</span><small>${esc(f.reason)}</small></div>`).join("")}` : "<p class='caption'>No field results recorded.</p>"}</div></div><div class="detail-actions">${app.resumeUsed ? badge(app.resumeUsed) : ""}<a class="btn small" href="#/review">Open review</a></div></div>` : ""}</article>`;
+    ${open ? `<div class="app-expand">${app.detail ? `<p>${esc(app.detail)}</p>` : ""}<div class="two-col"><div><h3>Timeline</h3>${timeline.length ? `<ol class="timeline">${timeline.map((item) => `<li><time>${esc(when(item.date))}</time>${esc(item.event)}</li>`).join("")}</ol>` : "<p class='caption'>No events yet.</p>"}</div><div><h3>Fields</h3>${fields.length ? `<p class="caption">${fields.filter((f) => f.status === "filled").length} filled · ${fields.filter((f) => f.status === "unresolved").length} need you</p>${fields.filter((f) => f.status === "unresolved").slice(0, 5).map((f) => `<div class="kv"><span>${esc(f.label)}</span><small>${esc(f.reason)}</small></div>`).join("")}` : "<p class='caption'>No field results recorded.</p>"}</div></div><div class="detail-actions">${app.resumeUsed ? badge(app.resumeUsed) : ""}<a class="btn small" href="#/review/${encodeURIComponent(app.id)}">Open review</a>${canRetry ? `<button class="btn small primary" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 13)}${autoNow ? "Auto-apply now" : "Re-run in dry run"}</button>` : ""}</div></div>` : ""}</article>`;
 }
 
 function renderChrome() {
@@ -900,7 +931,8 @@ function openModal(html) {
 }
 
 function openUrlModal() {
-  openModal(`<h2>Prepare any job URL</h2><p class="caption">Paste any Greenhouse, Ashby, Lever, Workday, iCIMS, or company career posting URL. Jobify will tailor a verified 1-page resume and prepare the application in dry run.</p><form data-url-prepare><label class="stack-label"><span>Job posting URL</span><input id="modal-job-url" type="url" placeholder="https://..." required></label><div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button><button class="btn primary" type="submit">${icon("play", 14)}Prepare in dry run</button></div></form>`);
+  const autoNow = canAutoSubmitNow();
+  openModal(`<h2>${autoNow ? "Auto-apply any job URL" : "Prepare any job URL"}</h2><p class="caption">Paste any Greenhouse, Ashby, Lever, Workday, iCIMS, or company career posting URL. ${autoNow ? "Jobify will tailor a verified 1-page resume and submit if all truth, work auth, sponsorship, and consent checks pass." : "Jobify will tailor a verified 1-page resume and prepare the application in dry run."}</p><form data-url-prepare><label class="stack-label"><span>Job posting URL</span><input id="modal-job-url" type="url" placeholder="https://..." required></label><div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button><button class="btn primary" type="submit">${icon("play", 14)}${autoNow ? "Auto-apply now" : "Prepare in dry run"}</button></div></form>`);
   $("#modal-job-url")?.focus();
 }
 
@@ -912,18 +944,39 @@ function bulkPreview() {
   const jobs = [...state.checked].map((id) => scoredJob(findJob(id))).filter(Boolean);
   const eligible = jobs.filter((job) => !job.match.blockers.length);
   const held = jobs.filter((job) => job.match.blockers.length);
-  openModal(`<h2>Review ${plural(jobs.length, "job")}</h2><p>Eligible jobs are prepared one at a time with the same checks. Dry run, role fit and consent holds still apply.</p><h3>Ready to prepare</h3>${listItems(eligible.map((job) => `${job.title} · ${job.company}`), "No jobs can be prepared.")}${held.length ? `<h3>Left out</h3>${listItems(held.map((job) => `${job.title}: ${job.match.blockers[0]}`), "", "bad")}` : ""}<div class="modal-actions"><button class="btn" data-close-modal>Cancel</button><button class="btn primary" data-queue="${eligible.map((job) => encodeURIComponent(job.id)).join(",")}" ${eligible.length && state.connected ? "" : "disabled"}>Prepare ${eligible.length}</button></div>`);
+  const autoNow = canAutoSubmitNow();
+  openModal(`<h2>Review ${plural(jobs.length, "job")}</h2><p>Eligible jobs run one at a time with the same verification, work auth, sponsorship, and consent checks.${autoNow ? " Dry run is OFF: verified jobs will submit." : " Dry run is ON: jobs will hold before final submit."}</p><h3>Ready</h3>${listItems(eligible.map((job) => `${job.title} · ${job.company}`), "No jobs can be queued.")}${held.length ? `<h3>Left out</h3>${listItems(held.map((job) => `${job.title}: ${job.match.blockers[0]}`), "", "bad")}` : ""}<div class="modal-actions"><button class="btn" data-close-modal>Cancel</button><button class="btn primary" data-queue="${eligible.map((job) => encodeURIComponent(job.id)).join(",")}" ${eligible.length && state.connected ? "" : "disabled"}>${autoNow ? `Auto-apply ${eligible.length}` : `Prepare ${eligible.length}`}</button></div>`);
 }
 
 async function prepareJobs(ids) {
+  const autoSubmit = canAutoSubmitNow();
+  let queued = 0;
   for (const id of ids) {
     const job = scoredJob(findJob(id));
     if (!job || job.match.blockers.length) continue;
-    const response = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url: job.url, options: { tailorResume: true, autoSubmit: false, jobMeta: { company: job.company, title: job.title, location: job.location, ats: job.ats, url: job.url, description: job.description, matchScore: job.matchScore ?? null } } }, 8000);
+    const response = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url: job.url, options: { tailorResume: true, autoSubmit, jobMeta: { company: job.company, title: job.title, location: job.location, ats: job.ats, url: job.url, description: job.description, matchScore: job.matchScore ?? null } } }, 8000);
     if (!response?.ok) throw new Error(response?.error || "The extension could not start this job.");
+    queued++;
   }
-  toast(`${plural(ids.length, "job")} queued for a dry run`);
+  toast(`${plural(queued, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}`);
   state.checked.clear();
+  await syncExtension();
+}
+
+async function retryApplication(appId) {
+  const app = apps().find((item) => item.id === appId);
+  if (!app?.url) throw new Error("This application has no job URL to launch.");
+  const autoSubmit = canAutoSubmitNow();
+  const response = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", {
+    url: app.url,
+    options: {
+      tailorResume: true,
+      autoSubmit,
+      jobMeta: { company: app.company, title: app.role, location: app.location, ats: app.ats, url: app.url, matchScore: app.matchScore ?? null }
+    }
+  }, 8000);
+  if (!response?.ok) throw new Error(response?.error || "The extension could not launch this application.");
+  toast(`${app.company || "Application"} queued ${autoSubmit ? "for auto-apply" : "in dry run"}`);
   await syncExtension();
 }
 
@@ -1031,6 +1084,7 @@ document.addEventListener("click", async (event) => {
     }
     if (d.skipApp) await updateApp(d.skipApp, { status: "Skipped", pipelineStage: "skipped", stepLabel: "Skipped by you" }, "Skipped");
     if (d.prepare) await prepareJobs([d.prepare]);
+    if (d.retryApp) await retryApplication(d.retryApp);
     if (d.queue !== undefined) { $("#modal").close(); await prepareJobs(d.queue.split(",").filter(Boolean).map(decodeURIComponent)); }
     if (d.command !== undefined) { $("#palette").results[d.command].run(); $("#palette").close(); }
     const action = d.action;
@@ -1146,9 +1200,10 @@ document.addEventListener("submit", async (event) => {
       const rawUrl = $("#modal-job-url", form)?.value?.trim();
       if (!rawUrl) return;
       $("#modal").close();
-      const resp = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url: rawUrl, options: { tailorResume: true, autoSubmit: false } }, 8000);
+      const autoSubmit = canAutoSubmitNow();
+      const resp = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url: rawUrl, options: { tailorResume: true, autoSubmit } }, 8000);
       if (!resp?.ok) throw new Error(resp?.error || "Could not launch job URL.");
-      toast("Preparing job in dry run...");
+      toast(autoSubmit ? "Auto-applying to job URL..." : "Preparing job in dry run...");
       await syncExtension();
     } else if (form.matches("[data-log-app]")) {
       const fd = new FormData(form);
@@ -1282,6 +1337,7 @@ document.addEventListener("submit", async (event) => {
       const next = {
         ...cur,
         tailoringDryRun: fd.get("tailoringDryRun") === "on",
+        autoSubmitEnabled: fd.get("autoSubmitEnabled") === "on",
         allowSeniorTitles: fd.get("allowSeniorTitles") === "on"
       };
       const key = String(fd.get("geminiApiKey") || "").trim();
