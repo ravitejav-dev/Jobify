@@ -1,84 +1,59 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <title>Jobify Copilot</title>
-  <link rel="stylesheet" href="popup.css" />
+  <meta charset="utf-8">
+  <title>Jobify</title>
+  <link rel="stylesheet" href="../shared/ui/tokens.css">
+  <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="popup-shell">
+  <main class="popup-shell">
     <header class="hdr">
-      <div class="brand">
-        <div class="logo">J</div>
-        <div>
-          <div class="title">Jobify</div>
-          <div class="sub" id="candidate-line">Raviteja Velanati</div>
-        </div>
-      </div>
+      <div class="brand"><span class="logo" aria-hidden="true">J</span><div><h1>Jobify</h1><p id="candidate-line">Your profile</p></div></div>
       <div class="hdr-actions">
-        <button class="hdr-btn icon" id="btn-reload-ext" title="Reload Extension">↻</button>
-        <button class="hdr-btn" id="btn-sidepanel" title="Open Quick-Copy SidePanel">SidePanel</button>
-        <button class="hdr-btn primary-link" id="btn-dashboard" title="Open Full Career Hub">Hub ↗</button>
+        <button class="ghost" id="btn-sidepanel">Panel</button>
+        <button class="ghost" id="btn-dashboard">Hub</button>
+        <button class="ghost square" id="btn-reload-ext" aria-label="Reload extension" title="Reload extension">↻</button>
       </div>
     </header>
 
-    <section class="live-banner" id="popup-live-banner">
-      <div class="live-banner-row">
-        <div style="overflow:hidden;">
-          <div class="live-step" id="popup-live-step">Auto-Apply Running...</div>
-          <div class="live-detail" id="popup-live-detail"></div>
-        </div>
-        <button class="btn danger-sm" id="btn-stop-auto">■ Stop</button>
-      </div>
+    <section class="live" id="popup-live-banner" aria-live="polite">
+      <div><strong id="popup-live-step">Working</strong><p id="popup-live-detail"></p></div>
+      <button class="danger" id="btn-stop-auto">Stop</button>
     </section>
 
-    <section class="card" id="active-page-card">
-      <div class="row-between">
-        <span class="badge-ats" id="page-ats">Detecting Tab...</span>
-        <span class="badge-score" id="page-score">Standby</span>
+    <section class="page-card" id="active-page-card" data-state="loading">
+      <div class="row"><span class="tag" id="page-ats">Checking page</span><span class="tag strong" id="page-score">Loading</span></div>
+      <h2 id="page-title">Reading this tab</h2>
+      <p id="page-company">One moment.</p>
+      <div class="next" id="next-action"><span>Next</span><strong id="next-action-text">Checking what this page needs.</strong></div>
+      <button class="primary" id="btn-full-auto">Tailor and prepare</button>
+      <div class="grid-2">
+        <button id="btn-autofill">Fill this page</button>
+        <button id="btn-fast-auto">Use standard resume</button>
       </div>
-      <div class="job-title" id="page-title">Active Browser Tab</div>
-      <div class="job-company" id="page-company">Open a job posting to autofill in 1 click</div>
-
-      <button class="btn auto-hero" id="btn-full-auto">🚀 Tailor &amp; Auto-Apply</button>
-      <div class="grid-2" style="margin-top:7px;">
-        <button class="btn secondary" id="btn-autofill" title="Fill current screen only without submitting">⚡ Autofill Page</button>
-        <button class="btn fast-auto" id="btn-fast-auto" title="Fast Fill &amp; Auto-Submit with Default Resume">⚡ Fast Apply</button>
-      </div>
-
-      <div class="card-footer-strip">
-        <label class="toggle-inline" for="chk-auto-submit" title="Automatically click final Submit when ready">
-          <input type="checkbox" id="chk-auto-submit" checked />
-          <span>Auto-submit</span>
-        </label>
-        <div style="display:flex;gap:5px;">
-          <button class="chip-btn" id="btn-open-drawer" title="Open In-Page Copilot Panel">Panel</button>
-          <button class="chip-btn" id="btn-bookmark" title="Save Job to Tracker">📌 Save</button>
-        </div>
-      </div>
+      <button class="site-access" id="btn-enable-site" hidden>Allow Jobify on this site</button>
     </section>
 
-    <section class="stats-grid" id="stats-strip" title="Click to open Application Tracker in Hub">
-      <div class="stat-box">
-        <span class="stat-num" id="st-saved">0</span>
-        <span class="stat-lbl">Saved</span>
-      </div>
-      <div class="stat-box">
-        <span class="stat-num" id="st-applied">0</span>
-        <span class="stat-lbl">Applied</span>
-      </div>
-      <div class="stat-box">
-        <span class="stat-num" id="st-interview">0</span>
-        <span class="stat-lbl">Interviews</span>
-      </div>
+    <section class="safety">
+      <div><span>Dry run</span><strong id="dry-run-state">Checking</strong></div>
+      <label for="chk-auto-submit"><input type="checkbox" id="chk-auto-submit" checked><span>Submit only when every check passes</span></label>
     </section>
 
-    <footer class="ftr-row">
-      <button class="btn ghost" id="btn-jobs">🔍 Browse Live Matched Jobs ↗</button>
+    <button class="stats" id="stats-strip" aria-label="Open tracker">
+      <span><strong id="st-needs">0</strong>Needs you</span>
+      <span><strong id="st-applied">0</strong>Submitted</span>
+      <span><strong id="st-saved">0</strong>Saved</span>
+      <span><strong id="st-interview">0</strong>Interviews</span>
+    </button>
+
+    <footer>
+      <button id="btn-open-drawer">Open page panel</button>
+      <button id="btn-bookmark">Save job</button>
+      <button id="btn-jobs">Browse jobs</button>
     </footer>
-
-    <div class="status-toast" id="status-msg"></div>
-  </div>
+    <div class="status" id="status-msg" role="status" aria-live="polite"></div>
+  </main>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

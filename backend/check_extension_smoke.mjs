@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { AUDIT } from "./ui_audit.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SOURCE_EXT = path.join(ROOT, "extension");
@@ -25,7 +26,7 @@ class Cdp {
     await new Promise((ok, no) => { this.ws.onopen = ok; this.ws.onerror = no; });
     this.ws.onmessage = (ev) => {
       const m = JSON.parse(String(ev.data));
-      if (m.method === "Runtime.executionContextCreated" && m.params.context?.name === "Jobify Copilot - 1-Click Autofill, AI Resumes & Job Tracker") this.contentScripts = true;
+      if (m.method === "Runtime.executionContextCreated" && m.params.context?.name === "Jobify") this.contentScripts = true;
       if (m.method === "Runtime.exceptionThrown") {
         const d = m.params.exceptionDetails;
         this.problems.push(`exception: ${d.exception?.description || d.text}`.slice(0, 300));
@@ -100,6 +101,35 @@ async function main() {
       report.surfaces[name] = { ...info, problems: c.problems };
       await closeTab(c);
     }
+    report.ui = [];
+    const shots = process.argv[2] ? path.resolve(process.argv[2]) : null;
+    if (shots) fs.mkdirSync(shots, { recursive: true });
+    for (const [name, rel, sizes, views] of [
+      ["popup", "popup/popup.html", [[360, 620]], [null]],
+      ["sidepanel", "sidepanel/sidepanel.html", [[360, 780], [768, 1024]], [null]],
+      ["dashboard", "dashboard/dashboard.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["overview", "jobs", "autopilot", "tracker", "vault", "resume", "cover", "interview", "network"]]
+    ]) {
+      const c = await openTab(`chrome-extension://${extId}/${rel}`);
+      await sleep(1200);
+      for (const theme of ["light", "dark"]) {
+        await c.eval(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+        await sleep(300);
+        for (const [width, height] of sizes) {
+          await c.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+          for (const view of views) {
+            if (view) { await c.eval(`document.querySelector('#main-nav [data-view="${view}"]')?.click()`); await sleep(view === "jobs" ? 500 : 260); } else await sleep(250);
+            const audit = await c.eval(AUDIT);
+            report.ui.push({ surface: name, view, width, theme, overflow: audit.overflow, issues: audit.issues });
+            if (shots && (!view || ["overview", "jobs", "tracker"].includes(view)) && [360, 1440].includes(width)) {
+              const shot = await c.send("Page.captureScreenshot", { format: "png" });
+              fs.writeFileSync(path.join(shots, `${name}-${view || "main"}-${width}-${theme}.png`), Buffer.from(shot.data, "base64"));
+            }
+          }
+        }
+      }
+      report.problems.push(...c.problems.slice(0, 2).map((item) => `${name}: ${item}`));
+      await closeTab(c);
+    }
     const page = await openTab(`http://jobify-plain.test:${PAGE_PORT}/plain`);
     await page.send("Performance.enable");
     await sleep(2500);
@@ -129,6 +159,9 @@ async function main() {
       return { total: list.length, h1bTrue: list.filter((j) => j.h1bSponsor === true).length, seeded: list.filter((j) => j.seeded).length, error: r?.error || null };
     })`, 60000);
     report.jobs = jobs;
+    report.sources = await ctl.eval(`chrome.runtime.sendMessage({ type: "GET_JOB_FEED_HEALTH" }).then((r) => r.summary)`, 30000);
+    if (report.sources.sources && report.sources.healthy / report.sources.sources < 0.8) report.problems.push(`job sources: ${JSON.stringify(report.sources.failed.slice(0, 3))}`);
+    if (jobs.h1bTrue > 0 && !jobs.total) report.problems.push("job feed returned invalid sponsorship data");
     ctl.close();
     browser.close();
   } finally {
@@ -146,6 +179,11 @@ async function main() {
   if (report.plainPage.contentScriptsLoaded) report.problems.push("plain page: content scripts were injected");
   if (!report.serviceWorkerRestart.stopped) report.problems.push("service worker did not stop");
   if (!report.serviceWorkerRestart.wake?.ok) report.problems.push("service worker did not answer after restart");
+  const failingUi = report.ui.filter((item) => item.overflow > 1 || item.issues.length);
+  for (const item of failingUi.slice(0, 40)) report.problems.push(`${item.surface}/${item.view || "main"}@${item.width}/${item.theme}: overflow ${item.overflow}; ${item.issues.slice(0, 3).map((i) => `${i.rule} ${i.node} ${i.detail}`).join(" | ")}`);
+  report.uiChecks = report.ui.length;
+  report.uiFailing = failingUi.length;
+  delete report.ui;
   console.log(JSON.stringify(report, null, 2));
   process.exit(report.problems.length ? 1 : 0);
 }
