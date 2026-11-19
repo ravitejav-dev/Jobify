@@ -2584,7 +2584,7 @@ def is_allowed_source_url(raw_url: str) -> bool:
 
 
 def proxy_source_request(raw_url: str, body: bytes | None = None) -> tuple[int, bytes]:
-    headers = {"Accept": "application/json", "User-Agent": "JobifyLocal/2.0"}
+    headers = {"Accept": "application/json", "Cache-Control": "no-cache", "Pragma": "no-cache", "User-Agent": "JobifyLocal/2.0"}
     if body is not None:
         headers["Content-Type"] = "application/json"
     request = urllib.request.Request(raw_url, data=body, headers=headers, method="POST" if body is not None else "GET")
@@ -3615,6 +3615,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             status, raw = proxy_source_request(target)
             self.send_response(status)
             self._send_cors()
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
@@ -3720,6 +3721,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             status, raw = proxy_source_request(target, self.rfile.read(length))
             self.send_response(status)
             self._send_cors()
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()

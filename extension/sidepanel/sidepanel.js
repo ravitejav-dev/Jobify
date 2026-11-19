@@ -34,13 +34,14 @@ function renderVaultContent(state) {
   const creds = state.credentials || {};
   const hasPortalPw = Boolean(creds.portalPassword);
 
+  const locDisplay = [p.city, [p.stateCode, p.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ") || "";
   // Tuple format: [label, copyValue, displayValue]
   const fields = [
-    ["First Name", p.firstName, p.firstName],
-    ["Last Name", p.lastName, p.lastName],
-    ["Email", p.email, p.email],
-    ["Phone", p.phone, p.phone],
-    ["Location", `${p.city}, ${p.stateCode} ${p.postalCode}`, `${p.city}, ${p.stateCode} ${p.postalCode}`],
+    ["First Name", p.firstName, p.firstName || "Set in Profile"],
+    ["Last Name", p.lastName, p.lastName || "Set in Profile"],
+    ["Email", p.email, p.email || "Set in Profile"],
+    ["Phone", p.phone, p.phone || "Set in Profile"],
+    ["Location", locDisplay, locDisplay || "Set in Profile"],
     ["LinkedIn", p.linkedin, p.linkedin],
     ["GitHub", p.github, p.github],
     ["Portfolio", p.portfolio, p.portfolio],
@@ -118,10 +119,44 @@ function renderVaultContent(state) {
   });
 }
 
+async function refreshTabContext() {
+  const atsEl = document.getElementById("sp-ctx-ats");
+  const titleEl = document.getElementById("sp-ctx-title");
+  const subEl = document.getElementById("sp-ctx-sub");
+  try {
+    const tab = await getActiveTab();
+    if (!tab?.id || !/^https?:/i.test(tab.url || "")) {
+      if (atsEl) atsEl.textContent = "Standby";
+      if (titleEl) titleEl.textContent = "Open a job posting tab";
+      if (subEl) subEl.textContent = "Your verified profile below is ready whenever you need quick copy-paste.";
+      return;
+    }
+    const ctx = await chrome.tabs.sendMessage(tab.id, { type: "GET_PAGE_CONTEXT" }).catch(() => null);
+    const pm = ctx?.pageMeta;
+    if (ctx?.ok && pm?.isRelevantPage) {
+      const score = ctx.analysis?.match?.matchScore;
+      if (atsEl) atsEl.textContent = pm.ats || "Job Page";
+      if (titleEl) titleEl.textContent = pm.title || tab.title || "Job posting";
+      if (subEl) subEl.textContent = [pm.company, pm.location, Number.isFinite(score) ? `${score}% match` : ""].filter(Boolean).join(" · ") || "Ready to tailor or fill.";
+    } else {
+      if (atsEl) atsEl.textContent = "Web Page";
+      if (titleEl) titleEl.textContent = tab.title || "Active tab";
+      if (subEl) subEl.textContent = "Navigate to an application form to enable autofill.";
+    }
+  } catch (err) {
+    console.warn("Side panel could not read tab context:", err);
+  }
+}
+
 async function initSidePanel() {
   const resp = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).catch(() => null);
   const state = resp?.state || {};
+  const dryPill = document.getElementById("sp-safety-pill");
+  if (dryPill) {
+    dryPill.textContent = state.settings?.tailoringDryRun === false ? "Dry run off" : "Dry run on · holds before submit";
+  }
   renderVaultContent(state);
+  await refreshTabContext();
 
   if (resp?.autoApplyStatus?.stepLabel) {
     setLiveStatus(resp.autoApplyStatus.stepLabel);

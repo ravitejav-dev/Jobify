@@ -2,6 +2,7 @@ import { noteIgnoredError } from "../shared/diagnostics.js";
 // Jobify Full-Page Career Hub Controller (White Edition + Full Autonomous Suite)
 import { scoreResumeATS } from "../shared/ats_analyzer.js";
 import { buildNetworkCopilotPathways, STAFFING_AGENCIES_DIRECTORY, fetchPersonalizedRecommendations } from "../shared/job_feeds.js";
+import { findTrackedApplication, isTrackedAppliedOrSkipped } from "../shared/jobs/applied_match.js";
 
 let STATE = null;
 let AUTO_APPLY_STATUS = null;
@@ -136,29 +137,18 @@ function matchesTsentaTab(app, tab) {
 }
 
 function getJobTrackState(job, applications = []) {
-  const jUrl = normalizeUrlKey(job?.url);
-  const jComp = String(job?.company || "").trim().toLowerCase();
-  const jRole = String(job?.title || job?.role || "").trim().toLowerCase();
-  const matched = applications.find((a) => {
-    const aUrl = normalizeUrlKey(a.url);
-    if (jUrl && aUrl && jUrl === aUrl) return true;
-    return Boolean(
-      jComp &&
-        jRole &&
-        String(a.company || "").trim().toLowerCase() === jComp &&
-        String(a.role || "").trim().toLowerCase() === jRole
-    );
-  });
+  const matched = findTrackedApplication(job, applications);
   if (!matched) {
     return { app: null, isSubmitted: false, isStarted: false, isSkipped: false, isSaved: false };
   }
   const st = String(matched.status || "");
   const stage = String(matched.pipelineStage || "");
+  const excluded = isTrackedAppliedOrSkipped(matched);
   return {
     app: matched,
-    isSubmitted: st === "Applied" || stage === "submitted",
+    isSubmitted: excluded === "applied",
     isStarted: st === "In Flight" || st === "Filled" || stage === "in_flight" || stage === "filled",
-    isSkipped: st === "Skipped" || st === "Passed" || stage === "skipped",
+    isSkipped: excluded === "skipped",
     isSaved: st === "Bookmarked"
   };
 }
@@ -463,7 +453,12 @@ async function renderOverview(c) {
     });
   }
 
-  const top5Jobs = ovTopJobsCache.filter((j) => !getJobTrackState(j, apps).isSkipped).slice(0, 5);
+  const top5Jobs = ovTopJobsCache
+    .filter((j) => {
+      const ts = getJobTrackState(j, apps);
+      return !ts.isSkipped && !ts.isSubmitted;
+    })
+    .slice(0, 5);
   const allTop5Started =
     top5Jobs.length > 0 &&
     top5Jobs.every((j) => {
@@ -2435,16 +2430,26 @@ async function renderLiveJobs(c) {
 
     const apps = STATE?.applications || [];
     const dupGuardOn = STATE?.settings?.duplicateApplyGuard !== false;
+    const hiddenApplied = [];
+    const visibleJobs = cachedLiveJobs.filter((j) => {
+      const ts = getJobTrackState(j, apps);
+      if (ts.isSubmitted) {
+        hiddenApplied.push(j);
+        return false;
+      }
+      return true;
+    });
 
     wrap.innerHTML = `
       <div style="margin-bottom:12px;font-size:13px;color:var(--jf-ink-2);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <span>Showing <strong style="color:var(--jf-ink);">${cachedLiveJobs.length}</strong> live roles • Click <strong>Apply</strong> to start auto-applying &amp; immediately track in <strong>Tracker</strong></span>
+        <span>Showing <strong style="color:var(--jf-ink);">${visibleJobs.length}</strong> live roles${hiddenApplied.length ? ` (${hiddenApplied.length} applied hidden)` : ""} • Click <strong>Apply</strong> to start auto-applying &amp; immediately track in <strong>Tracker</strong></span>
         <span style="font-size:11.5px;color:var(--jf-ok);font-weight:700;">● Multi-Platform Live Feed Synced</span>
       </div>
       <div class="job-feed-grid">
         ${cachedLiveJobs
           .map((j, idx) => {
             const ts = getJobTrackState(j, apps);
+            if (ts.isSubmitted) return "";
             const detailOpen = expandedJobDetailUrls.has(j.url);
             const isStartedOrDone = ts.isStarted || (ts.isSubmitted && dupGuardOn);
             const applyBtnClass = ts.isStarted

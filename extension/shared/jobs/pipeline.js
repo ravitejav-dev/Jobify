@@ -21,7 +21,7 @@ const ENGINEERING_NOUN_RE = /\b(engineer|engineering|developer|scientist|swe|sde
 const TITLE_RE = /\b(software|full[- ]?stack|back[- ]?end|front[- ]?end|platform|machine learning|ml|ai|llm|data engineer|data scientist|applied scientist|research engineer|forward deployed|site reliability|sre|devops|cloud engineer|infrastructure engineer|systems engineer|security engineer|member of technical staff|mts|swe|sde)\b/i;
 const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b|policy|student|part[- ]time)/i;
 const MAX_PER_SOURCE = 60;
-const DETAILS_PER_SOURCE = 12;
+const DETAILS_PER_SOURCE = 24;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function fetchJson(url, { fetchImpl = fetch, init = {}, timeoutMs = 10000, retries = 2, wait = sleep } = {}) {
@@ -31,7 +31,7 @@ export async function fetchJson(url, { fetchImpl = fetch, init = {}, timeoutMs =
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetchImpl(url, { credentials: "omit", ...init, signal: controller.signal });
+      const response = await fetchImpl(url, { credentials: "omit", cache: "no-store", ...init, signal: controller.signal });
       if (!response.ok) {
         const type = response.status === 429 ? "rate_limited" : response.status === 404 ? "not_found" : "http";
         lastError = new FeedError(type, `HTTP ${response.status}`, response.status);
@@ -82,18 +82,33 @@ async function listRaw(source, http) {
   if (source.type === "ashby") return parseAshbyList(await http(url));
   if (source.type === "lever") return parseLeverList(await http(url));
   if (source.type === "smartrecruiters") return parseSmartRecruitersList(await http(url), source);
-  const pages = [];
-  for (const offset of [0, 20, 40]) {
+  const seen = new Map();
+  for (const offset of [0, 20]) {
     const payload = await http(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ appliedFacets: {}, limit: 20, offset, searchText: "Software Engineer" })
     });
     const page = parseWorkdayList(payload, source);
-    pages.push(...page);
+    for (const item of page) {
+      if (!seen.has(item.sourceJobId)) seen.set(item.sourceJobId, item);
+    }
     if (page.length < 20) break;
   }
-  return pages;
+  try {
+    const aiPayload = await http(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ appliedFacets: {}, limit: 20, offset: 0, searchText: "AI Engineer" })
+    });
+    for (const item of parseWorkdayList(aiPayload, source)) {
+      if (!seen.has(item.sourceJobId)) seen.set(item.sourceJobId, item);
+    }
+  } catch (err) {
+    if (seen.size === 0) throw err;
+    console.warn(`[Jobify] Secondary Workday query skipped for ${source.company}:`, err?.message || err);
+  }
+  return [...seen.values()];
 }
 
 async function addDetails(raw, source, http) {
@@ -114,12 +129,13 @@ async function addDetails(raw, source, http) {
 
 export async function fetchSource(source, { fetchImpl = fetch, now = () => new Date(), timeoutMs = 10000, wait = sleep } = {}) {
   const started = Date.now();
-  const http = (url, init = {}) => fetchJson(url, { fetchImpl, init, timeoutMs, wait });
+  const effectiveTimeout = source.type === "workday" ? Math.max(timeoutMs, 15000) : timeoutMs;
+  const http = (url, init = {}) => fetchJson(url, { fetchImpl, init, timeoutMs: effectiveTimeout, wait });
   const fetchedAt = new Date(now()).toISOString();
   try {
     const all = await listRaw(source, http);
     const relevant = all.filter(isRelevant).sort((a, b) => postedSortValue(b) - postedSortValue(a)).slice(0, MAX_PER_SOURCE);
-    const enriched = await mapLimit(relevant, 3, (raw, index) => (index < DETAILS_PER_SOURCE ? addDetails(raw, source, http) : raw));
+    const enriched = await mapLimit(relevant, source.type === "workday" ? 2 : 5, (raw, index) => (index < DETAILS_PER_SOURCE ? addDetails(raw, source, http) : raw));
     const jobs = enriched.filter((raw) => !raw.closed && raw.locationScope !== "non_us" && raw.url).map((raw) => buildJob(raw, source, fetchedAt));
     return {
       jobs,
@@ -362,6 +378,14 @@ export function scoreJob(job, profile = {}, evidenceBank = null) {
   };
 }
 
+function parsePayNumber(job) {
+  const text = String(job?.compensation?.text || "");
+  if (!text) return -1;
+  const nums = [...text.matchAll(/(\d+(?:\.\d+)?)\s*(k)?/gi)].map((m) => Number(m[1]) * (m[2] ? 1000 : 1));
+  const annual = nums.filter((n) => n >= 40000);
+  return annual.length ? Math.max(...annual) : -1;
+}
+
 export function queryJobs(feed, filters = {}, profile = {}, evidenceBank = null) {
   const limit = Number(filters.limit) || 140;
   const owner = scoreOwner(profile, evidenceBank);
@@ -379,6 +403,13 @@ export function queryJobs(feed, filters = {}, profile = {}, evidenceBank = null)
       : { score: null, matched: [], gaps: [], blockers: [], note: "Open this job to score it." };
     return { ...job, match, matchScore: match.score };
   });
-  scored.sort((a, b) => Number(a.match.blockers.length > 0) - Number(b.match.blockers.length > 0) || (b.matchScore ?? -1) - (a.matchScore ?? -1) || newestFirst(a, b));
+  const sortBy = filters.sortBy || "match";
+  if (sortBy === "newest") {
+    scored.sort((a, b) => newestFirst(a, b) || Number(a.match.blockers.length > 0) - Number(b.match.blockers.length > 0) || (b.matchScore ?? -1) - (a.matchScore ?? -1));
+  } else if (sortBy === "pay") {
+    scored.sort((a, b) => parsePayNumber(b) - parsePayNumber(a) || newestFirst(a, b) || (b.matchScore ?? -1) - (a.matchScore ?? -1));
+  } else {
+    scored.sort((a, b) => Number(a.match.blockers.length > 0) - Number(b.match.blockers.length > 0) || (b.matchScore ?? -1) - (a.matchScore ?? -1) || newestFirst(a, b));
+  }
   return scored.slice(0, limit);
 }
