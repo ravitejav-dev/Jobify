@@ -534,13 +534,40 @@ export function countPdfPages(pdfBase64) {
   return leafPages ? leafPages.length : 0;
 }
 
+function verifiedYears(evidenceBank) {
+  const years = Number(String(evidenceBank?.experienceSummary?.totalYearsText || "").match(/\d+(?:\.\d+)?/)?.[0]);
+  return Number.isFinite(years) ? years : null;
+}
+
+// Returns the first years-of-experience claim that goes beyond the verified total.
+export function findExcessYearsClaim(text = "", evidenceBank = null) {
+  const limit = verifiedYears(evidenceBank);
+  if (limit === null) return FORBIDDEN_EXPERIENCE_YEARS_RE.exec(text)?.[0] || null;
+  const re = /\b(?:(over|more\s+than)\s+)?(\d+(?:\.\d+)?)\s*(\+)?\s*(?:years?|yrs?)\b/gi;
+  for (const match of String(text).matchAll(re)) {
+    const value = Number(match[2]);
+    if (value > limit || ((match[1] || match[3]) && value >= limit)) return match[0];
+  }
+  return null;
+}
+
+function employerPairs(evidenceBank) {
+  return (evidenceBank?.roles || [])
+    .map((role) => String(role.company || "").match(/^(.+?)\s*\(Client:\s*(.+?)\)\s*$/i))
+    .filter(Boolean)
+    .map((match) => ({ employer: match[1].trim(), client: match[2].trim() }));
+}
+
+const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 function checkForbiddenTextClaims(text, location, blockers, opts = {}) {
   const src = String(text || "");
   if (!src) return;
-  if (FORBIDDEN_EXPERIENCE_YEARS_RE.test(src)) {
+  const excessYears = findExcessYearsClaim(src, opts.evidenceBank);
+  if (excessYears) {
     blockers.push({
       code: "forbidden_seniority_or_years_claim",
-      message: `Unsupported experience duration claim in ${location}: "${src.match(FORBIDDEN_EXPERIENCE_YEARS_RE)[0]}"`,
+      message: `Unsupported experience duration claim in ${location}: "${excessYears}"`,
       location
     });
   }
@@ -565,13 +592,15 @@ function checkForbiddenTextClaims(text, location, blockers, opts = {}) {
       location
     });
   }
-  // Never imply Google is the employer ("at Google" / "with Google" without GlobalLogic)
-  if (/\b(?:at|with)\s+Google(?:\s+AI)?\b/i.test(src) && !/GlobalLogic/i.test(src)) {
-    blockers.push({
-      code: "identity_or_role_fact_mismatch",
-      message: `Employer attribution in ${location} implies Google instead of GlobalLogic (Client: Google).`,
-      location
-    });
+  // Never imply a client is the employer ("at Client" without naming the real employer).
+  for (const pair of employerPairs(opts.evidenceBank)) {
+    if (new RegExp(`\\b(?:at|with)\\s+${escapeRe(pair.client)}\\b`, "i").test(src) && !new RegExp(escapeRe(pair.employer), "i").test(src)) {
+      blockers.push({
+        code: "identity_or_role_fact_mismatch",
+        message: `Employer attribution in ${location} implies ${pair.client} instead of ${pair.employer} (Client: ${pair.client}).`,
+        location
+      });
+    }
   }
   const wa = opts.evidenceBank?.workAuthorization;
   if (wa?.status === "confirmed" && /^h-?1b$/i.test(String(wa.currentVisaStatus || ""))) {
@@ -764,7 +793,7 @@ export function verifyTailoredResume(resume, evidenceBank, options = {}) {
     }
   }
 
-  // 5. Experience role checks + required Wipro check
+  // 5. Experience role checks + required roles
   const seenRoleIds = new Set();
   for (let ri = 0; ri < resume.experience.length; ri++) {
     const exp = resume.experience[ri];
@@ -870,9 +899,8 @@ export function verifyTailoredResume(resume, evidenceBank, options = {}) {
 
   for (const role of roles) {
     if ((role.requiredOnEveryResume || options.requireAllRoles) && !seenRoleIds.has(role.id)) {
-      const isWipro = role.id === "role_wipro" || /wipro/i.test(role.company);
       blockers.push({
-        code: isWipro ? "missing_wipro" : "missing_required_role",
+        code: "missing_required_role",
         message: `Required role "${role.company}" (${role.title}) is missing.`,
         location: "experience"
       });
@@ -924,10 +952,12 @@ export function verifyTailoredResume(resume, evidenceBank, options = {}) {
     }
     if (refPr.affiliationStatus === "unconfirmed") {
       const prText = [pr.name, pr.stack, ...(pr.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || ""))].join(" ");
-      if (/\b(GlobalLogic|Google|CrowdCompute|at work|work project)\b/i.test(prText)) {
+      const employerNames = (evidenceBank?.roles || []).flatMap((role) => String(role.company || "").split(/\s*\(Client:\s*|\)/i)).map((name) => name.trim()).filter((name) => name.length > 1);
+      const affiliationRe = new RegExp(`\\b(${[...employerNames.map(escapeRe), "at work", "work project"].join("|")})\\b`, "i");
+      if (affiliationRe.test(prText)) {
         blockers.push({
           code: "unconfirmed_project_affiliation",
-          message: `Project "${pr.name}" affiliation is unconfirmed and may not imply GlobalLogic or Google work.`,
+          message: `Project "${pr.name}" affiliation is unconfirmed and may not imply work for an employer or client.`,
           location: pLoc
         });
       }

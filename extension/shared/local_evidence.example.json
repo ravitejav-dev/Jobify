@@ -20,18 +20,18 @@
   "forbiddenTitleTerms": ["Senior", "Sr", "Staff", "Principal", "Lead", "Architect", "Manager", "Director", "VP"],
   "roles": [
     {
-      "id": "role_globallogic",
+      "id": "role_primary",
       "company": "VendorCo (Client: SearchCorp)",
       "title": "Software Developer",
       "location": "Santa Clara, CA",
       "period": "Oct 2024 - Present",
       "requiredOnEveryResume": true,
       "projects": [
-        { "id": "proj_gl_a", "name": "Evaluation Platforms", "period": "Nov 2025 - Present" }
+        { "id": "proj_primary_a", "name": "Evaluation Platforms", "period": "Nov 2025 - Present" }
       ]
     },
     {
-      "id": "role_wipro",
+      "id": "role_early",
       "company": "InternCo",
       "title": "Software Engineering Intern (.NET Full-Stack)",
       "location": "Austin, TX",
@@ -50,8 +50,8 @@
   "evidence": [
     {
       "id": "ev_001",
-      "roleId": "role_globallogic",
-      "projectId": "proj_gl_a",
+      "roleId": "role_primary",
+      "projectId": "proj_primary_a",
       "text": "Built 10 sandboxed evaluation apps in TypeScript and Python.",
       "numbers": [{ "text": "10", "value": 10, "unit": "", "hasPlus": false, "kind": "exact" }],
       "tools": ["TypeScript", "Python"],
@@ -62,7 +62,7 @@
     },
     {
       "id": "ev_002",
-      "roleId": "role_wipro",
+      "roleId": "role_early",
       "projectId": null,
       "text": "Developed backend services using .NET and C# with SQL.",
       "numbers": [],

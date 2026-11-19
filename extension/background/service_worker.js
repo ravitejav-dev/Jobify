@@ -757,12 +757,12 @@ function buildSubmissionReceipt(
 
 
 // Extract 6-8 digit numeric OTP OR Greenhouse 8-char alphanumeric security code from email text
-function extractOtpCodeFromRawText(subj, bodyText) {
+function extractOtpCodeFromRawText(subj, bodyText, ignoredCodes = []) {
   const combined = `${subj || ""}\n${bodyText || ""}`;
   const ghMatch = combined.match(
     /(?:security\s*code|verification\s*code|paste\s*this\s*code[^:]*:|passcode\s*(?:is|:))\s*([A-Za-z0-9]{6,8})\b/i
   );
-  if (ghMatch && /\d/.test(ghMatch[1]) && ghMatch[1] !== "94560") {
+  if (ghMatch && /\d/.test(ghMatch[1]) && !ignoredCodes.includes(ghMatch[1])) {
     return ghMatch[1];
   }
   const ctxNum = combined.match(/(?:code|otp|passcode|verify|verification|pin)[^0-9]{0,40}\b(\d{6,8})\b/i);
@@ -781,6 +781,8 @@ function extractOtpCodeFromRawText(subj, bodyText) {
 
 // Engine 1: Zero-Backend Signed-In Chrome Gmail Reader (reads Atom feed / basic inbox using existing Chrome session cookies)
 async function fetchOtpFromSignedInChromeGmail({ targetEmail = "", sinceEpochMs = 0, senderFilter = "" } = {}) {
+  // The user's own postal code can look like a code in emails, so it is never treated as one.
+  const ignoredCodes = await getAllState().then((s) => [s.profile?.personal?.postalCode].filter(Boolean)).catch(() => []);
   let gmailTabId = null;
   let createdTempTab = false;
   try {
@@ -844,7 +846,7 @@ async function fetchOtpFromSignedInChromeGmail({ targetEmail = "", sinceEpochMs 
         if (senderFilter && !`${author} ${title} ${summary}`.toLowerCase().includes(senderFilter.toLowerCase())) {
           continue;
         }
-        const otp = extractOtpCodeFromRawText(title, summary);
+        const otp = extractOtpCodeFromRawText(title, summary, ignoredCodes);
         if (otp) {
           return { ok: true, otp, subject: title, from: author, source: "chrome_gmail_session" };
         }
@@ -852,7 +854,7 @@ async function fetchOtpFromSignedInChromeGmail({ targetEmail = "", sinceEpochMs 
     }
 
     if (domPreview) {
-      const domOtp = extractOtpCodeFromRawText("Gmail Inbox", domPreview);
+      const domOtp = extractOtpCodeFromRawText("Gmail Inbox", domPreview, ignoredCodes);
       if (domOtp) {
         return { ok: true, otp: domOtp, subject: "Gmail Web Session", from: "Gmail", source: "chrome_gmail_dom" };
       }
@@ -3279,7 +3281,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const evidenceBank = rawBank ? resolveRuntimeEvidenceBank(rawBank, state) : null;
         const match = evaluateJobMatch(jobMeta, state.profile, evidenceBank);
         const atsScore = scoreResumeATS(state.profile, jobMeta.description || "", null, evidenceBank);
-        const referrals = buildNetworkCopilotPathways(jobMeta.company, jobMeta.title);
+        const referrals = buildNetworkCopilotPathways(jobMeta.company, jobMeta.title, state.profile);
         if (sender?.tab?.id) {
           if (jobMeta.pageType === "job_board" || jobMeta.pageType === "other") {
             chrome.action.setBadgeText({ text: "", tabId: sender.tab.id }).catch((err) => noteIgnoredError("worker:ANALYZE_JOB_PAGE", err));
