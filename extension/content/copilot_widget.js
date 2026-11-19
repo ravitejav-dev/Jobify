@@ -1719,8 +1719,8 @@
     // data-jobify-webapp attribute) must never enable this bridge: any website
     // could set it and then read saved state or launch auto-apply.
     const isWebApp =
-      (location.hostname === "127.0.0.1" && location.port === "18765" && (location.pathname === "/" || location.pathname.startsWith("/app"))) ||
-      (location.hostname === "localhost" && location.port === "18765" && (location.pathname === "/" || location.pathname.startsWith("/app")));
+      (location.hostname === "127.0.0.1" && location.port === "18765" && (location.pathname === "/legacy" || location.pathname === "/" || location.pathname.startsWith("/app"))) ||
+      (location.hostname === "localhost" && location.port === "18765" && (location.pathname === "/legacy" || location.pathname === "/" || location.pathname.startsWith("/app")));
     if (!isWebApp) return false;
 
     document.documentElement.setAttribute("data-jobify-extension-connected", "true");

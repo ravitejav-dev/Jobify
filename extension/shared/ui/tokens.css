@@ -1,0 +1,111 @@
+/* Jobify design tokens: shared by the web app and every extension surface. */
+:root {
+  color-scheme: light;
+  --jf-font: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --jf-font-display: "Avenir Next", "Segoe UI Variable Display", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --jf-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --jf-bg: #f5f4ef;
+  --jf-surface: #ffffff;
+  --jf-surface-2: #eeede6;
+  --jf-surface-3: #e4e3da;
+  --jf-ink: #171b1c;
+  --jf-ink-2: #41494c;
+  --jf-muted: #5c6467;
+  --jf-line: #dcdad1;
+  --jf-line-strong: #bdbbb0;
+  --jf-accent: #0b6152;
+  --jf-accent-hover: #084c40;
+  --jf-accent-soft: #dcefe9;
+  --jf-on-accent: #ffffff;
+  --jf-ok: #17653f;
+  --jf-ok-soft: #dff1e5;
+  --jf-warn: #805000;
+  --jf-warn-soft: #f8ecd2;
+  --jf-danger: #a42b2b;
+  --jf-danger-soft: #f9e2df;
+  --jf-info: #205a91;
+  --jf-info-soft: #e0ecf7;
+  --jf-focus: #0b6152;
+  --jf-space-1: 4px;
+  --jf-space-2: 8px;
+  --jf-space-3: 12px;
+  --jf-space-4: 16px;
+  --jf-space-5: 24px;
+  --jf-space-6: 32px;
+  --jf-space-7: 48px;
+  --jf-radius-s: 6px;
+  --jf-radius-m: 10px;
+  --jf-radius-l: 16px;
+  --jf-shadow-1: 0 1px 2px rgb(23 27 28 / 7%);
+  --jf-shadow-2: 0 10px 30px rgb(23 27 28 / 12%);
+  --jf-ease: cubic-bezier(.2, .7, .2, 1);
+  --jf-fast: 150ms;
+  --jf-base: 220ms;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --jf-bg: #101415;
+  --jf-surface: #171c1e;
+  --jf-surface-2: #1f2527;
+  --jf-surface-3: #293133;
+  --jf-ink: #eef1ef;
+  --jf-ink-2: #d0d6d4;
+  --jf-muted: #a4adab;
+  --jf-line: #2c3436;
+  --jf-line-strong: #485355;
+  --jf-accent: #62d2bb;
+  --jf-accent-hover: #83e0cd;
+  --jf-accent-soft: #173a34;
+  --jf-on-accent: #07211c;
+  --jf-ok: #79d9a0;
+  --jf-ok-soft: #173525;
+  --jf-warn: #eec26e;
+  --jf-warn-soft: #3b2e13;
+  --jf-danger: #ff9f96;
+  --jf-danger-soft: #431f1d;
+  --jf-info: #92c5f4;
+  --jf-info-soft: #18324a;
+  --jf-focus: #83e0cd;
+  --jf-shadow-1: 0 1px 2px rgb(0 0 0 / 35%);
+  --jf-shadow-2: 0 14px 36px rgb(0 0 0 / 45%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --jf-bg: #101415;
+    --jf-surface: #171c1e;
+    --jf-surface-2: #1f2527;
+    --jf-surface-3: #293133;
+    --jf-ink: #eef1ef;
+    --jf-ink-2: #d0d6d4;
+    --jf-muted: #a4adab;
+    --jf-line: #2c3436;
+    --jf-line-strong: #485355;
+    --jf-accent: #62d2bb;
+    --jf-accent-hover: #83e0cd;
+    --jf-accent-soft: #173a34;
+    --jf-on-accent: #07211c;
+    --jf-ok: #79d9a0;
+    --jf-ok-soft: #173525;
+    --jf-warn: #eec26e;
+    --jf-warn-soft: #3b2e13;
+    --jf-danger: #ff9f96;
+    --jf-danger-soft: #431f1d;
+    --jf-info: #92c5f4;
+    --jf-info-soft: #18324a;
+    --jf-focus: #83e0cd;
+    --jf-shadow-1: 0 1px 2px rgb(0 0 0 / 35%);
+    --jf-shadow-2: 0 14px 36px rgb(0 0 0 / 45%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 1ms !important;
+  }
+}

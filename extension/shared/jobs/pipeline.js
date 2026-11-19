@@ -16,8 +16,8 @@ import {
 import { evaluateJobMatch } from "../ats_analyzer.js";
 
 export const FEED_FRESH_MS = 15 * 60 * 1000;
-const TITLE_RE = /(engineer|developer|architect|scientist|researcher|member of technical staff|\bmts\b|\bswe\b|\bsde\b|technical lead)/i;
-const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical engineer|civil engineer|hardware|manufacturing|technician|solutions? consultant)/i;
+const TITLE_RE = /\b(software|full[- ]?stack|back[- ]?end|front[- ]?end|platform|machine learning|ml|ai|llm|data engineer|data scientist|applied scientist|research engineer|forward deployed|site reliability|sre|devops|cloud engineer|infrastructure engineer|systems engineer|security engineer|member of technical staff|mts|swe|sde)\b/i;
+const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b)/i;
 const MAX_PER_SOURCE = 60;
 const DETAILS_PER_SOURCE = 12;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -182,8 +182,38 @@ export function mergeJobs(results, previous = null, now = new Date()) {
   return { version: 2, fetchedAt: new Date(now).toISOString(), jobs: unique.map(withCompatibilityFields), health };
 }
 
-export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES, previous = null, now = () => new Date(), concurrency = 5, timeoutMs = 10000, wait = sleep } = {}) {
-  const results = await mapLimit(sources, concurrency, (source) => fetchSource(source, { fetchImpl, now, timeoutMs, wait }));
+export async function hydrateJob(job, { fetchImpl = fetch, now = () => new Date(), wait = sleep } = {}) {
+  if (job.descriptionStatus === "full") return job;
+  const source = JOB_SOURCES.find((item) => item.id === job.sourceId);
+  if (!source) return job;
+  const http = (url, init = {}) => fetchJson(url, { fetchImpl, init, wait });
+  const path = source.type === "workday" ? new URL(job.url).pathname.replace(`/${source.site}`, "") : "";
+  const raw = {
+    sourceJobId: job.sourceJobId,
+    title: job.title,
+    url: job.url,
+    location: job.location,
+    locationScope: job.locationScope,
+    workMode: job.workMode === "Unknown" ? "" : job.workMode,
+    employmentType: job.employmentType,
+    compensation: job.compensation?.text || "",
+    posted: { published: job.postedAt.kind === "published" ? job.postedAt.value : null, updated: job.postedAt.kind === "updated" ? job.postedAt.value : null },
+    detailUrl: source.type === "smartrecruiters" ? `https://api.smartrecruiters.com/v1/companies/${source.slug}/postings/${job.sourceJobId}` : `${source.host}/wday/cxs/${source.tenant}/${source.site}${path}`,
+    descriptionText: ""
+  };
+  const detailed = await addDetails(raw, source, http);
+  if (detailed.detailError) throw new FeedError(detailed.detailError, "The full job description could not be loaded");
+  return withCompatibilityFields(buildJob(detailed, source, new Date(now()).toISOString()));
+}
+
+export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES, previous = null, now = () => new Date(), concurrency = 5, timeoutMs = 10000, wait = sleep, onProgress = null } = {}) {
+  let completed = 0;
+  const results = await mapLimit(sources, concurrency, async (source) => {
+    const result = await fetchSource(source, { fetchImpl, now, timeoutMs, wait });
+    completed += 1;
+    onProgress?.({ completed, total: sources.length, sourceId: source.id });
+    return result;
+  });
   return mergeJobs(results, previous, now());
 }
 
@@ -238,14 +268,18 @@ function cachedScore(job, profile, evidenceBank) {
   return scoreCache.get(key);
 }
 
+function sponsorshipBlockers(job) {
+  if (job.sponsorship.status === "does_not_sponsor") return ["Posting says it does not sponsor."];
+  if (job.sponsorship.status === "citizenship_or_clearance") return ["Posting requires citizenship or clearance."];
+  return [];
+}
+
 export function scoreJob(job, profile = {}, evidenceBank = null) {
   if (job.descriptionStatus !== "full") {
     return { score: null, matched: [], gaps: [], blockers: [], note: "Full job description is not loaded yet." };
   }
   const result = evaluateJobMatch({ title: job.title, company: job.company, location: job.location, description: job.description }, profile, evidenceBank);
-  const blockers = [...(result.dealbreakers || [])];
-  if (job.sponsorship.status === "does_not_sponsor") blockers.unshift("Posting says it does not sponsor.");
-  if (job.sponsorship.status === "citizenship_or_clearance") blockers.unshift("Posting requires citizenship or clearance.");
+  const blockers = [...sponsorshipBlockers(job), ...(result.dealbreakers || [])];
   return {
     score: result.matchScore,
     matched: (result.keywords?.matched || []).slice(0, 10).map((item) => item.keyword),
@@ -265,7 +299,9 @@ export function queryJobs(feed, filters = {}, profile = {}, evidenceBank = null)
   const newestFirst = (a, b) => (a.postedAt.ageHours ?? 1e9) - (b.postedAt.ageHours ?? 1e9);
   const filtered = (feed?.jobs || []).filter((job) => matchesFilters(job, filters)).sort(newestFirst);
   const scored = filtered.map((job, index) => {
-    const match = index < MAX_SCORED_PER_QUERY
+    const match = filters.skipScoring
+      ? { score: null, matched: [], gaps: [], blockers: sponsorshipBlockers(job), note: "Connect the extension to score this job against your verified profile." }
+      : index < MAX_SCORED_PER_QUERY
       ? cachedScore(job, profile, evidenceBank)
       : { score: null, matched: [], gaps: [], blockers: [], note: "Open this job to score it." };
     return { ...job, match, matchScore: match.score };

@@ -163,6 +163,13 @@ test("feed cache serves stale data while refreshing", async () => {
   resetJobFeedForTests();
 });
 
+test("job title filter keeps software roles and drops unrelated engineering roles", async () => {
+  const titles = ["Software Engineer", "ML Platform Engineer", "Geotechnical Engineer", "IT Infrastructure Engineer", "Mechanical Engineer"];
+  const payload = { jobs: titles.map((title, index) => ({ id: index + 1, title, absolute_url: `https://job-boards.greenhouse.io/acme/jobs/${index + 1}`, location: { name: "Austin, TX" } })) };
+  const feed = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl: respond({ "/jobs?content=false": payload, "/jobs/": { content: DESCRIPTION } }) });
+  assert.deepEqual(feed.jobs.map((job) => job.title).sort(), ["ML Platform Engineer", "Software Engineer"]);
+});
+
 test("registry is valid, proxy rules are narrow, and production code has no job seeds or scrapes", () => {
   assert.ok(JOB_SOURCES.length >= 30);
   assert.equal(new Set(JOB_SOURCES.map((s) => s.id)).size, JOB_SOURCES.length);
