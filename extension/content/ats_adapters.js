@@ -1882,7 +1882,10 @@
       ];
     }
     if (/\brelocat(e|ing|ion)\b/i.test(pLow)) {
-      return [eeo.willingToRelocate || "Yes", "Yes"];
+      if (eeo.willingToRelocate) return [eeo.willingToRelocate];
+      // Not saved: ask the user instead of inventing an answer.
+      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      return { skip: true };
     }
     if (
       /working\s*in[- ]?person|come\s*into\s*the\s*office|days?\s*(per|a)\s*week|\bhybrid\b|on-?site|in-?office|work\s*arrangement|business\s*trips|willing\s*to\s*travel|commut(e|ing)\s+distance|able\s+to\s+commute/i.test(
@@ -1892,7 +1895,10 @@
       return ["Yes", eeo.workArrangement || "Hybrid"];
     }
     if (/notice\s*period|earliest.*start|when\s*can\s*you\s*start|start\s*date|available\s*to\s*start/i.test(pLow)) {
-      return [eeo.earliestStartDate || "2 weeks notice", "2 weeks"];
+      if (eeo.earliestStartDate) return [eeo.earliestStartDate];
+      // Not saved: ask the user instead of inventing an answer.
+      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      return { skip: true };
     }
     if (/deadlines?\s+or\s+timeline|timeline\s+considerations/i.test(pLow)) {
       return ["No immediate deadlines; flexible to align with your interview timeline."];

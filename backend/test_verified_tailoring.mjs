@@ -2682,3 +2682,14 @@ test("33. Failure-report fixes: generic upload labels, location, past employer, 
   const loc = adapters.resolveDesiredValueForField({ primaryLabel: "Location", fullLabel: "Location", helperText: "" }, profile({ city: "Austin", state: "Texas", stateCode: "TX" }), null, null, []);
   assert.equal(Array.from(loc)[0], "Austin, Texas");
 });
+
+test("34. Relocation and start date are never invented when unsaved", () => {
+  const adapters = createDomEnvironment("https://boards.greenhouse.io/acme/jobs/1").loadAdapters();
+  const prof = (eeo) => ({ ...DEFAULT_PROFILE, workAuthAndEEO: { ...DEFAULT_PROFILE.workAuthAndEEO, willingToRelocate: "", earliestStartDate: "", ...eeo } });
+  const ctx = (l) => ({ primaryLabel: l, fullLabel: l, helperText: "" });
+  const val = (l, p) => { const r = adapters.resolveDesiredValueForField(ctx(l), p, null, null, []); return r && r.skip === true ? { skip: true } : r ? Array.from(r) : r; };
+  assert.deepEqual(val("Are you willing to relocate?", prof({})), { skip: true });
+  assert.deepEqual(val("When can you start a new role?", prof({})), { skip: true });
+  assert.deepEqual(val("Are you willing to relocate?", prof({ willingToRelocate: "No" })), ["No"]);
+  assert.deepEqual(val("When can you start a new role?", prof({ earliestStartDate: "January 2027" })), ["January 2027"]);
+});
