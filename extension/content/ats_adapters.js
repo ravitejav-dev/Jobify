@@ -153,6 +153,16 @@
     return Boolean(clean) && AGREEMENT_OR_TERMS_BUTTON_RE.test(clean) && !COOKIE_BUTTON_TEXT_RE.test(clean);
   }
 
+  // Button-shaped checkboxes and radios are form fields, so only a bare agreement label blocks on them.
+  const BARE_AGREEMENT_TEXT_RE = /^(?:i\s+)?(?:agree|accept|consent)(?:\s+(?:to\s+)?(?:the\s+)?terms)?$/i;
+
+  function isAgreementOrTermsButton(button, text = "") {
+    if (!isAgreementOrTermsButtonText(text)) return false;
+    const role = (button?.getAttribute?.("role") || "").toLowerCase();
+    if (!["checkbox", "radio", "switch"].includes(role)) return true;
+    return BARE_AGREEMENT_TEXT_RE.test(String(text).replace(/\s+/g, " ").trim());
+  }
+
   const NON_RESUME_UPLOAD_RE =
     /cover\s*letter|cover[_-]letter|transcript|portfolio|writing[\s_-]*sample|work[\s_-]*sample|certificat|diploma|references?\b|recommendation|photo|headshot|passport|additional\s+(?:document|file)|other\s+(?:document|file)/i;
   const EXPLICIT_RESUME_UPLOAD_RE = /resume|résumé|\bcv\b|curriculum/i;
@@ -185,7 +195,7 @@
           .replace(/[→›»↗⟶➔▶]+/g, "")
           .replace(/\s+/g, " ")
           .trim();
-        if (isAgreementOrTermsButtonText(rawTxt)) {
+        if (isAgreementOrTermsButton(b, rawTxt)) {
           return { button: b, buttonText: rawTxt };
         }
       }
@@ -5467,7 +5477,7 @@
         continue;
       }
 
-      if (isAgreementOrTermsButtonText(txt)) {
+      if (isAgreementOrTermsButton(b, txt)) {
         if (!consentBtn) consentBtn = b;
         continue;
       }

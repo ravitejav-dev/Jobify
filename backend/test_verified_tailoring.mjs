@@ -2424,6 +2424,11 @@ test("24. Audit Finding 6: any agreement wording is blocked, including submit-st
     assert.equal(found[key], button, `'${text}' must stay a normal wizard button`);
     assert.equal(found.consentBtn, null);
   }
+  const ariaCheckbox = build("I acknowledge the candidate privacy policy *", { attrs: { role: "checkbox" } });
+  assert.equal(ariaCheckbox.adapters.findWizardButtons().consentBtn, null);
+  assert.equal(ariaCheckbox.adapters.detectGdprConsentRequirement(ariaCheckbox.dom.doc).required, false);
+  const bareAriaAgree = build("I agree", { attrs: { role: "checkbox" } });
+  assert.equal(bareAriaAgree.adapters.findWizardButtons().consentBtn, bareAriaAgree.button);
   const cookie = build("Accept Cookies", {});
   assert.equal(cookie.adapters.findWizardButtons().consentBtn, null);
   assert.equal(cookie.adapters.detectGdprConsentRequirement(cookie.dom.doc).required, false);
