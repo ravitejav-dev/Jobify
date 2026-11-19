@@ -190,7 +190,7 @@ async function startJobApplicationInstant(job, btnEl = null) {
           location: job.location,
           ats: job.ats,
           url: job.url,
-          matchScore: job.matchScore || 95
+          matchScore: job.matchScore ?? null
         }
       }
     }
@@ -213,7 +213,7 @@ async function passJobToSkipped(job) {
         pipelineStage: "skipped",
         stepLabel: "Skipped (Passed)",
         detail: "Passed from Job Feed",
-        matchScore: job.matchScore || 90
+        matchScore: job.matchScore ?? null
       }
     }
   });
@@ -344,6 +344,19 @@ async function renderCurrentView() {
   if (currentView === "autopilot") return renderAutopilot(c);
   if (currentView === "network") return renderNetworkCopilot(c);
   if (currentView === "vault") return renderVaultAndProfile(c);
+}
+
+function matchChip(job) {
+  return Number.isFinite(job?.matchScore)
+    ? `<span class="chip green" title="${esc([...(job.match?.matched || []).slice(0, 5), ...(job.match?.blockers || [])].join(", "))}">${job.matchScore}% evidence match</span>`
+    : `<span class="chip slate">Match not scored</span>`;
+}
+
+function sponsorshipChip(job) {
+  const info = job?.sponsorship;
+  if (!info) return `<span class="chip slate">Sponsorship unknown</span>`;
+  const tone = info.status === "sponsors" ? "green" : info.status === "unknown" ? "slate" : "amber";
+  return `<span class="chip ${tone}" title="${esc(info.evidence || "No sponsorship statement found in the posting.")}">${esc(info.label)}</span>`;
 }
 
 async function fetchLiveJobsHelper(filterPayload) {
@@ -499,18 +512,16 @@ async function renderOverview(c) {
                     <div class="tsenta-job-main">
                       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
                         <span class="tsenta-role-title">${esc(j.title)}</span>
-                        <span class="chip green">${j.matchScore || 95}% Match</span>
+                        ${matchChip(j)}
                         <span class="chip indigo">${esc(j.ats || "Portal")}</span>
                       </div>
                       <div class="tsenta-company-row">
                         <span class="tsenta-company-name">${esc(j.company)}</span>
                         <span>•</span>
-                        <span>📍 ${esc(j.location || "United States")}</span>
-                        <span>•</span>
-                        <span>🎓 ${esc(j.degreeLevel || "Bachelor's")}+</span>
+                        <span>📍 ${esc(j.location || "Location not listed")}</span>
                         ${j.compensation || j.salaryDisplay ? `<span>•</span><span style="color:#059669;font-weight:700;">${esc(j.compensation || j.salaryDisplay)}</span>` : ""}
                         <span>•</span>
-                        <span>🕒 ${esc(j.postedLabel || "Recent")}</span>
+                        <span>🕒 ${esc(j.postedLabel || "Date unavailable")}</span>
                       </div>
                       ${
                         detailOpen
@@ -521,9 +532,9 @@ async function renderOverview(c) {
                                   `${j.title} at ${j.company} (${j.location}). Seeking ${j.degreeLevel || "Bachelor's"}+ degree with hands-on Python, TypeScript, Cloud/K8s, and AI/ML production engineering.`
                               )}</div>
                               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                                <span class="chip sky">${esc(j.workMode || "Hybrid")}</span>
-                                <span class="chip amber">${esc(j.experienceLabel || "2–4 Yrs")}</span>
-                                ${j.h1bSponsor ? `<span class="chip green">${esc(j.sponsorshipType || "H-1B Sponsor")}</span>` : ""}
+                                <span class="chip sky">${esc(j.workMode || "Work mode not listed")}</span>
+                                <span class="chip amber">${esc(j.experienceLabel || "Experience not listed")}</span>
+                                ${sponsorshipChip(j)}
                                 <a href="${esc(j.url)}" target="_blank" style="margin-left:auto;color:#4f46e5;font-weight:700;font-size:12px;">Open Original Posting ↗</a>
                               </div>
                             </div>`
@@ -852,7 +863,7 @@ async function renderOverview(c) {
             url: j.url,
             status: "Bookmarked",
             stepLabel: "Saved",
-            matchScore: j.matchScore || 94
+            matchScore: j.matchScore ?? null
           }
         }
       });
@@ -2390,7 +2401,7 @@ async function renderLiveJobs(c) {
                 </label>
                 <div style="display:flex;gap:4px;align-items:center;">
                   ${ts.isSkipped ? `<span class="chip slate">Skipped</span>` : ""}
-                  <span class="chip green">${j.matchScore}% Match</span>
+                  ${matchChip(j)}
                 </div>
               </div>
 
@@ -2399,9 +2410,7 @@ async function renderLiveJobs(c) {
 
               <!-- Location + Degree Level + Compensation -->
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:#475569;margin-bottom:9px;font-weight:500;">
-                <span>📍 ${esc(j.location || "United States")}</span>
-                <span>•</span>
-                <span style="color:#4338ca;font-weight:700;">🎓 ${esc(j.degreeLevel || "Bachelor's")}+</span>
+                <span>📍 ${esc(j.location || "Location not listed")}</span>
                 ${
                   j.compensation || j.salaryDisplay
                     ? `<span>•</span><span style="color:#059669;font-weight:700;">${esc(j.compensation || j.salaryDisplay)}</span>`
@@ -2411,11 +2420,11 @@ async function renderLiveJobs(c) {
 
               <!-- Attribute Badges -->
               <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:4px;">
-                <span class="chip sky" style="font-size:10.5px;">🕒 ${esc(j.postedLabel || "Recent")}</span>
-                <span class="chip indigo" style="font-size:10.5px;">${esc(j.roleType || "Full-Time")}</span>
-                <span class="chip amber" style="font-size:10.5px;">${esc(j.experienceLabel || `${j.experienceRange || "2-3"} Yrs`)}</span>
-                <span class="chip slate" style="font-size:10.5px;">${esc(j.workMode || "Hybrid")}</span>
-                ${j.h1bSponsor ? `<span class="chip green" style="font-size:10.5px;">${esc(j.sponsorshipType || "H-1B Sponsor")}</span>` : ""}
+                <span class="chip sky" style="font-size:10.5px;">🕒 ${esc(j.postedLabel || "Date unavailable")}</span>
+                <span class="chip indigo" style="font-size:10.5px;">${esc(j.roleType || "Type not listed")}</span>
+                <span class="chip amber" style="font-size:10.5px;">${esc(j.experienceLabel || "Experience not listed")}</span>
+                <span class="chip slate" style="font-size:10.5px;">${esc(j.workMode || "Work mode not listed")}</span>
+                ${sponsorshipChip(j)}
               </div>
 
               <!-- Expandable Details Drawer -->

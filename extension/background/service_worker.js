@@ -45,7 +45,9 @@ import {
   generateCoverLetterPdf,
   formatCompanyResumeFileName
 } from "../shared/pdf_generator.js";
-import { fetchPersonalizedRecommendations, buildNetworkCopilotPathways } from "../shared/job_feeds.js";
+import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
+import { getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
+import { feedSummary } from "../shared/jobs/pipeline.js";
 import {
   TRUSTED_ATS_HOST_SUFFIXES,
   hostFromUrl,
@@ -2997,7 +2999,7 @@ async function runAutopilotQueue() {
             location: item.location,
             ats: item.ats,
             url: item.url,
-            matchScore: item.matchScore || 92
+            matchScore: item.matchScore ?? null
           }
         });
 
@@ -3385,8 +3387,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "FETCH_RECOMMENDED_JOBS": {
-        const jobs = await fetchPersonalizedRecommendations(state.profile, payload);
-        return { ok: true, jobs };
+        const evidenceBank = resolveRuntimeEvidenceBank(await loadLocalEvidenceBank(), state);
+        const result = await getRankedJobs(state.profile, payload, evidenceBank);
+        return { ok: true, ...result };
+      }
+
+      case "GET_JOB_FEED_HEALTH": {
+        const { feed, stale, refreshing } = await getJobFeed({ forceRefresh: Boolean(payload?.forceRefresh) });
+        return { ok: true, stale, refreshing, summary: feedSummary(feed), health: feed.health };
       }
 
       case "ENQUEUE_AUTOPILOT": {
@@ -3402,7 +3410,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               location: jb.location || "",
               ats: jb.ats || "ATS",
               url: jb.url,
-              matchScore: jb.matchScore || 85,
+              matchScore: jb.matchScore ?? null,
               tailorFirst: jb.tailorFirst !== false,
               status: "Queued",
               addedAt: new Date().toISOString()
@@ -3489,7 +3497,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           detail: isCurrentlyBusy
             ? "Application started — queued in sequential FIFO worker pipeline."
             : "Application started — initializing headless worker & reading job description...",
-          matchScore: jbMeta.matchScore || 94,
+          matchScore: jbMeta.matchScore ?? null,
           resumeStatus: "Queued",
           coverLetterStatus: "Optional"
         });
