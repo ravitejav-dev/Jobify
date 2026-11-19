@@ -7,9 +7,9 @@ import {
 } from "./data.js";
 
 const NAV = [
-  { group: "Work", items: [["jobs", "Jobs", "jobs"], ["today", "Today", "today"], ["tracker", "Tracker", "tracker"]] },
-  { group: "Prepare", items: [["review", "Application Review", "review"], ["resume", "Resume Lab", "resume"]] },
-  { group: "You", items: [["profile", "Profile & Evidence", "profile"], ["sources", "Source Health", "sources"], ["settings", "Settings", "settings"]] }
+  { group: "Workspace", items: [["jobs", "Jobs", "jobs"], ["today", "Today", "today"], ["tracker", "Tracker", "tracker"]] },
+  { group: "Prepare", items: [["review", "Application Review", "review"], ["resume", "Resume & Cover", "resume"], ["interview", "Interview Prep", "interview"]] },
+  { group: "Account", items: [["profile", "Profile & Vault", "profile"], ["sources", "Source Health", "sources"], ["settings", "Settings", "settings"]] }
 ];
 const ROUTES = ["overview", ...NAV.flatMap((group) => group.items.map(([id]) => id))];
 const TITLES = Object.fromEntries([["overview", "Overview"], ...NAV.flatMap((group) => group.items.map(([id, label]) => [id, label]))]);
@@ -61,6 +61,7 @@ const state = {
   run: null,
   connected: false,
   filters: { ...DEFAULT_FILTERS, ...local.get("filters", {}) },
+  filtersExpanded: false,
   savedFilters: local.get("savedFilters", []),
   savedJobs: local.get("savedJobs", []),
   manualApplied: userLists.manualApplied || [],
@@ -70,6 +71,12 @@ const state = {
   selectedId: null,
   mobileDetailOpen: false,
   detailTab: "overview",
+  resumeTab: "list",
+  profileTab: "identity",
+  tailorDraft: { company: "", title: "", description: "", busy: false, result: null, error: "" },
+  coverDraft: { company: "", title: "", description: "", tone: "Concise & Technical", busy: false, text: "", record: null, error: "" },
+  prepDraft: { company: "", title: "", description: "", busy: false, result: null, error: "" },
+  diagnostics: [],
   checked: new Set(),
   trackerTab: "All",
   trackerQuery: "",
@@ -116,6 +123,14 @@ function saveLists() {
   });
 }
 
+function secondaryFilterCount() {
+  let n = 0;
+  if (state.filters.experienceRange !== "ALL") n++;
+  if (state.filters.sponsorship !== "ALL") n++;
+  if (state.filters.platform !== "ALL") n++;
+  return n;
+}
+
 function rankWithStats(filters = {}, limit = 5000) {
   const base = queryJobs(state.feed, { ...filters, limit, skipScoring: true }, profile() || {}, evidenceStub()).map((job) => {
     const match = state.scores.get(job.id);
@@ -156,7 +171,6 @@ function rankWithStats(filters = {}, limit = 5000) {
 }
 
 const allJobsWithStats = () => rankWithStats(state.filters);
-const allJobs = () => allJobsWithStats().jobs;
 const findJob = (id) => state.feed?.jobs.find((job) => job.id === id);
 const scoredJob = (job) => (job ? rankWithStats({ hideApplied: false }, 5000).jobs.find((item) => item.id === job.id) || { ...job, match: { score: null, matched: [], gaps: [], blockers: [] } } : null);
 const appFor = (job) => findTrackedApplication(job, apps());
@@ -170,7 +184,7 @@ function avatar(name = "?", size = "md") {
   const initials = String(name).replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "?";
   return `<span class="avatar ${size}" style="--h:${hue(name)}" aria-hidden="true">${esc(initials)}</span>`;
 }
-function ring(score, size = 44) {
+function ring(score, size = 42) {
   if (!Number.isFinite(score)) return `<span class="ring empty" style="--s:${size}px" title="Not scored yet"><span>–</span></span>`;
   const tone = score >= 75 ? "ok" : score >= 50 ? "warn" : "danger";
   return `<span class="ring ${tone}" style="--s:${size}px;--p:${score}" title="${score}% evidence match"><span>${score}</span></span>`;
@@ -221,15 +235,6 @@ function holdLabel(app) {
   return HOLD_TEXT[app.holdReason] || (app.holdReason ? String(app.holdReason).replace(/_/g, " ") : "");
 }
 
-function quickUrlBar(placeholder = "Paste any Greenhouse, Lever, Ashby, Workday or career URL") {
-  if (!canUse("JOBIFY_WEB_AUTO_APPLY")) return "";
-  return `<form class="quick-url" data-url-prepare>
-    <label class="sr-only" for="quick-job-url">Job URL</label>
-    <input id="quick-job-url" type="url" placeholder="${esc(placeholder)}" required>
-    <button class="btn primary small" type="submit">${icon("play", 14)}Prepare URL</button>
-  </form>`;
-}
-
 function jobCard(job, { compact = false, selectedId = state.selectedId } = {}) {
   const saved = state.savedJobs.includes(job.id);
   const selected = selectedId === job.id;
@@ -258,46 +263,49 @@ function jobCard(job, { compact = false, selectedId = state.selectedId } = {}) {
     <div class="job-side">
       ${ring(job.matchScore)}
       ${compact ? "" : `<div class="card-mini-actions">
-        <button class="icon-btn small" data-save="${esc(job.id)}" aria-pressed="${saved}" aria-label="${saved ? "Remove saved job" : "Save job"}" title="${saved ? "Unsave" : "Save"}">${icon("bookmark", 15)}</button>
-        ${excl.reason === "applied" ? "" : `<button class="icon-btn small" data-mark-applied="${esc(job.id)}" aria-label="Mark ${esc(job.title)} as applied" title="Already applied — hide">${icon("check", 15)}</button>`}
-        <button class="icon-btn small" data-hide-job="${esc(job.id)}" aria-label="Hide ${esc(job.title)}" title="Hide job">${icon("eyeOff", 15)}</button>
+        <button class="icon-btn ghost small" data-save="${esc(job.id)}" aria-pressed="${saved}" aria-label="${saved ? "Remove saved job" : "Save job"}" title="${saved ? "Unsave" : "Save"}">${icon("bookmark", 15)}</button>
+        ${excl.reason === "applied" ? "" : `<button class="icon-btn ghost small" data-mark-applied="${esc(job.id)}" aria-label="Mark ${esc(job.title)} as applied" title="Mark already applied">${icon("check", 15)}</button>`}
+        <button class="icon-btn ghost small" data-hide-job="${esc(job.id)}" aria-label="Hide ${esc(job.title)}" title="Hide job">${icon("eyeOff", 15)}</button>
       </div>`}
     </div>
   </article>`;
 }
 
-function factGrid(job) {
-  const facts = [
+function factStrip(job) {
+  const items = [
     ["Posted", job.postedAt.label],
     ["Pay", job.compensation?.text || "Not listed"],
     ["Work mode", job.workMode === "Unknown" ? "Not listed" : job.workMode],
-    ["Type", job.employmentType || "Not listed"],
-    ["Experience", job.minimumYears === null ? "Not listed" : `${job.minimumYears}+ years`],
-    ["Source", job.ats]
+    ["Experience", job.minimumYears === null ? "Not listed" : `${job.minimumYears}+ yrs`],
+    ["Board", job.ats]
   ];
-  return `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>`;
+  return `<div class="fact-strip">${items.map(([k, v]) => `<div class="fact-item"><span>${k}</span><strong>${esc(v)}</strong></div>`).join("")}</div>`;
 }
 
 function jobDetail(job) {
   if (!job) return `<div class="detail-placeholder">${empty("Choose a job", "Details, sponsorship evidence and match reasons appear here.")}</div>`;
   const scored = scoredJob(job);
   const tracked = appFor(job);
-  const tabs = [["overview", "Overview"], ["match", "Match"], ["description", "Description"]];
+  const tabs = [["overview", "Overview"], ["match", "Fit & Skills"], ["description", "Description"]];
   const description = job.description ? esc(job.description).replace(/\n/g, "<br>") : "The source list did not include the full description.";
+  const matchPreview = scored.match.matched.length || scored.match.gaps.length
+    ? `<section class="evidence"><h3>Evidence Fit</h3><div class="skill-row">${scored.match.matched.slice(0, 6).map((s) => `<span class="badge ok">${esc(s)}</span>`).join("")}${scored.match.gaps.slice(0, 4).map((g) => `<span class="badge warn">Gap: ${esc(g)}</span>`).join("")}</div></section>`
+    : "";
   const body = {
-    overview: `${factGrid(job)}<section class="evidence"><h3>Sponsorship</h3>${sponsorshipBadge(job) || badge(job.sponsorship.label, "neutral")}<blockquote>${esc(job.sponsorship.evidence || "No sponsorship statement was found in the loaded posting.")}</blockquote></section>${tracked ? `<section class="evidence"><h3>In your tracker</h3><p>${pill(statusOf(tracked))} ${esc(tracked.detail || "")}</p></section>` : ""}`,
-    match: `${scored.match.note ? `<p class="caption">${esc(scored.match.note)}</p>` : ""}${scored.match.blockers.length ? `<h3>Blockers</h3>${listItems(scored.match.blockers, "", "bad")}` : ""}<div class="two-col"><div><h3>Matched</h3>${listItems(scored.match.matched, "No verified matches yet.")}</div><div><h3>Gaps</h3>${listItems(scored.match.gaps, "No gaps found.", "bad")}</div></div>`,
+    overview: `${factStrip(job)}${scored.match.blockers.length ? `<div class="notice danger">${icon("alert")}<div><strong>Blocker</strong> · ${esc(scored.match.blockers[0])}</div></div>` : ""}${matchPreview}<section class="evidence"><h3>Sponsorship</h3>${sponsorshipBadge(job) || badge(job.sponsorship.label, "neutral")}<blockquote>${esc(job.sponsorship.evidence || "No sponsorship statement was found in the loaded posting.")}</blockquote></section>${tracked ? `<section class="evidence"><h3>In your tracker</h3><p>${pill(statusOf(tracked))} ${esc(tracked.detail || "")}</p></section>` : ""}`,
+    match: `${scored.match.note ? `<p class="caption">${esc(scored.match.note)}</p>` : ""}${scored.match.blockers.length ? `<h3>Blockers</h3>${listItems(scored.match.blockers, "", "bad")}` : ""}<div class="two-col"><div><h3>Verified matches</h3>${listItems(scored.match.matched, "No verified matches yet.")}</div><div><h3>Gaps</h3>${listItems(scored.match.gaps, "No gaps found.", "bad")}</div></div>`,
     description: state.detailLoading ? skeleton(3) : `<div class="description">${description}</div>`
   };
-  return `<div class="detail-head">${avatar(job.company, "lg")}<div class="detail-title"><p class="eyebrow">${esc(job.company)}</p><h2>${esc(job.title)}</h2><p>${esc(job.location)}</p></div>${ring(scored.matchScore, 56)}<button class="icon-btn detail-close" data-close-detail aria-label="Close details">${icon("close")}</button></div>
+  return `<div class="detail-head">${avatar(job.company, "lg")}<div class="detail-title"><p class="eyebrow">${esc(job.company)}</p><h2>${esc(job.title)}</h2><p>${esc(job.location)}</p></div>${ring(scored.matchScore, 54)}<button class="icon-btn detail-close" data-close-detail aria-label="Close details">${icon("close")}</button></div>
     ${state.detailError ? `<div class="notice danger">${icon("alert")}<div>${esc(state.detailError)}</div></div>` : ""}
     <div class="tabs small" role="tablist" aria-label="Job details">${tabs.map(([id, label]) => `<button role="tab" aria-selected="${state.detailTab === id}" data-detail-tab="${id}">${label}</button>`).join("")}</div>
     <div class="detail-body">${body[state.detailTab]}</div>
     <div class="detail-actions sticky">
-      <a class="btn primary" href="#/review/${encodeURIComponent(job.id)}">${icon("review", 16)}Review application</a>
-      <a class="btn" href="${esc(job.url)}" target="_blank" rel="noreferrer">${icon("external", 16)}Open posting</a>
-      <button class="btn ghost" data-mark-applied="${esc(job.id)}">${icon("check", 16)}Already applied</button>
-      <button class="btn ghost" data-hide-job="${esc(job.id)}">${icon("eyeOff", 16)}Hide</button>
+      <a class="btn primary small" href="#/review/${encodeURIComponent(job.id)}">${icon("review", 15)}Review &amp; prepare</a>
+      <button class="btn small" data-tailor-job="${esc(job.id)}">${icon("resume", 15)}Tailor PDF</button>
+      <a class="btn small" href="${esc(job.url)}" target="_blank" rel="noreferrer">${icon("external", 15)}Open</a>
+      <button class="btn small ghost" data-mark-applied="${esc(job.id)}">${icon("check", 15)}Applied</button>
+      <button class="btn small ghost" data-hide-job="${esc(job.id)}">${icon("eyeOff", 15)}Hide</button>
     </div>`;
 }
 
@@ -324,8 +332,9 @@ function sparkBars(buckets) {
 function decisionCard(app) {
   const items = (app.consentItems || []).slice(0, 2);
   const actions = [
-    ...items.map((item) => (IN_EXTENSION ? `<button class="btn small" data-consent="${esc(item.key)}" title="${esc(item.label)}">I consent: ${esc(item.label.slice(0, 36))}</button>` : "")),
-    app.url ? `<a class="btn small" href="${esc(app.url)}" target="_blank" rel="noreferrer">${icon("external", 14)}Open page</a>` : "",
+    ...items.map((item) => (IN_EXTENSION ? `<button class="btn small" data-consent="${esc(item.key)}" title="${esc(item.label)}">I consent: ${esc(item.label.slice(0, 32))}</button>` : "")),
+    `<a class="btn small" href="#/review">${icon("review", 14)}Resolve</a>`,
+    app.url ? `<a class="btn small ghost" href="${esc(app.url)}" target="_blank" rel="noreferrer">${icon("external", 14)}Open</a>` : "",
     canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small ghost" data-skip-app="${esc(app.id)}">Skip</button>` : ""
   ].join("");
   return `<article class="decision">${avatar(app.company)}<div class="decision-body"><div class="decision-top"><strong>${esc(app.role || "Role")}</strong>${badge(holdLabel(app) || "Needs you", "warn")}</div><small>${esc(app.company || "")} · ${esc(ago(app.updatedAt))}</small><p>${esc(app.detail || "")}</p><div class="decision-actions">${actions}</div></div></article>`;
@@ -349,22 +358,18 @@ function jobsResultsHtml(jobs, hiddenAppliedCount) {
   const desktopAutoSelect = !state.selectedId && visible[0] ? visible[0].id : state.selectedId;
   const effectiveSelected = jobs.some((j) => j.id === desktopAutoSelect) ? desktopAutoSelect : visible[0]?.id || null;
   const selected = findJob(effectiveSelected);
-  const searchLinks = externalSearchLinks(state.filters.query)
-    .map((item) => `<a class="chip" href="${esc(item.url)}" target="_blank" rel="noreferrer">${icon("external", 13)}Search ${esc(item.label)}</a>`)
-    .join("");
   return `<div class="jobs-toolbar">
     <div class="saved-row">
       <button class="chip ${state.filters.hideApplied ? "active" : ""}" data-quick="hideApplied" aria-pressed="${state.filters.hideApplied}">${icon("eyeOff", 13)}Hide applied (${hiddenAppliedCount})</button>
+      <button class="chip ${state.filters.hideBlocked ? "active" : ""}" data-quick="hideBlocked" aria-pressed="${state.filters.hideBlocked}">Fit only</button>
       <button class="chip ${state.filters.maxHoursAgo === "24" ? "active" : ""}" data-quick="fresh24" aria-pressed="${state.filters.maxHoursAgo === "24"}">Past 24h</button>
       <button class="chip ${state.filters.workMode === "Remote" ? "active" : ""}" data-quick="remote" aria-pressed="${state.filters.workMode === "Remote"}">Remote</button>
-      <button class="chip ${state.filters.hideBlocked ? "active" : ""}" data-quick="hideBlocked" aria-pressed="${state.filters.hideBlocked}">Fit only</button>
       <button class="chip ${state.filters.onlySaved ? "active" : ""}" data-quick="onlySaved" aria-pressed="${state.filters.onlySaved}">Saved (${state.savedJobs.length})</button>
       ${state.newJobIds.size ? `<button class="chip ${state.filters.onlyNew ? "active" : ""}" data-quick="onlyNew" aria-pressed="${state.filters.onlyNew}">New (${state.newJobIds.size})</button>` : ""}
       <button class="chip" data-action="save-filter">${icon("bookmark", 13)}Save view</button>
       ${state.savedFilters.map((item, index) => `<button class="chip" data-saved-filter="${index}">${esc(item.name)}</button>`).join("")}
       ${state.checked.size ? `<button class="btn small primary push" data-action="bulk">Review ${state.checked.size} selected</button>` : ""}
     </div>
-    <div class="external-search">${searchLinks}</div>
   </div>
   <div class="split ${state.mobileDetailOpen && selected ? "has-detail" : ""}">
     <section class="job-list" aria-label="Job results">${visible.map((job) => jobCard(job, { selectedId: effectiveSelected })).join("") || (state.loading ? skeleton() : emptyFilters())}${jobs.length > visible.length ? `<button class="btn load-more" data-action="more">Show ${Math.min(40, jobs.length - visible.length)} more</button>` : ""}</section>
@@ -388,10 +393,9 @@ const views = {
     const summary = feedSummary(state.feed);
     const { jobs } = rankWithStats({ sortBy: "newest", hideApplied: true, hideBlocked: true }, 60);
     const top = jobs.slice(0, 4);
-    return `<section class="hero"><div class="hero-copy"><p class="eyebrow">Careful job search automation</p><h1>Apply with proof, not guesswork.</h1><p>Jobify fetches live engineering openings straight from company boards, filters out roles you have already applied to, and stops whenever a decision needs you.</p><div class="detail-actions"><a class="btn primary" href="#/jobs">${icon("jobs")}Browse live jobs</a><a class="btn" href="#/today">Open today</a></div>
+    return `<section class="hero"><div class="hero-copy"><p class="eyebrow">Verified job search workspace</p><h1>Apply with proof, not guesswork.</h1><p>Jobify fetches live engineering openings straight from public company boards, filters out roles you have already applied to, tailors grounded 1-page resumes, and holds whenever a decision needs you.</p><div class="detail-actions"><a class="btn primary" href="#/jobs">${icon("jobs")}Browse live jobs</a><a class="btn" href="#/today">Open today</a></div>
       <ul class="hero-points"><li>${icon("check", 14)}${plural(summary.total, "live posting")} across ${summary.sources || JOB_SOURCES.length} public boards</li><li>${icon("check", 14)}Already-applied and hidden roles filtered out automatically</li><li>${icon("check", 14)}Dry run stays on until you turn it off</li></ul></div>
-      <div class="product-panel" aria-label="Freshest unblocked matches"><div class="panel-top"><strong>Freshest openings</strong>${badge(summary.total ? `${summary.healthy}/${summary.sources} sources healthy` : "Loading", summary.failed.length ? "warn" : "ok")}</div>${top.map((job) => jobCard(job, { compact: true })).join("") || skeleton(3)}</div></section>
-      <section class="principles"><article>${icon("sources", 22)}<h2>Live company boards</h2><p>Direct links to Greenhouse, Ashby, Lever, SmartRecruiters, and Workday postings with real timestamps.</p></article><article>${icon("shield", 22)}<h2>Evidence first</h2><p>Match reasons, sponsorship statements, and blockers come strictly from the posting and your verified evidence.</p></article><article>${icon("review", 22)}<h2>You stay in control</h2><p>Consent, seniority, and final checks stop the run before anything is submitted.</p></article></section>`;
+      <div class="product-panel" aria-label="Freshest unblocked matches"><div class="panel-top"><strong>Freshest openings</strong>${badge(summary.total ? `${summary.healthy}/${summary.sources} sources healthy` : "Loading", summary.failed.length ? "warn" : "ok")}</div>${top.map((job) => jobCard(job, { compact: true })).join("") || skeleton(3)}</div></section>`;
   },
   today() {
     const list = apps();
@@ -402,7 +406,8 @@ const views = {
     const funnel = [["Saved", by("Saved").length], ["In flight", by("In Flight").length], ["Needs you", needs.length], ["Submitted", by("Submitted").length], ["Interviewing", list.filter((app) => /interview|screen|assessment|final/i.test(app.status || "")).length]];
     const maxFunnel = Math.max(1, ...funnel.map(([, count]) => count));
     const name = profile()?.personal?.preferredName || profile()?.personal?.firstName || "";
-    return `${pageHead(`${new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening"}${name ? `, ${name}` : ""}`, new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }), `<button class="btn" data-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh")}Refresh jobs</button>`)}${connectNote()}${feedBanner()}${progressBar()}${liveRunCard()}${quickUrlBar()}
+    const actions = `${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 15)}Apply by URL</button>` : ""}<button class="btn primary" data-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh", 15)}Refresh jobs</button>`;
+    return `${pageHead(`${new Date().getHours() < 12 ? "Good morning" : new Date().getHours() < 18 ? "Good afternoon" : "Good evening"}${name ? `, ${name}` : ""}`, new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }), actions)}${connectNote()}${feedBanner()}${progressBar()}${liveRunCard()}
       <div class="kpis">
         <a class="kpi warn" href="#/tracker" data-tracker-tab="Needs You"><span>Needs you</span><strong>${needs.length}</strong><small>Decisions waiting</small></a>
         <a class="kpi info" href="#/tracker" data-tracker-tab="In Flight"><span>In flight</span><strong>${by("In Flight").length}</strong><small>Being prepared</small></a>
@@ -410,7 +415,7 @@ const views = {
         <a class="kpi" href="#/jobs"><span>Fresh unapplied</span><strong>${fresh.length}</strong><small>Past 3 days, no blockers</small></a>
       </div>
       <div class="today-grid">
-        ${section("Needs your decision", needs.slice(0, 6).map(decisionCard).join("") || empty("Nothing is waiting", state.connected ? "Held applications appear here with the reason and next step." : "Connect the extension to see held applications."), needs.length > 6 ? `<a class="link" href="#/tracker" data-tracker-tab="Needs You">See all ${needs.length}</a>` : "")}
+        ${section("Needs your decision", needs.slice(0, 6).map(decisionCard).join("") || empty("Nothing is waiting", state.connected ? "Held applications appear here with the exact reason and next step." : "Connect the extension to see held applications."), needs.length > 6 ? `<a class="link" href="#/tracker" data-tracker-tab="Needs You">See all ${needs.length}</a>` : "")}
         <div class="stack">
           ${section("Pipeline", `<div class="funnel">${funnel.map(([label, count]) => `<div class="funnel-row"><span>${label}</span><div class="bar"><i style="width:${Math.round((count / maxFunnel) * 100)}%"></i></div><strong>${count}</strong></div>`).join("")}</div>`)}
           ${section("Freshest matches", fresh.map((job) => jobCard(job, { compact: true })).join("") || (state.loading ? skeleton(3) : empty("No fresh matches right now", "Click Refresh jobs or widen filters in Jobs.")), `<a class="link" href="#/jobs">All jobs</a>`)}
@@ -420,22 +425,31 @@ const views = {
   jobs() {
     const { jobs, hiddenAppliedCount } = allJobsWithStats();
     const options = (values, current) => values.map(([value, label]) => `<option value="${value}" ${String(current) === value ? "selected" : ""}>${label}</option>`).join("");
-    return `${pageHead("Jobs", jobsFilterSubtitle(jobs, hiddenAppliedCount), `<button class="btn primary" data-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh")}${state.loading ? "Refreshing..." : "Refresh now"}</button>`, "jobs-subtitle")}${feedBanner()}${progressBar()}${quickUrlBar()}
-      <form class="filters" data-filters>
-        <label class="search">${icon("search")}<span class="sr-only">Search jobs</span><input id="job-search" name="query" value="${esc(state.filters.query)}" placeholder="Search title, company, stack or city"></label>
-        <label>Sort<select name="sortBy">${options([["newest", "Newest first"], ["match", "Best match"], ["pay", "Highest pay"]], state.filters.sortBy)}</select></label>
-        <label>Posted<select name="maxHoursAgo">${options([["0", "Any date"], ["24", "Past day"], ["72", "Past 3 days"], ["168", "Past week"], ["720", "Past 30 days"]], state.filters.maxHoursAgo)}</select></label>
-        <label>Experience<select name="experienceRange">${options([["ALL", "Any"], ["0-1", "Up to 1 year"], ["2-3", "Up to 3 years"], ["4-6", "Up to 6 years"]], state.filters.experienceRange)}</select></label>
-        <label>Work mode<select name="workMode">${options([["ALL", "Any"], ["Remote", "Remote"], ["Hybrid", "Hybrid"], ["On-site", "On-site"]], state.filters.workMode)}</select></label>
-        <label>Visa<select name="sponsorship">${options([["ALL", "Any"], ["not_blocked", "Not ruled out"], ["sponsors", "Says it sponsors"], ["unknown", "Not mentioned"]], state.filters.sponsorship)}</select></label>
-        <label>Source<select name="platform">${options([["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"]], state.filters.platform)}</select></label>
+    const secCount = secondaryFilterCount();
+    const searchLinks = externalSearchLinks(state.filters.query)
+      .map((item) => `<a class="chip" href="${esc(item.url)}" target="_blank" rel="noreferrer">${icon("external", 13)}${esc(item.label)}</a>`)
+      .join("");
+    const headActions = `${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 15)}Apply URL</button>` : ""}<button class="btn primary" data-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh", 15)}${state.loading ? "Refreshing..." : "Refresh"}</button>`;
+    return `${pageHead("Jobs", jobsFilterSubtitle(jobs, hiddenAppliedCount), headActions, "jobs-subtitle")}${feedBanner()}${progressBar()}
+      <form class="filter-bar" data-filters>
+        <label class="search">${icon("search", 16)}<span class="sr-only">Search jobs</span><input id="job-search" name="query" value="${esc(state.filters.query)}" placeholder="Search title, company, stack or city"></label>
+        <label class="compact-select"><span class="sr-only">Sort order</span><select name="sortBy" aria-label="Sort jobs">${options([["newest", "Newest first"], ["match", "Best match"], ["pay", "Highest pay"]], state.filters.sortBy)}</select></label>
+        <label class="compact-select"><span class="sr-only">Posted date</span><select name="maxHoursAgo" aria-label="Posted date">${options([["0", "Any date"], ["24", "Past 24h"], ["72", "Past 3 days"], ["168", "Past week"], ["720", "Past 30 days"]], state.filters.maxHoursAgo)}</select></label>
+        <label class="compact-select"><span class="sr-only">Work mode</span><select name="workMode" aria-label="Work mode">${options([["ALL", "Any mode"], ["Remote", "Remote"], ["Hybrid", "Hybrid"], ["On-site", "On-site"]], state.filters.workMode)}</select></label>
+        <button class="btn ${state.filtersExpanded || secCount ? "active-filter-btn" : ""}" type="button" data-action="toggle-more-filters" aria-expanded="${state.filtersExpanded}">${icon("sliders", 15)}Filters${secCount ? ` (${secCount})` : ""}</button>
       </form>
+      ${state.filtersExpanded ? `<form class="more-filters panel" data-filters>
+        <label>Experience<select name="experienceRange">${options([["ALL", "Any experience"], ["0-1", "Up to 1 year"], ["2-3", "Up to 3 years"], ["4-6", "Up to 6 years"]], state.filters.experienceRange)}</select></label>
+        <label>Visa / Sponsorship<select name="sponsorship">${options([["ALL", "Any visa policy"], ["not_blocked", "Not ruled out"], ["sponsors", "Says it sponsors"], ["unknown", "Not mentioned"]], state.filters.sponsorship)}</select></label>
+        <label>Board Source<select name="platform">${options([["ALL", "All boards"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"]], state.filters.platform)}</select></label>
+        <div class="ext-links-group"><span class="filter-lbl">External boards</span><div class="external-search">${searchLinks}</div></div>
+      </form>` : ""}
       <div id="jobs-dynamic-area">${jobsResultsHtml(jobs, hiddenAppliedCount)}</div>`;
   },
   review(id) {
     const job = scoredJob(findJob(id || state.selectedId));
-    const app = job ? appFor(job) : apps().find((item) => statusOf(item) === "Needs You");
-    if (!job && !app) return `${pageHead("Application Review", "Check every requirement, answer and consent before anything is sent.")}${empty("Pick a job to review", "Open a role from Jobs, then choose Review application.", `<a class="btn primary" href="#/jobs">Browse jobs</a>`)}`;
+    const app = job ? appFor(job) : apps().find((item) => statusOf(item) === "Needs You") || apps()[0];
+    if (!job && !app) return `${pageHead("Application Review", "Check every requirement, answer and consent before anything is sent.")}${empty("Pick a job to review", "Open a role from Jobs, then choose Review & prepare.", `<a class="btn primary" href="#/jobs">Browse jobs</a>`)}`;
     const fields = app?.fieldResults || [];
     const unresolved = fields.filter((field) => field.status === "unresolved");
     const dryRun = state.extension?.settings?.tailoringDryRun !== false;
@@ -445,16 +459,21 @@ const views = {
       ["Resume verified", /verified|attached/i.test(app?.resumeStatus || "")],
       ["No unresolved fields", Boolean(app) && !unresolved.length],
       ["Consent items cleared", Boolean(app) && !(app.consentItems || []).length],
-      ["Dry run is on", dryRun]
+      ["Dry run safety on", dryRun]
     ];
     const done = checks.filter(([, ok]) => ok).length;
-    return `<div class="review-head">${avatar(job?.company || app.company, "lg")}<div><p class="eyebrow">${esc(job?.company || app.company)}</p><h1>${esc(job?.title || app.role)}</h1><p>${app ? pill(statusOf(app)) : ""} ${esc(app?.detail || "Review before anything is sent.")}</p></div>${job && canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn primary" data-prepare="${esc(job.id)}" ${state.connected && !job.match.blockers.length ? "" : "disabled"}>${icon("play")}Prepare in dry run</button>` : ""}</div>${connectNote()}
+    const targetUrl = job?.url || app?.url || "";
+    const actions = [
+      job && canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn primary" data-prepare="${esc(job.id)}" ${state.connected && !job.match.blockers.length ? "" : "disabled"}>${icon("play", 15)}Prepare in dry run</button>` : "",
+      targetUrl ? `<a class="btn" href="${esc(targetUrl)}" target="_blank" rel="noreferrer">${icon("external", 15)}Open posting</a>` : ""
+    ].join("");
+    return `<div class="review-head">${avatar(job?.company || app.company, "lg")}<div><p class="eyebrow">${esc(job?.company || app.company)}</p><h1>${esc(job?.title || app.role)}</h1><p>${app ? pill(statusOf(app)) : ""} ${esc(app?.detail || "Review requirements and resume diff before submitting.")}</p></div><div class="head-actions">${actions}</div></div>${connectNote()}
       <div class="review-grid">
         <section class="panel checklist"><div class="panel-head"><h2>Final checklist</h2>${ring(Math.round((done / checks.length) * 100), 48)}</div><ul class="checks">${checks.map(([label, ok]) => `<li class="${ok ? "ok" : ""}">${icon(ok ? "check" : "clock")}<span>${esc(label)}</span></li>`).join("")}</ul></section>
-        ${section("Requirements", job ? `${job.match.blockers.length ? `<h3>Blockers</h3>${listItems(job.match.blockers, "", "bad")}` : ""}<div class="two-col"><div><h3>Matched</h3>${listItems(job.match.matched, "No verified matches yet.")}</div><div><h3>Gaps</h3>${listItems(job.match.gaps, "No gaps found.", "bad")}</div></div>` : "<p class='caption'>The live posting is not loaded.</p>")}
-        ${section("Resume changes", (app?.resumeDiff || []).slice(0, 8).map((item) => `<div class="diff"><del>${esc(item.before || item.original || "")}</del><ins>${esc(item.after || item.tailored || item.text || "")}</ins></div>`).join("") || "<p class='caption'>No tailored resume yet. Prepare a dry run to create and verify one.</p>")}
-        ${section("Fields", fields.length ? `<div class="field-table">${fields.slice(0, 30).map((field) => `<div class="field-row"><span>${esc(field.label)}</span>${field.status === "filled" ? badge("Filled", "ok") : field.status === "unresolved" ? badge(field.reason || "Needs you", "warn") : badge("Optional", "neutral")}</div>`).join("")}</div>` : "<p class='caption'>Field results appear after a dry run.</p>")}
+        ${section("Requirements", job ? `${job.match.blockers.length ? `<h3>Blockers</h3>${listItems(job.match.blockers, "", "bad")}` : ""}<div class="two-col"><div><h3>Matched</h3>${listItems(job.match.matched, "No verified matches yet.")}</div><div><h3>Gaps</h3>${listItems(job.match.gaps, "No gaps found.", "bad")}</div></div>` : "<p class='caption'>Open this role from Jobs to view live posting requirements.</p>")}
+        ${section("Resolve Unanswered Questions", unresolved.length ? `<div class="stack-sm">${unresolved.map((field, idx) => `<form class="inline-resolve" data-save-field-answer><input type="hidden" name="questionLabel" value="${esc(field.label)}"><label class="stack-label"><span>${esc(field.label)} <small>(${esc(field.reason || "Needs answer")})</small></span><div class="inline-row"><input name="answer" placeholder="Type your verified answer to save to Vault" required><button class="btn small primary" type="submit" ${IN_EXTENSION ? "" : "disabled"}>Save</button></div></label></form>`).join("")}</div>` : "<p class='caption'>No unresolved screening questions right now.</p>")}
         ${section("Consent items", (app?.consentItems || []).map((item) => `<div class="kv"><span>${esc(item.label)}</span>${IN_EXTENSION ? `<button class="btn small" data-consent="${esc(item.key)}">I consent</button>` : "<small>Confirm in the extension Hub</small>"}</div>`).join("") || "<p class='caption'>None recorded. Consent is never accepted automatically.</p>")}
+        ${section("Resume changes", (app?.resumeDiff || []).slice(0, 8).map((item) => `<div class="diff"><del>${esc(item.before || item.original || "")}</del><ins>${esc(item.after || item.tailored || item.text || "")}</ins></div>`).join("") || "<p class='caption'>No tailored resume yet. Prepare a dry run or tailor in Resume &amp; Cover.</p>")}
         ${section("Submission receipt", (app?.receipt?.fields || app?.fieldsReceipt || []).map((field) => `<div class="kv"><span>${esc(field.label)}</span><strong>${esc(field.value)}</strong></div>`).join("") || "<p class='caption'>A receipt appears after a verified submission.</p>")}
       </div>`;
   },
@@ -467,27 +486,97 @@ const views = {
       .sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
     const counts = Object.fromEntries(tabs.map((tab) => [tab, tab === "All" ? apps().length : apps().filter((app) => statusOf(app) === tab).length]));
     const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${counts[status]}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => `<article class="board-card">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${app.holdReason ? badge(holdLabel(app), "warn") : ""}</div></article>`).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
-    return `${pageHead("Tracker", "Update stages directly. Applied or skipped roles stay hidden from Jobs.", `<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">List</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`)}${connectNote()}${liveRunCard()}
+    const headActions = `${canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn primary small" data-action="open-log-app-modal">${icon("plus", 14)}Log application</button>` : ""}<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">List</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`;
+    return `${pageHead("Tracker", "Every application with stage controls, receipts, and automatic Jobs exclusion.", headActions)}${connectNote()}${liveRunCard()}
       <div class="tracker-tools"><div class="tabs" role="tablist" aria-label="Application status">${tabs.map((tab) => `<button role="tab" aria-selected="${tab === state.trackerTab}" data-tab="${tab}">${tab}<span>${counts[tab]}</span></button>`).join("")}</div><label class="search compact">${icon("search")}<span class="sr-only">Search tracker</span><input id="tracker-search" value="${esc(state.trackerQuery)}" placeholder="Search company or role"></label></div>
-      ${state.trackerView === "board" ? `<div class="board">${board}</div>` : `<section class="panel flush">${items.map(applicationRow).join("") || empty(`Nothing in ${state.trackerTab}`, "Applications move here as Jobify prepares them.")}</section>`}`;
+      ${state.trackerView === "board" ? `<div class="board">${board}</div>` : `<section class="panel flush">${items.map(applicationRow).join("") || empty(`Nothing in ${state.trackerTab}`, "Applications move here as Jobify prepares them, or log external roles above.")}</section>`}`;
   },
   resume() {
     const resumes = state.extension?.tailoredResumes || [];
-    const std1 = state.connected && canUse("JOBIFY_WEB_GET_RESUME_PDF") ? `<button class="btn primary small" data-download-pdf="one_page">${icon("download", 14)}Download 1-Page PDF</button>` : `<a class="btn primary small" href="/api/resume/standard?variant=1page&download=1">${icon("download", 14)}Download 1-Page PDF</a>`;
-    const std2 = state.connected && canUse("JOBIFY_WEB_GET_RESUME_PDF") ? `<button class="btn small" data-download-pdf="master">${icon("download", 14)}Download Master PDF</button>` : `<a class="btn small" href="/api/resume/standard?variant=master&download=1">${icon("download", 14)}Download Master PDF</a>`;
-    return `${pageHead("Resume Lab", "Standard and tailored 1-page PDFs verified against your evidence bank.")}${connectNote()}
-      <section class="panel standard-res-panel"><div class="panel-head"><h2>Verified Base Resumes</h2><div class="head-actions">${std1}${std2}</div></div><p class="caption">Every tailored application compares claims against your evidence bank before compiling a 1-page PDF.</p></section>
-      <div class="card-grid">${resumes.slice(0, 24).map((item) => `<article class="panel resume-card">${avatar(item.company || "Resume", "sm")}<div><strong>${esc(item.company || item.jobTitle || "Tailored resume")}</strong><small>${esc(item.fileName || "")}</small><small>${esc(when(item.createdAt))}</small></div><div class="resume-actions">${badge(item.verification?.passed === false ? "Needs review" : "Verified", item.verification?.passed === false ? "warn" : "ok")}${item.id && canUse("JOBIFY_WEB_GET_RESUME_PDF") ? `<button class="btn small" data-download-pdf="${esc(item.id)}" data-company="${esc(item.company || "")}">${icon("download", 14)}PDF</button>` : ""}</div></article>`).join("") || `<section class="panel">${empty("No tailored resumes yet", "Prepare a job in dry run and the verified PDF appears here.", `<a class="btn primary" href="#/jobs">Find a job</a>`)}</section>`}</div>`;
+    const tabs = [["list", "Resumes"], ["tailor", "Tailor for Job"], ["cover", "Cover Letter"]];
+    const std1 = state.connected && canUse("JOBIFY_WEB_GET_RESUME_PDF") ? `<button class="btn primary small" data-download-pdf="one_page">${icon("download", 14)}1-Page PDF</button>` : `<a class="btn primary small" href="/api/resume/standard?variant=1page&download=1">${icon("download", 14)}1-Page PDF</a>`;
+    const std2 = state.connected && canUse("JOBIFY_WEB_GET_RESUME_PDF") ? `<button class="btn small" data-download-pdf="master">${icon("download", 14)}Master PDF</button>` : `<a class="btn small" href="/api/resume/standard?variant=master&download=1">${icon("download", 14)}Master PDF</a>`;
+
+    let bodyHtml = "";
+    if (state.resumeTab === "list") {
+      bodyHtml = `<section class="panel standard-res-panel"><div class="panel-head"><h2>Verified Base Resumes</h2><div class="head-actions">${std1}${std2}</div></div><p class="caption">Every tailored PDF is verified against your local evidence bank and strictly formatted to 1 page.</p></section>
+        <div class="card-grid">${resumes.slice(0, 24).map((item) => `<article class="panel resume-card">${avatar(item.company || "Resume", "sm")}<div><strong>${esc(item.company || item.jobTitle || "Tailored resume")}</strong><small>${esc(item.fileName || "")}</small><small>${esc(when(item.createdAt))}</small></div><div class="resume-actions">${badge(item.verification?.passed === false ? "Needs review" : item.atsScore ? `${item.atsScore}% ATS` : "Verified", item.verification?.passed === false ? "warn" : "ok")}${item.id && canUse("JOBIFY_WEB_GET_RESUME_PDF") ? `<button class="btn small" data-download-pdf="${esc(item.id)}" data-company="${esc(item.company || "")}">${icon("download", 14)}PDF</button>` : ""}</div></article>`).join("") || `<section class="panel">${empty("No tailored resumes yet", "Switch to Tailor for Job or click Tailor PDF on any job posting.", `<button class="btn primary" data-resume-tab="tailor">Tailor for a job</button>`)}</section>`}</div>`;
+    } else if (state.resumeTab === "tailor") {
+      const td = state.tailorDraft;
+      bodyHtml = `<div class="two-pane">
+        <form id="tailor-resume-form" class="panel"><div class="panel-head"><h2>Target Role</h2></div>
+          <div class="form-grid">
+            <label>Company<input name="company" value="${esc(td.company)}" placeholder="e.g. Stripe" required></label>
+            <label>Role title<input name="title" value="${esc(td.title)}" placeholder="e.g. Software Engineer" required></label>
+            <label class="span-2">Job description<textarea name="description" rows="9" placeholder="Paste the full job description..." required>${esc(td.description)}</textarea></label>
+          </div>
+          <div class="form-actions"><button class="btn primary" type="submit" ${td.busy || !state.connected ? "disabled" : ""}>${icon("resume", 15)}${td.busy ? "Tailoring & verifying..." : "Tailor Verified 1-Page PDF"}</button></div>
+        </form>
+        <section class="panel"><div class="panel-head"><h2>Verification Output</h2>${td.result?.pdfBase64 ? `<button class="btn primary small" data-action="dl-tailor-draft">${icon("download", 14)}Download PDF</button>` : ""}</div>
+          ${td.error ? `<div class="notice danger">${icon("alert")}<div>${esc(td.error)}</div></div>` : ""}
+          ${td.result ? `<p><strong>${esc(td.result.fileName || "Tailored_Resume.pdf")}</strong> · ${badge(td.result.verification?.passed === false ? "Held" : "Verified", td.result.verification?.passed === false ? "warn" : "ok")} ${td.result.record?.atsScore ? badge(`${td.result.record.atsScore}% ATS`, "info") : ""}</p><div class="stack-sm">${(td.result.diff || td.result.record?.diff || []).slice(0, 6).map((item) => `<div class="diff"><del>${esc(item.before || item.original || "")}</del><ins>${esc(item.after || item.tailored || item.text || "")}</ins></div>`).join("") || "<p class='caption'>Compiled cleanly with verified bullets.</p>"}</div>` : "<p class='caption'>Run tailoring to generate a verified 1-page PDF and inspect every changed bullet.</p>"}
+        </section>
+      </div>`;
+    } else {
+      const cd = state.coverDraft;
+      bodyHtml = `<div class="two-pane">
+        <form id="cover-letter-form" class="panel"><div class="panel-head"><h2>Cover Letter Brief</h2></div>
+          <div class="form-grid">
+            <label>Company<input name="company" value="${esc(cd.company)}" placeholder="e.g. Anthropic" required></label>
+            <label>Role title<input name="title" value="${esc(cd.title)}" placeholder="e.g. AI Evaluation Engineer" required></label>
+            <label class="span-2">Tone<select name="tone">${["Concise & Technical", "Enthusiastic & Builder-Focused", "Executive & Impact-Driven"].map((t) => `<option value="${esc(t)}" ${cd.tone === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+            <label class="span-2">Job description<textarea name="description" rows="7" placeholder="Paste the job description..." required>${esc(cd.description)}</textarea></label>
+          </div>
+          <div class="form-actions"><button class="btn primary" type="submit" ${cd.busy || !state.connected ? "disabled" : ""}>${cd.busy ? "Drafting..." : "Generate Grounded Cover Letter"}</button></div>
+        </form>
+        <section class="panel"><div class="panel-head"><h2>Draft &amp; PDF</h2>${cd.text ? `<button class="btn primary small" data-action="dl-cover-pdf">${icon("download", 14)}Compile PDF</button>` : ""}</div>
+          ${cd.error ? `<div class="notice danger">${icon("alert")}<div>${esc(cd.error)}</div></div>` : ""}
+          <label class="stack-label"><span>Editable draft</span><textarea id="cover-draft-editor" rows="13" placeholder="Generated cover letter appears here...">${esc(cd.text)}</textarea></label>
+        </section>
+      </div>`;
+    }
+    return `${pageHead("Resume & Cover", "Tailor 1-page resumes and cover letters grounded strictly in your verified evidence.")}${connectNote()}
+      <div class="tabs subtabs" role="tablist" aria-label="Resume tools">${tabs.map(([id, label]) => `<button role="tab" aria-selected="${state.resumeTab === id}" data-resume-tab="${id}">${label}</button>`).join("")}</div>
+      ${bodyHtml}`;
+  },
+  interview() {
+    const pd = state.prepDraft;
+    const prep = pd.result?.prep || state.extension?.interviewPreps?.[0]?.prep || null;
+    const prepMeta = pd.result?.record || state.extension?.interviewPreps?.[0] || null;
+    return `${pageHead("Interview Prep", "Role-specific technical questions, STAR stories, and pitch grounded in your real work.")}${connectNote()}
+      <div class="two-pane">
+        <form id="interview-prep-form" class="panel"><div class="panel-head"><h2>Prepare for a Role</h2></div>
+          <div class="form-grid">
+            <label>Company<input name="company" value="${esc(pd.company)}" placeholder="e.g. Databricks" required></label>
+            <label>Role title<input name="title" value="${esc(pd.title)}" placeholder="e.g. Software Engineer" required></label>
+            <label class="span-2">Job description<textarea name="description" rows="7" placeholder="Paste the job description or key requirements..." required>${esc(pd.description)}</textarea></label>
+          </div>
+          <div class="form-actions"><button class="btn primary" type="submit" ${pd.busy || !state.connected ? "disabled" : ""}>${icon("interview", 15)}${pd.busy ? "Building prep kit..." : "Generate Interview Prep"}</button></div>
+        </form>
+        <div class="stack">
+          ${pd.error ? `<div class="notice danger">${icon("alert")}<div>${esc(pd.error)}</div></div>` : ""}
+          ${prep ? `
+            ${section(`Elevator Pitch${prepMeta?.company ? ` · ${prepMeta.company}` : ""}`, `<p>${esc(prep.elevatorPitch || "")}</p>`)}
+            ${section("Technical Questions", (prep.technicalQuestions || []).slice(0, 5).map((q) => `<div class="prep-item"><strong>${esc(q.question || q)}</strong>${q.talkingPoints || q.answer ? `<p class="caption">${esc(q.talkingPoints || q.answer)}</p>` : ""}</div>`).join("") || "<p class='caption'>None generated.</p>")}
+            ${section("Behavioral Stories", (prep.behavioralStories || []).slice(0, 4).map((s) => `<div class="prep-item"><strong>${esc(s.prompt || s.title || s)}</strong>${s.story || s.star ? `<p class="caption">${esc(s.story || s.star)}</p>` : ""}</div>`).join("") || "<p class='caption'>None generated.</p>")}
+            ${section("Questions to Ask", listItems((prep.questionsToAsk || []).slice(0, 5).map((q) => (typeof q === "string" ? q : q.question || "")), "None generated."))}
+          ` : section("Prep Kit", empty("No prep generated yet", "Enter a company and job description to build grounded talking points and technical Q&A."))}
+        </div>
+      </div>`;
   },
   profile() {
     const data = profile();
-    if (!data) return `${pageHead("Profile & Evidence", "One verified profile powers every application.")}${connectNote()}`;
+    if (!data) return `${pageHead("Profile & Vault", "One verified profile and answer vault powers every application.")}${connectNote()}`;
     const p = data.personal || {};
     const w = data.workAuthAndEEO || {};
+    const creds = state.extension?.credentials || {};
+    const savedAnswers = state.extension?.savedAnswers || [];
+    const tabs = [["identity", "Identity & Work Auth"], ["experience", "Experience & Skills"], ["answers", `Saved Answers (${savedAnswers.length})`], ["logins", "Portal Logins"]];
     const canSave = state.connected && canUse("JOBIFY_WEB_UPDATE_PROFILE");
-    return `${pageHead("Profile & Evidence", "Edit the core details Jobify uses to fill forms and evaluate sponsorship.", canUse("JOBIFY_WEB_OPEN_HUB") ? `<button class="btn" data-action="hub">Experience &amp; Answers Vault</button>` : "")}
-      <div class="profile-hero panel">${avatar(p.fullName || "You", "xl")}<div><h2>${esc(p.fullName || "Your profile")}</h2><p>${esc(p.headline || p.currentTitle || "")}</p><small>${esc(p.locationDisplay || [p.city, p.stateCode].filter(Boolean).join(", "))}</small></div></div>
-      <form id="profile-edit-form" class="two-pane">
+
+    let tabBody = "";
+    if (state.profileTab === "identity") {
+      tabBody = `<form id="profile-edit-form" class="two-pane">
         ${section("Contact & Links", `<div class="form-grid">
           <label>First name<input name="firstName" value="${esc(p.firstName || "")}"></label>
           <label>Last name<input name="lastName" value="${esc(p.lastName || "")}"></label>
@@ -502,15 +591,47 @@ const views = {
           <label>Visa status<input name="visaStatus" value="${esc(w.visaStatus || "")}" placeholder="e.g. F-1 OPT, H-1B"></label>
           <label>Require sponsorship<select name="requireSponsorship"><option value="Yes" ${w.requireSponsorship === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.requireSponsorship === "No" ? "selected" : ""}>No</option><option value="" ${!w.requireSponsorship ? "selected" : ""}>Not set</option></select></label>
           <label>Years experience<input name="yearsOfExperienceRange" value="${esc(p.yearsOfExperienceRange || "")}" placeholder="e.g. about 3 years"></label>
+          <label class="span-2">Desired salary<input name="desiredSalaryDisplay" value="${esc(w.desiredSalaryDisplay || "")}" placeholder="e.g. $140,000 - $170,000"></label>
         </div><div class="form-actions"><button class="btn primary" type="submit" ${canSave ? "" : "disabled"}>Save profile</button></div>`)}
-        ${section("Experience", (data.workExperience || []).map((exp) => `<div class="exp">${avatar(exp.company, "sm")}<div><strong>${esc(exp.title)}</strong><small>${esc(exp.company)} · ${esc(exp.period || "")}</small></div></div>`).join("") || "<p class='caption'>No experience saved.</p>")}
-        ${section("Skills", `<div class="skill-row wrap">${Object.values(data.skillsCategories || {}).flat().slice(0, 40).map((skill) => `<span class="skill">${esc(skill)}</span>`).join("") || "<p class='caption'>No skills saved.</p>"}</div>`)}
       </form>`;
+    } else if (state.profileTab === "experience") {
+      tabBody = `<div class="two-pane">
+        ${section("Work Experience", (data.workExperience || []).map((exp) => `<div class="exp-card"><div class="exp">${avatar(exp.company, "sm")}<div><strong>${esc(exp.title)}</strong><small>${esc(exp.company)} · ${esc(exp.period || `${exp.startDateDisplay || ""} – ${exp.endDateDisplay || ""}`)}</small></div></div>${(exp.highlights || []).length ? `<ul class="bullet-list">${exp.highlights.slice(0, 5).map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` : ""}</div>`).join("") || "<p class='caption'>No experience saved.</p>")}
+        <div class="stack">
+          ${section("Projects", (data.projects || []).map((pr) => `<div class="prep-item"><strong>${esc(pr.name)}</strong><small>${esc(pr.stack || "")}</small>${(pr.bullets || []).length ? `<ul class="bullet-list">${pr.bullets.slice(0, 3).map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}</div>`).join("") || "<p class='caption'>No projects saved.</p>")}
+          ${section("Verified Skills", `<div class="skill-row wrap">${Object.values(data.skillsCategories || {}).flat().slice(0, 60).map((skill) => `<span class="skill">${esc(skill)}</span>`).join("") || "<p class='caption'>No skills saved.</p>"}</div>`)}
+        </div>
+      </div>`;
+    } else if (state.profileTab === "answers") {
+      tabBody = `<div class="two-pane">
+        <form id="saved-answer-form" class="panel"><div class="panel-head"><h2>Add Screening Answer</h2></div>
+          <label class="stack-label"><span>Question / keyword label</span><input name="questionLabel" placeholder="e.g. Why are you interested in this role?" required></label>
+          <label class="stack-label"><span>Verified answer</span><textarea name="answer" rows="5" placeholder="Write the exact answer Jobify should reuse..." required></textarea></label>
+          <div class="form-actions"><button class="btn primary small" type="submit" ${IN_EXTENSION ? "" : "disabled"}>${icon("plus", 14)}Save answer</button></div>
+        </form>
+        ${section("Saved Answers Vault", savedAnswers.length ? `<div class="stack-sm">${savedAnswers.map((sa) => `<article class="sa-item"><div><strong>${esc(sa.questionLabel || "Question")}</strong><p class="caption">${esc(sa.answer || "")}</p></div>${IN_EXTENSION ? `<button class="icon-btn ghost small" data-del-answer="${esc(sa.id)}" aria-label="Delete saved answer">${icon("trash", 15)}</button>` : ""}</article>`).join("")}</div>` : "<p class='caption'>No saved screening answers yet.</p>")}
+      </div>`;
+    } else {
+      tabBody = `<div class="two-pane">
+        <form id="credentials-form" class="panel"><div class="panel-head"><h2>Career Portal Account</h2></div>
+          <p class="caption">Stored locally in Chrome extension storage. Never sent to web pages or tracked in git.</p>
+          <label class="stack-label"><span>Portal email</span><input name="portalEmail" type="email" value="${esc(creds.portalEmail || p.email || "")}" placeholder="you@example.com"></label>
+          <label class="stack-label"><span>Portal password</span><input name="portalPassword" type="password" placeholder="${creds.portalPassword ? "Saved — enter new password to update" : "Set portal password"}" autocomplete="new-password"></label>
+          <div class="form-actions"><button class="btn primary small" type="submit" ${IN_EXTENSION ? "" : "disabled"}>Save credentials</button></div>
+        </form>
+        ${section("Trusted Password Hosts", (creds.trustedPasswordHosts || []).length ? `<div class="skill-row wrap">${creds.trustedPasswordHosts.map((h) => `<span class="skill">${esc(h)}</span>`).join("")}</div>` : "<p class='caption'>Standard ATS domains are trusted automatically. Custom career domains ask for approval first.</p>")}
+      </div>`;
+    }
+
+    return `${pageHead("Profile & Vault", "Manage your verified identity, work authorization, screening answers, and portal logins in one place.")}
+      <div class="profile-hero panel">${avatar(p.fullName || "You", "xl")}<div><h2>${esc(p.fullName || "Your profile")}</h2><p>${esc(p.headline || p.currentTitle || "")}</p><small>${esc(p.locationDisplay || [p.city, p.stateCode].filter(Boolean).join(", "))}</small></div></div>
+      <div class="tabs subtabs" role="tablist" aria-label="Profile sections">${tabs.map(([id, label]) => `<button role="tab" aria-selected="${state.profileTab === id}" data-profile-tab="${id}">${label}</button>`).join("")}</div>
+      ${tabBody}`;
   },
   sources() {
     const health = state.feed?.health || [];
     const totalSources = JOB_SOURCES.length + (IN_EXTENSION ? state.customSources.length : 0);
-    return `${pageHead("Source Health", `${feedSummary(state.feed).healthy} of ${totalSources} sources are healthy. Last checked ${when(state.feed?.fetchedAt)}.`, `<button class="btn primary" data-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh")}Check again</button>`)}${progressBar()}
+    return `${pageHead("Source Health", `${feedSummary(state.feed).healthy} of ${totalSources} sources are healthy. Last checked ${when(state.feed?.fetchedAt)}.`, `<button class="btn primary" data-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh", 15)}Check again</button>`)}${progressBar()}
       ${IN_EXTENSION ? `<form class="quick-url" data-add-source>
         <label class="sr-only" for="custom-source-type">Board type</label>
         <select id="custom-source-type" name="type"><option value="greenhouse">Greenhouse</option><option value="ashby">Ashby</option><option value="lever">Lever</option></select>
@@ -525,16 +646,17 @@ const views = {
     const settings = state.extension?.settings || {};
     const dryRunOn = settings.tailoringDryRun !== false;
     const canSave = state.connected && canUse("JOBIFY_WEB_UPDATE_SETTINGS");
-    return `${pageHead("Settings", "Theme, safety gates, and local feed caches.")}
+    return `${pageHead("Settings", "Theme, safety gates, backup & restore, and local redacted diagnostics.")}
       <div class="two-pane">
-        ${section("Appearance", `<div class="segmented" role="group" aria-label="Theme">${[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([value, label]) => `<button data-theme-choice="${value}" aria-pressed="${local.get("themeChoice", "system") === value}">${label}</button>`).join("")}</div><p class="caption" style="margin-top:10px;">Keyboard shortcuts: <kbd>/</kbd> Search jobs · <kbd>⌘K</kbd> Command palette · <kbd>g</kbd> <kbd>j</kbd> Jobs</p>`)}
+        ${section("Appearance", `<div class="segmented" role="group" aria-label="Theme">${[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([value, label]) => `<button data-theme-choice="${value}" aria-pressed="${local.get("themeChoice", "system") === value}">${label}</button>`).join("")}</div><p class="caption" style="margin-top:10px;">Shortcuts: <kbd>/</kbd> Search jobs · <kbd>⌘K</kbd> Command palette · <kbd>g</kbd> <kbd>j</kbd> Jobs</p>`)}
         <form id="settings-safety-form" class="panel"><div class="panel-head"><h2>Automation Safety</h2>${badge(dryRunOn ? "Dry run ON" : "Dry run OFF", dryRunOn ? "ok" : "warn")}</div>
           <label class="toggle-row"><input type="checkbox" name="tailoringDryRun" ${dryRunOn ? "checked" : ""}><span><strong>Dry run mode</strong><small>Always hold before final submit so you can inspect the tailored resume and answers.</small></span></label>
-          <label class="toggle-row"><input type="checkbox" name="allowSeniorTitles" ${settings.allowSeniorTitles ? "checked" : ""}><span><strong>Allow Senior / Staff titles</strong><small>Turn off to hold roles above your saved years of experience.</small></span></label>
-          <label class="stack-label">Gemini API key (stored locally in Chrome)<input name="geminiApiKey" type="password" placeholder="${settings.geminiApiKey ? "Saved — enter new key to replace" : "AIza..."}" autocomplete="off"></label>
+          <label class="toggle-row"><input type="checkbox" name="allowSeniorTitles" ${settings.allowSeniorTitles ? "checked" : ""}><span><strong>Allow Senior / Staff titles</strong><small>Turn off to hold roles above your verified years of experience.</small></span></label>
+          <label class="stack-label"><span>Gemini API key (stored locally in Chrome)</span><input name="geminiApiKey" type="password" placeholder="${settings.geminiApiKey ? "Saved — enter new key to replace" : "AIza..."}" autocomplete="off"></label>
           <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save safety settings</button></div>
         </form>
-        ${section("Local Data", `<p class="caption">The job cache stores public ATS postings only (${plural(state.feed?.jobs?.length || 0, "cached role")}). Applied/hidden filters: ${state.manualApplied.length} manual applied, ${state.hiddenIds.size} hidden.</p><div class="head-actions"><button class="btn small" data-action="clear-cache">Refresh &amp; clear job cache</button>${state.hiddenIds.size || state.manualApplied.length ? `<button class="btn small ghost" data-action="clear-hidden">Restore hidden jobs</button>` : ""}</div>`)}
+        ${section("Local Data & Backup", `<p class="caption">Cached live roles: ${plural(state.feed?.jobs?.length || 0, "role")}. Manual applied: ${state.manualApplied.length}, hidden: ${state.hiddenIds.size}.</p><div class="head-actions"><button class="btn small" data-action="clear-cache">Refresh &amp; clear job cache</button>${state.hiddenIds.size || state.manualApplied.length ? `<button class="btn small ghost" data-action="clear-hidden">Restore hidden jobs</button>` : ""}${IN_EXTENSION ? `<button class="btn small" data-action="export-backup">${icon("download", 14)}Export JSON</button><label class="btn small" for="import-backup-file">Import JSON<input id="import-backup-file" type="file" accept="application/json" hidden></label>` : ""}</div>`)}
+        ${IN_EXTENSION ? section("Local Diagnostics (Redacted)", state.diagnostics.length ? `<div class="diag-list">${state.diagnostics.slice(-10).reverse().map((d) => `<div class="kv"><span><strong>${esc(d.scope)}</strong> · ${esc(d.message)}</span><small>${esc(ago(d.at))}</small></div>`).join("")}</div>` : "<p class='caption'>No recent warnings or errors recorded.</p>", `<button class="btn small ghost" data-action="load-diagnostics">Refresh log</button>`) : ""}
       </div>`;
   }
 };
@@ -555,9 +677,9 @@ function applicationRow(app) {
     canUse("JOBIFY_WEB_UPSERT_APPLICATION")
       ? `<select class="stage-select" data-app-status="${esc(app.id)}" aria-label="Status for ${esc(app.role || "application")} at ${esc(app.company || "")}">${stageOptions}</select>`
       : "",
-    app.url ? `<a class="icon-btn small" href="${esc(app.url)}" target="_blank" rel="noreferrer" aria-label="Open posting">${icon("external", 16)}</a>` : "",
+    app.url ? `<a class="icon-btn ghost small" href="${esc(app.url)}" target="_blank" rel="noreferrer" aria-label="Open posting">${icon("external", 15)}</a>` : "",
     ...(app.consentItems || []).slice(0, 1).map((item) => (IN_EXTENSION ? `<button class="btn small" data-consent="${esc(item.key)}" title="${esc(item.label)}">I consent</button>` : "")),
-    status === "Needs You" && canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small ghost" data-skip-app="${esc(app.id)}">Skip</button>` : ""
+    canUse("JOBIFY_WEB_DELETE_APPLICATION") ? `<button class="icon-btn ghost small" data-del-app="${esc(app.id)}" aria-label="Delete ${esc(app.role || "application")}">${icon("trash", 15)}</button>` : ""
   ].join("");
   return `<article class="app-row ${open ? "open" : ""}"><button class="app-main" data-expand="${esc(app.id)}" aria-expanded="${open}">${avatar(app.company)}<span class="app-text"><strong>${esc(app.role || "Role")}</strong><small>${esc(app.company || "Company")}${app.location ? ` · ${esc(app.location)}` : ""}</small></span><span class="app-status">${pill(status)}${app.holdReason ? `<small>${esc(holdLabel(app))}</small>` : ""}</span><span class="app-time">${esc(ago(app.updatedAt))}</span></button><div class="app-actions">${actions}</div>
     ${open ? `<div class="app-expand">${app.detail ? `<p>${esc(app.detail)}</p>` : ""}<div class="two-col"><div><h3>Timeline</h3>${timeline.length ? `<ol class="timeline">${timeline.map((item) => `<li><time>${esc(when(item.date))}</time>${esc(item.event)}</li>`).join("")}</ol>` : "<p class='caption'>No events yet.</p>"}</div><div><h3>Fields</h3>${fields.length ? `<p class="caption">${fields.filter((f) => f.status === "filled").length} filled · ${fields.filter((f) => f.status === "unresolved").length} need you</p>${fields.filter((f) => f.status === "unresolved").slice(0, 5).map((f) => `<div class="kv"><span>${esc(f.label)}</span><small>${esc(f.reason)}</small></div>`).join("")}` : "<p class='caption'>No field results recorded.</p>"}</div></div><div class="detail-actions">${app.resumeUsed ? badge(app.resumeUsed) : ""}<a class="btn small" href="#/review">Open review</a></div></div>` : ""}</article>`;
@@ -569,10 +691,11 @@ function renderChrome() {
     const count = id === "tracker" ? apps().filter((app) => statusOf(app) === "Needs You").length : 0;
     return `<a href="#/${id}" ${state.route === id ? 'aria-current="page"' : ""}>${icon(name)}<span>${label}</span>${count ? `<b class="count">${count}</b>` : ""}</a>`;
   }).join("")}`).join("");
-  $("#sidebar").innerHTML = `<a class="brand" href="#/jobs">${icon("logo", 22)}<span>Jobify</span></a><nav aria-label="Main">${nav}</nav>${run}${canUse("JOBIFY_WEB_OPEN_HUB") && IN_EXTENSION ? `<button class="side-link" data-action="hub">${icon("settings", 16)}Advanced vault</button>` : ""}<p class="sidebar-note">${icon("shield")}<span>Dry run stays on until you change it.</span></p>`;
+  const dryRunOn = state.extension?.settings?.tailoringDryRun !== false;
+  $("#sidebar").innerHTML = `<a class="brand" href="#/jobs"><span class="brand-mark">${icon("logo", 16)}</span><span>Jobify</span></a><nav aria-label="Main">${nav}</nav>${run}<a class="sidebar-safety" href="#/settings">${icon("shield", 15)}<span>${dryRunOn ? "Dry run active" : "Dry run off"}</span></a>`;
   const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-  const dry = state.extension?.settings ? (state.extension.settings.tailoringDryRun === false ? badge("Dry run off", "warn") : badge("Dry run on", "ok")) : "";
-  $("#topbar").innerHTML = `<button class="icon-btn menu-btn" data-action="menu" aria-label="Open navigation">${icon("menu")}</button><button class="command-btn" data-action="palette">${icon("search")}<span>Search or jump to</span><kbd>⌘K</kbd></button><span class="top-right">${dry}<span class="connection ${state.connected ? "on" : ""}"><i></i>${state.connected ? "Extension connected" : "Extension offline"}</span><button class="icon-btn" data-action="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon")}</button></span>`;
+  const dry = state.extension?.settings ? (dryRunOn ? badge("Dry run on", "ok") : badge("Dry run off", "warn")) : "";
+  $("#topbar").innerHTML = `<button class="icon-btn menu-btn" data-action="menu" aria-label="Open navigation">${icon("menu")}</button><button class="command-btn" data-action="palette">${icon("search", 15)}<span>Search or jump to...</span><kbd>⌘K</kbd></button><span class="top-right">${dry}<span class="connection ${state.connected ? "on" : ""}"><i></i>${state.connected ? "Connected" : "Offline"}</span><button class="icon-btn" data-action="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon", 16)}</button></span>`;
 }
 
 function updateJobsPartial() {
@@ -613,12 +736,14 @@ function toast(message, undo) {
 }
 
 async function fetchScoresFromExtension() {
-  if (!IN_EXTENSION) return;
+  if (!state.connected) return;
   try {
-    const ranked = await chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 5000 } });
-    state.scores = new Map((ranked?.jobs || []).filter((job) => job.match).map((job) => [job.id, job.match]));
+    const resp = await extensionRequest("JOBIFY_WEB_GET_SCORES", {}, 15000);
+    if (resp?.ok && Array.isArray(resp.scores)) {
+      state.scores = new Map(resp.scores);
+    }
   } catch (err) {
-    console.warn("Could not score refreshed jobs", err);
+    console.warn("Could not fetch job scores", err);
   }
 }
 
@@ -666,6 +791,10 @@ async function syncExtension() {
       state.extension = response?.state || null;
       state.run = response?.autoApplyStatus || state.run;
       await fetchScoresFromExtension();
+      if (IN_EXTENSION) {
+        const diag = await extensionRequest("GET_DIAGNOSTICS_LOG").catch(() => null);
+        if (diag?.ok && Array.isArray(diag.entries)) state.diagnostics = diag.entries;
+      }
     }
   } catch {
     state.connected = false;
@@ -770,6 +899,15 @@ function openModal(html) {
   modal.showModal();
 }
 
+function openUrlModal() {
+  openModal(`<h2>Prepare any job URL</h2><p class="caption">Paste any Greenhouse, Ashby, Lever, Workday, iCIMS, or company career posting URL. Jobify will tailor a verified 1-page resume and prepare the application in dry run.</p><form data-url-prepare><label class="stack-label"><span>Job posting URL</span><input id="modal-job-url" type="url" placeholder="https://..." required></label><div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button><button class="btn primary" type="submit">${icon("play", 14)}Prepare in dry run</button></div></form>`);
+  $("#modal-job-url")?.focus();
+}
+
+function openLogAppModal() {
+  openModal(`<h2>Log external application</h2><p class="caption">Applications logged here are tracked in your pipeline and automatically hidden from Jobs.</p><form data-log-app><div class="form-grid"><label>Company<input name="company" placeholder="e.g. Stripe" required></label><label>Role title<input name="role" placeholder="e.g. Software Engineer" required></label><label class="span-2">Posting URL<input name="url" type="url" placeholder="https://..."></label><label>Location<input name="location" placeholder="Remote / City"></label><label>Stage<select name="status">${APP_STAGES.map((s) => `<option value="${esc(s)}" ${s === "Applied" ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></label></div><div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button><button class="btn primary" type="submit">Save application</button></div></form>`);
+}
+
 function bulkPreview() {
   const jobs = [...state.checked].map((id) => scoredJob(findJob(id))).filter(Boolean);
   const eligible = jobs.filter((job) => !job.match.blockers.length);
@@ -789,10 +927,10 @@ async function prepareJobs(ids) {
   await syncExtension();
 }
 
-const COMMANDS = [...ROUTES.map((id) => ({ label: `Go to ${TITLES[id]}`, run: () => { location.hash = `#/${id}`; } })), { label: "Refresh live jobs", run: refreshFeed }, { label: "Switch theme", run: () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark") }];
+const COMMANDS = [...ROUTES.map((id) => ({ label: `Go to ${TITLES[id]}`, run: () => { location.hash = `#/${id}`; } })), { label: "Refresh live jobs", run: refreshFeed }, { label: "Apply by URL", run: openUrlModal }, { label: "Switch theme", run: () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark") }];
 function openPalette() {
   const palette = $("#palette");
-  palette.innerHTML = `<label class="search">${icon("search")}<span class="sr-only">Command</span><input id="palette-input" placeholder="Jump to a page or job" autocomplete="off"></label><div id="palette-results" role="listbox" aria-label="Results"></div>`;
+  palette.innerHTML = `<label class="search">${icon("search")}<span class="sr-only">Command</span><input id="palette-input" placeholder="Jump to a page, action, or job" autocomplete="off"></label><div id="palette-results" role="listbox" aria-label="Results"></div>`;
   const input = $("#palette-input");
   const paint = () => {
     const q = input.value.trim().toLowerCase();
@@ -841,6 +979,31 @@ document.addEventListener("click", async (event) => {
     if (d.save) toggleSaved(d.save);
     if (d.markApplied) await markAppliedJob(d.markApplied);
     if (d.hideJob) await hideJobById(d.hideJob);
+    if (d.tailorJob) {
+      const job = findJob(d.tailorJob);
+      if (job) {
+        state.tailorDraft = { company: job.company, title: job.title, description: job.description || "", busy: false, result: null, error: "" };
+        state.resumeTab = "tailor";
+        location.hash = "#/resume";
+        render();
+      }
+    }
+    if (d.resumeTab) { state.resumeTab = d.resumeTab; render(); }
+    if (d.profileTab) { state.profileTab = d.profileTab; render(); }
+    if (d.delAnswer) {
+      await extensionRequest("DELETE_SAVED_ANSWER", { id: d.delAnswer });
+      toast("Deleted saved answer");
+      await syncExtension();
+    }
+    if (d.delApp) {
+      const before = apps().find((a) => a.id === d.delApp);
+      await extensionRequest("JOBIFY_WEB_DELETE_APPLICATION", { id: d.delApp });
+      await syncExtension();
+      toast("Removed application", before ? async () => {
+        await extensionRequest("JOBIFY_WEB_UPSERT_APPLICATION", { application: before });
+        await syncExtension();
+      } : null);
+    }
     if (d.removeSource) {
       state.customSources = state.customSources.filter((s) => s.id !== d.removeSource);
       await saveLists();
@@ -872,12 +1035,40 @@ document.addEventListener("click", async (event) => {
     if (d.command !== undefined) { $("#palette").results[d.command].run(); $("#palette").close(); }
     const action = d.action;
     if (action === "refresh") refreshFeed();
+    if (action === "open-url-modal") openUrlModal();
+    if (action === "open-log-app-modal") openLogAppModal();
+    if (action === "toggle-more-filters") { state.filtersExpanded = !state.filtersExpanded; render(); }
+    if (action === "dl-tailor-draft" && state.tailorDraft.result?.pdfBase64) {
+      downloadBase64Pdf(state.tailorDraft.result.pdfBase64, state.tailorDraft.result.fileName);
+      toast(`Downloaded ${state.tailorDraft.result.fileName}`);
+    }
+    if (action === "dl-cover-pdf") {
+      const text = $("#cover-draft-editor")?.value || state.coverDraft.text;
+      const resp = await extensionRequest("JOBIFY_WEB_COMPILE_COVER_LETTER_PDF", { coverLetter: text, company: state.coverDraft.company, role: state.coverDraft.title }, 15000);
+      if (!resp?.ok || !resp?.pdfBase64) throw new Error(resp?.error || "Could not compile cover letter PDF.");
+      downloadBase64Pdf(resp.pdfBase64, resp.fileName);
+      toast(`Downloaded ${resp.fileName}`);
+    }
+    if (action === "export-backup") {
+      const resp = await extensionRequest("JOBIFY_WEB_GET_STATE");
+      const blob = new Blob([JSON.stringify(resp?.state || {}, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `jobify-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast("Exported local backup JSON");
+    }
+    if (action === "load-diagnostics") {
+      const diag = await extensionRequest("GET_DIAGNOSTICS_LOG");
+      if (diag?.ok) { state.diagnostics = diag.entries || []; render(); }
+    }
     if (action === "more") { state.visible += 40; render(); }
     if (action === "palette") openPalette();
     if (action === "menu") document.body.classList.toggle("nav-open");
     if (action === "bulk") bulkPreview();
     if (action === "stop") { await extensionRequest("JOBIFY_WEB_STOP_AUTO_APPLY"); toast("Stopping the current run"); }
-    if (action === "hub") await extensionRequest("JOBIFY_WEB_OPEN_HUB");
     if (action === "theme") setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
     if (action === "clear-filters") { state.filters = { ...DEFAULT_FILTERS }; local.set("filters", state.filters); render(); }
     if (action === "clear-cache") { await clearCachedFeed(); state.feed = null; state.newJobIds.clear(); toast("Clearing cache and refreshing live boards..."); refreshFeed(); }
@@ -894,6 +1085,20 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target.id === "import-backup-file") {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const resp = await extensionRequest("RESTORE_STATE_BACKUP", { backup: parsed }, 12000);
+      if (!resp?.ok) throw new Error(resp?.error || "Could not restore backup.");
+      toast("Backup restored");
+      await syncExtension();
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
   if (event.target.dataset.check) {
     const id = event.target.dataset.check;
     if (event.target.checked) state.checked.add(id); else state.checked.delete(id);
@@ -928,6 +1133,9 @@ document.addEventListener("input", (event) => {
     state.trackerQuery = event.target.value;
     render({ preserveFocus: true });
   }
+  if (event.target.id === "cover-draft-editor") {
+    state.coverDraft.text = event.target.value;
+  }
 });
 
 document.addEventListener("submit", async (event) => {
@@ -935,12 +1143,36 @@ document.addEventListener("submit", async (event) => {
   const form = event.target;
   try {
     if (form.matches("[data-url-prepare]")) {
-      const rawUrl = $("#quick-job-url", form)?.value?.trim();
+      const rawUrl = $("#modal-job-url", form)?.value?.trim();
       if (!rawUrl) return;
+      $("#modal").close();
       const resp = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url: rawUrl, options: { tailorResume: true, autoSubmit: false } }, 8000);
       if (!resp?.ok) throw new Error(resp?.error || "Could not launch job URL.");
       toast("Preparing job in dry run...");
-      $("#quick-job-url", form).value = "";
+      await syncExtension();
+    } else if (form.matches("[data-log-app]")) {
+      const fd = new FormData(form);
+      const status = String(fd.get("status") || "Applied");
+      const stageMap = { Bookmarked: "bookmarked", Skipped: "skipped" };
+      await extensionRequest("JOBIFY_WEB_UPSERT_APPLICATION", {
+        application: {
+          company: String(fd.get("company") || "").trim(),
+          role: String(fd.get("role") || "").trim(),
+          url: String(fd.get("url") || "").trim(),
+          location: String(fd.get("location") || "").trim(),
+          status,
+          pipelineStage: stageMap[status] || "submitted"
+        }
+      });
+      $("#modal").close();
+      toast("Application logged");
+      await syncExtension();
+    } else if (form.matches("[data-save-field-answer]")) {
+      const fd = new FormData(form);
+      await extensionRequest("UPSERT_SAVED_ANSWER", {
+        savedAnswer: { questionLabel: String(fd.get("questionLabel") || "").trim(), answer: String(fd.get("answer") || "").trim() }
+      });
+      toast("Saved answer to Vault");
       await syncExtension();
     } else if (form.matches("[data-add-source]")) {
       const fd = new FormData(form);
@@ -955,6 +1187,64 @@ document.addEventListener("submit", async (event) => {
         render();
         refreshFeed();
       }
+    } else if (form.id === "tailor-resume-form") {
+      const fd = new FormData(form);
+      state.tailorDraft = { company: String(fd.get("company") || "").trim(), title: String(fd.get("title") || "").trim(), description: String(fd.get("description") || "").trim(), busy: true, result: null, error: "" };
+      render();
+      const resp = await extensionRequest("JOBIFY_WEB_TAILOR_RESUME", { jobMeta: { company: state.tailorDraft.company, title: state.tailorDraft.title, description: state.tailorDraft.description } }, 45000);
+      state.tailorDraft.busy = false;
+      if (resp?.ok) {
+        state.tailorDraft.result = resp;
+        toast("Verified 1-page resume ready");
+        await syncExtension();
+      } else {
+        state.tailorDraft.error = resp?.error || "Tailoring held or failed verification.";
+        render();
+      }
+    } else if (form.id === "cover-letter-form") {
+      const fd = new FormData(form);
+      state.coverDraft = { ...state.coverDraft, company: String(fd.get("company") || "").trim(), title: String(fd.get("title") || "").trim(), tone: String(fd.get("tone") || "Concise & Technical"), description: String(fd.get("description") || "").trim(), busy: true, error: "" };
+      render();
+      const resp = await extensionRequest("JOBIFY_WEB_GENERATE_COVER_LETTER", { jobMeta: { company: state.coverDraft.company, title: state.coverDraft.title, description: state.coverDraft.description }, tone: state.coverDraft.tone }, 35000);
+      state.coverDraft.busy = false;
+      if (resp?.ok) {
+        state.coverDraft.record = resp.record;
+        state.coverDraft.text = resp.record?.coverLetter || resp.coverLetter || "";
+        toast("Cover letter draft ready");
+      } else {
+        state.coverDraft.error = resp?.error || "Could not generate cover letter.";
+      }
+      render();
+    } else if (form.id === "interview-prep-form") {
+      const fd = new FormData(form);
+      state.prepDraft = { company: String(fd.get("company") || "").trim(), title: String(fd.get("title") || "").trim(), description: String(fd.get("description") || "").trim(), busy: true, result: null, error: "" };
+      render();
+      const resp = await extensionRequest("JOBIFY_WEB_GENERATE_INTERVIEW_PREP", { jobMeta: { company: state.prepDraft.company, title: state.prepDraft.title, description: state.prepDraft.description } }, 35000);
+      state.prepDraft.busy = false;
+      if (resp?.ok) {
+        state.prepDraft.result = resp;
+        toast("Interview prep ready");
+        await syncExtension();
+      } else {
+        state.prepDraft.error = resp?.error || "Could not generate interview prep.";
+        render();
+      }
+    } else if (form.id === "saved-answer-form") {
+      const fd = new FormData(form);
+      await extensionRequest("UPSERT_SAVED_ANSWER", {
+        savedAnswer: { questionLabel: String(fd.get("questionLabel") || "").trim(), answer: String(fd.get("answer") || "").trim() }
+      });
+      toast("Saved answer added");
+      await syncExtension();
+    } else if (form.id === "credentials-form") {
+      const fd = new FormData(form);
+      const patch = { portalEmail: String(fd.get("portalEmail") || "").trim() };
+      const pw = String(fd.get("portalPassword") || "").trim();
+      if (pw) patch.portalPassword = pw;
+      const resp = await extensionRequest("UPDATE_CREDENTIALS", { credentials: patch });
+      if (!resp?.ok) throw new Error(resp?.error || "Could not save credentials.");
+      toast("Portal credentials saved");
+      await syncExtension();
     } else if (form.id === "profile-edit-form") {
       const fd = new FormData(form);
       const cur = profile() || {};
@@ -978,7 +1268,8 @@ document.addEventListener("submit", async (event) => {
           ...(cur.workAuthAndEEO || {}),
           workAuthConfirmed: fd.get("workAuthConfirmed") === "true",
           visaStatus: String(fd.get("visaStatus") || "").trim(),
-          requireSponsorship: String(fd.get("requireSponsorship") || "").trim()
+          requireSponsorship: String(fd.get("requireSponsorship") || "").trim(),
+          desiredSalaryDisplay: String(fd.get("desiredSalaryDisplay") || "").trim()
         }
       };
       const resp = await extensionRequest("JOBIFY_WEB_UPDATE_PROFILE", { profile: updated });
@@ -1010,7 +1301,7 @@ document.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openPalette(); return; }
   if (event.target.matches("input, select, textarea") || event.metaKey || event.ctrlKey) return;
   if (event.key === "/") { event.preventDefault(); if (state.route !== "jobs") location.hash = "#/jobs"; setTimeout(() => $("#job-search")?.focus()); }
-  if (goPrefix) { const route = { t: "today", j: "jobs", r: "review", a: "tracker", s: "sources" }[event.key]; if (route) location.hash = `#/${route}`; goPrefix = false; return; }
+  if (goPrefix) { const route = { t: "today", j: "jobs", r: "review", a: "tracker", s: "sources", i: "interview" }[event.key]; if (route) location.hash = `#/${route}`; goPrefix = false; return; }
   if (event.key === "g") { goPrefix = true; setTimeout(() => { goPrefix = false; }, 900); }
 });
 addEventListener("hashchange", () => { render(); $("#main").focus({ preventScroll: true }); scrollTo(0, 0); });

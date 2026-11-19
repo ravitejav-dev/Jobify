@@ -265,4 +265,52 @@ test("applied_match excludes already-applied, skipped, and hidden jobs via canon
   assert.equal(isJobExcluded(jobFresh, { applications: apps, manualApplied }).excluded, false);
 });
 
+test("scoreJob avoids bogus 100% scores, flags blockers before description loads, and excludes hardware/RF roles", async () => {
+  const missingDescStaff = {
+    title: "Staff Software Engineer",
+    company: "Acme",
+    location: "Remote",
+    descriptionStatus: "missing",
+    description: "",
+    sponsorship: { status: "does_not_sponsor" }
+  };
+  const unscored = scoreJob(missingDescStaff, {}, { experienceSummary: { totalYearsText: "about 3 years" } });
+  assert.equal(unscored.score, null);
+  assert.ok(unscored.blockers.some((b) => /does not sponsor/i.test(b)));
+  assert.ok(unscored.blockers.some((b) => /above the verified experience level/i.test(b)));
+
+  const unrelatedFull = {
+    title: "Software Engineer",
+    company: "Acme",
+    location: "Remote",
+    descriptionStatus: "full",
+    description: "Work with stakeholders across operations and vendor teams to plan quarterly goals and compliance schedules. ".repeat(5),
+    sponsorship: { status: "unknown" }
+  };
+  assert.equal(scoreJob(unrelatedFull, { skills: ["Python", "TypeScript"] }).score, null);
+
+  const titles = [
+    "Software Engineer",
+    "Security Engineer, RF and Technical Surveillance Countermeasures",
+    "Product Security Engineer, Offensive Security",
+    "Firmware Software Engineer",
+    "Staff Software Engineer, Field Response"
+  ];
+  const payload = {
+    jobs: titles.map((title, index) => ({
+      id: index + 1,
+      title,
+      absolute_url: `https://job-boards.greenhouse.io/acme/jobs/${index + 1}`,
+      location: { name: "San Francisco, CA" }
+    }))
+  };
+  const feed = await refreshJobFeed({
+    sources: [gh],
+    wait: noWait,
+    now: () => NOW,
+    fetchImpl: respond({ "/jobs?content=false": payload, "/jobs/": { content: DESCRIPTION } })
+  });
+  assert.deepEqual(feed.jobs.map((j) => j.title), ["Software Engineer"]);
+});
+
 
