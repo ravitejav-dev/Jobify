@@ -338,5 +338,25 @@ export default [
     "host": "https://mastercard.wd1.myworkdayjobs.com",
     "tenant": "mastercard",
     "site": "CorporateCareers"
+  },
+  {
+    "id": "workday:thomsonreuters",
+    "type": "workday",
+    "slug": "thomsonreuters",
+    "company": "Thomson Reuters",
+    "host": "https://thomsonreuters.wd5.myworkdayjobs.com",
+    "tenant": "thomsonreuters",
+    "site": "External_Career_Site",
+    "agencySheet": true
+  },
+  {
+    "id": "workday:synechron",
+    "type": "workday",
+    "slug": "synechron",
+    "company": "Synechron",
+    "host": "https://synechron.wd1.myworkdayjobs.com",
+    "tenant": "synechron",
+    "site": "SynechronCareers",
+    "agencySheet": true
   }
 ];
