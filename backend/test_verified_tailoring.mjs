@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
@@ -2358,17 +2359,15 @@ test("23. Audit Findings 7 & 8: screening assumptions held unless verified/user-
   assert.equal(migratedPatch[STORAGE_KEYS.PROFILE].workAuthAndEEO.backgroundCheckConsent, "");
   assert.equal(migratedPatch[STORAGE_KEYS.PROFILE].workAuthAndEEO.backgroundCheckConfirmed, false);
 
-  // Finding 8: Tracked extension files contain neutral placeholders instead of hard-coded personal email
-  const trackedToScan = [
-    "extension/content/ats_adapters.js",
-    "extension/shared/default_profile.js",
-    "extension/shared/local_secrets.example.json",
-    "extension/dashboard/dashboard.html",
-    "extension/dashboard/dashboard.js"
-  ];
-  for (const rel of trackedToScan) {
-    const content = fs.readFileSync(path.join(ROOT, rel), "utf8");
-    assert.equal(content.includes("ravitejavelanati11@gmail.com"), false, `Personal email must not appear in ${rel}`);
+  // Finding 8: No tracked text file contains a personal-provider email address
+  const personalEmailRe = /[a-z0-9._%+-]+@(?:gmail|googlemail|yahoo|outlook|hotmail|live|icloud|proton|protonmail)\.[a-z.]+/gi;
+  const trackedFiles = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8" }).split("\0").filter(Boolean);
+  assert.ok(trackedFiles.includes("backend/server.py") && trackedFiles.includes("backend/verify_e2e.mjs"));
+  for (const rel of trackedFiles) {
+    const raw = fs.readFileSync(path.join(ROOT, rel));
+    if (raw.includes(0)) continue;
+    const matches = raw.toString("utf8").match(personalEmailRe) || [];
+    assert.equal(matches.length, 0, `Personal-provider email found in ${rel}`);
   }
   assert.equal(DEFAULT_CREDENTIALS_VAULT.portalEmail, "candidate@example.com");
   assert.equal(DEFAULT_PROFILE.personal.email, "candidate@example.com");
