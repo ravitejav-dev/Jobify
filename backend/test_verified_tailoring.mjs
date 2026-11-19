@@ -2357,4 +2357,23 @@ test("23. Audit Findings 7 & 8: screening assumptions held unless verified/user-
   });
   assert.equal(migratedPatch[STORAGE_KEYS.PROFILE].workAuthAndEEO.backgroundCheckConsent, "");
   assert.equal(migratedPatch[STORAGE_KEYS.PROFILE].workAuthAndEEO.backgroundCheckConfirmed, false);
+
+  // Finding 8: Tracked extension files contain neutral placeholders instead of hard-coded personal email
+  const trackedToScan = [
+    "extension/content/ats_adapters.js",
+    "extension/shared/default_profile.js",
+    "extension/shared/local_secrets.example.json",
+    "extension/dashboard/dashboard.html",
+    "extension/dashboard/dashboard.js"
+  ];
+  for (const rel of trackedToScan) {
+    const content = fs.readFileSync(path.join(ROOT, rel), "utf8");
+    assert.equal(content.includes("ravitejavelanati11@gmail.com"), false, `Personal email must not appear in ${rel}`);
+  }
+  assert.equal(DEFAULT_CREDENTIALS_VAULT.portalEmail, "candidate@example.com");
+  assert.equal(DEFAULT_PROFILE.personal.email, "candidate@example.com");
+
+  const seededPatch = migrateStoredState({}, { evidenceEmail: "local.candidate@example.org" });
+  assert.equal(seededPatch[STORAGE_KEYS.CREDENTIALS].portalEmail, "local.candidate@example.org");
+  assert.equal(seededPatch[STORAGE_KEYS.PROFILE].personal.email, "local.candidate@example.org");
 });

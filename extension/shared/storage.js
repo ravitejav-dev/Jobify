@@ -41,19 +41,47 @@ async function loadOptionalLocalSecrets() {
   return cachedLocalSecrets;
 }
 
+let cachedLocalEvidenceIdentity = null;
+async function loadOptionalLocalEvidenceIdentity() {
+  if (cachedLocalEvidenceIdentity !== null) return cachedLocalEvidenceIdentity;
+  try {
+    if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
+      const res = await fetch(chrome.runtime.getURL("shared/local_evidence.json"));
+      if (res.ok) {
+        const parsed = (await res.json()) || {};
+        cachedLocalEvidenceIdentity = parsed?.identity || {};
+        return cachedLocalEvidenceIdentity;
+      }
+    }
+  } catch (_) {}
+  cachedLocalEvidenceIdentity = {};
+  return cachedLocalEvidenceIdentity;
+}
+
 /**
  * Pure state migration helper (usable in both MV3 service worker and offline tests).
  * Replaces outdated titles/roles/skills/summaries while preserving user-entered answers and custom uploads.
  */
 export function migrateStoredState(existing = {}, secrets = {}) {
   const patch = {};
+  const localEmail = secrets.portalEmail || secrets.evidenceEmail || "";
+  const isPlaceholderEmail = (v) => !v || /^candidate@example\.com$/i.test(String(v).trim());
+  const seededProfile = localEmail
+    ? {
+        ...DEFAULT_PROFILE,
+        personal: {
+          ...DEFAULT_PROFILE.personal,
+          email: isPlaceholderEmail(DEFAULT_PROFILE.personal.email) ? localEmail : DEFAULT_PROFILE.personal.email
+        }
+      }
+    : DEFAULT_PROFILE;
   const seededSettings = {
     ...DEFAULT_SETTINGS,
     ...(secrets.geminiApiKey ? { geminiApiKey: secrets.geminiApiKey } : {})
   };
   const seededCreds = {
     ...DEFAULT_CREDENTIALS_VAULT,
-    ...(secrets.portalEmail ? { portalEmail: secrets.portalEmail } : {}),
+    ...(localEmail ? { portalEmail: localEmail } : {}),
     ...(secrets.portalPassword ? { portalPassword: secrets.portalPassword } : {}),
     ...(secrets.gmailAppPassword ? { gmailAppPassword: secrets.gmailAppPassword } : {})
   };
@@ -73,10 +101,13 @@ export function migrateStoredState(existing = {}, secrets = {}) {
   const profileNeedsMigration = Boolean(prevProfile && prevProfileVer < PROFILE_SCHEMA_VERSION);
 
   if (!prevProfile) {
-    patch[KEYS.PROFILE] = DEFAULT_PROFILE;
+    patch[KEYS.PROFILE] = seededProfile;
   } else if (profileNeedsMigration) {
     const customResumes = (prevProfile.resumes || []).filter((r) => r.customBase64);
     const mergedPersonal = mergePreservingUser(DEFAULT_PROFILE.personal, prevProfile.personal);
+    if (localEmail && isPlaceholderEmail(mergedPersonal.email)) {
+      mergedPersonal.email = localEmail;
+    }
     // Always overwrite corrected factual employment / experience fields on migration
     mergedPersonal.currentCompany = DEFAULT_PROFILE.personal.currentCompany;
     mergedPersonal.currentTitle = DEFAULT_PROFILE.personal.currentTitle;
@@ -115,18 +146,26 @@ export function migrateStoredState(existing = {}, secrets = {}) {
       certifications: DEFAULT_PROFILE.certifications,
       resumes: [...customResumes, ...DEFAULT_PROFILE.resumes]
     };
-  } else if (
-    prevProfile.workAuthAndEEO?.backgroundCheckConfirmed === undefined &&
-    prevProfile.workAuthAndEEO?.backgroundCheckConsent !== ""
-  ) {
-    patch[KEYS.PROFILE] = {
-      ...prevProfile,
-      workAuthAndEEO: {
-        ...prevProfile.workAuthAndEEO,
-        backgroundCheckConsent: "",
-        backgroundCheckConfirmed: false
-      }
-    };
+  } else {
+    const needsBgSafetyPatch =
+      prevProfile.workAuthAndEEO?.backgroundCheckConfirmed === undefined &&
+      prevProfile.workAuthAndEEO?.backgroundCheckConsent !== "";
+    const needsEmailSeedPatch = Boolean(localEmail && isPlaceholderEmail(prevProfile.personal?.email));
+    if (needsBgSafetyPatch || needsEmailSeedPatch) {
+      patch[KEYS.PROFILE] = {
+        ...prevProfile,
+        ...(needsEmailSeedPatch ? { personal: { ...prevProfile.personal, email: localEmail } } : {}),
+        ...(needsBgSafetyPatch
+          ? {
+              workAuthAndEEO: {
+                ...prevProfile.workAuthAndEEO,
+                backgroundCheckConsent: "",
+                backgroundCheckConfirmed: false
+              }
+            }
+          : {})
+      };
+    }
   }
 
   const prevSet = existing[KEYS.SETTINGS];
@@ -166,12 +205,13 @@ export function migrateStoredState(existing = {}, secrets = {}) {
   if (!existing[KEYS.CREDENTIALS]) {
     patch[KEYS.CREDENTIALS] = seededCreds;
   } else if (
+    (localEmail && isPlaceholderEmail(existing[KEYS.CREDENTIALS].portalEmail)) ||
     (!existing[KEYS.CREDENTIALS].portalPassword && secrets.portalPassword) ||
     (!existing[KEYS.CREDENTIALS].gmailAppPassword && secrets.gmailAppPassword)
   ) {
     patch[KEYS.CREDENTIALS] = {
       ...existing[KEYS.CREDENTIALS],
-      ...(secrets.portalEmail && !existing[KEYS.CREDENTIALS].portalEmail ? { portalEmail: secrets.portalEmail } : {}),
+      ...(localEmail && isPlaceholderEmail(existing[KEYS.CREDENTIALS].portalEmail) ? { portalEmail: localEmail } : {}),
       ...(secrets.portalPassword && !existing[KEYS.CREDENTIALS].portalPassword ? { portalPassword: secrets.portalPassword } : {}),
       ...(secrets.gmailAppPassword && !existing[KEYS.CREDENTIALS].gmailAppPassword ? { gmailAppPassword: secrets.gmailAppPassword } : {})
     };
@@ -217,9 +257,16 @@ export function migrateStoredState(existing = {}, secrets = {}) {
 }
 
 export async function ensureInitialized() {
-  const secrets = await loadOptionalLocalSecrets();
+  const [secrets, evidenceIdentity] = await Promise.all([
+    loadOptionalLocalSecrets(),
+    loadOptionalLocalEvidenceIdentity()
+  ]);
+  const combinedSecrets = {
+    ...secrets,
+    ...(evidenceIdentity?.email && !secrets?.portalEmail ? { evidenceEmail: evidenceIdentity.email } : {})
+  };
   const existing = await chrome.storage.local.get(Object.values(KEYS));
-  const patch = migrateStoredState(existing, secrets);
+  const patch = migrateStoredState(existing, combinedSecrets);
   if (Object.keys(patch).length > 0) {
     await chrome.storage.local.set(patch);
   }

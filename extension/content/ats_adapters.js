@@ -2405,7 +2405,7 @@
     if (hasRealCandidateFormFields(doc)) return null;
 
     const now = Date.now();
-    const emailLow = String(preferredEmail || "ravitejavelanati11@gmail.com").toLowerCase();
+    const emailLow = String(preferredEmail || "").toLowerCase();
     const prefersMicrosoft = /@(outlook|hotmail|live|msn|microsoft)\.com$/i.test(emailLow);
 
     const authDialogs = queryAllDeep(
@@ -2589,7 +2589,7 @@
 
   // Execute Google / Microsoft / Generic OAuth Account Chooser, Identifier/Password Login & Consent Approval
   async function performOAuthProviderStep(credentials, profile = null, doc = document) {
-    const targetEmail = String(credentials?.portalEmail || profile?.personal?.email || "ravitejavelanati11@gmail.com")
+    const targetEmail = String(credentials?.portalEmail || profile?.personal?.email || "")
       .toLowerCase()
       .trim();
     const targetPassword = resolvePortalPasswordForHost(credentials).trim();
@@ -3747,7 +3747,7 @@
     // Stage 0c: Click "Sign in with email" (Workday SignInWithEmailButton / SSO choice gate) when portalPassword is set (or no SSO button exists)
     const emailGateBtn = findEmailAuthChoiceButton(document);
     const hasAltSsoChoice = Boolean(
-      findSsoProviderChoiceButton(document, credentials?.portalEmail || profile?.personal?.email || "ravitejavelanati11@gmail.com")
+      findSsoProviderChoiceButton(document, credentials?.portalEmail || profile?.personal?.email || "")
     );
     if (emailGateBtn && (activeHostPassword || !hasAltSsoChoice)) {
       clickElementAndInner(emailGateBtn, { bypassCooldown: true });
@@ -3806,7 +3806,7 @@
         // Stage 0e: Multi-Provider OAuth / Social Login Chooser (e.g. Microsoft Careers "Sign in with Google / Microsoft / LinkedIn / Facebook")
         const ssoChoice = findSsoProviderChoiceButton(
           document,
-          credentials?.portalEmail || profile?.personal?.email || "ravitejavelanati11@gmail.com"
+          credentials?.portalEmail || profile?.personal?.email || ""
         );
         if (ssoChoice?.element) {
           document.documentElement.removeAttribute("data-jobify-last-window-open");
@@ -5907,7 +5907,7 @@
     const hasGuestAuthBypass = docs.some((d) => Boolean(findGuestOrSkipAuthButton(d)));
     const hasEmailAuthGate = docs.some((d) => Boolean(findEmailAuthChoiceButton(d)));
     const ssoChoice = docs
-      .map((d) => findSsoProviderChoiceButton(d, profile?.personal?.email || "ravitejavelanati11@gmail.com"))
+      .map((d) => findSsoProviderChoiceButton(d, profile?.personal?.email || ""))
       .find(Boolean) || null;
     const hasSsoAuthGate = Boolean(ssoChoice);
     const isOAuthProviderPage = docs.some((d) => isOAuthProviderScreen(d));
