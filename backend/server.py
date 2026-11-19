@@ -47,6 +47,37 @@ def load_local_candidate_email() -> str:
 
 
 LOCAL_CANDIDATE_EMAIL = load_local_candidate_email()
+SAMPLE_IDENTITY = {"fullName": "Jordan Example", "firstName": "Jordan", "lastName": "Example", "postalCode": "62701"}
+
+
+def load_local_identity() -> dict:
+    """Read the private profile's personal block, falling back to the fictional sample."""
+    path = Path(__file__).resolve().parent.parent / "extension" / "shared" / "local_profile.json"
+    try:
+        personal = (json.loads(path.read_text(encoding="utf-8")).get("profile") or {}).get("personal") or {}
+    except (OSError, ValueError, AttributeError):
+        personal = {}
+    identity = {key: str(personal.get(key) or SAMPLE_IDENTITY[key]) for key in SAMPLE_IDENTITY}
+    first = re.sub(r"[^A-Za-z0-9]+", "", identity["firstName"])
+    last = re.sub(r"[^A-Za-z0-9]+", "", identity["lastName"]).lower()
+    identity["filePrefix"] = f"{first}_{last}" if first and last else "Candidate"
+    return identity
+
+
+LOCAL_IDENTITY = load_local_identity()
+
+
+def personalize_sandbox_html(html: str) -> str:
+    """Sandbox pages ship with the fictional sample identity; show the local user's own values instead."""
+    for sample, real in (
+        (SANDBOX_CANDIDATE_EMAIL, LOCAL_CANDIDATE_EMAIL),
+        ("Jordan Example", LOCAL_IDENTITY["fullName"]),
+        ("Jordan_example_", f"{LOCAL_IDENTITY['filePrefix']}_"),
+        ('"Jordan"', f'"{LOCAL_IDENTITY["firstName"]}"'),
+        ('"Example"', f'"{LOCAL_IDENTITY["lastName"]}"'),
+    ):
+        html = html.replace(sample, real)
+    return html
 PORT = int(os.environ.get("JOBIFY_PORT", "18765"))
 MAX_POST_BYTES = 8 * 1024 * 1024  # resumes/profiles are a few hundred KB at most
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
@@ -354,7 +385,7 @@ def extract_otp_from_email_text(subj: str, body_text: str) -> str | None:
     )
     if gh_match:
         cand = gh_match.group(1)
-        if re.search(r"\d", cand) and cand not in {"94560"}:
+        if re.search(r"\d", cand) and cand != LOCAL_IDENTITY["postalCode"]:
             return cand
 
     # 2. Contextual 6-8 digit numeric code near verification keywords
@@ -1655,12 +1686,12 @@ AI_ERROR_HEAL_SANDBOX_HTML = """<!DOCTYPE html>
       <input id="mh_resume" type="file" accept=".pdf" required />
     </div>
 
-    <!-- Trap 1: Rejects formatted phone (774) 810-8481 with pure CSS-in-JS red text (NO .error class, NO aria-invalid!) -->
+    <!-- Trap 1: Rejects a formatted phone number with pure CSS-in-JS red text (NO .error class, NO aria-invalid!) -->
     <div class="field-box">
       <label for="mh_phone">Mobile Phone *</label>
       <input id="mh_phone" type="tel" required />
       <p id="mh_phone_err" style="display:none;color:rgb(220, 38, 38);font-size:12px;margin:5px 0 0;">
-        Phone number must be 10 digits only with no spaces, parentheses, or dashes (e.g. 7748108481)
+        Phone number must be 10 digits only with no spaces, parentheses, or dashes (e.g. 5550100100)
       </p>
     </div>
 
@@ -1832,7 +1863,7 @@ GOOGLE_OAUTH_POPUP_HTML = """<!DOCTYPE html>
       <div class="sub">to continue to <strong>Microsoft Careers</strong></div>
 
       <div role="link" tabindex="0" class="acct-tile" data-identifier="candidate@example.com" data-email="candidate@example.com" id="google-tile-ravi">
-        <span class="acct-name">Raviteja Velanati</span>
+        <span class="acct-name">Jordan Example</span>
         <span class="acct-email">candidate@example.com</span>
       </div>
 
@@ -1864,7 +1895,7 @@ GOOGLE_OAUTH_POPUP_HTML = """<!DOCTYPE html>
       const payload = {
         type: "MS_GOOGLE_OAUTH_SUCCESS",
         email: chosenEmail || "candidate@example.com",
-        name: "Raviteja Velanati",
+        name: "Jordan Example",
         timestamp: Date.now()
       };
       try {
@@ -2286,7 +2317,7 @@ def _score_and_classify_job(
         "compensation": compensation,
         "isStaffingAgency": bool(is_staffing_agency),
         "earlyApplicant": posted_hours_ago <= 24,
-        "resumeFileName": f"Raviteja_velanati_{safe_comp}.pdf",
+        "resumeFileName": f"{LOCAL_IDENTITY['filePrefix']}_{safe_comp}.pdf",
         "insiderConnections": [
             {
                 "role": f"Engineering Manager, {archetype.split('&')[0].strip()}",
@@ -2295,10 +2326,10 @@ def _score_and_classify_job(
                 "hook": "Direct team alignment on autonomous agent evaluation & LLM infrastructure",
             },
             {
-                "role": "Senior Software Engineer (Clark Univ. CS Alum)",
+                "role": "Senior Software Engineer (alumni connection)",
                 "company": company,
                 "badge": "Alumni Connection",
-                "hook": "Shared M.S. CS Clark University background & production Python/TypeScript stack",
+                "hook": "Shared school background and a similar technical stack",
             },
             {
                 "role": "Staff Technical Recruiter, AI & Core Eng",
@@ -2642,32 +2673,15 @@ def build_backend_autonomous_receipt(job: dict) -> dict:
     fields_receipt = [
         {"label": "Résumé", "value": resume_file},
         {"label": "Cover letter", "value": cover_file},
-        {
-            "label": f"Why {comp}?",
-            "value": f"Excited to bring verified experience building 13 full-stack AI agent evaluation sandboxes and 48-persona synthetic test pipelines at GlobalLogic (Client: Google) to {comp}'s {role} team.",
-        },
+        {"label": f"Why {comp}?", "value": f"Development fixture answer for {comp}'s {role} team."},
     ]
     resume_diff = [
         {
-            "section": "Executive Summary",
+            "section": "Summary",
             "company": "Target Role Header",
             "role": role,
-            "before": "Software Developer with about 3 years of experience building software systems.",
-            "after": f"Software Developer with about 3 years of experience (2 in LLM evaluation) building autonomous browser-agent sandboxes and Python/TypeScript evaluation pipelines for {comp}.",
-        },
-        {
-            "section": "Experience",
-            "company": "GlobalLogic (Client: Google)",
-            "role": "Software Developer",
-            "before": "Built sandboxed web applications and automated workflows for AI evaluation.",
-            "after": "Built and deployed 13 full-stack TypeScript and Angular sandboxed web applications for autonomous browser AI agent evaluation.",
-        },
-        {
-            "section": "Experience",
-            "company": "GlobalLogic (Client: Google)",
-            "role": "Software Developer",
-            "before": "Created synthetic test data pipelines across multiple user personas.",
-            "after": "Ranked #1 of 11 engineers in platform throughput, delivering 2,000+ ingestion and extraction batches across 460+ evaluation workflows.",
+            "before": "Development fixture summary.",
+            "after": f"Development fixture summary tailored for {comp}.",
         },
     ]
     return {
@@ -3533,7 +3547,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _send_html(self, html: str):
-        raw = html.replace(SANDBOX_CANDIDATE_EMAIL, LOCAL_CANDIDATE_EMAIL).encode("utf-8")
+        raw = personalize_sandbox_html(html).encode("utf-8")
         self.send_response(200)
         self._send_cors()
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -3563,14 +3577,10 @@ class JobifyHandler(BaseHTTPRequestHandler):
             variant = (params.get("variant", ["1page"])[0] or "1page").strip().lower()
             download = (params.get("download", ["0"])[0] or "0").strip() == "1"
             assets_dir = Path(__file__).resolve().parent.parent / "extension" / "assets"
-            fname = (
-                "Raviteja_Velanati_Master_Resume.pdf"
-                if variant == "master"
-                else "Raviteja_Velanati_Resume_1Page.pdf"
-            )
+            fname = "standard_resume_master.pdf" if variant == "master" else "standard_resume_1page.pdf"
             pdf_path = assets_dir / fname
             if not pdf_path.exists():
-                fallback = assets_dir / "Raviteja_Velanati_Resume_1Page.pdf"
+                fallback = assets_dir / "standard_resume_1page.pdf"
                 pdf_path = fallback if fallback.exists() else pdf_path
             if not pdf_path.exists():
                 return self._send_json(404, {"ok": False, "error": "Standard resume PDF not found"})
@@ -3736,9 +3746,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             comp = top_job.get("company") or "Target Company"
             role = top_job.get("title") or "AI Engineer"
             reply = (
-                f"Orion AI Analysis for {comp} ({role}): Your background at GlobalLogic (Client: Google) — where you built "
-                f"13 full-stack sandboxed web applications for autonomous browser AI agents and a 48-persona synthetic data pipeline "
-                f"across 9 cloud services — is mapped strictly from your evidence bank before any tailoring."
+                f"Orion AI Analysis for {comp} ({role}): matches are mapped strictly from your evidence bank before any tailoring."
             )
             return self._send_json(200, {"ok": True, "reply": reply})
 

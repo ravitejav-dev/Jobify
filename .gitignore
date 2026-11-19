@@ -15,4 +15,9 @@ __pycache__/
 .DS_Store
 node_modules/
 *_Tailored_Sample.pdf
-Raviteja_velanati_*.pdf
+
+# Private profile and resumes
+extension/shared/local_profile.json
+extension/assets/*.pdf
+/*.pdf
+backend/local/

@@ -115,7 +115,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = fileName || "Raviteja_Velanati_Tailored_Resume.pdf";
+    a.download = fileName || "Tailored_Resume.pdf";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }

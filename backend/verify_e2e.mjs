@@ -30,6 +30,34 @@ const EXT_DIR = path.join(ROOT, "extension");
 const USER_DATA_DIR = path.join(ROOT, ".tmp_chrome_e2e");
 const SAMPLE_PDF_OUT = path.join(ROOT, formatCompanyResumeFileName("Anthropic"));
 const CDP_PORT = 9339;
+
+// Expected identity comes from the private gitignored profile, or the fictional sample without it.
+const ME_PROFILE = (() => {
+  try {
+    const own = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "shared", "local_profile.json"), "utf8")).profile || {};
+    return { ...DEFAULT_PROFILE, ...own, personal: { ...DEFAULT_PROFILE.personal, ...(own.personal || {}) } };
+  } catch {
+    return DEFAULT_PROFILE;
+  }
+})();
+const ME_P = ME_PROFILE.personal;
+const ME = {
+  first: ME_P.firstName,
+  last: ME_P.lastName,
+  full: ME_P.fullName,
+  street: ME_P.streetAddress,
+  city: ME_P.city,
+  postal: ME_P.postalCode,
+  phoneDigits: ME_P.phoneDigits,
+  linkedin: ME_P.linkedin,
+  github: ME_P.github,
+  portfolio: ME_P.portfolio,
+  company: ME_PROFILE.workExperience?.[0]?.company || "",
+  school: ME_PROFILE.education?.[0]?.school || "",
+  resume: (company) => formatCompanyResumeFileName(company, "Resume", ME_P),
+  cover: (company) => `${String(ME_P.firstName).replace(/[^a-zA-Z0-9]+/g, "")}_${String(ME_P.lastName).replace(/[^a-zA-Z0-9]+/g, "")}_${company}_Cover_Letter.pdf`
+};
+const sameUrl = (a, b) => String(a || "").replace(/\/+$/, "") === String(b || "").replace(/\/+$/, "");
 const OFFLINE_EXT_DIR = path.join(ROOT, ".tmp_e2e_extension");
 
 // Same source order as the extension and sandbox server; these files are gitignored.
@@ -375,7 +403,7 @@ async function main() {
       defaultState?.profile?.workAuthAndEEO?.backgroundCheckConsent !== "" ||
       defaultState?.profile?.workAuthAndEEO?.backgroundCheckConfirmed !== false ||
       defaultState?.profile?.workAuthAndEEO?.visaStatus !== "H-1B" ||
-      defaultState?.profile?.workExperience?.[0]?.company !== "GlobalLogic (Client: Google)" ||
+      defaultState?.profile?.workExperience?.[0]?.company !== ME.company ||
       defaultState?.profile?.workExperience?.[0]?.title !== "Software Developer" ||
       defaultState?.profile?.personal?.yearsOfExperience !== "3"
     ) {
@@ -611,17 +639,17 @@ async function main() {
       workAddress: document.getElementById("question_19018749008")?.value,
       gender: document.getElementById("gender")?.closest(".select-shell")?.querySelector(".select__single-value")?.innerText,
       resumeFileAttached: document.getElementById("resume")?.files?.[0]?.name || null,
-      resumeShownInUI: document.body.innerText.includes("Raviteja_velanati_Anthropic.pdf")
+      resumeShownInUI: document.body.innerText.includes(${JSON.stringify(ME.resume("Anthropic"))})
     })`);
     console.log(`2. ✅ Live Production Greenhouse Remix Verified (${liveGhFill?.filledCount} fields):`, JSON.stringify({ fill: { ok: liveGhFill?.ok, filledCount: liveGhFill?.filledCount, err: liveGhFill?.err }, check: liveGhCheck }, null, 2));
     if (
       !liveGhCheck.pillMountedAfterHydration ||
-      liveGhCheck.firstName !== "Raviteja" ||
+      liveGhCheck.firstName !== ME.first ||
       liveGhCheck.countryCode !== "+1" ||
       liveGhCheck.visaSponsor !== "Yes" ||
-      !liveGhCheck.workAddress?.includes("Newark") ||
+      !liveGhCheck.workAddress?.includes(ME.city) ||
       liveGhCheck.gender !== "Male" ||
-      !(liveGhCheck.resumeShownInUI || liveGhCheck.resumeFileAttached === "Raviteja_velanati_Anthropic.pdf")
+      !(liveGhCheck.resumeShownInUI || liveGhCheck.resumeFileAttached === ME.resume("Anthropic"))
     ) {
       throw new Error("Live production Greenhouse Remix assertion failed!");
     }
@@ -687,10 +715,10 @@ async function main() {
       !autoAudit?.signupVerifiedMatch ||
       !autoAudit?.otpVerified ||
       !autoAudit?.submitted ||
-      autoAudit.step1?.streetAddress !== "39861 Potrero Dr" ||
-      autoAudit.step1?.linkedin !== "https://www.linkedin.com/in/raviteja-velanati/" ||
-      autoAudit.step1?.github !== "https://github.com/ravitejav-dev" ||
-      autoAudit.step1?.portfolio !== "https://3-d-portfolio-999a6bwm3-ravitejav-devs-projects.vercel.app" ||
+      autoAudit.step1?.streetAddress !== ME.street ||
+      !sameUrl(autoAudit.step1?.linkedin, ME.linkedin) ||
+      !sameUrl(autoAudit.step1?.github, ME.github) ||
+      !sameUrl(autoAudit.step1?.portfolio, ME.portfolio) ||
       autoAudit.step1?.workAuth !== "Yes" ||
       autoAudit.step1?.sponsorship !== "Yes" ||
       autoAudit.step1?.visaStatus !== "H-1B" ||
@@ -698,9 +726,9 @@ async function main() {
       autoAudit.step1?.yoeDecimal !== "3" ||
       autoAudit.step1?.yoeInt !== "3" ||
       !/(150,?000|165,?000|180,?000)/.test(autoAudit.step1?.desiredSalary || "") ||
-      autoAudit.step1?.resumeFile !== "Raviteja_velanati_OpenAI.pdf" ||
+      autoAudit.step1?.resumeFile !== ME.resume("OpenAI") ||
       autoAudit.step1?.resumeBytes < 1000 ||
-      autoAudit.step1?.coverLetterFile !== "Raviteja_Velanati_OpenAI_Cover_Letter.pdf" ||
+      autoAudit.step1?.coverLetterFile !== ME.cover("OpenAI") ||
       autoAudit.step1?.coverLetterBytes < 1000 ||
       autoAudit.step2?.govClearance !== "No" ||
       autoAudit.step2?.gender !== "Male" ||
@@ -782,20 +810,20 @@ async function main() {
       !wdAudit.emailLinkVerified ||
       !wdAudit.signedInAfterCreateViaClickFilter ||
       wdAudit.step1?.howDidYouHear !== "LinkedIn" ||
-      wdAudit.step1?.firstName !== "Raviteja" ||
-      wdAudit.step1?.lastName !== "Velanati" ||
-      wdAudit.step1?.streetAddress !== "39861 Potrero Dr" ||
-      wdAudit.step1?.city !== "Newark" ||
+      wdAudit.step1?.firstName !== ME.first ||
+      wdAudit.step1?.lastName !== ME.last ||
+      wdAudit.step1?.streetAddress !== ME.street ||
+      wdAudit.step1?.city !== ME.city ||
       wdAudit.step1?.state !== "California" ||
-      wdAudit.step1?.postalCode !== "94560" ||
+      wdAudit.step1?.postalCode !== ME.postal ||
       wdAudit.step1?.phoneDeviceType !== "Cellular" ||
-      wdAudit.step2?.resumeFile !== "Raviteja_velanati_NVIDIA.pdf" ||
+      wdAudit.step2?.resumeFile !== ME.resume("NVIDIA") ||
       wdAudit.step2?.resumeBytes < 1000 ||
-      wdAudit.step2?.linkedin !== "https://www.linkedin.com/in/raviteja-velanati/" ||
+      !sameUrl(wdAudit.step2?.linkedin, ME.linkedin) ||
       wdAudit.step2?.workAuth !== "Yes" ||
       wdAudit.step2?.sponsorship !== "Yes" ||
       wdAudit.step2?.gender !== "Male" ||
-      wdAudit.step2?.cc305Name !== "Raviteja Velanati" ||
+      wdAudit.step2?.cc305Name !== ME.full ||
       wdAudit.step2?.cc305EmployeeId !== "" ||
       !wdAudit.step2?.cc305Disability?.startsWith("No, I do not have a disability") ||
       wdAudit.step2?.signMonth?.length !== 2 ||
@@ -955,10 +983,10 @@ async function main() {
     }, null, 2));
 
     if (
-      gh.firstName !== "Raviteja" ||
-      gh.lastName !== "Velanati" ||
+      gh.firstName !== ME.first ||
+      gh.lastName !== ME.last ||
       gh.email !== EXPECTED_CANDIDATE_EMAIL ||
-      gh.resumeFile !== "Raviteja_velanati_Anthropic.pdf" ||
+      gh.resumeFile !== ME.resume("Anthropic") ||
       gh.resumeBytes < 1000 ||
       gh.workAuth !== "Yes" ||
       gh.gender !== "Male" ||
@@ -1015,9 +1043,9 @@ async function main() {
       !wd.pwMatch ||
       !wd.pwVerifyMatch ||
       !wd.consentChecked ||
-      !wd.expCompany.includes("GlobalLogic") ||
-      !wd.eduSchool.includes("Clark") ||
-      wd.resumeFile !== "Raviteja_velanati_Databricks.pdf"
+      !wd.expCompany.includes(ME.company.split(" (")[0]) ||
+      !wd.eduSchool.includes(ME.school) ||
+      wd.resumeFile !== ME.resume("Databricks")
     ) {
       throw new Error("Workday assertion mismatch!");
     }
@@ -1053,7 +1081,7 @@ async function main() {
       resumeFile: document.querySelector("input[name='resume']").files[0]?.name || null
     })`);
     console.log("6. ✅ Lever 1-Click Autofill Verified:", JSON.stringify(lv, null, 2));
-    if (lv.fullName !== "Raviteja Velanati" || lv.commentsLen < 50 || lv.resumeFile !== "Raviteja_velanati_Scale_AI.pdf") {
+    if (lv.fullName !== ME.full || lv.commentsLen < 50 || lv.resumeFile !== ME.resume("Scale_AI")) {
       throw new Error("Lever assertion mismatch!");
     }
 
@@ -1113,8 +1141,8 @@ async function main() {
       trickyAudit.firstSubmitRejectedUnmarkedField !== true ||
       trickyAudit.submitClicks < 2 ||
       trickyAudit.healedAndSubmittedOnRetry !== true ||
-      trickyAudit.finalValues?.fullName !== "Raviteja Velanati" ||
-      trickyAudit.finalValues?.resumeName !== "Raviteja_velanati_Perplexity_AI.pdf" ||
+      trickyAudit.finalValues?.fullName !== ME.full ||
+      trickyAudit.finalValues?.resumeName !== ME.resume("Perplexity_AI") ||
       !trickyAudit.finalValues?.privacyChecked ||
       !(trickyAudit.finalValues?.exceptionalAbility?.length > 25) ||
       !(trickyAudit.finalValues?.unmarkedTeamHealedValue?.length > 0) ||
@@ -1246,9 +1274,9 @@ async function main() {
       !aiHealAudit.firstSubmitErrors?.includes("phone_format") ||
       !aiHealAudit.firstSubmitErrors?.includes("salary_format") ||
       !aiHealAudit.firstSubmitErrors?.includes("unmarked_pod") ||
-      aiHealAudit.finalValues?.fullName !== "Raviteja Velanati" ||
-      aiHealAudit.finalValues?.resumeName !== "Raviteja_velanati_Mistral_AI.pdf" ||
-      aiHealAudit.finalValues?.phone !== "7748108481" ||
+      aiHealAudit.finalValues?.fullName !== ME.full ||
+      aiHealAudit.finalValues?.resumeName !== ME.resume("Mistral_AI") ||
+      aiHealAudit.finalValues?.phone !== ME.phoneDigits ||
       aiHealAudit.finalValues?.salary !== "$195,000" ||
       !(aiHealAudit.finalValues?.pod?.length >= 30) ||
       aiHealAudit.finalValues?.authYes !== true ||
@@ -1413,10 +1441,10 @@ async function main() {
     if (
       !step2RegRes?.ok ||
       !step2RegRes?.submitted ||
-      step2SubVals?.firstName !== "Raviteja" ||
-      step2SubVals?.lastName !== "Velanati" ||
+      step2SubVals?.firstName !== ME.first ||
+      step2SubVals?.lastName !== ME.last ||
       step2SubVals?.email !== EXPECTED_CANDIDATE_EMAIL ||
-      step2SubVals?.resumeFile !== "Raviteja_velanati_Databricks.pdf"
+      step2SubVals?.resumeFile !== ME.resume("Databricks")
     ) {
       throw new Error(`Step 2 Anti-Hang Regression failed: ${JSON.stringify({ step2RegRes, step2SubVals })}`);
     }
@@ -1428,7 +1456,7 @@ async function main() {
     // 1. Clicking "Apply to Job" opens a Login portal.
     // 2. Trying "Sign In" fails (even without .error/.alert classes) and automatically clicks "<p>Don't have an account? <a>Click here</a></p>".
     // 3. The Create Account page (which asks for First Name, Last Name, Email, Confirm Email, Phone, Country, 1 Password, and Terms Checkbox) is recognized as an Auth Wall (not misclassified as the candidate form), fills ALL registration fields, and taps "Create an Account".
-    // 4. Transitions to the Application Form, uploads tailored PDF resume (Raviteja_velanati_Cohere.pdf), fills remaining fields, and submits!
+    // 4. Transitions to the Application Form, uploads the tailored PDF resume, fills remaining fields, and submits!
     await runSection("6g", "Universal Login -> Multi-Field Create Account", async () => {
     const dashCdp = await getDashCdp();
     const authRegCdp = await openTabAndConnect("http://127.0.0.1:18765/ats/greenhouse?universal_auth_test=1");
@@ -1573,13 +1601,13 @@ async function main() {
       !authRegAudit?.triedSignIn ||
       !authRegAudit?.switchedViaClickHere ||
       !authRegAudit?.createdAccountSuccess ||
-      authRegAudit?.registrationFieldsFilled?.fn !== "Raviteja" ||
-      authRegAudit?.registrationFieldsFilled?.ln !== "Velanati" ||
+      authRegAudit?.registrationFieldsFilled?.fn !== ME.first ||
+      authRegAudit?.registrationFieldsFilled?.ln !== ME.last ||
       authRegAudit?.registrationFieldsFilled?.em !== EXPECTED_CANDIDATE_EMAIL ||
       authRegAudit?.registrationFieldsFilled?.em2 !== EXPECTED_CANDIDATE_EMAIL ||
       authRegAudit?.registrationFieldsFilled?.co !== "United States" ||
       !authRegAudit?.registrationFieldsFilled?.tm ||
-      authRegAudit?.submittedApp?.resumeFile !== "Raviteja_velanati_Cohere.pdf"
+      authRegAudit?.submittedApp?.resumeFile !== ME.resume("Cohere")
     ) {
       throw new Error(`Universal Login & Create Account Regression failed: ${JSON.stringify({ authRegRes, authRegAudit })}`);
     }
@@ -1661,10 +1689,10 @@ async function main() {
       msSsoAudit?.oauthCompletedEmail !== EXPECTED_CANDIDATE_EMAIL ||
       msSsoAudit?.privacyAccepted !== true ||
       msSsoAudit?.submitted !== true ||
-      msSsoAudit?.finalValues?.firstName !== "Raviteja" ||
-      msSsoAudit?.finalValues?.lastName !== "Velanati" ||
+      msSsoAudit?.finalValues?.firstName !== ME.first ||
+      msSsoAudit?.finalValues?.lastName !== ME.last ||
       msSsoAudit?.finalValues?.email !== EXPECTED_CANDIDATE_EMAIL ||
-      msSsoAudit?.finalValues?.resumeName !== "Raviteja_velanati_Microsoft.pdf" ||
+      msSsoAudit?.finalValues?.resumeName !== ME.resume("Microsoft") ||
       msSsoAudit?.finalValues?.workAuth !== "Yes"
     ) {
       throw new Error(`Microsoft Careers Multi-Provider SSO + Google OAuth Popup E2E failed: ${JSON.stringify({ msSsoRes, msSsoAudit })}`);
@@ -1683,12 +1711,12 @@ async function main() {
     );
     if (
       trackedApps.length < 6 ||
-      !trackedApps.some((a) => a.company === "Microsoft" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_Microsoft.pdf") ||
-      !trackedApps.some((a) => a.company === "OpenAI" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_OpenAI.pdf") ||
-      !trackedApps.some((a) => a.company === "NVIDIA" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_NVIDIA.pdf") ||
-      !trackedApps.some((a) => a.company === "Perplexity AI" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_Perplexity_AI.pdf") ||
-      !trackedApps.some((a) => a.company === "Mistral AI" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_Mistral_AI.pdf") ||
-      !trackedApps.some((a) => a.company === "Scale AI" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_Scale_AI.pdf")
+      !trackedApps.some((a) => a.company === "Microsoft" && a.status === "Applied" && a.resumeUsed === ME.resume("Microsoft")) ||
+      !trackedApps.some((a) => a.company === "OpenAI" && a.status === "Applied" && a.resumeUsed === ME.resume("OpenAI")) ||
+      !trackedApps.some((a) => a.company === "NVIDIA" && a.status === "Applied" && a.resumeUsed === ME.resume("NVIDIA")) ||
+      !trackedApps.some((a) => a.company === "Perplexity AI" && a.status === "Applied" && a.resumeUsed === ME.resume("Perplexity_AI")) ||
+      !trackedApps.some((a) => a.company === "Mistral AI" && a.status === "Applied" && a.resumeUsed === ME.resume("Mistral_AI")) ||
+      !trackedApps.some((a) => a.company === "Scale AI" && a.status === "Applied" && a.resumeUsed === ME.resume("Scale_AI"))
     ) {
       throw new Error(`Auto-tracker failed to log all submitted applications or company resume filenames: ${JSON.stringify(trackedApps)}`);
     }
@@ -1850,7 +1878,7 @@ async function main() {
         const clPdf = await chrome.runtime.sendMessage({
           type: "COMPILE_COVER_LETTER_PDF",
           payload: {
-            coverLetterText: "Dear Hiring Team,\\n\\nExcited to contribute to autonomous evaluation infrastructure.\\n\\nSincerely,\\nRaviteja Velanati",
+            coverLetterText: "Dear Hiring Team,\\n\\nExcited to contribute to autonomous evaluation infrastructure.\\n\\nSincerely,\\n${ME.full}",
             jobMeta: { company: "Perplexity AI", title: "Senior Autonomous Agents Engineer" }
           }
         });
@@ -1872,7 +1900,7 @@ async function main() {
         const curStateRes = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
         const rawSample = curStateRes?.state?.tailoredResumes?.[0]?.tailored || {
           targetJobTitle: "AI Evaluation & Platform Engineer",
-          summary: "Software Developer with about 3 years of experience (2 in LLM evaluation) at GlobalLogic (Client: Google).",
+          summary: "Software developer with verified experience.",
           skillsCategories: {
             Languages: ["Python", "TypeScript", "JavaScript", "SQL", "C++"],
             "AI and Evaluation": ["LLM Evaluation", "LangGraph", "RAG", "Prompt Engineering"],
@@ -1963,7 +1991,7 @@ async function main() {
             invalidRecompileRes?.verification?.passed === false &&
             recompileRes?.ok &&
             recompileRes?.pdfBase64?.length > 500 &&
-            recompileRes?.fileName === "Raviteja_velanati_Databricks.pdf" &&
+            recompileRes?.fileName === ${JSON.stringify(ME.resume("Databricks"))} &&
             recompileRes?.record?.atsScore >= 75
           ),
           backupRestoreOk: Boolean(
@@ -2393,7 +2421,7 @@ async function main() {
         );
         for (let w = 0; w < 15; w++) {
           const readyDone = await cdp
-            .eval(`document.getElementById("g-fn")?.value === "Raviteja" && (document.getElementById("g-res")?.files?.length || 0) > 0`)
+            .eval(`document.getElementById("g-fn")?.value === ${JSON.stringify(ME.first)} && (document.getElementById("g-res")?.files?.length || 0) > 0`)
             .catch(() => false);
           if (readyDone) break;
           await sleep(250);
@@ -2479,7 +2507,7 @@ async function main() {
       wdDupOut.audit.reusedClickFilterClicks < 2 ||
       wdDupOut.audit.sawDuplicateAccountError !== true ||
       wdDupOut.audit.switchedToSignInAfterDuplicate !== true ||
-      wdDupOut.audit.candidateFormValues?.firstName !== "Raviteja" ||
+      wdDupOut.audit.candidateFormValues?.firstName !== ME.first ||
       !oracleOut.audit?.submitted ||
       oracleOut.audit.emailFirstStepCompleted !== true ||
       oracleOut.audit.emailFirstConsentChecked !== true ||
@@ -2497,8 +2525,8 @@ async function main() {
       manualAuthOut.audit?.authCompleted !== true ||
       manualAuthOut.audit?.beecatcherTriggered !== false ||
       manualAuthOut.audit?.passwordFocusoutFired !== true ||
-      manualAuthOut.fn !== "Raviteja" ||
-      manualAuthOut.ln !== "Velanati" ||
+      manualAuthOut.fn !== ME.first ||
+      manualAuthOut.ln !== ME.last ||
       !manualAuthOut.resName?.endsWith(".pdf")
     ) {
       throw new Error(`Universal Multi-Portal Auth Gauntlet failed: ${JSON.stringify({ wdDupOut, oracleOut, sapOut, manualAuthOut })}`);
@@ -2531,9 +2559,9 @@ async function main() {
       !advPortalAudit?.submitted ||
       advPortalAudit.cookieClicked !== false ||
       advPortalAudit.repeaterExpanded !== true ||
-      advPortalAudit.values?.firstName !== "Raviteja" ||
-      advPortalAudit.values?.lastName !== "Velanati" ||
-      advPortalAudit.values?.resumeName !== "Raviteja_velanati_Stripe.pdf" ||
+      advPortalAudit.values?.firstName !== ME.first ||
+      advPortalAudit.values?.lastName !== ME.last ||
+      advPortalAudit.values?.resumeName !== ME.resume("Stripe") ||
       !(advPortalAudit.values?.resumeBytes > 1000) ||
       !(advPortalAudit.values?.weComp?.length > 2) ||
       advPortalAudit.values?.weMm?.length !== 2 ||
@@ -2896,7 +2924,7 @@ async function main() {
 
     if (
       aiTailor.modelUsed === "deterministic-from-scratch" ||
-      fromScratchAudit.fileName !== "Raviteja_velanati_Anthropic.pdf" ||
+      fromScratchAudit.fileName !== ME.resume("Anthropic") ||
       tRes.targetJobTitle !== "AI Platform & Evaluation Engineer" ||
       summaryWords > 80 ||
       hasFirstPerson ||

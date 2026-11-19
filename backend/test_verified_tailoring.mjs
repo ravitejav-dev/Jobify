@@ -32,6 +32,7 @@ import { migrateStoredState, STORAGE_KEYS } from "../extension/shared/storage.js
 import {
   DEFAULT_CREDENTIALS_VAULT,
   DEFAULT_PROFILE,
+  DEFAULT_SAVED_ANSWERS,
   DEFAULT_SETTINGS,
   PROFILE_SCHEMA_VERSION,
   SETTINGS_SCHEMA_VERSION
@@ -65,20 +66,20 @@ function makeSyntheticEvidenceBank() {
     forbiddenTitleTerms: ["Senior", "Sr", "Staff", "Principal", "Lead", "Architect", "Manager", "Director", "VP"],
     roles: [
       {
-        id: "role_globallogic",
+        id: "role_primary",
         company: "VendorCo (Client: SearchCorp)",
         title: "Software Developer",
         location: "Santa Clara, CA",
         period: "Oct 2024 - Present",
         requiredOnEveryResume: true,
         projects: [
-          { id: "proj_gl_a", name: "Responsible AI and Novel AI Testing", period: "Nov 2025 - Present" },
-          { id: "proj_gl_b", name: "Evaluation Plugins and Data Solutions", period: "Aug 2025 - Sep 2026" },
-          { id: "proj_gl_c", name: "LLM Serving and Prompt Engineering", period: "Oct 2024 - Aug 2025" }
+          { id: "proj_primary_a", name: "Model Quality Testing", period: "Nov 2025 - Present" },
+          { id: "proj_primary_b", name: "Evaluation Plugins and Data Solutions", period: "Aug 2025 - Sep 2026" },
+          { id: "proj_primary_c", name: "LLM Serving and Prompt Engineering", period: "Oct 2024 - Aug 2025" }
         ]
       },
       {
-        id: "role_massdigi",
+        id: "role_research",
         company: "GameLab Studio",
         title: "Game Developer",
         location: "Worcester, MA",
@@ -86,8 +87,8 @@ function makeSyntheticEvidenceBank() {
         requiredOnEveryResume: false
       },
       {
-        id: "role_wipro",
-        company: "Wipro",
+        id: "role_early",
+        company: "EarlyCo",
         title: "Software Engineering Intern (.NET Full-Stack)",
         location: "Hyderabad, India",
         period: "Mar 2022 - Aug 2022",
@@ -104,20 +105,20 @@ function makeSyntheticEvidenceBank() {
     ],
     evidence: [
       {
-        id: "ev_gl_a1",
-        roleId: "role_globallogic",
-        projectId: "proj_gl_a",
-        text: "Built 13 sandboxed web apps in TypeScript and Angular for browser agent testing.",
-        numbers: [{ text: "13", value: 13, unit: "", hasPlus: false, kind: "exact" }],
+        id: "ev_primary_a1",
+        roleId: "role_primary",
+        projectId: "proj_primary_a",
+        text: "Built 12 sandboxed web apps in TypeScript and Angular for browser agent testing.",
+        numbers: [{ text: "12", value: 12, unit: "", hasPlus: false, kind: "exact" }],
         tools: ["TypeScript", "Angular", "Python"],
         keywords: ["sandboxed web apps", "browser agents"],
         ownership: "solo",
         status: "confirmed"
       },
       {
-        id: "ev_gl_a7",
-        roleId: "role_globallogic",
-        projectId: "proj_gl_a",
+        id: "ev_primary_a7",
+        roleId: "role_primary",
+        projectId: "proj_primary_a",
         text: "Built React and TypeScript telemetry dashboards reducing diagnosis time about 60%.",
         numbers: [{ text: "about 60%", value: 60, unit: "%", hasPlus: false, kind: "approximate" }],
         tools: ["React", "TypeScript", "Node.js"],
@@ -126,15 +127,15 @@ function makeSyntheticEvidenceBank() {
         status: "confirmed"
       },
       {
-        id: "ev_gl_b1",
-        roleId: "role_globallogic",
-        projectId: "proj_gl_b",
-        text: "Ranked #1 of 11 developers delivering 2,000+ batches across 460+ workflows.",
+        id: "ev_primary_b1",
+        roleId: "role_primary",
+        projectId: "proj_primary_b",
+        text: "Ranked #1 of 9 developers delivering 1,500+ batches across 300+ workflows.",
         numbers: [
           { text: "#1", value: 1, unit: "#", hasPlus: false, kind: "exact" },
-          { text: "11", value: 11, unit: "", hasPlus: false, kind: "exact" },
-          { text: "2,000+", value: 2000, unit: "", hasPlus: true, kind: "exact" },
-          { text: "460+", value: 460, unit: "", hasPlus: true, kind: "exact" }
+          { text: "9", value: 9, unit: "", hasPlus: false, kind: "exact" },
+          { text: "1,500+", value: 1500, unit: "", hasPlus: true, kind: "exact" },
+          { text: "300+", value: 300, unit: "", hasPlus: true, kind: "exact" }
         ],
         tools: ["Python"],
         keywords: ["throughput", "workflows"],
@@ -142,9 +143,9 @@ function makeSyntheticEvidenceBank() {
         status: "confirmed"
       },
       {
-        id: "ev_gl_c1",
-        roleId: "role_globallogic",
-        projectId: "proj_gl_c",
+        id: "ev_primary_c1",
+        roleId: "role_primary",
+        projectId: "proj_primary_c",
         text: "Maintained Python and C++ LLM serving backend services under production load.",
         numbers: [],
         tools: ["Python", "C++"],
@@ -153,8 +154,8 @@ function makeSyntheticEvidenceBank() {
         status: "confirmed"
       },
       {
-        id: "ev_md_1",
-        roleId: "role_massdigi",
+        id: "ev_research_1",
+        roleId: "role_research",
         projectId: null,
         text: "Built NPC behavior in Unity and C# sustaining 60+ FPS and fixing 30+ defects.",
         numbers: [
@@ -167,8 +168,8 @@ function makeSyntheticEvidenceBank() {
         status: "confirmed"
       },
       {
-        id: "ev_wipro_1",
-        roleId: "role_wipro",
+        id: "ev_early_1",
+        roleId: "role_early",
         projectId: null,
         text: "Developed web applications and backend services on .NET stack in C# and SQL under mentoring.",
         numbers: [],
@@ -231,7 +232,7 @@ function makeCleanResume(bank) {
   return {
     targetJobTitle: "AI Engineer",
     summary:
-      "Software developer with about 3 years of experience, 2 of them building LLM evaluation tooling and sandboxed apps. Built 13 sandbox web apps in TypeScript and Angular and ranked #1 of 11 developers in throughput.",
+      "Software developer with about 3 years of experience, 2 of them building LLM evaluation tooling and sandboxed apps. Built 12 sandbox web apps in TypeScript and Angular and ranked #1 of 9 developers in throughput.",
     skillsCategories: {
       Languages: ["Python", "TypeScript", "C++", "C#", "SQL"],
       "AI and Frameworks": ["React", "Angular", "Node.js", "FastAPI", "LangGraph"],
@@ -239,86 +240,86 @@ function makeCleanResume(bank) {
     },
     experience: [
       {
-        roleId: "role_globallogic",
+        roleId: "role_primary",
         company: "VendorCo (Client: SearchCorp)",
         title: "Software Developer",
         location: "Santa Clara, CA",
         period: "Oct 2024 - Present",
         subProjects: [
           {
-            projectId: "proj_gl_a",
-            name: "Responsible AI and Novel AI Testing",
+            projectId: "proj_primary_a",
+            name: "Model Quality Testing",
             period: "Nov 2025 - Present",
             bullets: [
               {
-                roleId: "role_globallogic",
-                projectId: "proj_gl_a",
-                text: "Built 13 sandboxed web apps in TypeScript and Angular to test autonomous browser agents safely.",
-                evidenceIds: ["ev_gl_a1"]
+                roleId: "role_primary",
+                projectId: "proj_primary_a",
+                text: "Built 12 sandboxed web apps in TypeScript and Angular to test autonomous browser agents safely.",
+                evidenceIds: ["ev_primary_a1"]
               },
               {
-                roleId: "role_globallogic",
-                projectId: "proj_gl_a",
+                roleId: "role_primary",
+                projectId: "proj_primary_a",
                 text: "Created React and TypeScript telemetry dashboards that cut agent failure diagnosis time by about 60%.",
-                evidenceIds: ["ev_gl_a7"]
+                evidenceIds: ["ev_primary_a7"]
               }
             ]
           },
           {
-            projectId: "proj_gl_b",
+            projectId: "proj_primary_b",
             name: "Evaluation Plugins and Data Solutions",
             period: "Aug 2025 - Sep 2026",
             bullets: [
               {
-                roleId: "role_globallogic",
-                projectId: "proj_gl_b",
-                text: "Ranked #1 of 11 developers in throughput by delivering 2,000+ batches across 460+ workflows cleanly.",
-                evidenceIds: ["ev_gl_b1"]
+                roleId: "role_primary",
+                projectId: "proj_primary_b",
+                text: "Ranked #1 of 9 developers in throughput by delivering 1,500+ batches across 300+ workflows cleanly.",
+                evidenceIds: ["ev_primary_b1"]
               }
             ]
           },
           {
-            projectId: "proj_gl_c",
+            projectId: "proj_primary_c",
             name: "LLM Serving and Prompt Engineering",
             period: "Oct 2024 - Aug 2025",
             bullets: [
               {
-                roleId: "role_globallogic",
-                projectId: "proj_gl_c",
+                roleId: "role_primary",
+                projectId: "proj_primary_c",
                 text: "Maintained Python and C++ backend services serving language models under steady production query traffic.",
-                evidenceIds: ["ev_gl_c1"]
+                evidenceIds: ["ev_primary_c1"]
               }
             ]
           }
         ]
       },
       {
-        roleId: "role_massdigi",
+        roleId: "role_research",
         company: "GameLab Studio",
         title: "Game Developer",
         location: "Worcester, MA",
         period: "May 2023 - Aug 2023",
         bullets: [
           {
-            roleId: "role_massdigi",
+            roleId: "role_research",
             projectId: null,
             text: "Developed NPC decision logic in Unity and C# while sustaining 60+ FPS and fixing 30+ defects.",
-            evidenceIds: ["ev_md_1"]
+            evidenceIds: ["ev_research_1"]
           }
         ]
       },
       {
-        roleId: "role_wipro",
-        company: "Wipro",
+        roleId: "role_early",
+        company: "EarlyCo",
         title: "Software Engineering Intern (.NET Full-Stack)",
         location: "Hyderabad, India",
         period: "Mar 2022 - Aug 2022",
         bullets: [
           {
-            roleId: "role_wipro",
+            roleId: "role_early",
             projectId: null,
             text: "Developed web applications and backend services on the .NET stack using C# and SQL cleanly.",
-            evidenceIds: ["ev_wipro_1"]
+            evidenceIds: ["ev_early_1"]
           }
         ]
       }
@@ -350,11 +351,11 @@ function draftPayloadFromResume(res) {
     summary: res.summary,
     skillsCategories: res.skillsCategories,
     bulletsByRole: {
-      proj_gl_a: res.experience[0].subProjects[0].bullets,
-      proj_gl_b: res.experience[0].subProjects[1].bullets,
-      proj_gl_c: res.experience[0].subProjects[2].bullets,
-      role_massdigi: res.experience[1].bullets,
-      role_wipro: res.experience[2].bullets,
+      proj_primary_a: res.experience[0].subProjects[0].bullets,
+      proj_primary_b: res.experience[0].subProjects[1].bullets,
+      proj_primary_c: res.experience[0].subProjects[2].bullets,
+      role_research: res.experience[1].bullets,
+      role_early: res.experience[2].bullets,
       proj_agentic_eval: res.projects[0].bullets
     }
   };
@@ -388,17 +389,17 @@ test("2. Verifier blocks every forbidden mutation", () => {
     false
   );
   assert.equal(
-    mut((r) => (r.experience[0].subProjects[0].bullets[0].text = "Built 13 sandboxed web apps with 99% uptime in TypeScript.")).passed,
+    mut((r) => (r.experience[0].subProjects[0].bullets[0].text = "Built 12 sandboxed web apps with 99% uptime in TypeScript.")).passed,
     false
   );
   assert.equal(
-    mut((r) => (r.experience[0].subProjects[0].bullets[0].text = "Built 13 sandboxed web apps in TypeScript and Kubernetes.")).passed,
+    mut((r) => (r.experience[0].subProjects[0].bullets[0].text = "Built 12 sandboxed web apps in TypeScript and Kubernetes.")).passed,
     false
   );
   assert.equal(mut((r) => r.skillsCategories["Cloud and Tools"].push("BigQuery")).passed, false);
-  assert.equal(mut((r) => (r.experience = r.experience.filter((e) => e.roleId !== "role_wipro"))).passed, false);
+  assert.equal(mut((r) => (r.experience = r.experience.filter((e) => e.roleId !== "role_early"))).passed, false);
   assert.equal(mut((r) => (r.experience[2].bullets[0].evidenceIds = ["ev_missing"])).passed, false);
-  assert.equal(mut((r) => (r.experience[0].subProjects[0].bullets[0].evidenceIds = ["ev_wipro_1"])).passed, false);
+  assert.equal(mut((r) => (r.experience[0].subProjects[0].bullets[0].evidenceIds = ["ev_early_1"])).passed, false);
   assert.equal(
     mut((r) => (r.experience[2].bullets[0].text = "Led web applications and backend services on .NET stack in C# and SQL.")).passed,
     false
@@ -1410,7 +1411,7 @@ test("13. Migration replaces old titles and preserves user answers", () => {
       personal: {
         firstName: "Alex",
         lastName: "Tester",
-        currentCompany: "GlobalLogic (Client: Google AI)",
+        currentCompany: "VendorCo (Client: SearchCorp AI)",
         currentTitle: "Senior AI Solutions Engineer",
         yearsOfExperience: "3.5"
       },
@@ -1433,11 +1434,21 @@ test("13. Migration replaces old titles and preserves user answers", () => {
     ]
   };
 
-  const patch = migrateStoredState(legacyState, {});
+  const localProfile = {
+    profile: {
+      ...DEFAULT_PROFILE,
+      personal: { ...DEFAULT_PROFILE.personal, currentTitle: "Software Developer", currentCompany: "VendorCo (Client: SearchCorp)", yearsOfExperience: "3" },
+      workExperience: [{ ...DEFAULT_PROFILE.workExperience[0], company: "VendorCo (Client: SearchCorp)", subProjects: [{ name: "A" }, { name: "B" }, { name: "C" }] }],
+      workAuthAndEEO: { ...DEFAULT_PROFILE.workAuthAndEEO, workAuthConfirmed: true, authorizedUS: "Yes", requireSponsorship: "Yes", visaStatus: "H-1B", requiresH1BTransfer: true }
+    },
+    savedAnswers: DEFAULT_SAVED_ANSWERS,
+    retiredClaims: ["Senior AI Solutions", "3.5+"]
+  };
+  const patch = migrateStoredState(legacyState, {}, localProfile);
   const newProf = patch[STORAGE_KEYS.PROFILE];
   assert.equal(newProf.profileSchemaVersion, PROFILE_SCHEMA_VERSION);
   assert.equal(newProf.personal.currentTitle, "Software Developer");
-  assert.equal(newProf.personal.currentCompany, "GlobalLogic (Client: Google)");
+  assert.equal(newProf.personal.currentCompany, "VendorCo (Client: SearchCorp)");
   assert.equal(newProf.personal.yearsOfExperience, "3");
   assert.equal(newProf.workExperience[0].subProjects.length, 3);
   assert.equal(newProf.workAuthAndEEO.workAuthConfirmed, true);
@@ -1456,7 +1467,13 @@ test("13. Migration replaces old titles and preserves user answers", () => {
   const newResumes = patch[STORAGE_KEYS.TAILORED_RESUMES];
   assert.equal(newResumes.length, 1);
   assert.equal(newResumes[0].id, "tr_verified");
+
+  const withoutLocal = migrateStoredState(legacyState, {})[STORAGE_KEYS.PROFILE];
+  assert.equal(withoutLocal.personal.currentCompany, "VendorCo (Client: SearchCorp AI)");
+  assert.equal(withoutLocal.workAuthAndEEO.visaStatus, "");
+  assert.equal(withoutLocal.workAuthAndEEO.workAuthConfirmed, false);
 });
+
 
 test("14. Runtime message handlers isolate evidence bank and audit canary markers from pages/content scripts", async () => {
   const CANARY_EV = "CANARY_EVIDENCE_SECRET_99182_ALPHA";
@@ -1567,29 +1584,29 @@ test("15. PDF output is one page for short and long content", () => {
   const shortPdf = buildPureJsResumePdfBase64(shortResume, { personal: bank.identity });
   assert.equal(countPdfPages(shortPdf), 1);
 
-  // Full long resume: 3 GlobalLogic subprojects (12 bullets) + MassDigi + Wipro + 2 Projects + 2 Education + Certifications
+  // Full long resume: 3 primary subprojects (12 bullets) + research and early roles + 2 Projects + 2 Education + Certifications
   const longResume = makeCleanResume(bank);
   longResume.experience[0].subProjects[0].bullets.push(
     ...Array.from({ length: 4 }, (_, i) => ({
-      roleId: "role_globallogic",
-      projectId: "proj_gl_a",
+      roleId: "role_primary",
+      projectId: "proj_primary_a",
       text: `Delivered evaluation sandbox workflow ${i + 1} in Python and TypeScript to reproduce multi-turn edge cases safely.`,
-      evidenceIds: ["ev_gl_a1"]
+      evidenceIds: ["ev_primary_a1"]
     }))
   );
   longResume.experience[0].subProjects[1].bullets.push(
     ...Array.from({ length: 2 }, (_, i) => ({
-      roleId: "role_globallogic",
-      projectId: "proj_gl_b",
-      text: `Automated Python ingestion and deduplication stage ${i + 1} across 460+ workflows with zero backlog.`,
-      evidenceIds: ["ev_gl_b1"]
+      roleId: "role_primary",
+      projectId: "proj_primary_b",
+      text: `Automated Python ingestion and deduplication stage ${i + 1} across 300+ workflows with zero backlog.`,
+      evidenceIds: ["ev_primary_b1"]
     }))
   );
   longResume.experience[0].subProjects[2].bullets.push({
-    roleId: "role_globallogic",
-    projectId: "proj_gl_c",
+    roleId: "role_primary",
+    projectId: "proj_primary_c",
     text: "Built automated prompt injection robustness assertions in Python and C++ for production evaluation workflows.",
-    evidenceIds: ["ev_gl_c1"]
+    evidenceIds: ["ev_primary_c1"]
   });
   longResume.projects.push({
     projectId: "proj_agentic_eval",
@@ -2563,5 +2580,36 @@ test("29. Diagnostics redact personal values and manifest permissions stay narro
   assert.equal(manifest.web_accessible_resources, undefined);
   assert.equal(manifest.content_scripts[0].matches.some((m) => /^https?:\/\/\*\/\*$/.test(m)), false);
   for (const removed of ["notifications", "clipboardWrite"]) assert.equal(manifest.permissions.includes(removed), false);
+});
+
+test("30. Tracked files contain no private identity or resume details", () => {
+  const readJson = (rel) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(ROOT, rel), "utf8"));
+    } catch {
+      return null;
+    }
+  };
+  const own = readJson("extension/shared/local_profile.json");
+  const evidence = readJson("extension/shared/local_evidence.json");
+  const personal = own?.profile?.personal || {};
+  const handle = (url) => String(url || "").replace(/\/+$/, "").split("/").pop();
+  const employers = (evidence?.roles || []).map((role) => String(role.company || "").split(/\s*\(/)[0].trim());
+  const schools = [...(own?.profile?.education || []), ...(evidence?.education || [])].map((item) => item.school);
+  const tokens = [personal.fullName, personal.lastName, personal.email, personal.phoneDigits, personal.streetAddress, personal.postalCode, handle(personal.linkedin), handle(personal.github), ...employers, ...schools]
+    .map((value) => String(value || "").trim())
+    .filter((value) => value.length >= 5 && !/example|candidate|sample/i.test(value));
+  if (!tokens.length) return;
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: ROOT, encoding: "utf8" }).split("\0").filter(Boolean);
+  const hits = [];
+  for (const rel of tracked) {
+    const raw = fs.readFileSync(path.join(ROOT, rel));
+    if (raw.includes(0)) continue;
+    const text = raw.toString("utf8").toLowerCase();
+    tokens.forEach((token, index) => {
+      if (text.includes(token.toLowerCase())) hits.push(`${rel} contains private token #${index + 1}`);
+    });
+  }
+  assert.deepEqual(hits, []);
 });
 

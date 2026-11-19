@@ -358,11 +358,11 @@ export async function answerApplicationQuestionWithGemini(questionCtx, jobMeta, 
 export async function generateNetworkOutreachWithGemini(company, role, jobUrl, profile, settings = {}) {
   const systemInstruction = "Generate concise, factual engineer-to-engineer referral outreach messages. Return strictly valid JSON.";
   const curTitle = profile?.personal?.currentTitle || "Software Developer";
-  const curComp = profile?.personal?.currentCompany || "GlobalLogic (Client: Google)";
+  const curComp = profile?.personal?.currentCompany || "my current team";
   const prompt = `Target Company: ${company}
 Target Role: ${role}
 Job Link: ${jobUrl || "(attached)"}
-Candidate: ${profile?.personal?.fullName || "Candidate"} — ${curTitle} at ${curComp}, M.S. CS from Clark University. Built 13 sandboxed AI eval apps, 48-persona synthetic data pipelines across 9 cloud services, ranked #1 of 11 in platform throughput. About 3 years software experience (2 in LLM evaluation). Never use Senior titles or Google as employer.
+Candidate: ${profile?.personal?.fullName || "Candidate"} — ${curTitle} at ${curComp}. Verified summary: ${profile?.summaryShort || profile?.summary || "Use only facts stated in the candidate profile."}
 
 Return JSON with:
 {
@@ -391,9 +391,9 @@ Return JSON with:
     if (!settings?.geminiApiKey) throw err;
     return {
       outreach: {
-        linkedinNote: `Hi! I am a ${curTitle} at ${curComp} working on LLM evaluation and browser agent sandboxes. Would love to connect regarding the ${role} role at ${company}.`,
-        referralDm: `Hi — thanks for connecting! I am applying for the ${role} role at ${company} (${jobUrl || "career portal"}). Over about 3 years of engineering experience (2 in LLM evaluation), I built 13 full-stack browser-agent evaluation sandboxes and a 48-persona synthetic data pipeline across 9 cloud services. Would you be open to sharing a quick perspective or referral?`,
-        recruiterNote: `Hi — I applied for the ${role} role at ${company}. I am a ${curTitle} at ${curComp} with about 3 years of experience (ranked #1 of 11 engineers in platform throughput across 2,000+ batches). Happy to share my 1-page resume.`
+        linkedinNote: `Hi! I am a ${curTitle} at ${curComp}. I would love to connect about the ${role} role at ${company}.`,
+        referralDm: `Hi — thanks for connecting! I am applying for the ${role} role at ${company} (${jobUrl || "career portal"}). ${profile?.summaryShort || ""} Would you be open to sharing a referral or advice about the team?`,
+        recruiterNote: `Hi — I applied for the ${role} role at ${company}. I am a ${curTitle} at ${curComp}. ${profile?.summaryShort || ""} I would welcome the chance to talk.`
       },
       modelUsed: "deterministic-outreach-fallback"
     };
@@ -548,7 +548,7 @@ export async function diagnoseFormErrorsWithGemini(
 
   const systemInstruction = `You are Jobify Form Error Analyzer.
 1. Diagnose why currentValue failed validation or which required verified field is missing.
-2. Ground all facts strictly in the CANDIDATE PROFILE (GlobalLogic (Client: Google), Software Developer, about 3 years total experience / 2 in LLM evaluation). Never claim Senior titles, 3.5+ years, or unconfirmed skills.
+2. Ground all facts strictly in the CANDIDATE PROFILE. Never claim a more senior title, more years, or skills the profile does not confirm.
 3. If a field asks an unknown question or unconfirmed work authorization, omit it from repairs so it stays blank for user review.
 4. Return ONLY valid JSON.`;
 
@@ -610,50 +610,28 @@ export async function generateInterviewPrepWithGemini(jobMeta = {}, profile = {}
     ...(kwScan.missing || []).map((k) => k.keyword)
   ].slice(0, 8);
 
-  const buildFallbackPrep = () => ({
-    company: comp,
-    role,
-    elevatorPitch: `I'm ${profile?.personal?.fullName || "Raviteja Velanati"}, a Software Developer at GlobalLogic (Client: Google) working on Responsible AI and Novel AI Testing. Over about 3 years of software experience (2 in LLM evaluation), I built 13 full-stack sandboxed web apps for browser AI agents, a 48-persona synthetic data pipeline across 9 cloud services with 100% QA accuracy, and ranked #1 of 11 engineers across 2,000+ batches while cutting sandbox startup latency by 70%.`,
-    technicalQuestions: [
-      {
-        question: `How would you design a deterministic evaluation harness and sandbox environment for ${comp}'s ${role} workflows?`,
-        keyPoints: "Walk through your 13 full-stack TypeScript/Angular sandboxed web apps, warm-pool Docker/Kubernetes orchestration (70% faster initialization), Playwright login automation, and telemetry dashboards cutting diagnosis time by about 60%."
-      },
-      {
-        question: "How do you guarantee data quality, schema fidelity, and numerical accuracy across multi-service synthetic data pipelines?",
-        keyPoints: "Detail your 48-persona synthetic seeding pipeline spanning 9 cloud services backed by an automated Python Data Integrity QA suite enforcing 100% post-injection numerical accuracy."
-      },
-      {
-        question: "How did you achieve a 10x speedup on the multi-language video segmentation pipeline?",
-        keyPoints: "Explain refactoring the Python media slicing engine across 18 workflows to convert 1,800+ recordings into 40,000+ two-minute clips across 8 languages, stored in Google Cloud Storage."
-      },
-      {
-        question: `Deep dive into ${topKws.slice(0, 4).join(", ") || "Python, TypeScript, Kubernetes, and LLM evaluation"} trade-offs in production.`,
-        keyPoints: "Connect confirmed tools directly to low-latency Python/C++ LLM serving backends, 19 Side-by-Side (SxS) evaluation plugins in textproto, and CI/CD promptfoo analyzers."
-      }
-    ],
-    behavioralStories: [
-      {
-        competency: "High-Throughput Execution (#1 of 11 Engineers)",
-        starSummary: "Situation: 460+ multi-stage evaluation workflows needed throughput scaling. Action: Owned Python ingestion, extraction, and deduplication scripts plus 19 SxS plugins. Result: Ranked #1 of 11 developers across 2,000+ batches and 55 P0 requests with zero queue backlog."
-      },
-      {
-        competency: "Unblocking Data-Injection Bottlenecks",
-        starSummary: "Situation: Bulk data extraction stalled across dependent teams. Action: Re-engineered bulk extraction and mail-flow ingestion pipelines with diagnostic logging. Result: Resolved the blocker in 10 days and unblocked 3+ engineering teams."
-      },
-      {
-        competency: "Adversarial Evaluation & Telemetry",
-        starSummary: "Situation: Multi-turn agents failed silently on complex flows. Action: Built 13 sandboxed web apps, React/Node.js telemetry dashboards, and quantitative adversarial scoring. Result: Cut diagnosis time by about 60% and caught 40+ edge cases in Gemini models before deployment."
-      }
-    ],
-    questionsToAsk: [
-      `What are the biggest bottlenecks today in ${comp}'s evaluation, reliability, or deployment loop for ${role}?`,
-      "How does the team balance rapid model iteration with deterministic regression testing?",
-      "What does strong 90-day engineering execution look like for someone joining this team?"
-    ]
-  });
+  const buildFallbackPrep = () => {
+    const highlights = (profile?.workExperience || []).flatMap((exp) => exp.highlights || []).filter(Boolean);
+    const projects = (profile?.projects || []).map((proj) => proj.name).filter(Boolean);
+    return {
+      company: comp,
+      role,
+      elevatorPitch: `I'm ${profile?.personal?.fullName || "the candidate"}, ${profile?.personal?.currentTitle || "an engineer"}${profile?.personal?.currentCompany ? ` at ${profile.personal.currentCompany}` : ""}. ${profile?.summaryShort || profile?.summary || ""}`.trim(),
+      technicalQuestions: [
+        { question: `How would you approach the core technical work in ${comp}'s ${role} role?`, keyPoints: highlights[0] || "Use a verified example from your profile." },
+        { question: `Deep dive into ${topKws.slice(0, 4).join(", ") || "the main tools in this posting"} trade-offs in production.`, keyPoints: "Connect only tools confirmed in your evidence bank to concrete outcomes." },
+        { question: "Walk through a project you are proud of.", keyPoints: projects[0] ? `Use ${projects[0]} and its verified results.` : "Choose a verified project from your profile." }
+      ],
+      behavioralStories: highlights.slice(0, 3).map((item, index) => ({ competency: `Verified story ${index + 1}`, starSummary: item })),
+      questionsToAsk: [
+        `What are the biggest bottlenecks today in ${comp}'s work for this ${role} team?`,
+        "How does the team balance shipping quickly with reliable testing?",
+        "What does strong 90-day execution look like for someone joining this team?"
+      ]
+    };
+  };
 
-  const systemInstruction = `You are an Engineering Interview Coach preparing ${profile?.personal?.fullName || "the candidate"} for a ${role} interview at ${comp}. Ground every answer strictly in verified facts: Software Developer at GlobalLogic (Client: Google), about 3 years experience (2 in LLM evaluation), 13 sandboxed web apps, 48-persona synthetic pipelines across 9 cloud services with 100% QA accuracy, #1 of 11 throughput across 2,000+ batches, 19 SxS plugins, 70% faster Docker/K8s warm-pool sandboxes, about 60% faster diagnosis, 10x video segmentation speedup; MassDigi Game Developer; Wipro Intern; Clark University M.S. CS. Never use Senior titles or claim 3.5+ years. Return strictly valid JSON.`;
+  const systemInstruction = `You are an Engineering Interview Coach preparing ${profile?.personal?.fullName || "the candidate"} for a ${role} interview at ${comp}. Ground every answer strictly in these verified facts: ${(profile?.workExperience || []).map((w) => `${w.title} at ${w.company}`).join("; ") || "the candidate profile"}. ${profile?.summary || ""} Never claim a more senior title or more years than the profile states. Return strictly valid JSON.`;
 
   const prompt = `Target Company: ${comp}
 Target Role: ${role}

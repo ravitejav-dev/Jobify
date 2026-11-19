@@ -804,7 +804,7 @@
     </div>
     <div id="orion-chat-messages" style="padding:14px;height:290px;overflow-y:auto;font-size:12.5px;line-height:1.5;display:flex;flex-direction:column;gap:10px;background:#ffffff;">
       <div style="background:#f8fafc;border:1px solid #e2e8f0;padding:10px 12px;border-radius:10px;color:#0f172a;">
-        Hi Raviteja! I'm <strong>Orion AI</strong>. Ask me why you match any role, how to tailor your Google AI agent evaluation bullets, or request interview prep:
+        Hi there! I'm <strong>Orion AI</strong>. Ask me why you match any role, how to tailor your Google AI agent evaluation bullets, or request interview prep:
       </div>
     </div>
     <div style="padding:10px 14px;border-top:1px solid var(--border);display:flex;gap:8px;background:#f8fafc;">
@@ -951,7 +951,7 @@
         stepLabel: "Skipped (Passed)",
         detail: "Marked as Passed in Browse Jobs — click ⚡ Auto-Apply anytime to reconsider",
         matchScore: job.matchScore,
-        resumeUsed: job.resumeFileName || `Raviteja_velanati_${job.company.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`
+        resumeUsed: job.resumeFileName || `Jordan_example_${job.company.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`
       };
       upsertLocalApplication(skippedEntry);
       if (extensionConnected) {
@@ -1111,7 +1111,7 @@
                 <div style="font-size:11px;color:#64748b;margin-top:3px;">${escapeHtml(a.location || "United States")}</div>
               </td>
               <td>
-                <div style="font-family:monospace;font-size:11.5px;color:#047857;font-weight:600;">✓ ${escapeHtml(a.resumeUsed || "Raviteja_velanati_Resume.pdf")}</div>
+                <div style="font-family:monospace;font-size:11.5px;color:#047857;font-weight:600;">✓ ${escapeHtml(a.resumeUsed || "Jordan_example_Resume.pdf")}</div>
                 <div style="font-size:10.5px;color:#64748b;">${escapeHtml(a.resumeStatus || "Attached · 1-Page PDF")}</div>
               </td>
               <td>
@@ -1203,26 +1203,26 @@
       const fields = Array.isArray(app.fieldsReceipt) && app.fieldsReceipt.length > 0
         ? app.fieldsReceipt
         : [
-            { label: "Full name", value: "Raviteja Velanati" },
+            { label: "Full name", value: "Jordan Example" },
             { label: "Email", value: "candidate@example.com" },
             { label: "Phone", value: "(774) 418-6241" },
             { label: "Location", value: "Sunnyvale, CA" },
-            { label: "LinkedIn", value: "linkedin.com/in/ravitejavelanati" },
-            { label: "GitHub", value: "github.com/ravitejav-dev" },
-            { label: "Résumé", value: app.resumeUsed || "Raviteja_velanati_Resume.pdf" },
+            { label: "LinkedIn", value: "linkedin.com/in/example" },
+            { label: "GitHub", value: "github.com/example" },
+            { label: "Résumé", value: app.resumeUsed || "Jordan_example_Resume.pdf" },
             { label: "Authorized to work in US", value: "Yes" }
           ];
       const diffs = Array.isArray(app.resumeDiff) && app.resumeDiff.length > 0
         ? app.resumeDiff
         : [
             {
-              company: "GlobalLogic (Client: Google AI)",
+              company: "Example Software Co.",
               role: "Senior AI Solutions Engineer",
               before: "Built sandboxed web applications and automated workflows for AI evaluation.",
-              after: `Architected 13 full-stack React & TypeScript sandboxed web applications for autonomous browser AI agent evaluation tailored for ${app.company}, cutting latency by 70%.`
+              after: `Development fixture bullet for the legacy app.`
             },
             {
-              company: "GlobalLogic (Client: Google AI)",
+              company: "Example Software Co.",
               role: "Senior AI Solutions Engineer",
               before: "Created synthetic test data pipelines across multiple user personas.",
               after: "Engineered a multi-service synthetic data generation pipeline in Python across 48 personas and 9 cloud services, automating 2,000+ evaluation batches."
@@ -1376,7 +1376,7 @@
             stepLabel: "Saved · Ready for Auto-Apply",
             detail: "Saved from Top Job Matches",
             matchScore: job.matchScore,
-            resumeUsed: job.resumeFileName || `Raviteja_velanati_${job.company.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`
+            resumeUsed: job.resumeFileName || `Jordan_example_${job.company.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`
           };
           upsertLocalApplication(queuedEntry);
           if (extensionConnected) {
@@ -1619,14 +1619,14 @@
               <div style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;font-size:12px;">
                 <span><strong>Degree Requirement:</strong> ${escapeHtml(j.degreeLevel || "Bachelor's")}</span>
                 <span><strong>Work Mode:</strong> ${escapeHtml(j.workMode || "Hybrid")}</span>
-                <span><strong>Tailored PDF:</strong> <code>${escapeHtml(j.resumeFileName || "Raviteja_velanati.pdf")}</code></span>
+                <span><strong>Tailored PDF:</strong> <code>${escapeHtml(j.resumeFileName || "Jordan_example.pdf")}</code></span>
                 <a href="${escapeHtml(j.url)}" target="_blank" style="color:#4f46e5;font-weight:700;">↗ Open Original Posting</a>
               </div>
             </div>
 
             <div class="jc-actions">
               <div style="font-size:12px; color:#64748b;">
-                <strong>${escapeHtml(j.company)}</strong> · Auto-fills Workday Yes/No + attaches <code style="color:#4338ca;font-weight:600;">${escapeHtml(j.resumeFileName || ("Raviteja_velanati_" + j.company.replace(/[^a-zA-Z0-9]+/g, "_") + ".pdf"))}</code>
+                <strong>${escapeHtml(j.company)}</strong> · Auto-fills Workday Yes/No + attaches <code style="color:#4338ca;font-weight:600;">${escapeHtml(j.resumeFileName || ("Jordan_example_" + j.company.replace(/[^a-zA-Z0-9]+/g, "_") + ".pdf"))}</code>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                 <button type="button" class="btn btn-sm btn-save-to-tracker" data-job-id="${escapeHtml(j.id)}">🔖 Save</button>
@@ -1667,7 +1667,7 @@
             stepLabel: "Saved · Ready for Auto-Apply",
             detail: "Click ⚡ Apply in Tracker to execute in background",
             matchScore: job.matchScore,
-            resumeUsed: job.resumeFileName || `Raviteja_velanati_${job.company.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`
+            resumeUsed: job.resumeFileName || `Jordan_example_${job.company.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`
           };
           upsertLocalApplication(queuedEntry);
           await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: queuedEntry }, 3000);
@@ -1705,7 +1705,7 @@
 
     async function triggerWebAutoApply(job, btnEl) {
       const safeComp = String(job.company || "Company").replace(/[^a-zA-Z0-9]+/g, "_");
-      const resumeFile = job.resumeFileName || `Raviteja_velanati_${safeComp}.pdf`;
+      const resumeFile = job.resumeFileName || `Jordan_example_${safeComp}.pdf`;
       const appId = job.id && String(job.id).startsWith("app_") ? job.id : `app_${safeComp.toLowerCase()}_${Date.now()}`;
 
       // Immediately turn button green with exact Tsenta confirmation "✓ Application Started"
@@ -2024,8 +2024,8 @@
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;">
             <div style="padding:12px 14px;background:#ffffff;border:1.5px solid ${activeRes === "1page" ? "#059669" : "#cbd5e1"};border-radius:11px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
               <div>
-                <div style="font-weight:800;font-size:13.5px;color:#0f172a;">Raviteja_Velanati_Resume_1Page.pdf ${activeRes === "1page" ? `<span class="nav-badge green">★ Active Standard</span>` : ""}</div>
-                <div style="font-size:11.5px;color:#64748b;margin-top:2px;">1-Page Publication ATS Standard Resume • GlobalLogic (Google AI) + Clark Univ. M.S. CS</div>
+                <div style="font-weight:800;font-size:13.5px;color:#0f172a;">standard_resume_1page.pdf ${activeRes === "1page" ? `<span class="nav-badge green">★ Active Standard</span>` : ""}</div>
+                <div style="font-size:11.5px;color:#64748b;margin-top:2px;">1-Page Publication ATS Standard Resume • Verified standard resume</div>
               </div>
               <div style="display:flex;gap:6px;">
                 <a href="/api/resume/standard?variant=1page" target="_blank" class="btn btn-sm" style="text-decoration:none;">👁 Preview</a>
@@ -2035,7 +2035,7 @@
 
             <div style="padding:12px 14px;background:#ffffff;border:1.5px solid ${activeRes === "master" ? "#059669" : "#cbd5e1"};border-radius:11px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
               <div>
-                <div style="font-weight:800;font-size:13.5px;color:#0f172a;">Raviteja_Velanati_Master_Resume.pdf ${activeRes === "master" ? `<span class="nav-badge green">★ Active Standard</span>` : ""}</div>
+                <div style="font-weight:800;font-size:13.5px;color:#0f172a;">standard_resume_master.pdf ${activeRes === "master" ? `<span class="nav-badge green">★ Active Standard</span>` : ""}</div>
                 <div style="font-size:11.5px;color:#64748b;margin-top:2px;">Comprehensive Detailed Engineering Resume • Full Project &amp; Stack Breakdown</div>
               </div>
               <div style="display:flex;gap:6px;">
@@ -2059,18 +2059,18 @@
           </div>
 
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:11px;margin-bottom:16px;">
-            <div><label class="web-filter-lbl">First Name</label><input id="wpf-fname" class="search-in" style="width:100%;" value="${escapeHtml(p.firstName || "Raviteja")}" /></div>
-            <div><label class="web-filter-lbl">Last Name</label><input id="wpf-lname" class="search-in" style="width:100%;" value="${escapeHtml(p.lastName || "Velanati")}" /></div>
+            <div><label class="web-filter-lbl">First Name</label><input id="wpf-fname" class="search-in" style="width:100%;" value="${escapeHtml(p.firstName || "Jordan")}" /></div>
+            <div><label class="web-filter-lbl">Last Name</label><input id="wpf-lname" class="search-in" style="width:100%;" value="${escapeHtml(p.lastName || "Example")}" /></div>
             <div><label class="web-filter-lbl">Email</label><input id="wpf-email" class="search-in" style="width:100%;" value="${escapeHtml(p.email || "candidate@example.com")}" /></div>
             <div><label class="web-filter-lbl">Phone</label><input id="wpf-phone" class="search-in" style="width:100%;" value="${escapeHtml(p.phone || "(774) 418-6241")}" /></div>
             <div><label class="web-filter-lbl">City</label><input id="wpf-city" class="search-in" style="width:100%;" value="${escapeHtml(p.city || "Sunnyvale")}" /></div>
             <div><label class="web-filter-lbl">State</label><input id="wpf-state" class="search-in" style="width:100%;" value="${escapeHtml(p.state || "CA")}" /></div>
             <div><label class="web-filter-lbl">Postal Code</label><input id="wpf-zip" class="search-in" style="width:100%;" value="${escapeHtml(p.postalCode || "94086")}" /></div>
             <div><label class="web-filter-lbl">Highest Degree</label><input id="wpf-degree" class="search-in" style="width:100%;" value="${escapeHtml(p.highestDegree || "Master's Degree (M.S. CS)")}" /></div>
-            <div><label class="web-filter-lbl">LinkedIn URL</label><input id="wpf-linkedin" class="search-in" style="width:100%;" value="${escapeHtml(p.linkedin || "https://www.linkedin.com/in/ravitejavelanati")}" /></div>
-            <div><label class="web-filter-lbl">GitHub URL</label><input id="wpf-github" class="search-in" style="width:100%;" value="${escapeHtml(p.github || "https://github.com/ravitejav-dev")}" /></div>
+            <div><label class="web-filter-lbl">LinkedIn URL</label><input id="wpf-linkedin" class="search-in" style="width:100%;" value="${escapeHtml(p.linkedin || "https://www.linkedin.com/in/example")}" /></div>
+            <div><label class="web-filter-lbl">GitHub URL</label><input id="wpf-github" class="search-in" style="width:100%;" value="${escapeHtml(p.github || "https://github.com/example")}" /></div>
             <div><label class="web-filter-lbl">Current Title</label><input id="wpf-title" class="search-in" style="width:100%;" value="${escapeHtml(p.currentTitle || "AI Solutions Engineer")}" /></div>
-            <div><label class="web-filter-lbl">Current Company</label><input id="wpf-comp" class="search-in" style="width:100%;" value="${escapeHtml(p.currentCompany || "GlobalLogic (Client: Google)")}" /></div>
+            <div><label class="web-filter-lbl">Current Company</label><input id="wpf-comp" class="search-in" style="width:100%;" value="${escapeHtml(p.currentCompany || "Example Software Co.")}" /></div>
           </div>
 
           <div style="font-size:13.5px;font-weight:800;color:#3730a3;margin-bottom:8px;">✅ Workday &amp; Universal Screening Yes/No Defaults (100% Automatic)</div>
@@ -2241,13 +2241,13 @@
       const sampleApp = allApplications[0] || {
         company: "Microsoft",
         role: "Senior AI Agents & Copilot Runtime Engineer",
-        resumeUsed: "Raviteja_velanati_Microsoft.pdf"
+        resumeUsed: "Jordan_example_Microsoft.pdf"
       };
       container.innerHTML = `
         <div class="tsenta-panel">
           <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:6px;">📄 Tsenta-Style Side-by-Side Résumé Diff Studio</div>
           <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px;">
-            Every role gets a dedicated 1-page LaTeX PDF (<code style="color:#047857;font-weight:700;">Raviteja_velanati_&lt;Company&gt;.pdf</code>) with exact keyword injection &amp; bullet restructuring:
+            Every role gets a dedicated 1-page LaTeX PDF (<code style="color:#047857;font-weight:700;">Jordan_example_&lt;Company&gt;.pdf</code>) with exact keyword injection &amp; bullet restructuring:
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
             <div style="padding:14px;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;">
@@ -2259,8 +2259,7 @@
             <div style="padding:14px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;">
               <div style="font-weight:800;color:#047857;margin-bottom:8px;">+ Tailored Role-Specific Bullet (${escapeHtml(sampleApp.resumeUsed)})</div>
               <div style="font-size:12.5px;color:#0f172a;line-height:1.5;">
-                Architected 13 full-stack React &amp; TypeScript sandboxed web applications for autonomous browser AI agent evaluation across 460+ workflows, cutting initialization latency by 70%.
-              </div>
+                Development fixture bullet for the legacy app.</div>
             </div>
           </div>
         </div>
@@ -2283,7 +2282,7 @@
             <input type="text" id="web-prep-role" class="search-in" value="${escapeHtml(topJob.title)}" placeholder="Role Title" />
           </div>
           <div id="web-prep-out" style="padding:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;color:#334155;line-height:1.55;">
-            Click <strong>🎤 Generate Cheat-Sheet</strong> above to synthesize role-specific Q&amp;As grounded in your Google AI agent evaluation &amp; 48-persona synthetic pipeline metrics.
+            Click <strong>🎤 Generate Cheat-Sheet</strong> above to synthesize role-specific Q&amp;As grounded in your Google AI agent evaluation &amp; multi-persona synthetic pipeline metrics.
           </div>
         </div>
       `;
@@ -2318,7 +2317,7 @@
         <div class="tsenta-panel">
           <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:6px;">🤝 Jobright Insider Connections &amp; Warm Referral Copilot</div>
           <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px;">
-            Verified alumni (Clark University), hiring managers &amp; technical recruiters across your target companies:
+            Verified alumni, hiring managers &amp; technical recruiters across your target companies:
           </div>
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;">
             ${allJobs.slice(0, 6).map((j) => `
@@ -2467,7 +2466,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: q, topJob: allJobs[0] || {} })
-      }).then((r) => r.json()).catch(() => ({ reply: "You are a 96% match based on your 13 AI evaluation sandboxes and 48-persona synthetic pipelines at Google AI!" }));
+      }).then((r) => r.json()).catch(() => ({ reply: "Development fixture reply." }));
       box.innerHTML += `<div style="background:#f8fafc;border:1px solid #e2e8f0;padding:10px 12px;border-radius:10px;color:#0f172a;">${escapeHtml(resp.reply || "")}</div>`;
       box.scrollTop = box.scrollHeight;
     });

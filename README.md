@@ -6,6 +6,7 @@ Jobify finds live job postings, checks them against your verified evidence, prep
 
 1. Open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select `extension`.
 2. Optional: copy `extension/shared/local_secrets.example.json` to `extension/shared/local_secrets.json` and add your own keys. It is gitignored.
+   Copy `extension/shared/local_profile.example.json` to `extension/shared/local_profile.json` and fill in your own profile. It is gitignored, and tracked code only contains a fictional sample.
 3. Start the web app:
 
 ```bash

@@ -913,41 +913,18 @@ export async function fetchPersonalizedRecommendations(profile, filters = {}, ev
   return jobs;
 }
 
-export function buildNetworkCopilotPathways(company, role = "AI Engineer") {
+export function buildNetworkCopilotPathways(company, role = "Software Engineer", profile = null) {
   const compClean = (company || "Company").trim();
   const encComp = encodeURIComponent(`"${compClean}"`);
   const encRole = encodeURIComponent(role);
-
+  const search = (terms) => `https://www.linkedin.com/search/results/people/?keywords=${encComp}%20${terms}`;
+  const school = profile?.education?.[0]?.school || "";
+  const employer = String(profile?.personal?.currentCompany || "").replace(/\s*\(.*\)\s*$/, "");
   return [
-    {
-      label: `Clark University Alumni at ${compClean}`,
-      badge: "Warmest Alumni Path",
-      description: "Find fellow Clark University M.S./CS grads working at this company.",
-      url: `https://www.linkedin.com/search/results/people/?keywords=${encComp}%20%22Clark%20University%22`
-    },
-    {
-      label: `Ex-GlobalLogic / Google AI Peers at ${compClean}`,
-      badge: "Shared Work Overlap",
-      description: "Engineers with shared Google / GlobalLogic background now at target company.",
-      url: `https://www.linkedin.com/search/results/people/?keywords=${encComp}%20(%22GlobalLogic%22%20OR%20%22Google%22)%20AI`
-    },
-    {
-      label: `AI / Platform Engineering Managers at ${compClean}`,
-      badge: "Hiring Manager Direct",
-      description: "Engineering Managers & Leads on AI, LLM, and Platform teams.",
-      url: `https://www.linkedin.com/search/results/people/?keywords=${encComp}%20%22Engineering%20Manager%22%20(AI%20OR%20Platform%20OR%20Machine%20Learning)`
-    },
-    {
-      label: `Technical Recruiters at ${compClean}`,
-      badge: "Recruiter Fast-Track",
-      description: "Technical & AI/ML Recruiters hiring for engineering roles.",
-      url: `https://www.linkedin.com/search/results/people/?keywords=${encComp}%20%22Technical%20Recruiter%22`
-    },
-    {
-      label: `Team Engineers (${role})`,
-      badge: "Peer Referral",
-      description: "Individual contributors in similar roles who receive referral bonuses.",
-      url: `https://www.linkedin.com/search/results/people/?keywords=${encComp}%20${encRole}`
-    }
+    ...(school ? [{ label: `${school} alumni at ${compClean}`, badge: "Alumni path", description: `People from ${school} who work here.`, url: search(encodeURIComponent(`"${school}"`)) }] : []),
+    ...(employer ? [{ label: `Former ${employer} colleagues at ${compClean}`, badge: "Shared work history", description: `People who also worked at ${employer}.`, url: search(encodeURIComponent(`"${employer}"`)) }] : []),
+    { label: `Engineering managers at ${compClean}`, badge: "Hiring manager", description: "Managers and leads on related engineering teams.", url: search("%22Engineering%20Manager%22") },
+    { label: `Technical recruiters at ${compClean}`, badge: "Recruiter", description: "Recruiters hiring for engineering roles.", url: search("%22Technical%20Recruiter%22") },
+    { label: `Team engineers (${role})`, badge: "Peer referral", description: "Engineers in similar roles.", url: search(encRole) }
   ];
 }

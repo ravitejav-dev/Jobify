@@ -190,6 +190,7 @@
   };
 
   let confirmedConsentKeys = new Set();
+  let lastKnownPersonal = null;
 
   function consentKey(label = "", host = location.hostname) {
     const clean = String(label).replace(/[*\s]+/g, " ").trim().toLowerCase().slice(0, 220);
@@ -525,7 +526,10 @@
           .replace(/[^a-zA-Z0-9]+/g, "_")
           .replace(/^_+|_+$/g, "")
           .slice(0, 32);
-    return `Raviteja_velanati_${cleanComp || fallbackSuffix}.pdf`;
+    const first = String(lastKnownPersonal?.firstName || "").replace(/[^a-zA-Z0-9]+/g, "");
+    const last = String(lastKnownPersonal?.lastName || "").replace(/[^a-zA-Z0-9]+/g, "");
+    const prefix = first && last ? `${first}_${last.toLowerCase()}` : first || "Candidate";
+    return `${prefix}_${cleanComp || fallbackSuffix}.pdf`;
   }
 
   function readCachedJobContext(host = "") {
@@ -2024,7 +2028,7 @@
       return [`${p.city}, ${p.state}`, p.locationDisplay, `${p.city}, ${p.stateCode}`];
     }
     if (/street|address\s*line\s*1|addresssection_addressline1|address1|^address\s*\*?$/i.test(combinedLow)) {
-      return [p.streetAddress || "39861 Potrero Dr"];
+      return p.streetAddress ? [p.streetAddress] : null;
     }
     if ((/\bcity\b|\btown\b/i.test(combinedLow)) && !/\?|capacity|velocity|ethnicity/i.test(pLow)) {
       return [p.city];
@@ -2065,7 +2069,7 @@
         /whole\s*number|integer/i.test(`${pLow} ${hLow}`);
       if (isDropdown) {
         return [
-          p.yearsOfExperienceRange || "about 3 years",
+          p.yearsOfExperienceRange || p.yearsOfExperience || "",
           "3-4 years",
           "3 - 4 years",
           "2-4 years",
@@ -2077,7 +2081,7 @@
       if (isIntegerOnly) {
         return [p.yearsOfExperienceInt || "3", "3"];
       }
-      return [p.yearsOfExperience || "3", p.yearsOfExperienceInt || "3", p.yearsOfExperienceRange || "about 3 years"];
+      return [p.yearsOfExperience, p.yearsOfExperienceInt, p.yearsOfExperienceRange].filter(Boolean);
     }
     if ((/\bschool\b|university|college|institution|alma\s*mater/i.test(pLow)) && !/\?/i.test(pLow)) {
       return [edu0.school];
@@ -3197,6 +3201,7 @@
   // Fills Email (+ Confirm Email), Password (+ Confirm/Verify Password), ALL Personal/Registration Fields (First/Last Name, Phone, Country, State, City, Zip, etc.),
   // expands/scrolls Terms boxes, accepts Privacy Modals, and checks all Consent/Terms checkboxes!
   async function autofillPortalAuth(credentials, profile = null, passwordOverride = null) {
+    lastKnownPersonal = profile?.personal || lastKnownPersonal;
     await refreshConsentConfirmations();
     // Never auto-accept GDPR personal-data processing consent without explicit user action
     if (detectGdprConsentRequirement(document).required) {
@@ -6159,6 +6164,7 @@
     jobMeta = null
   }) {
     await refreshConsentConfirmations();
+    lastKnownPersonal = profile?.personal || lastKnownPersonal;
     let filledCount = 0;
     let submittedAuthWall = false;
     let savedDomainPassword = null;
@@ -6298,8 +6304,8 @@
       } else if (isResumeUploadLabel(lbl, fileInputs.length)) {
         if (resumePdfPayload?.base64 && (forceOverwrite || !fi.files?.length)) {
           const attachFileName =
-            resumePdfPayload.fileName?.startsWith("Raviteja_velanati_") &&
-            resumePdfPayload.fileName !== "Raviteja_velanati_Resume.pdf"
+            /\.pdf$/i.test(resumePdfPayload.fileName || "") &&
+            !/_Resume\.pdf$/i.test(resumePdfPayload.fileName || "")
               ? resumePdfPayload.fileName
               : formatCompanyResumeFileName(meta?.company);
           expectedResumeName = attachFileName;
@@ -7220,7 +7226,7 @@
             165000
         );
         if (el.type === "tel" || /phone/i.test(ctx.fullLabel)) {
-          const digits = p.phoneDigits || "7748108481";
+          const digits = p.phoneDigits || String(p.phone || "").replace(/\D/g, "");
           const altPhone =
             /10\s*digit|digits?\s*only|no\s*(spaces|dashes|parentheses)/i.test(errLow) || curVal.startsWith("+")
               ? digits

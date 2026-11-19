@@ -6,7 +6,8 @@ import {
   DEFAULT_PROFILE,
   DEFAULT_SETTINGS,
   DEFAULT_CREDENTIALS_VAULT,
-  DEFAULT_SAVED_ANSWERS
+  DEFAULT_SAVED_ANSWERS,
+  SAMPLE_PROFILE_NAME
 } from "./default_profile.js";
 import { formatCompanyResumeFileName } from "./pdf_generator.js";
 
@@ -63,23 +64,50 @@ async function loadOptionalLocalEvidenceIdentity() {
   return cachedLocalEvidenceIdentity;
 }
 
+let cachedLocalProfile;
+async function loadOptionalLocalProfile() {
+  if (cachedLocalProfile !== undefined) return cachedLocalProfile;
+  cachedLocalProfile = null;
+  try {
+    if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
+      const res = await fetch(chrome.runtime.getURL("shared/local_profile.json"));
+      if (res.ok) cachedLocalProfile = (await res.json()) || null;
+    }
+  } catch (err) {
+    noteIgnoredError("storage:loadOptionalLocalProfile", err);
+  }
+  return cachedLocalProfile;
+}
+
+// Private profile values replace the fictional sample field by field, so new schema fields keep defaults.
+export function buildBaseProfile(localProfile = null) {
+  const own = localProfile?.profile;
+  if (!own) return DEFAULT_PROFILE;
+  const out = { ...DEFAULT_PROFILE, ...own };
+  for (const key of ["personal", "workAuthAndEEO", "preferences"]) out[key] = { ...DEFAULT_PROFILE[key], ...(own[key] || {}) };
+  return out;
+}
+
 /**
  * Pure state migration helper (usable in both MV3 service worker and offline tests).
  * Replaces outdated titles/roles/skills/summaries while preserving user-entered answers and custom uploads.
  */
-export function migrateStoredState(existing = {}, secrets = {}) {
+export function migrateStoredState(existing = {}, secrets = {}, localProfile = null) {
+  const BASE_PROFILE = buildBaseProfile(localProfile);
+  const BASE_SAVED_ANSWERS = Array.isArray(localProfile?.savedAnswers) ? localProfile.savedAnswers : DEFAULT_SAVED_ANSWERS;
+  const hasLocalProfile = Boolean(localProfile?.profile);
   const patch = {};
   const localEmail = secrets.portalEmail || secrets.evidenceEmail || "";
   const isPlaceholderEmail = (v) => !v || /^candidate@example\.com$/i.test(String(v).trim());
   const seededProfile = localEmail
     ? {
-        ...DEFAULT_PROFILE,
+        ...BASE_PROFILE,
         personal: {
-          ...DEFAULT_PROFILE.personal,
-          email: isPlaceholderEmail(DEFAULT_PROFILE.personal.email) ? localEmail : DEFAULT_PROFILE.personal.email
+          ...BASE_PROFILE.personal,
+          email: isPlaceholderEmail(BASE_PROFILE.personal.email) ? localEmail : BASE_PROFILE.personal.email
         }
       }
-    : DEFAULT_PROFILE;
+    : BASE_PROFILE;
   const seededSettings = {
     ...DEFAULT_SETTINGS,
     ...(secrets.geminiApiKey ? { geminiApiKey: secrets.geminiApiKey } : {})
@@ -105,29 +133,32 @@ export function migrateStoredState(existing = {}, secrets = {}) {
   const prevProfileVer = prevProfile?.profileSchemaVersion || 1;
   const profileNeedsMigration = Boolean(prevProfile && prevProfileVer < PROFILE_SCHEMA_VERSION);
 
-  if (!prevProfile) {
+  const isUntouchedSample = Boolean(prevProfile && hasLocalProfile && prevProfile.personal?.fullName === SAMPLE_PROFILE_NAME);
+  if (!prevProfile || isUntouchedSample) {
     patch[KEYS.PROFILE] = seededProfile;
   } else if (profileNeedsMigration) {
     const customResumes = (prevProfile.resumes || []).filter((r) => r.customBase64);
-    const mergedPersonal = mergePreservingUser(DEFAULT_PROFILE.personal, prevProfile.personal);
+    const mergedPersonal = mergePreservingUser(BASE_PROFILE.personal, prevProfile.personal);
     if (localEmail && isPlaceholderEmail(mergedPersonal.email)) {
       mergedPersonal.email = localEmail;
     }
-    // Always overwrite corrected factual employment / experience fields on migration
-    mergedPersonal.currentCompany = DEFAULT_PROFILE.personal.currentCompany;
-    mergedPersonal.currentTitle = DEFAULT_PROFILE.personal.currentTitle;
-    mergedPersonal.yearsOfExperience = DEFAULT_PROFILE.personal.yearsOfExperience;
-    mergedPersonal.yearsOfExperienceInt = DEFAULT_PROFILE.personal.yearsOfExperienceInt;
-    mergedPersonal.yearsOfExperienceRange = DEFAULT_PROFILE.personal.yearsOfExperienceRange;
-    mergedPersonal.totalYearsNumeric = DEFAULT_PROFILE.personal.totalYearsNumeric;
-    mergedPersonal.headline = DEFAULT_PROFILE.personal.headline;
+    // Corrected employment facts come only from the user's private local profile.
+    if (hasLocalProfile) {
+    mergedPersonal.currentCompany = BASE_PROFILE.personal.currentCompany;
+    mergedPersonal.currentTitle = BASE_PROFILE.personal.currentTitle;
+    mergedPersonal.yearsOfExperience = BASE_PROFILE.personal.yearsOfExperience;
+    mergedPersonal.yearsOfExperienceInt = BASE_PROFILE.personal.yearsOfExperienceInt;
+    mergedPersonal.yearsOfExperienceRange = BASE_PROFILE.personal.yearsOfExperienceRange;
+    mergedPersonal.totalYearsNumeric = BASE_PROFILE.personal.totalYearsNumeric;
+    mergedPersonal.headline = BASE_PROFILE.personal.headline;
+    }
 
-    const mergedAuth = mergePreservingUser(DEFAULT_PROFILE.workAuthAndEEO, prevProfile.workAuthAndEEO);
-    mergedAuth.workAuthConfirmed = true;
-    mergedAuth.authorizedUS = "Yes";
-    mergedAuth.requireSponsorship = "Yes";
-    mergedAuth.visaStatus = "H-1B";
-    mergedAuth.requiresH1BTransfer = true;
+    const mergedAuth = mergePreservingUser(BASE_PROFILE.workAuthAndEEO, prevProfile.workAuthAndEEO);
+    if (hasLocalProfile) {
+      for (const key of ["workAuthConfirmed", "authorizedUS", "requireSponsorship", "visaStatus", "requiresH1BTransfer"]) {
+        mergedAuth[key] = BASE_PROFILE.workAuthAndEEO[key];
+      }
+    }
     const prevConfirmedBg = Boolean(prevProfile?.workAuthAndEEO?.backgroundCheckConfirmed);
     mergedAuth.backgroundCheckConfirmed = prevConfirmedBg;
     mergedAuth.backgroundCheckConsent = prevConfirmedBg
@@ -135,21 +166,25 @@ export function migrateStoredState(existing = {}, secrets = {}) {
       : "";
 
     patch[KEYS.PROFILE] = {
-      ...DEFAULT_PROFILE,
+      ...BASE_PROFILE,
       ...prevProfile,
       profileSchemaVersion: PROFILE_SCHEMA_VERSION,
       personal: mergedPersonal,
       workAuthAndEEO: mergedAuth,
-      preferences: mergePreservingUser(DEFAULT_PROFILE.preferences, prevProfile.preferences),
-      summary: DEFAULT_PROFILE.summary,
-      summaryShort: DEFAULT_PROFILE.summaryShort,
-      skillsCategories: DEFAULT_PROFILE.skillsCategories,
-      allSkillsFlat: DEFAULT_PROFILE.allSkillsFlat,
-      workExperience: DEFAULT_PROFILE.workExperience,
-      projects: DEFAULT_PROFILE.projects,
-      education: DEFAULT_PROFILE.education,
-      certifications: DEFAULT_PROFILE.certifications,
-      resumes: [...customResumes, ...DEFAULT_PROFILE.resumes]
+      preferences: mergePreservingUser(BASE_PROFILE.preferences, prevProfile.preferences),
+      ...(hasLocalProfile
+        ? {
+            summary: BASE_PROFILE.summary,
+            summaryShort: BASE_PROFILE.summaryShort,
+            skillsCategories: BASE_PROFILE.skillsCategories,
+            allSkillsFlat: BASE_PROFILE.allSkillsFlat,
+            workExperience: BASE_PROFILE.workExperience,
+            projects: BASE_PROFILE.projects,
+            education: BASE_PROFILE.education,
+            certifications: BASE_PROFILE.certifications
+          }
+        : {}),
+      resumes: [...customResumes, ...BASE_PROFILE.resumes]
     };
   } else {
     const needsBgSafetyPatch =
@@ -223,13 +258,14 @@ export function migrateStoredState(existing = {}, secrets = {}) {
   }
 
   if (!existing[KEYS.SAVED_ANSWERS]) {
-    patch[KEYS.SAVED_ANSWERS] = DEFAULT_SAVED_ANSWERS;
+    patch[KEYS.SAVED_ANSWERS] = BASE_SAVED_ANSWERS;
   } else if (profileNeedsMigration) {
-    const defaultById = new Map(DEFAULT_SAVED_ANSWERS.map((d) => [d.id, d]));
+    const defaultById = new Map(BASE_SAVED_ANSWERS.map((d) => [d.id, d]));
     const updated = existing[KEYS.SAVED_ANSWERS].map((sa) => {
       const defMatch = defaultById.get(sa.id);
       if (!defMatch) return sa; // Preserve all user-entered custom answers untouched
-      const hasOldClaim = /\b(Senior\s+AI\s+Solutions|3\.5\+?|GlobalLogic\s*\(Client:\s*Google\s+AI\)|10K\+\s+daily)\b/i.test(
+      const retiredClaims = (localProfile?.retiredClaims || []).filter(Boolean);
+      const hasOldClaim = retiredClaims.length > 0 && new RegExp(retiredClaims.map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "i").test(
         sa.answer || ""
       );
       return {
@@ -239,7 +275,7 @@ export function migrateStoredState(existing = {}, secrets = {}) {
       };
     });
     const seenIds = new Set(updated.map((sa) => sa.id));
-    for (const defSa of DEFAULT_SAVED_ANSWERS) {
+    for (const defSa of BASE_SAVED_ANSWERS) {
       if (!seenIds.has(defSa.id)) updated.push(defSa);
     }
     patch[KEYS.SAVED_ANSWERS] = updated;
@@ -262,16 +298,17 @@ export function migrateStoredState(existing = {}, secrets = {}) {
 }
 
 export async function ensureInitialized() {
-  const [secrets, evidenceIdentity] = await Promise.all([
+  const [secrets, evidenceIdentity, localProfile] = await Promise.all([
     loadOptionalLocalSecrets(),
-    loadOptionalLocalEvidenceIdentity()
+    loadOptionalLocalEvidenceIdentity(),
+    loadOptionalLocalProfile()
   ]);
   const combinedSecrets = {
     ...secrets,
     ...(evidenceIdentity?.email && !secrets?.portalEmail ? { evidenceEmail: evidenceIdentity.email } : {})
   };
   const existing = await chrome.storage.local.get(Object.values(KEYS));
-  const patch = migrateStoredState(existing, combinedSecrets);
+  const patch = migrateStoredState(existing, combinedSecrets, localProfile);
   if (Object.keys(patch).length > 0) {
     await chrome.storage.local.set(patch);
   }

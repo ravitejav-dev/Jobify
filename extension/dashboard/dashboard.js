@@ -2949,7 +2949,7 @@ function renderNetworkCopilot(c) {
   const renderPaths = () => {
     const comp = c.querySelector("#nw-comp").value.trim();
     const role = c.querySelector("#nw-role").value.trim();
-    const paths = buildNetworkCopilotPathways(comp, role);
+    const paths = buildNetworkCopilotPathways(comp, role, STATE?.profile);
     c.querySelector("#nw-paths").innerHTML = paths
       .map(
         (p) => `
@@ -3002,8 +3002,8 @@ function renderVaultAndProfile(c) {
   const resumes = Array.isArray(STATE.profile.resumes) && STATE.profile.resumes.length
     ? STATE.profile.resumes
     : [
-        { id: "one_page", name: "Raviteja_Velanati_Resume_1Page.pdf", label: "1-Page GenAI & Platform Standard Resume" },
-        { id: "master", name: "Raviteja_Velanati_Master_Resume.pdf", label: "2-Page Master Technical Resume" }
+        { id: "one_page", name: "standard_resume_1page.pdf", label: "1-Page GenAI & Platform Standard Resume" },
+        { id: "master", name: "standard_resume_master.pdf", label: "2-Page Master Technical Resume" }
       ];
   const activeResId = set.defaultResumeVariant || "one_page";
   const domainPasswords = Object.entries(creds.domainPasswords || {});
@@ -3086,7 +3086,7 @@ function renderVaultAndProfile(c) {
         </div>
         <div class="form-row">
           <label class="field-lbl">Street Address</label>
-          <input class="input" id="pf-street" value="${esc(p.streetAddress || "")}" placeholder="39861 Potrero Dr" />
+          <input class="input" id="pf-street" value="${esc(p.streetAddress || "")}" placeholder="Street address" />
         </div>
         <div class="grid-2 form-row">
           <div class="grid-2" style="gap:8px;">
@@ -3373,7 +3373,7 @@ function renderVaultAndProfile(c) {
         payload: { variantOrId: btn.dataset.resId }
       });
       if (resp?.ok && resp.base64) {
-        downloadBase64(resp.base64, resp.fileName || "Raviteja_Velanati_Standard_Resume.pdf");
+        downloadBase64(resp.base64, resp.fileName || "Standard_Resume.pdf");
       } else {
         toast("Unable to download PDF.");
       }
