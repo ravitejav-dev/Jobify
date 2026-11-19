@@ -53,6 +53,7 @@ import { getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
 import { feedSummary } from "../shared/jobs/pipeline.js";
 import { JOB_SOURCES } from "../shared/jobs/registry.js";
 import { isJobExcluded } from "../shared/jobs/applied_match.js";
+import { PORTAL_ACCOUNTS_KEY, applyPortalEvent, forgetPortal, listPortals } from "../shared/portal_accounts.js";
 import {
   TRUSTED_ATS_HOST_SUFFIXES,
   hostFromUrl,
@@ -1783,6 +1784,17 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
 // Pull Job Details -> Tailor Resume (+ Cover Letter if needed) -> Click Apply / Modal Apply Manually -> SSO Email Gate -> Create Account / Login (+ Verify Password + Email Link/OTP) -> Extract & Cleanly Fill 1-by-1 -> Next -> Auto-Submit
 const RUN_TIMEOUT_MS = 8 * 60 * 1000;
 
+// Remember how signing in went on this company's career site (status only, no secrets).
+async function recordPortalEvent(url, event, company = "") {
+  try {
+    const current = (await chrome.storage.local.get(PORTAL_ACCOUNTS_KEY))[PORTAL_ACCOUNTS_KEY] || {};
+    const next = applyPortalEvent(current, { url, event, company });
+    if (next !== current) await chrome.storage.local.set({ [PORTAL_ACCOUNTS_KEY]: next });
+  } catch (err) {
+    noteIgnoredError("worker:recordPortalEvent", err);
+  }
+}
+
 async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   await recoveryReady;
   let timer = null;
@@ -2199,6 +2211,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 
     // Step 3..6: Autonomous Modal/Apply Gate + Multi-Stage Auth + Email OTP/Link + Clean 1-by-1 Fill + Next + Self-Healing Auto-Submit Loop
     let authAttempts = 0;
+    let portalAuthKind = "";
+    let portalFormRecorded = false;
     let nextHealAttempts = 0;
     let submitHealAttempts = 0;
     let skipNextCleanFillOnce = false;
@@ -2498,6 +2512,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             screen.hasEmailAuthGate
         );
         if (!hasPortalPassword && !canProceedWithoutPassword) {
+          await recordPortalEvent(screen.url, "needs_password", jobMeta?.company);
           await broadcastAutoApplyProgress(tabId, {
             running: false,
             completed: false,
@@ -2517,6 +2532,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 
         authAttempts++;
         authOrSubmitTriggerMs = Date.now();
+        if (!portalAuthKind || portalAuthKind === "guest") portalAuthKind = screen.hasGuestAuthBypass ? "guest" : "account";
         const authStepLbl = screen.hasGuestAuthBypass
           ? "Bypassing Login Gate ('Apply as Guest')"
           : screen.isOAuthProviderPage
@@ -2582,6 +2598,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         }
 
         if (captchaBlockedAuth || needsGdprConsentApproval) {
+          await recordPortalEvent(screen.url, captchaBlockedAuth ? "captcha" : "needs_consent", jobMeta?.company);
           return await holdCurrentJob({
             holdReason: captchaBlockedAuth ? "captcha_blocked" : "consent_required",
             detail: captchaBlockedAuth
@@ -2595,6 +2612,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         }
 
         if (unapprovedPasswordHost && !(authExec || []).some((e) => e?.result?.handled)) {
+          await recordPortalEvent(screen.url, "needs_approval", jobMeta?.company);
           await broadcastAutoApplyProgress(tabId, {
             running: false,
             completed: false,
@@ -2623,6 +2641,14 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           } catch (err) {
   noteIgnoredError("worker:module", err);
 }
+        }
+
+        if (portalAuthKind === "account") {
+          await recordPortalEvent(
+            screen.url,
+            needsVerifyLinkNow ? "verify_email" : authHistory.createdAccount ? "account_created" : "sign_in_attempted",
+            jobMeta?.company
+          );
         }
 
         // Wait briefly in case clicking "Sign in with Google" spawns an OAuth popup window/tab
@@ -2671,6 +2697,10 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 
       // Check D: Application Form Step — Extract Inventory -> On-Demand Cover Letter if Required -> Fill 1-by-1 Cleanly
       if (screen.inventory.totalFields > 0 && !skipNextCleanFillOnce) {
+        if (!portalFormRecorded) {
+          portalFormRecorded = true;
+          await recordPortalEvent(screen.url, portalAuthKind === "account" ? "signed_in" : "guest", jobMeta?.company);
+        }
         if (screen.inventory.requiresCoverLetter && !tailoredCoverLetter) {
           await broadcastAutoApplyProgress(tabId, {
             stage: "tailoring_cover_letter",
@@ -3865,6 +3895,27 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         pendingAutoApplyCount = 0;
         await runLedger.clearQueue();
         return { ok: true, stopping: true };
+      }
+
+      case "GET_PORTAL_ACCOUNTS": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const registry = (await chrome.storage.local.get(PORTAL_ACCOUNTS_KEY))[PORTAL_ACCOUNTS_KEY] || {};
+        const creds = (await getAllState())?.credentials || {};
+        return {
+          ok: true,
+          portals: listPortals(registry, {
+            passwordHosts: Object.keys(creds.domainPasswords || {}).map((h) => String(h).toLowerCase().replace(/^www\./, "")),
+            isTrusted: (host) => isPasswordTrustedHost(host, creds)
+          }),
+          hasPortalPassword: Boolean(String(creds.portalPassword || "").trim())
+        };
+      }
+
+      case "FORGET_PORTAL_ACCOUNT": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const registry = (await chrome.storage.local.get(PORTAL_ACCOUNTS_KEY))[PORTAL_ACCOUNTS_KEY] || {};
+        await chrome.storage.local.set({ [PORTAL_ACCOUNTS_KEY]: forgetPortal(registry, String(payload?.host || "")) });
+        return { ok: true };
       }
 
       case "GET_AUTO_APPLY_CONFIG": {

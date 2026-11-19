@@ -178,7 +178,9 @@ const RUNTIME_MAP = {
   GET_AUTO_APPLY_CONFIG: () => chrome.runtime.sendMessage({ type: "GET_AUTO_APPLY_CONFIG" }),
   SET_AUTO_APPLY_CONFIG: (payload) => chrome.runtime.sendMessage({ type: "SET_AUTO_APPLY_CONFIG", payload }),
   RUN_AUTO_APPLY_NOW: () => chrome.runtime.sendMessage({ type: "RUN_AUTO_APPLY_NOW" }),
-  CLEAR_APPLICATIONS: () => chrome.runtime.sendMessage({ type: "CLEAR_APPLICATIONS" })
+  CLEAR_APPLICATIONS: () => chrome.runtime.sendMessage({ type: "CLEAR_APPLICATIONS" }),
+  GET_PORTAL_ACCOUNTS: () => chrome.runtime.sendMessage({ type: "GET_PORTAL_ACCOUNTS" }),
+  FORGET_PORTAL_ACCOUNT: (payload) => chrome.runtime.sendMessage({ type: "FORGET_PORTAL_ACCOUNT", payload })
 };
 
 if (IN_EXTENSION) {
