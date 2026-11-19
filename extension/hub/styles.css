@@ -100,6 +100,8 @@ textarea { resize: vertical; line-height: 1.5; }
 .notice > div { flex: 1; min-width: 0; }
 .notice svg { color: var(--jf-warn); }
 .notice.danger { background: var(--jf-danger-soft); }
+.notice.info { background: var(--jf-info-soft); }
+.notice.info svg { color: var(--jf-info); }
 .notice.danger svg { color: var(--jf-danger); }
 .progress { height: 4px; overflow: hidden; border-radius: 99px; background: var(--jf-surface-3); }
 .progress span { display: block; height: 100%; background: var(--jf-accent); transition: width var(--jf-base) var(--jf-ease); }
@@ -584,3 +586,11 @@ dialog.drawer { position: fixed; inset: 0 0 0 auto; width: min(640px, 100vw); he
 .toggle-row { display: flex !important; gap: 10px; align-items: flex-start; }
 .toggle-row input { width: 18px; height: 18px; min-height: 0; margin-top: 2px; accent-color: var(--jf-accent); }
 .toggle-row small { display: block; color: var(--jf-muted); }
+
+/* Connected portals */
+.portal-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 14px 0; }
+.portal-stats .stat { padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.portal-stats .stat strong { font-size: 1.5rem; }
+.portal-table td small.caption { display: block; }
+.portal-table .row-actions { white-space: nowrap; display: flex; gap: 6px; justify-content: flex-end; }
+@media (max-width: 720px) { .portal-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

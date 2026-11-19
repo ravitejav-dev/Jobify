@@ -9,7 +9,7 @@ import {
 } from "./data.js";
 
 const NAV = [["today", "Dashboard"], ["jobs", "Browse jobs"], ["queue", "Auto apply"], ["tracker", "Tracker"], ["network", "Networking"], ["profile", "Profile"], ["resume", "Resume & cover"], ["interview", "Interview"], ["agencies", "Agencies"]];
-const UTIL = [["sources", "Sources", "sources"], ["settings", "Settings", "settings"]];
+const UTIL = [["portals", "Connected portals", "shield"], ["sources", "Sources", "sources"], ["settings", "Settings", "settings"]];
 const ROUTES = ["overview", "review", ...NAV.map(([id]) => id), ...UTIL.map(([id]) => id)];
 const TITLES = Object.fromEntries([["overview", "Overview"], ["review", "Application Review"], ...NAV, ...UTIL.map(([id, label]) => [id, label])]);
 const LOCATIONS = ["Remote", "Bay Area", "Seattle", "New York", "Austin", "Boston", "Los Angeles", "Chicago"];
@@ -252,6 +252,25 @@ function progressBar() {
 function skeleton(count = 5, cls = "skeleton") {
   return `<div class="skeleton-list ${cls === "skeleton" ? "" : "grid"}" aria-hidden="true">${Array.from({ length: count }, () => `<div class="${cls}"></div>`).join("")}</div>`;
 }
+const PORTAL_STATUS = {
+  signed_in: ["Signed in", "ok", "Nothing. Jobify can apply here."],
+  account_created: ["Account created", "ok", "Nothing, unless the site emails you a link to confirm."],
+  guest: ["No login needed", "info", "Nothing. This site takes guest applications."],
+  verify_email: ["Confirm your email", "warn", "Open the confirmation email from this site, then run the job again."],
+  sign_in_attempted: ["Sign-in not confirmed", "warn", "Open the site and sign in once yourself. Chrome remembers it."],
+  needs_password: ["Password needed", "warn", "Save a portal password in Profile → Portal logins."],
+  needs_approval: ["Site not approved", "warn", "Open the site, then click Login in the Jobify drawer to approve it for your password."],
+  needs_consent: ["Terms need you", "warn", "Open the site and accept its sign-up or privacy terms yourself."],
+  captcha: ["CAPTCHA", "danger", "Open the site and sign in yourself. Jobify never solves CAPTCHAs."]
+};
+
+function portalRow(row) {
+  const [label, tone, todo] = PORTAL_STATUS[row.status] || ["Unknown", "info", "Run a job on this site again."];
+  const pw = row.hasSitePassword ? `<small class="caption">Site password saved</small>` : "";
+  const open = /^https:\/\//.test(row.lastUrl || "") ? `<a class="btn small" href="${esc(row.lastUrl)}" target="_blank" rel="noopener noreferrer">${icon("external", 13)}Open site<span class="sr-only"> for ${esc(row.host)}</span></a>` : "";
+  return `<tr><td><strong>${esc((row.companies || []).join(", ") || row.host)}</strong><small class="caption">${esc(row.host)}</small></td><td>${esc(row.ats || "")}</td><td><span class="badge ${tone}">${label}</span>${pw}</td><td>${esc(todo)}</td><td>${esc(ago(row.lastEventAt))}</td><td><div class="row-actions">${open}<button class="btn small ghosted" data-forget-portal="${esc(row.host)}" aria-label="Forget ${esc(row.host)}">Forget</button></div></td></tr>`;
+}
+
 function pageHead(title, description, actions = "", descId = "") {
   return `<div class="page-head"><div><h1>${esc(title)}</h1><p${descId ? ` id="${esc(descId)}"` : ""}>${esc(description)}</p></div>${actions ? `<div class="head-actions">${actions}</div>` : ""}</div>`;
 }
@@ -706,6 +725,21 @@ const views = {
       ${state.customSources.length && IN_EXTENSION ? `<div class="saved-row">${state.customSources.map((s) => `<button class="chip" data-remove-source="${esc(s.id)}">${esc(s.company)} (${esc(s.type)}) ×</button>`).join("")}</div>` : ""}
       <div class="table-wrap" tabindex="0" aria-label="Source health table"><table><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Jobs</th><th>Latency</th><th>Last error</th></tr></thead><tbody>${health.map((item) => `<tr><td><span class="cell-co">${avatar(item.company, "sm")}<span><strong>${esc(item.company)}</strong><small>${esc(item.source)}</small></span></span></td><td>${pill(item.status === "ok" ? "Submitted" : item.status === "empty" ? "Needs You" : "Failed").replace(/Submitted|Needs You|Failed/, item.status)}</td><td>${esc(when(item.lastSuccessAt))}</td><td>${item.jobCount}</td><td>${(item.latencyMs / 1000).toFixed(1)}s</td><td>${esc(item.lastError ? `${item.lastError.type}: ${item.lastError.message}` : "None")}</td></tr>`).join("")}</tbody></table>${health.length ? "" : skeleton()}</div>`;
   },
+  portals() {
+    const head = pageHead("Connected portals", "Every company career site Jobify has applied through, and whether you're signed in there.");
+    if (!canUse("GET_PORTAL_ACCOUNTS")) return `${head}${empty("Open Jobify from the extension", "Sign-in status lives in your Chrome extension. Open the Hub from the Jobify icon to see it.")}`;
+    if (!state.connected) return `${head}${connectNote()}`;
+    const rows = state.portals || [];
+    const needs = rows.filter((row) => row.needsAction);
+    const passwordNote = state.portalHasPassword === false
+      ? `<div class="notice">${icon("alert")}<div><strong>No portal password saved.</strong> Workday, iCIMS and similar sites need one account per company. Save one email and password in <a href="#/profile" data-profile-tab="logins">Profile → Portal logins</a> and Jobify uses it on every site.</div></div>`
+      : "";
+    const intro = `<div class="notice info">${icon("shield")}<div>Greenhouse, Lever, Ashby and SmartRecruiters let you apply as a guest, so they need no login. Workday, iCIMS, Taleo and SuccessFactors give each company its own account. Jobify signs in with your saved portal login and stops for you on CAPTCHAs, sign-up terms and email checks. Rows appear here after Jobify's first run on each site.</div></div>`;
+    const stats = `<div class="portal-stats">${[["Sites", rows.length], ["Signed in", rows.filter((r) => r.hasAccount && !r.needsAction).length], ["No login needed", rows.filter((r) => r.status === "guest").length], ["Need you", needs.length]].map(([l, v]) => `<div class="panel stat"><small>${l}</small><strong>${v}</strong></div>`).join("")}</div>`;
+    if (!rows.length) return `${head}${passwordNote}${intro}${empty("No portals yet", "Run a job from Browse jobs or Auto apply. Each company site it reaches shows up here with its sign-in status.", `<a class="btn primary" href="#/jobs">Browse jobs</a>`)}`;
+    return `${head}${passwordNote}${intro}${stats}
+      <div class="table-wrap" tabindex="0" aria-label="Connected portals"><table class="portal-table"><thead><tr><th>Company site</th><th>Portal</th><th>Status</th><th>What to do</th><th>Last used</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody>${rows.map(portalRow).join("")}</tbody></table></div>`;
+  },
   settings() {
     const settings = state.extension?.settings || {};
     const dryRunOn = settings.tailoringDryRun !== false;
@@ -886,6 +920,8 @@ async function syncExtension() {
       await fetchScoresFromExtension();
       if (IN_EXTENSION) {
         state.autoConfig = (await extensionRequest("GET_AUTO_APPLY_CONFIG").catch(() => null))?.config || state.autoConfig;
+        const portals = await extensionRequest("GET_PORTAL_ACCOUNTS").catch((err) => { console.warn("[Jobify] Connected portals unavailable", err); return null; });
+        if (portals?.ok) { state.portals = portals.portals; state.portalHasPassword = portals.hasPortalPassword; }
         const diag = await extensionRequest("GET_DIAGNOSTICS_LOG").catch(() => null);
         if (diag?.ok && Array.isArray(diag.entries)) state.diagnostics = diag.entries;
       }
@@ -1260,6 +1296,12 @@ document.addEventListener("click", async (event) => {
     if (d.skipApp) await updateApp(d.skipApp, { status: "Skipped", pipelineStage: "skipped", stepLabel: "Skipped by you" }, "Skipped");
     if (d.prepare) await prepareJobs([d.prepare]);
     if (d.retryApp) await retryApplication(d.retryApp);
+    if (d.forgetPortal) {
+      const res = await extensionRequest("FORGET_PORTAL_ACCOUNT", { host: d.forgetPortal });
+      if (!res?.ok) throw new Error(res?.error || "Could not forget this site.");
+      toast(`Forgot ${d.forgetPortal}. Your Chrome sign-in there is unchanged.`);
+      await syncExtension();
+    }
     if (d.queue !== undefined) { $("#modal").close(); await prepareJobs(d.queue.split(",").filter(Boolean).map(decodeURIComponent)); }
     if (d.command !== undefined) { $("#palette").results[d.command].run(); $("#palette").close(); }
     const action = d.action;

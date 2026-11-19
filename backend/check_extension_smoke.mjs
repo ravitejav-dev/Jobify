@@ -108,10 +108,19 @@ async function main() {
       ["popup", "popup/popup.html", [[360, 620]], [null]],
       ["sidepanel", "sidepanel/sidepanel.html", [[360, 780], [768, 1024]], [null]],
       ["dashboard", "dashboard/dashboard.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["overview", "jobs", "autopilot", "tracker", "vault", "resume", "cover", "interview", "network"]],
-      ["hub", "hub/index.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["today", "jobs", "tracker", "review", "resume", "interview", "profile", "sources", "settings"]]
+      ["hub", "hub/index.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["today", "jobs", "tracker", "review", "resume", "interview", "profile", "portals", "sources", "settings"]]
     ]) {
       const c = await openTab(`chrome-extension://${extId}/${rel}`);
       await sleep(1200);
+      if (name === "hub") {
+        // Throwaway test profile: seed sample portal rows so the Connected portals table is audited, not just its empty state.
+        const at = new Date().toISOString();
+        await c.eval(`chrome.storage.local.set({ jobify_portal_accounts_v1: {
+          "sample.wd1.myworkdayjobs.com": { host: "sample.wd1.myworkdayjobs.com", ats: "Workday", status: "captcha", hasAccount: false, companies: ["Sample Co"], lastUrl: "https://sample.wd1.myworkdayjobs.com/External", lastEventAt: ${JSON.stringify(at)} },
+          "job-boards.greenhouse.io": { host: "job-boards.greenhouse.io", ats: "Greenhouse", status: "guest", hasAccount: false, companies: ["Example Labs"], lastUrl: "https://job-boards.greenhouse.io/example", lastEventAt: ${JSON.stringify(at)} }
+        } }).then(() => location.reload())`);
+        await sleep(1800);
+      }
       for (const theme of ["light", "dark"]) {
         await c.eval(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
         await sleep(300);
@@ -122,7 +131,7 @@ async function main() {
             else if (view) { await c.eval(`document.querySelector('#main-nav [data-view="${view}"]')?.click()`); await sleep(view === "jobs" ? 500 : 260); } else await sleep(250);
             const audit = await c.eval(AUDIT);
             report.ui.push({ surface: name, view, width, theme, overflow: audit.overflow, issues: audit.issues });
-            if (shots && (!view || ["overview", "jobs", "tracker", "today"].includes(view)) && [360, 1440].includes(width)) {
+            if (shots && (!view || ["overview", "jobs", "tracker", "today", "portals"].includes(view)) && [360, 1440].includes(width)) {
               const shot = await c.send("Page.captureScreenshot", { format: "png" });
               fs.writeFileSync(path.join(shots, `${name}-${view || "main"}-${width}-${theme}.png`), Buffer.from(shot.data, "base64"));
             }

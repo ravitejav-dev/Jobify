@@ -2693,3 +2693,50 @@ test("34. Relocation and start date are never invented when unsaved", () => {
   assert.deepEqual(val("Are you willing to relocate?", prof({ willingToRelocate: "No" })), ["No"]);
   assert.deepEqual(val("When can you start a new role?", prof({ earliestStartDate: "January 2027" })), ["January 2027"]);
 });
+
+test("35. Connected portals: per-site status, no downgrade, no secrets reach the page", async () => {
+  const { applyPortalEvent, forgetPortal, listPortals, portalAtsFromHost, PORTAL_ACCOUNTS_KEY } = await import("../extension/shared/portal_accounts.js");
+  let reg = {};
+  const wd = "https://salesforce.wd12.myworkdayjobs.com/External/job/123?source=LinkedIn&token=abc#apply";
+  reg = applyPortalEvent(reg, { url: wd, event: "account_created", company: "Salesforce", at: "2026-11-19T10:00:00Z" });
+  reg = applyPortalEvent(reg, { url: wd, event: "guest", company: "Salesforce", at: "2026-11-19T11:00:00Z" });
+  const row = reg["salesforce.wd12.myworkdayjobs.com"];
+  assert.equal(row.status, "account_created", "a guest visit must not downgrade an account status");
+  assert.equal(row.hasAccount, true);
+  assert.equal(row.ats, "Workday");
+  assert.equal(row.lastUrl, "https://salesforce.wd12.myworkdayjobs.com/External/job/123", "query and fragment are dropped");
+  assert.deepEqual(row.companies, ["Salesforce"]);
+  reg = applyPortalEvent(reg, { url: wd, event: "captcha", at: "2026-11-19T12:00:00Z" });
+  assert.equal(reg["salesforce.wd12.myworkdayjobs.com"].status, "captcha");
+  reg = applyPortalEvent(reg, { url: "https://job-boards.greenhouse.io/acme/jobs/1", event: "guest", company: "Acme" });
+  assert.equal(applyPortalEvent(reg, { url: "not a url", event: "guest" }), reg);
+  assert.equal(applyPortalEvent(reg, { url: wd, event: "made_up" }), reg);
+  assert.equal(portalAtsFromHost("careers-atlassian.icims.com"), "iCIMS");
+  const rows = listPortals(reg, { passwordHosts: ["salesforce.wd12.myworkdayjobs.com"], isTrusted: () => true });
+  assert.equal(rows[0].host, "salesforce.wd12.myworkdayjobs.com", "rows needing action sort first");
+  assert.equal(rows[0].needsAction, true);
+  assert.equal(rows[0].hasSitePassword, true);
+  assert.equal(Object.keys(forgetPortal(reg, "job-boards.greenhouse.io")).length, 1);
+
+  const sw = await loadServiceWorkerRuntime({
+    syntheticBank: makeSyntheticEvidenceBank(),
+    initialStorage: {
+      [PORTAL_ACCOUNTS_KEY]: reg,
+      [STORAGE_KEYS.CREDENTIALS]: { portalEmail: "canary@example.test", portalPassword: "CANARY-PW-123", domainPasswords: { "salesforce.wd12.myworkdayjobs.com": "CANARY-SITE-PW" }, trustedPasswordHosts: [] }
+    }
+  });
+  try {
+    const res = await sw.sendMessage({ type: "GET_PORTAL_ACCOUNTS" });
+    assert.equal(res.ok, true);
+    assert.equal(res.portals.length, 2);
+    assert.equal(res.hasPortalPassword, true);
+    const text = JSON.stringify(res);
+    assert.equal(/CANARY|canary@/.test(text), false, "no password or email may reach the page");
+    const denied = await sw.sendMessage({ type: "GET_PORTAL_ACCOUNTS" }, { tab: { id: 9 }, url: "https://evil.example/" });
+    assert.equal(denied.ok, false, "web pages cannot read portal status");
+    await sw.sendMessage({ type: "FORGET_PORTAL_ACCOUNT", payload: { host: "job-boards.greenhouse.io" } });
+    assert.equal(Object.keys(sw.store[PORTAL_ACCOUNTS_KEY]).length, 1);
+  } finally {
+    sw.restore();
+  }
+});
