@@ -566,3 +566,21 @@ dialog.drawer { position: fixed; inset: 0 0 0 auto; width: min(640px, 100vw); he
   .tr-expand { padding-left: 0; }
   .agency-grid, .card-grid, .decisions { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Open posting, insights, auto apply */
+.jcard-foot .open-post { width: 34px; height: 34px; border-color: var(--jf-line); }
+.insights { margin-bottom: 16px; }
+.insight-bars { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.insight { display: grid; gap: 6px; }
+.insight-top { display: flex; justify-content: space-between; gap: 10px; }
+.insight-top span { font-weight: 700; font-variant-numeric: tabular-nums; }
+.insight .bar i { background: linear-gradient(90deg, var(--jf-warn), var(--jf-danger)); }
+.btn.danger-btn { background: var(--jf-danger); border-color: var(--jf-danger); color: #fff; }
+.auto-form { margin-top: 16px; }
+.auto-form .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 12px 0; }
+.auto-form label { display: grid; gap: 4px; color: var(--jf-ink-2); font-size: .86rem; }
+.auto-form .span-2 { grid-column: 1 / -1; }
+.auto-form .form-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.toggle-row { display: flex !important; gap: 10px; align-items: flex-start; }
+.toggle-row input { width: 18px; height: 18px; min-height: 0; margin-top: 2px; accent-color: var(--jf-accent); }
+.toggle-row small { display: block; color: var(--jf-muted); }

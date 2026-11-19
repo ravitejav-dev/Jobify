@@ -50,6 +50,10 @@ export function isTrackedAppliedOrSkipped(app = {}) {
   if (/skip/.test(combined)) {
     return "skipped";
   }
+  // Jobs Jobify is already preparing or holding should not be offered again.
+  if (/flight|queued|started|tailor|fill|needs|held|hold|dry|fail/.test(combined)) {
+    return "in_progress";
+  }
   return null;
 }
 

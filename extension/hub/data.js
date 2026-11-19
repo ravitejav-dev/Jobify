@@ -174,7 +174,11 @@ const RUNTIME_MAP = {
   RESTORE_STATE_BACKUP: (payload) => chrome.runtime.sendMessage({ type: "RESTORE_STATE_BACKUP", payload }),
   GET_DIAGNOSTICS_LOG: () => chrome.runtime.sendMessage({ type: "GET_DIAGNOSTICS_LOG" }),
   CONFIRM_CONSENT: (payload) => chrome.runtime.sendMessage({ type: "CONFIRM_CONSENT", payload }),
-  RESUME_PAUSED_QUEUE: () => chrome.runtime.sendMessage({ type: "RESUME_PAUSED_QUEUE" })
+  RESUME_PAUSED_QUEUE: () => chrome.runtime.sendMessage({ type: "RESUME_PAUSED_QUEUE" }),
+  GET_AUTO_APPLY_CONFIG: () => chrome.runtime.sendMessage({ type: "GET_AUTO_APPLY_CONFIG" }),
+  SET_AUTO_APPLY_CONFIG: (payload) => chrome.runtime.sendMessage({ type: "SET_AUTO_APPLY_CONFIG", payload }),
+  RUN_AUTO_APPLY_NOW: () => chrome.runtime.sendMessage({ type: "RUN_AUTO_APPLY_NOW" }),
+  CLEAR_APPLICATIONS: () => chrome.runtime.sendMessage({ type: "CLEAR_APPLICATIONS" })
 };
 
 if (IN_EXTENSION) {
