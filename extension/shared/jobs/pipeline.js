@@ -17,7 +17,7 @@ import { evaluateJobMatch } from "../ats_analyzer.js";
 
 export const FEED_FRESH_MS = 15 * 60 * 1000;
 const TITLE_RE = /\b(software|full[- ]?stack|back[- ]?end|front[- ]?end|platform|machine learning|ml|ai|llm|data engineer|data scientist|applied scientist|research engineer|forward deployed|site reliability|sre|devops|cloud engineer|infrastructure engineer|systems engineer|security engineer|member of technical staff|mts|swe|sde)\b/i;
-const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b)/i;
+const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b)/i;
 const MAX_PER_SOURCE = 60;
 const DETAILS_PER_SOURCE = 12;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -29,7 +29,7 @@ export async function fetchJson(url, { fetchImpl = fetch, init = {}, timeoutMs =
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetchImpl(url, { ...init, signal: controller.signal });
+      const response = await fetchImpl(url, { credentials: "omit", ...init, signal: controller.signal });
       if (!response.ok) {
         const type = response.status === 429 ? "rate_limited" : response.status === 404 ? "not_found" : "http";
         lastError = new FeedError(type, `HTTP ${response.status}`, response.status);
@@ -280,12 +280,13 @@ export function scoreJob(job, profile = {}, evidenceBank = null) {
   }
   const result = evaluateJobMatch({ title: job.title, company: job.company, location: job.location, description: job.description }, profile, evidenceBank);
   const blockers = [...sponsorshipBlockers(job), ...(result.dealbreakers || [])];
+  const requirementCount = (result.keywords?.matched?.length || 0) + (result.keywords?.missing?.length || 0);
   return {
-    score: result.matchScore,
+    score: requirementCount >= 3 ? result.matchScore : null,
+    ...(requirementCount >= 3 ? {} : { note: "The posting lists too few checkable requirements to score." }),
     matched: (result.keywords?.matched || []).slice(0, 10).map((item) => item.keyword),
     gaps: (result.gaps || []).slice(0, 8).map((gap) => gap.requirement || gap.canonical || String(gap)),
-    blockers: [...new Set(blockers)].slice(0, 5),
-    note: null
+    blockers: [...new Set(blockers)].slice(0, 5)
   };
 }
 

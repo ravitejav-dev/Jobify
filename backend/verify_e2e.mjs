@@ -1693,6 +1693,8 @@ async function main() {
       throw new Error(`Auto-tracker failed to log all submitted applications or company resume filenames: ${JSON.stringify(trackedApps)}`);
     }
 
+    await dashCdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await sleep(260);
     await dashCdp.send("Page.bringToFront", {}).catch(() => {});
     const dashAudit = await dashCdp.eval(`
       (async () => {

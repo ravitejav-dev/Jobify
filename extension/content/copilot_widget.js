@@ -1,4 +1,4 @@
-// Jobify In-Page Copilot — Simplify-Inspired Minimal Edge Pill, Compact 3-Tab Panel & Autonomous Take-Control HUD
+// Jobify in-page panel: edge pill, compact tabs Panel & Autonomous Take-Control HUD
 (function initJobifyCopilotWidget() {
   if (window.__JOBIFY_WIDGET_LOADED__) return;
   window.__JOBIFY_WIDGET_LOADED__ = true;
@@ -120,7 +120,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
-  // Inline "✨ AI" chip strictly on genuine open-ended textareas / question fields
+  // Inline "AI" chip strictly on genuine open-ended textareas / question fields
   function injectInlineAiButtons() {
     if (!window.__JOBIFY_ADAPTERS__ || !appState) return;
     const openFields = window.__JOBIFY_ADAPTERS__.findOpenEndedFields(appState.profile, pageMeta);
@@ -132,7 +132,7 @@
       const badge = document.createElement("button");
       badge.type = "button";
       badge.className = "jb-inline-ai-wrap";
-      badge.textContent = "✨ AI Answer";
+      badge.textContent = "AI Answer";
       badge.title = "Draft tailored response with Jobify";
       Object.assign(badge.style, {
         display: "inline-flex",
@@ -144,9 +144,9 @@
         fontSize: "11.5px",
         fontWeight: "600",
         fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
-        color: "#0f766e",
-        background: "#f0fdfa",
-        border: "1px solid #99f6e4",
+        color: "var(--jf-accent)",
+        background: "var(--jf-accent-soft)",
+        border: "1px solid var(--jf-accent-soft)",
         borderRadius: "999px",
         cursor: "pointer",
         boxShadow: "0 1px 2px rgba(15, 23, 42, 0.05)"
@@ -156,7 +156,7 @@
         e.preventDefault();
         e.stopPropagation();
         const orig = badge.textContent;
-        badge.textContent = "⏳ Drafting...";
+        badge.textContent = "Drafting...";
         badge.disabled = true;
         try {
           const resp = await safeSendMessage({
@@ -173,12 +173,12 @@
           });
           if (resp?.ok && resp.answer) {
             window.__JOBIFY_ADAPTERS__.setNativeValue(el, resp.answer);
-            badge.textContent = "✅ Filled";
+            badge.textContent = "Filled";
             setTimeout(() => {
               badge.textContent = orig;
             }, 2000);
           } else {
-            badge.textContent = "⚠️ Retry";
+            badge.textContent = "Retry";
           }
         } catch (_) {
           badge.textContent = orig;
@@ -296,11 +296,11 @@
 
     const gateRes = await window.__JOBIFY_ADAPTERS__?.ensureApplicationFormOpen?.();
     if (gateRes?.clickedApplyGate) {
-      setStatusText("⏳ Opening form...");
+      setStatusText("Opening form...");
       await new Promise((r) => setTimeout(r, 450));
     }
 
-    setStatusText("⏳ Filling fields...");
+    setStatusText("Filling fields...");
     const selectedResume =
       resumeChoice || latestTailoredRecord?.id || appState.settings?.defaultResumeVariant || "one_page";
     const multiResp = await safeSendMessage({
@@ -316,7 +316,7 @@
     });
 
     if (multiResp?.contextInvalidated) {
-      showToast("🔄 Extension updated — refresh this tab once.", "warn");
+      showToast("Extension updated — refresh this tab once.", "warn");
       return { filledCount: 0 };
     }
 
@@ -334,7 +334,7 @@
     await refreshStateAndAnalyze();
 
     if (filledCount > 0) {
-      showToast(`⚡ Autofilled ${filledCount} field(s)!`, "success");
+      showToast(`Autofilled ${filledCount} field(s)!`, "success");
     } else if (gateRes?.navigatingHref) {
       showToast("↗ Opening application form...", "info");
     } else {
@@ -353,9 +353,15 @@
   function buildStyles() {
     return `
       :host {
+        --jf-font: "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+        --jf-bg: #f5f4ef; --jf-surface: #ffffff; --jf-surface-2: #eeede6; --jf-surface-3: #e4e3da;
+        --jf-ink: #171b1c; --jf-ink-2: #41494c; --jf-muted: #5c6467; --jf-line: #dcdad1; --jf-line-strong: #bdbbb0;
+        --jf-accent: #0b6152; --jf-accent-soft: #dcefe9; --jf-on-accent: #ffffff;
+        --jf-ok: #17653f; --jf-ok-soft: #dff1e5; --jf-warn: #805000; --jf-warn-soft: #f8ecd2;
+        --jf-danger: #a42b2b; --jf-danger-soft: #f9e2df; --jf-info: #205a91; --jf-info-soft: #e0ecf7;
         all: initial;
-        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        color: #0f172a;
+        font-family: var(--jf-font);
+        color: var(--jf-ink);
       }
       * { box-sizing: border-box; }
 
@@ -373,7 +379,7 @@
         display: block;
       }
 
-      /* Simplify-Style Right-Edge Docked Pill (Always Accessible, Never Blocks Page) */
+      /* Right-Edge Docked Pill (Always Accessible, Never Blocks Page) */
       .jb-edge-pill {
         position: fixed;
         right: 0;
@@ -382,8 +388,8 @@
         display: flex;
         align-items: center;
         gap: 7px;
-        background: #0f172a;
-        color: #f8fafc;
+        background: var(--jf-ink);
+        color: var(--jf-surface-2);
         border: 1px solid rgba(20, 184, 166, 0.45);
         border-right: none;
         border-radius: 999px 0 0 999px;
@@ -394,16 +400,16 @@
         transition: transform 0.16s ease, background 0.16s ease, padding-right 0.16s ease;
       }
       .jb-edge-pill:hover {
-        background: #1e293b;
+        background: var(--jf-ink);
         padding-right: 14px;
       }
       .jb-edge-logo {
         width: 22px;
         height: 22px;
         border-radius: 50%;
-        background: linear-gradient(135deg, #14b8a6, #0d9488);
-        color: #ffffff;
-        font-weight: 800;
+        background: var(--jf-accent);
+        color: var(--jf-on-accent);
+        font-weight: 680;
         font-size: 12px;
         display: flex;
         align-items: center;
@@ -421,7 +427,7 @@
         display: none;
         background: transparent;
         border: none;
-        color: #94a3b8;
+        color: var(--jf-muted);
         font-size: 12px;
         padding: 0 2px;
         margin-left: 2px;
@@ -446,7 +452,7 @@
         border: 1px solid rgba(20, 184, 166, 0.55);
         border-radius: 12px;
         padding: 11px 13px;
-        color: #f8fafc;
+        color: var(--jf-surface-2);
         box-shadow: 0 16px 38px rgba(15, 23, 42, 0.35);
         display: none;
         transition: opacity 0.22s ease, transform 0.22s ease;
@@ -482,12 +488,12 @@
       .jb-hud-step {
         font-size: 12.5px;
         font-weight: 700;
-        color: #ffffff;
+        color: var(--jf-on-accent);
         margin-bottom: 2px;
       }
       .jb-hud-detail {
         font-size: 11px;
-        color: #cbd5e1;
+        color: var(--jf-line-strong);
         line-height: 1.35;
       }
       .jb-hud-stop {
@@ -502,7 +508,7 @@
       }
       .jb-hud-stop:hover { background: rgba(239, 68, 68, 0.3); }
 
-      /* Clean Simplify-Inspired Compact Panel */
+      /* Clean Compact Panel */
       .jb-drawer {
         position: fixed;
         top: 16px;
@@ -510,9 +516,9 @@
         z-index: 2147483646;
         width: 344px;
         max-height: min(560px, calc(100vh - 32px));
-        background: #ffffff;
-        color: #0f172a;
-        border: 1px solid #e2e8f0;
+        background: var(--jf-surface);
+        color: var(--jf-ink);
+        border: 1px solid var(--jf-line);
         border-radius: 14px;
         box-shadow: 0 20px 45px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.06);
         display: none;
@@ -523,8 +529,8 @@
 
       .jb-header {
         padding: 10px 12px;
-        background: #f8fafc;
-        border-bottom: 1px solid #e2e8f0;
+        background: var(--jf-surface-2);
+        border-bottom: 1px solid var(--jf-line);
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -538,18 +544,18 @@
         width: 24px;
         height: 24px;
         border-radius: 7px;
-        background: linear-gradient(135deg, #0d9488, #0f766e);
+        background: var(--jf-accent);
         display: flex;
         align-items: center;
         justify-content: center;
-        font-weight: 800;
+        font-weight: 680;
         font-size: 13px;
-        color: #fff;
+        color: var(--jf-on-accent);
       }
       .jb-brand-title {
         font-size: 13.5px;
-        font-weight: 800;
-        color: #0f172a;
+        font-weight: 680;
+        color: var(--jf-ink);
         letter-spacing: -0.01em;
       }
       .jb-hdr-actions {
@@ -558,9 +564,9 @@
         gap: 4px;
       }
       .jb-icon-btn {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        color: #475569;
+        background: var(--jf-surface);
+        border: 1px solid var(--jf-line);
+        color: var(--jf-ink-2);
         border-radius: 7px;
         padding: 4px 7px;
         font-size: 11.5px;
@@ -568,30 +574,30 @@
         cursor: pointer;
         transition: background 0.12s, color 0.12s;
       }
-      .jb-icon-btn:hover { background: #f1f5f9; color: #0f172a; }
+      .jb-icon-btn:hover { background: var(--jf-surface-2); color: var(--jf-ink); }
 
       .jb-tabs {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
-        background: #f8fafc;
-        border-bottom: 1px solid #e2e8f0;
+        background: var(--jf-surface-2);
+        border-bottom: 1px solid var(--jf-line);
         padding: 0 8px;
       }
       .jb-tab {
         background: transparent;
         border: none;
         border-bottom: 2px solid transparent;
-        color: #64748b;
+        color: var(--jf-muted);
         padding: 8px 4px;
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
         transition: color 0.12s;
       }
-      .jb-tab:hover { color: #0f172a; }
+      .jb-tab:hover { color: var(--jf-ink); }
       .jb-tab.active {
-        color: #0d9488;
-        border-bottom-color: #0d9488;
+        color: var(--jf-accent);
+        border-bottom-color: var(--jf-accent);
         font-weight: 700;
       }
 
@@ -604,8 +610,8 @@
       }
 
       .jb-job-box {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
+        background: var(--jf-surface-2);
+        border: 1px solid var(--jf-line);
         border-radius: 10px;
         padding: 10px 11px;
         margin-bottom: 10px;
@@ -619,19 +625,19 @@
       .jb-job-title {
         font-weight: 700;
         font-size: 13px;
-        color: #0f172a;
+        color: var(--jf-ink);
         line-height: 1.3;
       }
       .jb-job-sub {
         font-size: 11.5px;
-        color: #64748b;
+        color: var(--jf-muted);
         margin-top: 2px;
       }
       .jb-match-pill {
         flex-shrink: 0;
-        background: #ccfbf1;
-        color: #0f766e;
-        border: 1px solid #99f6e4;
+        background: var(--jf-accent-soft);
+        color: var(--jf-accent);
+        border: 1px solid var(--jf-accent-soft);
         font-size: 11px;
         font-weight: 700;
         padding: 2px 8px;
@@ -648,17 +654,17 @@
         font-weight: 600;
         padding: 2px 7px;
         border-radius: 6px;
-        background: #f1f5f9;
-        color: #334155;
+        background: var(--jf-surface-2);
+        color: var(--jf-ink-2);
       }
       .jb-mini-chip.comp {
-        background: #ecfdf5;
-        color: #047857;
-        border: 1px solid #a7f3d0;
+        background: var(--jf-ok-soft);
+        color: var(--jf-ok);
+        border: 1px solid var(--jf-ok-soft);
       }
       .jb-mini-chip.warn {
-        background: #fef3c7;
-        color: #b45309;
+        background: var(--jf-warn-soft);
+        color: var(--jf-warn);
       }
 
       .jb-btn {
@@ -677,25 +683,25 @@
       }
       .jb-btn:disabled { opacity: 0.6; cursor: wait; }
       .jb-btn.hero {
-        background: linear-gradient(135deg, #0d9488, #0f766e);
-        color: #ffffff;
+        background: var(--jf-accent);
+        color: var(--jf-on-accent);
         padding: 10px 12px;
         font-size: 13px;
         box-shadow: 0 3px 10px rgba(13, 148, 136, 0.25);
       }
       .jb-btn.hero:hover { filter: brightness(1.06); }
       .jb-btn.primary-soft {
-        background: #f0fdfa;
-        color: #0f766e;
-        border: 1px solid #99f6e4;
+        background: var(--jf-accent-soft);
+        color: var(--jf-accent);
+        border: 1px solid var(--jf-accent-soft);
       }
-      .jb-btn.primary-soft:hover { background: #ccfbf1; }
+      .jb-btn.primary-soft:hover { background: var(--jf-accent-soft); }
       .jb-btn.secondary {
-        background: #ffffff;
-        color: #334155;
-        border: 1px solid #cbd5e1;
+        background: var(--jf-surface);
+        color: var(--jf-ink-2);
+        border: 1px solid var(--jf-line-strong);
       }
-      .jb-btn.secondary:hover { background: #f8fafc; color: #0f172a; }
+      .jb-btn.secondary:hover { background: var(--jf-surface-2); color: var(--jf-ink); }
 
       .jb-row {
         display: flex;
@@ -709,23 +715,23 @@
         gap: 6px;
         margin-top: 10px;
         padding-top: 10px;
-        border-top: 1px solid #f1f5f9;
+        border-top: 1px solid var(--jf-surface-2);
       }
       .jb-select {
         flex: 1;
         min-width: 0;
-        background: #f8fafc;
-        color: #0f172a;
-        border: 1px solid #cbd5e1;
+        background: var(--jf-surface-2);
+        color: var(--jf-ink);
+        border: 1px solid var(--jf-line-strong);
         border-radius: 8px;
         padding: 6px 8px;
         font-size: 11.5px;
         font-weight: 500;
       }
       .jb-sm-btn {
-        background: #f8fafc;
-        color: #0f766e;
-        border: 1px solid #99f6e4;
+        background: var(--jf-surface-2);
+        color: var(--jf-accent);
+        border: 1px solid var(--jf-accent-soft);
         border-radius: 8px;
         padding: 6px 9px;
         font-size: 11.5px;
@@ -733,7 +739,7 @@
         cursor: pointer;
         white-space: nowrap;
       }
-      .jb-sm-btn:hover { background: #ccfbf1; }
+      .jb-sm-btn:hover { background: var(--jf-accent-soft); }
       .jb-sm-btn:disabled { opacity: 0.6; cursor: wait; }
 
       .jb-footer-strip {
@@ -743,7 +749,7 @@
         gap: 8px;
         margin-top: 10px;
         padding-top: 9px;
-        border-top: 1px solid #f1f5f9;
+        border-top: 1px solid var(--jf-surface-2);
       }
       .jb-toggle-lbl {
         display: inline-flex;
@@ -751,14 +757,14 @@
         gap: 6px;
         font-size: 11.5px;
         font-weight: 600;
-        color: #475569;
+        color: var(--jf-ink-2);
         cursor: pointer;
         user-select: none;
       }
       .jb-save-chip {
-        background: #f8fafc;
-        color: #334155;
-        border: 1px solid #cbd5e1;
+        background: var(--jf-surface-2);
+        color: var(--jf-ink-2);
+        border: 1px solid var(--jf-line-strong);
         border-radius: 999px;
         padding: 4px 10px;
         font-size: 11px;
@@ -766,9 +772,9 @@
         cursor: pointer;
       }
       .jb-save-chip.saved {
-        background: #ecfdf5;
-        color: #047857;
-        border-color: #a7f3d0;
+        background: var(--jf-ok-soft);
+        color: var(--jf-ok);
+        border-color: var(--jf-ok-soft);
       }
 
       /* Keywords Tab */
@@ -776,21 +782,21 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
+        background: var(--jf-surface-2);
+        border: 1px solid var(--jf-line);
         border-radius: 10px;
         padding: 10px 12px;
         margin-bottom: 10px;
       }
       .jb-score-big {
         font-size: 20px;
-        font-weight: 800;
-        color: #0d9488;
+        font-weight: 680;
+        color: var(--jf-accent);
       }
       .jb-sec-lbl {
         font-size: 11px;
         font-weight: 700;
-        color: #64748b;
+        color: var(--jf-muted);
         text-transform: uppercase;
         letter-spacing: 0.04em;
         margin: 10px 0 6px;
@@ -803,8 +809,8 @@
         font-weight: 600;
         margin: 2px 3px 2px 0;
       }
-      .jb-chip.match { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-      .jb-chip.miss { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
+      .jb-chip.match { background: var(--jf-ok-soft); color: var(--jf-ok); border: 1px solid var(--jf-ok-soft); }
+      .jb-chip.miss { background: var(--jf-warn-soft); color: var(--jf-warn); border: 1px solid var(--jf-warn-soft); }
 
       /* Profile Quick-Copy Tab */
       .jb-copy-grid {
@@ -813,8 +819,8 @@
         gap: 6px;
       }
       .jb-copy-item {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
+        background: var(--jf-surface-2);
+        border: 1px solid var(--jf-line);
         border-radius: 8px;
         padding: 6px 8px;
         cursor: pointer;
@@ -822,28 +828,28 @@
         overflow: hidden;
         transition: border-color 0.12s, background 0.12s;
       }
-      .jb-copy-item:hover { border-color: #14b8a6; background: #f0fdfa; }
-      .jb-copy-k { font-size: 10px; color: #64748b; font-weight: 600; display: block; }
-      .jb-copy-v { font-size: 11.5px; color: #0f172a; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+      .jb-copy-item:hover { border-color: #14b8a6; background: var(--jf-accent-soft); }
+      .jb-copy-k { font-size: 10px; color: var(--jf-muted); font-weight: 600; display: block; }
+      .jb-copy-v { font-size: 11.5px; color: var(--jf-ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 
       .jb-sa-card {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
+        background: var(--jf-surface-2);
+        border: 1px solid var(--jf-line);
         border-radius: 8px;
         padding: 7px 9px;
         margin-bottom: 6px;
         cursor: pointer;
       }
-      .jb-sa-card:hover { border-color: #14b8a6; background: #f0fdfa; }
+      .jb-sa-card:hover { border-color: #14b8a6; background: var(--jf-accent-soft); }
 
       .jb-toast {
         position: fixed;
         top: 16px;
         right: 370px;
         z-index: 2147483647;
-        background: #0f172a;
-        color: #f8fafc;
-        border: 1px solid #334155;
+        background: var(--jf-ink);
+        color: var(--jf-surface-2);
+        border: 1px solid var(--jf-ink-2);
         padding: 8px 12px;
         border-radius: 9px;
         font-size: 12px;
@@ -856,7 +862,7 @@
       }
       .jb-toast.show { opacity: 1; transform: translateY(0); }
       .jb-toast.success { border-color: #14b8a6; color: #5eead4; }
-      .jb-toast.warn { border-color: #f59e0b; color: #fde68a; }
+      .jb-toast.warn { border-color: #f59e0b; color: var(--jf-warn-soft); }
     `;
   }
 
@@ -1002,21 +1008,21 @@
           </div>
           <div class="jb-meta-chips">
             <span class="jb-mini-chip">${escapeHtml(pageMeta?.ats || "Portal")}</span>
-            ${compRaw ? `<span class="jb-mini-chip comp">💰 ${escapeHtml(compRaw)}</span>` : ""}
-            ${!hasApiKey ? `<span class="jb-mini-chip warn" id="jb-warn-apikey" style="cursor:pointer;">🔑 Set Gemini Key in Hub ↗</span>` : ""}
+            ${compRaw ? `<span class="jb-mini-chip comp">${escapeHtml(compRaw)}</span>` : ""}
+            ${!hasApiKey ? `<span class="jb-mini-chip warn" id="jb-warn-apikey" style="cursor:pointer;">Set Gemini Key in Hub ↗</span>` : ""}
           </div>
         </div>
 
         <button class="jb-btn hero" id="jb-btn-full-auto">
-          🚀 Tailor &amp; Auto-Apply
+          Tailor &amp; Auto-Apply
         </button>
 
         <div class="jb-row">
           <button class="jb-btn primary-soft" id="jb-btn-autofill" style="flex:1.15;">
-            ⚡ Autofill Page
+            Autofill Page
           </button>
           <button class="jb-btn secondary" id="jb-btn-fast-auto" style="flex:1;">
-            ⚡ Fast Apply
+            Fast Apply
           </button>
         </div>
 
@@ -1024,7 +1030,7 @@
           <select class="jb-select" id="jb-resume-select" title="Resume PDF to attach">
             ${
               latestTailoredRecord
-                ? `<option value="${escapeHtml(latestTailoredRecord.id)}" selected>✨ Tailored: ${escapeHtml(latestTailoredRecord.fileName)}</option>`
+                ? `<option value="${escapeHtml(latestTailoredRecord.id)}" selected>Tailored: ${escapeHtml(latestTailoredRecord.fileName)}</option>`
                 : ""
             }
             ${resumes
@@ -1032,12 +1038,12 @@
                 (r) =>
                   `<option value="${escapeHtml(r.id)}" ${
                     !latestTailoredRecord && r.id === appState.settings?.defaultResumeVariant ? "selected" : ""
-                  }>📄 ${escapeHtml(r.label)}</option>`
+                  }>${escapeHtml(r.label)}</option>`
               )
               .join("")}
           </select>
           <button class="jb-sm-btn" id="jb-btn-tailor-inline" title="Generate tailored 1-page PDF for this job">
-            ✨ Tailor
+            Tailor
           </button>
           ${
             latestTailoredRecord
@@ -1048,26 +1054,26 @@
 
         <div class="jb-row" style="margin-top:8px;">
           <button class="jb-btn secondary" id="jb-btn-cover-inline" style="flex:1;padding:6px 8px;font-size:11px;" title="Generate & copy/download tailored Cover Letter PDF">
-            📝 Cover Letter
+            Cover Letter
           </button>
           <button class="jb-btn secondary" id="jb-btn-prep-inline" style="flex:1;padding:6px 8px;font-size:11px;" title="Generate role-specific Interview Prep Cheat-Sheet in Hub">
-            🎤 Interview Prep
+            Interview Prep
           </button>
         </div>
 
         <div class="jb-footer-strip">
           <label class="jb-toggle-lbl" title="Click final Submit automatically when all fields pass validation">
-            <input type="checkbox" id="jb-chk-autosubmit" ${autoSubOn ? "checked" : ""} style="accent-color:#0d9488;cursor:pointer;" />
+            <input type="checkbox" id="jb-chk-autosubmit" ${autoSubOn ? "checked" : ""} style="accent-color:var(--jf-accent);cursor:pointer;" />
             <span>Auto-submit</span>
           </label>
           <div style="display:flex;align-items:center;gap:5px;">
             ${
               pageMeta?.isAuthWall
-                ? `<button class="jb-save-chip" id="jb-btn-auth" title="Fill portal email & password">🔐 Login</button>`
+                ? `<button class="jb-save-chip" id="jb-btn-auth" title="Fill portal email & password">Login</button>`
                 : ""
             }
             <button class="jb-save-chip ${trackedStatus ? "saved" : ""}" id="jb-btn-bookmark">
-              ${trackedStatus === "Applied" ? "✓ Applied" : trackedStatus ? "✓ Saved" : "📌 Save"}
+              ${trackedStatus === "Applied" ? "✓ Applied" : trackedStatus ? "✓ Saved" : "Save"}
             </button>
           </div>
         </div>
@@ -1111,7 +1117,7 @@
         if (r && !r.ok) {
           drawerOpen = true;
           renderDrawer();
-          showToast(`⚠️ ${r.error || "Could not start Auto-Apply"}`, "warn");
+          showToast(`${r.error || "Could not start Auto-Apply"}`, "warn");
         }
       };
 
@@ -1126,27 +1132,27 @@
           await executeAutofillFromUI({ resumeChoice: chosenResume, fillOpenEndedWithAI: true, buttonEl: b });
         } finally {
           b.disabled = false;
-          b.textContent = "⚡ Autofill Page";
+          b.textContent = "Autofill Page";
         }
       });
 
       body.querySelector("#jb-btn-tailor-inline").addEventListener("click", async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
-        b.textContent = "⏳ Tailoring...";
+        b.textContent = "Tailoring...";
         const resp = await safeSendMessage({
           type: "TAILOR_RESUME",
           payload: { jobMeta: pageMeta }
         });
         b.disabled = false;
-        b.textContent = "✨ Tailor";
+        b.textContent = "Tailor";
         if (resp?.ok && resp.record) {
           latestTailoredRecord = resp.record;
           await refreshStateAndAnalyze();
           renderTabContent();
-          showToast(`✨ Tailored ${resp.record.fileName} (${resp.record.atsScore}/100)!`, "success");
+          showToast(`Tailored ${resp.record.fileName} (${resp.record.atsScore}/100)!`, "success");
         } else {
-          showToast(`⚠️ ${resp?.error || "Tailoring failed"}`, "warn");
+          showToast(`${resp?.error || "Tailoring failed"}`, "warn");
         }
       });
 
@@ -1159,13 +1165,13 @@
       body.querySelector("#jb-btn-cover-inline")?.addEventListener("click", async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
-        b.textContent = "⏳ Drafting...";
+        b.textContent = "Drafting...";
         const resp = await safeSendMessage({
           type: "GENERATE_COVER_LETTER",
           payload: { jobMeta: pageMeta, tone: "Concise & Technical" }
         });
         b.disabled = false;
-        b.textContent = "📝 Cover Letter";
+        b.textContent = "Cover Letter";
         if (resp?.ok && resp.record) {
           try {
             await navigator.clipboard.writeText(resp.record.coverLetter || "");
@@ -1175,27 +1181,27 @@
           if (resp.record.pdfBase64) {
             downloadBase64Pdf(resp.record.pdfBase64, resp.record.fileName);
           }
-          showToast(`📝 Cover letter copied & downloaded!`, "success");
+          showToast(`Cover letter copied & downloaded!`, "success");
         } else {
-          showToast(`⚠️ ${resp?.error || "Cover letter failed"}`, "warn");
+          showToast(`${resp?.error || "Cover letter failed"}`, "warn");
         }
       });
 
       body.querySelector("#jb-btn-prep-inline")?.addEventListener("click", async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
-        b.textContent = "⏳ Preparing...";
+        b.textContent = "Preparing...";
         const resp = await safeSendMessage({
           type: "GENERATE_INTERVIEW_PREP",
           payload: { jobMeta: pageMeta }
         });
         b.disabled = false;
-        b.textContent = "🎤 Interview Prep";
+        b.textContent = "Interview Prep";
         if (resp?.ok && resp.record) {
-          showToast(`🎤 Interview Prep ready — opening Hub!`, "success");
+          showToast(`Interview Prep ready — opening Hub!`, "success");
           safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "interview" } });
         } else {
-          showToast(`⚠️ ${resp?.error || "Interview prep failed"}`, "warn");
+          showToast(`${resp?.error || "Interview prep failed"}`, "warn");
         }
       });
 
@@ -1235,7 +1241,7 @@
           }
           showToast(
             authRes?.handled
-              ? `🔐 Authenticating & continuing as ${creds.portalEmail}...`
+              ? `Authenticating & continuing as ${creds.portalEmail}...`
               : "No login fields detected",
             authRes?.handled ? "success" : "warn"
           );
@@ -1243,7 +1249,7 @@
         }
         const res = await window.__JOBIFY_ADAPTERS__.autofillPortalAuth(creds, appState.profile);
         showToast(
-          res.filled > 0 ? `🔐 Filled login for ${creds.portalEmail}` : "No login fields detected",
+          res.filled > 0 ? `Filled login for ${creds.portalEmail}` : "No login fields detected",
           res.filled > 0 ? "success" : "warn"
         );
       });
@@ -1267,7 +1273,7 @@
         await refreshStateAndAnalyze();
         renderTabContent();
         renderPill();
-        showToast(nextStatus === "Applied" ? "✅ Marked as Applied!" : "📌 Saved to Tracker!", "success");
+        showToast(nextStatus === "Applied" ? "Marked as Applied!" : "Saved to Tracker!", "success");
       });
       return;
     }
@@ -1277,25 +1283,25 @@
       body.innerHTML = `
         <div class="jb-score-box">
           <div>
-            <div style="font-weight:700;color:#0f172a;font-size:12.5px;">ATS Keyword Match</div>
-            <div style="font-size:11px;color:#64748b;">Coverage: ${covPct}% (${matchedKw.length} matched, ${missingKw.length} missing)</div>
+            <div style="font-weight:700;color:var(--jf-ink);font-size:12.5px;">ATS Keyword Match</div>
+            <div style="font-size:11px;color:var(--jf-muted);">Coverage: ${covPct}% (${matchedKw.length} matched, ${missingKw.length} missing)</div>
           </div>
           <div class="jb-score-big">${atsTotal}/100</div>
         </div>
 
         <button class="jb-btn hero" id="jb-run-tailor" style="margin-bottom:6px;">
-          🚀 Tailor &amp; Auto-Apply
+          Tailor &amp; Auto-Apply
         </button>
 
         <button class="jb-btn primary-soft" id="jb-kw-tailor">
-          ✨ Tailor 1-Page PDF Only
+          Tailor 1-Page PDF Only
         </button>
 
         ${
           latestTailoredRecord
             ? `<div class="jb-row">
                 <button class="jb-btn secondary" id="jb-kw-dl">⬇ Download ${escapeHtml(latestTailoredRecord.fileName)}</button>
-                <button class="jb-btn secondary" id="jb-kw-attach">📎 Attach</button>
+                <button class="jb-btn secondary" id="jb-kw-attach">Attach</button>
               </div>`
             : ""
         }
@@ -1313,7 +1319,7 @@
         <div>
           ${
             matchedKw.length === 0
-              ? `<span style="font-size:11.5px;color:#64748b;">Open a specific job description to scan keywords.</span>`
+              ? `<span style="font-size:11.5px;color:var(--jf-muted);">Open a specific job description to scan keywords.</span>`
               : matchedKw.map((k) => `<span class="jb-chip match">✓ ${escapeHtml(k.keyword)}</span>`).join("")
           }
         </div>
@@ -1337,14 +1343,14 @@
         if (r && !r.ok) {
           drawerOpen = true;
           renderDrawer();
-          showToast(`⚠️ ${r.error || "Could not start Auto-Apply"}`, "warn");
+          showToast(`${r.error || "Could not start Auto-Apply"}`, "warn");
         }
       });
 
       body.querySelector("#jb-kw-tailor").addEventListener("click", async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
-        b.textContent = "⏳ Tailoring 1-Page PDF...";
+        b.textContent = "Tailoring 1-Page PDF...";
         const resp = await safeSendMessage({
           type: "TAILOR_RESUME",
           payload: { jobMeta: pageMeta }
@@ -1354,10 +1360,10 @@
           latestTailoredRecord = resp.record;
           await refreshStateAndAnalyze();
           renderTabContent();
-          showToast(`✨ Tailored ${resp.record.fileName} (${resp.record.atsScore}/100)!`, "success");
+          showToast(`Tailored ${resp.record.fileName} (${resp.record.atsScore}/100)!`, "success");
         } else {
-          b.textContent = "✨ Tailor 1-Page PDF Only";
-          showToast(`⚠️ ${resp?.error || "Tailoring failed"}`, "warn");
+          b.textContent = "Tailor 1-Page PDF Only";
+          showToast(`${resp?.error || "Tailoring failed"}`, "warn");
         }
       });
 
@@ -1375,7 +1381,7 @@
           }
         });
         showToast(
-          attached?.ok ? `📎 Attached ${latestTailoredRecord.fileName}!` : "Open the application form first to attach.",
+          attached?.ok ? `Attached ${latestTailoredRecord.fileName}!` : "Open the application form first to attach.",
           attached?.ok ? "success" : "warn"
         );
       });
@@ -1397,7 +1403,7 @@
       ];
 
       body.innerHTML = `
-        <div class="jb-sec-lbl" style="margin-top:0;">1-Click Copy Profile</div>
+        <div class="jb-sec-lbl" style="margin-top:0;">Copy profile details</div>
         <div class="jb-copy-grid">
           ${copyPairs
             .map(
@@ -1417,15 +1423,15 @@
           .map(
             (sa, idx) => `
           <div class="jb-sa-card" data-sa-idx="${idx}" title="Click to copy answer">
-            <div style="font-weight:700;font-size:11px;color:#0f766e;margin-bottom:2px;">${escapeHtml(sa.questionLabel)}</div>
-            <div style="font-size:11px;color:#334155;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtml(sa.answer)}</div>
+            <div style="font-weight:700;font-size:11px;color:var(--jf-accent);margin-bottom:2px;">${escapeHtml(sa.questionLabel)}</div>
+            <div style="font-size:11px;color:var(--jf-ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtml(sa.answer)}</div>
           </div>
         `
           )
           .join("")}
 
         <button class="jb-btn secondary" id="jb-open-vault" style="margin-top:6px;">
-          ⚙️ Edit Profile, Cover Letters &amp; Vault in Hub ↗
+          Edit Profile, Cover Letters &amp; Vault in Hub ↗
         </button>
       `;
 
@@ -1437,7 +1443,7 @@
             return;
           }
           navigator.clipboard.writeText(rawVal);
-          showToast(`📋 Copied ${k}!`, "success");
+          showToast(`Copied ${k}!`, "success");
         });
       });
 
@@ -1446,7 +1452,7 @@
           const sa = appState.savedAnswers[Number(card.dataset.saIdx)];
           if (!sa?.answer) return;
           navigator.clipboard.writeText(sa.answer);
-          showToast(`📋 Copied "${sa.questionLabel}"!`, "success");
+          showToast(`Copied "${sa.questionLabel}"!`, "success");
         });
       });
 
@@ -1486,7 +1492,7 @@
       <div class="jb-control-frame" id="jb-control-frame"></div>
       <div class="jb-toast" id="jb-toast"></div>
 
-      <!-- Simplify-Style Docked Right-Edge Pill -->
+      <!-- Docked Right-Edge Pill -->
       <div class="jb-edge-pill" id="jb-pill" title="Open Jobify Copilot (drag vertically to reposition)">
         <span class="jb-edge-logo">J</span>
         <span class="jb-edge-score" id="jb-pill-score">88%</span>
@@ -1500,13 +1506,13 @@
             <span class="jb-pulse-dot"></span>
             <span id="jb-hud-badge-txt">Jobify Auto-Apply Active</span>
           </span>
-          <button class="jb-hud-stop" id="jb-hud-stop">⏹ Stop</button>
+          <button class="jb-hud-stop" id="jb-hud-stop">Stop</button>
         </div>
         <div class="jb-hud-step" id="jb-hud-step">Preparing...</div>
         <div class="jb-hud-detail" id="jb-hud-detail"></div>
       </div>
 
-      <!-- Compact 3-Tab Simplify-Inspired Panel -->
+      <!-- Compact 3-Tab Panel -->
       <div class="jb-drawer ${drawerOpen ? "open" : ""}" id="jb-drawer">
         <div class="jb-header">
           <div class="jb-brand">
@@ -1519,9 +1525,9 @@
           </div>
         </div>
         <div class="jb-tabs">
-          <button class="jb-tab active" data-tab="autofill">⚡ Autofill</button>
-          <button class="jb-tab" data-tab="keywords">🎯 Keywords</button>
-          <button class="jb-tab" data-tab="profile">📋 Profile</button>
+          <button class="jb-tab active" data-tab="autofill">Autofill</button>
+          <button class="jb-tab" data-tab="keywords">Keywords</button>
+          <button class="jb-tab" data-tab="profile">Profile</button>
         </div>
         <div class="jb-body" id="jb-body"></div>
       </div>
@@ -1575,7 +1581,7 @@
       autoApplyStatus = null;
       drawerOpen = true;
       renderDrawer();
-      showToast("⏹ Stopped Auto-Apply.", "warn");
+      showToast("Stopped Auto-Apply.", "warn");
     });
 
     shadowRoot.getElementById("jb-close").addEventListener("click", () => {
@@ -1696,7 +1702,7 @@
         const res = await executeLocalAutofill(msg.payload || {});
         injectInlineAiButtons();
         if ((res?.filledCount || 0) > 0) {
-          showToast(`⚡ Autofilled ${res.filledCount} field(s)!`, "success");
+          showToast(`Autofilled ${res.filledCount} field(s)!`, "success");
         }
         return { ok: true, ...res };
       }
@@ -1938,7 +1944,7 @@
     if (!meta?.isRelevantPage || hiddenForTab || userMinimized) return false;
     if (autoApplyStatus?.running) return false;
     if (window.__JOBIFY_ADAPTERS__?.detectSubmissionConfirmation?.(document)) return false;
-    // Simplify pattern: Auto-open compact panel ONLY on active application forms / auth walls, stay as sleek edge pill on postings & search boards!
+    // Auto-open compact panel ONLY on active application forms / auth walls, stay as sleek edge pill on postings & search boards!
     return meta.pageType === "application_form" || meta.pageType === "auth_wall";
   }
 

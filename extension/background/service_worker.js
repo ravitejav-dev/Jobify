@@ -1630,7 +1630,7 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
       modalClicksInTransition++;
       await broadcastAutoApplyProgress(tabId, {
         stage: "clicking_apply",
-        stepLabel: "🖱️ Step 2: Selecting 'Apply Manually' in Modal",
+        stepLabel: "Step 2: Selecting 'Apply Manually' in Modal",
         detail: "Choosing manual application workflow..."
       });
       const modalExec = await executeAdapterAcrossTab(tabId, "clickApplyEntryButton", [], {
@@ -1809,7 +1809,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       if (autoApplyAbortFlag) throw new Error("Stopped by user.");
       await broadcastAutoApplyProgress(tabId, {
         stage: "verifying_email_link",
-        stepLabel: `📧 Checking Email for Verification Link (${poll}/10)`,
+        stepLabel: `Checking Email for Verification Link (${poll}/10)`,
         detail: `Looking for account activation email in ${currentState.credentials.portalEmail}...`
       });
       const linkRes = await fetchVerificationLinkDualEngine(currentState, {
@@ -1819,7 +1819,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       if (linkRes?.ok && linkRes.verificationUrl) {
         await broadcastAutoApplyProgress(tabId, {
           stage: "activating_email_link",
-          stepLabel: "🔗 Activating Candidate Account via Email Link",
+          stepLabel: "Activating Candidate Account via Email Link",
           detail: `Verified via ${linkRes.source} — completing portal sign-in...`
         });
         await activateEmailVerificationLink(linkRes.verificationUrl);
@@ -1857,7 +1857,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         completed: false,
         error: null,
         stage: "extracting_job",
-        stepLabel: "🤖 Taking Control — Pulling Job Details & Requirements",
+        stepLabel: "Taking Control — Pulling Job Details & Requirements",
         detail: "Scanning job description, posted salary & application portal controls..."
       }
     );
@@ -1924,7 +1924,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           running: false,
           completed: false,
           stage,
-          stepLabel: isSkip ? `⏭️ ${stepLabel}` : holdReason === "dry_run" ? `🧪 ${stepLabel}` : `🛑 ${stepLabel}`,
+          stepLabel: isSkip ? `${stepLabel}` : holdReason === "dry_run" ? `${stepLabel}` : `${stepLabel}`,
           detail,
           holdReason,
           isTruthFailure: Boolean(isTruthFailure)
@@ -1977,8 +1977,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       {
         stage: needResumeTailor ? "tailoring_resume" : "verifying_eligibility",
         stepLabel: needResumeTailor
-          ? `✨ Step 1: Verified Tailoring for ${jobMeta.company || "Role"}`
-          : `🛡️ Step 1: Verifying Eligibility & Standard Resume`,
+          ? `Step 1: Verified Tailoring for ${jobMeta.company || "Role"}`
+          : `Step 1: Verifying Eligibility & Standard Resume`,
         detail: "Checking knockouts, evidence coverage & factual claims..."
       }
     );
@@ -2076,8 +2076,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         {
           stage: "clicking_apply",
           stepLabel: preApplyCheck.hasApplyChoiceModal
-            ? "🖱️ Step 2: Selecting 'Apply Manually' in Modal"
-            : "🖱️ Step 2: Clicking Apply & Selecting Manual Flow",
+            ? "Step 2: Selecting 'Apply Manually' in Modal"
+            : "Step 2: Clicking Apply & Selecting Manual Flow",
           detail: "Opening candidate application portal..."
         }
       );
@@ -2130,7 +2130,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         if (childScreen.isOAuthProviderPage || childScreen.isStandaloneAuthWall) {
           await broadcastAutoApplyProgress(openerTabId, {
             stage: "portal_auth",
-            stepLabel: `🔐 Completing OAuth Sign-In Window (Step ${oauthStep})`,
+            stepLabel: `Completing OAuth Sign-In Window (Step ${oauthStep})`,
             detail: `Selecting ${currentState.credentials.portalEmail} & authorizing portal access...`
           });
           await executeAdapterAcrossTab(
@@ -2189,7 +2189,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       ) {
         await broadcastAutoApplyProgress(tabId, {
           stage: "loading_form",
-          stepLabel: "⏳ Step 3: Loading Application Form Controls...",
+          stepLabel: "Step 3: Loading Application Form Controls...",
           detail: "Waiting for portal fields & embedded form sections to hydrate..."
         });
         for (let h = 0; h < 9; h++) {
@@ -2241,7 +2241,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             running: false,
             completed: true,
             stage: "completed",
-            stepLabel: "✅ Application Submitted!",
+            stepLabel: "Application Submitted!",
             detail: `Logged ${jobMeta.company || "Role"} as Applied (${receipt.totalFields} fields filled).`
           }
         );
@@ -2275,8 +2275,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         await broadcastAutoApplyProgress(tabId, {
           stage: "clicking_apply",
           stepLabel: screen.hasApplyChoiceModal
-            ? "🖱️ Selecting 'Apply Manually' in Modal"
-            : "🖱️ Clicking Apply Entry Button",
+            ? "Selecting 'Apply Manually' in Modal"
+            : "Clicking Apply Entry Button",
           detail: "Advancing past portal entry gate..."
         });
         authOrSubmitTriggerMs = Date.now();
@@ -2300,7 +2300,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             },
             {
               stage: "waiting_otp",
-              stepLabel: `📨 Reading Email OTP (Attempt ${poll}/14)`,
+              stepLabel: `Reading Email OTP (Attempt ${poll}/14)`,
               detail: `Checking ${state.credentials.portalEmail} for verification code...`
             }
           );
@@ -2328,7 +2328,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
               running: false,
               completed: false,
               stage: "paused_otp",
-              stepLabel: "⏸️ Waiting for Verification Code",
+              stepLabel: "Waiting for Verification Code",
               detail: `No recent OTP found in ${state.credentials.portalEmail} yet — enter code to finish.`
             }
           );
@@ -2337,7 +2337,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 
         await broadcastAutoApplyProgress(tabId, {
           stage: "filling_otp",
-          stepLabel: `🔐 Filling OTP Code (${otpCode})`,
+          stepLabel: `Filling OTP Code (${otpCode})`,
           detail: `Retrieved via ${otpSource} — verifying code & continuing...`
         });
 
@@ -2391,7 +2391,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             running: false,
             completed: false,
             stage: "needs_review",
-            stepLabel: "🔐 Set Portal Password in Vault",
+            stepLabel: "Set Portal Password in Vault",
             detail: "Open Hub → Vault once to save your portal password for automatic login & signup."
           });
           return {
@@ -2407,18 +2407,18 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         authAttempts++;
         authOrSubmitTriggerMs = Date.now();
         const authStepLbl = screen.hasGuestAuthBypass
-          ? "🔓 Bypassing Login Gate ('Apply as Guest')"
+          ? "Bypassing Login Gate ('Apply as Guest')"
           : screen.isOAuthProviderPage
-          ? `🔐 Completing OAuth Account Selection (${state.credentials.portalEmail})`
+          ? `Completing OAuth Account Selection (${state.credentials.portalEmail})`
           : screen.hasSsoAuthGate
-          ? "🔐 Selecting 'Sign in with Google' on SSO Portal"
+          ? "Selecting 'Sign in with Google' on SSO Portal"
           : screen.hasEmailAuthGate
-          ? "🔐 Selecting 'Sign in with Email' & Authenticating"
+          ? "Selecting 'Sign in with Email' & Authenticating"
           : authHistory.createdAccount
-          ? "🔐 Completing Post-Signup Portal Sign In"
+          ? "Completing Post-Signup Portal Sign In"
           : screen.authMode === "create"
-          ? "🔐 Creating Candidate Account (Filling All Registration Fields)"
-          : "🔐 Portal Sign In / Create Account";
+          ? "Creating Candidate Account (Filling All Registration Fields)"
+          : "Portal Sign In / Create Account";
 
         await syncInFlightApplication(
           {
@@ -2488,7 +2488,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             running: false,
             completed: false,
             stage: "needs_review",
-            stepLabel: "🔐 Approve this site for password entry",
+            stepLabel: "Approve this site for password entry",
             detail: `Jobify does not recognise ${unapprovedPasswordHost} as a known careers portal, so it did not type your password. Open the Jobify drawer on that tab and click Login to approve it.`
           });
           return {
@@ -2563,7 +2563,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         if (screen.inventory.requiresCoverLetter && !tailoredCoverLetter) {
           await broadcastAutoApplyProgress(tabId, {
             stage: "tailoring_cover_letter",
-            stepLabel: "📝 Required Cover Letter Detected",
+            stepLabel: "Required Cover Letter Detected",
             detail: "Tailoring verified cover letter PDF for this form..."
           });
           try {
@@ -2587,7 +2587,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           },
           {
             stage: "filling_fields",
-            stepLabel: `✍️ Filling ${screen.inventory.totalFields} Fields Cleanly (1 by 1)`,
+            stepLabel: `Filling ${screen.inventory.totalFields} Fields Cleanly (1 by 1)`,
             detail: `Step ${stepIdx}: Filling needed fields, checkboxes & required questions...`
           }
         );
@@ -2699,7 +2699,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             detail,
             notes: detail
           },
-          { running: false, completed: false, stage: "needs_review", stepLabel: `❓ ${stepLabel}`, detail }
+          { running: false, completed: false, stage: "needs_review", stepLabel: `${stepLabel}`, detail }
         );
         return {
           ok: true,
@@ -2772,7 +2772,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       if (nextAct) {
         await broadcastAutoApplyProgress(tabId, {
           stage: "advancing_step",
-          stepLabel: `➡️ Advancing Wizard ('${nextAct.buttonText}')`,
+          stepLabel: `Advancing Wizard ('${nextAct.buttonText}')`,
           detail: `Filled ${totalFilledFields} fields so far — checking next step...`
         });
         await waitForTabSettle(tabId, 1100, 6500);
@@ -2788,7 +2788,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           nextHealAttempts++;
           await broadcastAutoApplyProgress(tabId, {
             stage: "healing_validation",
-            stepLabel: `🧠 AI Analyzing Wizard Error (${nextHealAttempts}/4)`,
+            stepLabel: `AI Analyzing Wizard Error (${nextHealAttempts}/4)`,
             detail:
               afterNext.validationErrors?.[0] ||
               "Scanning form errors & missing fields with Gemini AI to advance step..."
@@ -2798,7 +2798,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           if (healRes.analysisSummary) {
             await broadcastAutoApplyProgress(tabId, {
               stage: "healing_validation",
-              stepLabel: `🔧 AI Repaired ${healRes.healedCount || 1} Field(s) — Retrying Step`,
+              stepLabel: `AI Repaired ${healRes.healedCount || 1} Field(s) — Retrying Step`,
               detail: healRes.analysisSummary
             });
           }
@@ -2820,7 +2820,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           },
           {
             stage: "submitting",
-            stepLabel: `🚀 Submitting Application ('${submitAct.buttonText}')`,
+            stepLabel: `Submitting Application ('${submitAct.buttonText}')`,
             detail: "Verifying submission confirmation or post-submit security code..."
           }
         );
@@ -2869,7 +2869,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
               running: false,
               completed: true,
               stage: "completed",
-              stepLabel: "✅ Application Submitted!",
+              stepLabel: "Application Submitted!",
               detail: `Logged ${jobMeta.company || "Role"} as Applied (${receipt.totalFields} fields filled).`
             }
           );
@@ -2916,7 +2916,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
               running: false,
               completed: false,
               stage: "paused_captcha",
-              stepLabel: "🧩 Complete CAPTCHA to Finish Submit",
+              stepLabel: "Complete CAPTCHA to Finish Submit",
               detail: "All fields are filled — solve the CAPTCHA checkbox and click Submit."
             }
           );
@@ -2948,7 +2948,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 
           await broadcastAutoApplyProgress(tabId, {
             stage: "healing_validation",
-            stepLabel: `🧠 AI Analyzing Form Error (${submitHealAttempts}/4)`,
+            stepLabel: `AI Analyzing Form Error (${submitHealAttempts}/4)`,
             detail:
               postSubmit.validationErrors?.[0] ||
               "Diagnosing missing/rejected fields with Gemini AI & repairing automatically..."
@@ -2959,7 +2959,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           if (healRes.analysisSummary) {
             await broadcastAutoApplyProgress(tabId, {
               stage: "healing_validation",
-              stepLabel: `🔧 AI Fixed ${healRes.healedCount || 1} Field(s) — Re-Submitting`,
+              stepLabel: `AI Fixed ${healRes.healedCount || 1} Field(s) — Re-Submitting`,
               detail: healRes.analysisSummary
             });
           }
@@ -2983,7 +2983,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             running: false,
             completed: false,
             stage: "needs_review",
-            stepLabel: "⚠️ 1 Field Needs Quick Check Before Submit",
+            stepLabel: "1 Field Needs Quick Check Before Submit",
             detail: blockerMsg
           }
         );
@@ -3003,7 +3003,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         submitHealAttempts++;
         await broadcastAutoApplyProgress(tabId, {
           stage: "healing_validation",
-          stepLabel: `🔓 AI Unlocking Disabled Submit (${submitHealAttempts}/3)`,
+          stepLabel: `AI Unlocking Disabled Submit (${submitHealAttempts}/3)`,
           detail: "Analyzing & fulfilling remaining unmarked fields to enable Submit..."
         });
         const healRes = await executeMultiFrameValidationHeal(tabId, buildHealOptions(state));
@@ -3053,7 +3053,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           running: false,
           completed: true,
           stage: "ready_for_review",
-          stepLabel: `✅ Autofilled ${totalFilledFields} Fields Cleanly`,
+          stepLabel: `Autofilled ${totalFilledFields} Fields Cleanly`,
           detail: allowFinalSubmit
             ? "All visible fields filled — review final screen if custom submit control is present."
             : "Paused before final submit (Auto-Submit toggle is OFF)."
@@ -3080,7 +3080,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       completed: false,
       error: err?.message || String(err),
       stage: "error",
-      stepLabel: "⚠️ Auto-Apply Paused",
+      stepLabel: "Auto-Apply Paused",
       detail: err?.message || String(err)
     });
     return { ok: false, error: err?.message || String(err), totalFilledFields };

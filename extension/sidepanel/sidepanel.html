@@ -2,70 +2,72 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Jobify Quick-Copy SidePanel</title>
+  <title>Jobify Panel</title>
+  <link rel="stylesheet" href="../shared/ui/tokens.css" />
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { background: #ffffff; color: #0f172a; padding: 12px 14px; }
-    .hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #f1f5f9; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--jf-font), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html { background: var(--jf-bg); } body { min-width: 0; overflow-x: hidden; background: var(--jf-bg); color: var(--jf-ink); padding: 12px 14px; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--jf-surface-2); }
     .brand { display: flex; align-items: center; gap: 8px; }
     .logo {
       width: 26px; height: 26px; border-radius: 7px;
-      background: linear-gradient(135deg, #0d9488, #0284c7);
-      color: #fff; font-weight: 900; font-size: 13px; display: flex; align-items: center; justify-content: center;
+      background: var(--jf-accent);
+      color: var(--jf-on-accent); font-weight: 680; font-size: 13px; display: flex; align-items: center; justify-content: center;
     }
-    .title { font-size: 14px; font-weight: 800; color: #0f172a; }
-    .sub { font-size: 10.5px; color: #64748b; }
+    .title { font-size: 14px; font-weight: 680; color: var(--jf-ink); }
+    .sub { font-size: 10.5px; color: var(--jf-muted); }
     .btn {
-      background: linear-gradient(135deg, #0d9488, #0284c7); color: #fff; border: none;
+      background: var(--jf-accent); color: var(--jf-on-accent); border: none;
       border-radius: 8px; padding: 8px 11px; font-size: 11.5px; font-weight: 700; cursor: pointer;
     }
     .btn:hover { opacity: 0.94; }
-    .btn.sec { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; }
-    .btn.sec:hover { background: #f1f5f9; }
-    .btn.hub { background: #f0fdfa; color: #0f766e; border: 1px solid #99f6e4; padding: 5px 9px; font-size: 11px; }
-    .section { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 11px; padding: 11px; margin-bottom: 11px; }
-    .sec-title { font-size: 10px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 8px; }
+    .btn.sec { background: var(--jf-surface-2); color: var(--jf-ink); border: 1px solid var(--jf-line-strong); }
+    .btn.sec:hover { background: var(--jf-surface-2); }
+    .btn.hub { background: var(--jf-accent-soft); color: var(--jf-accent); border: 1px solid var(--jf-accent-soft); padding: 5px 9px; font-size: 11px; }
+    .section { background: var(--jf-surface-2); border: 1px solid var(--jf-line); border-radius: 11px; padding: 11px; margin-bottom: 11px; }
+    .sec-title { font-size: 10px; font-weight: 680; color: var(--jf-muted); text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 8px; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .copy-card {
-      background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 7px 9px;
-      text-align: left; color: #0f172a; cursor: pointer; transition: border-color 0.14s;
+      background: var(--jf-surface); border: 1px solid var(--jf-line); border-radius: 8px; padding: 7px 9px;
+      text-align: left; color: var(--jf-ink); cursor: pointer; transition: border-color 0.14s;
     }
-    .copy-card:hover { border-color: #0d9488; background: #f0fdfa; }
-    .k { font-size: 9.5px; color: #64748b; font-weight: 700; text-transform: uppercase; display: block; }
-    .v { font-size: 11.5px; font-weight: 600; color: #0f172a; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+    .copy-card:hover { border-color: var(--jf-accent); background: var(--jf-accent-soft); }
+    .k { font-size: 9.5px; color: var(--jf-muted); font-weight: 700; text-transform: uppercase; display: block; }
+    .copy-card { min-width: 0; } .v { font-size: 11.5px; font-weight: 600; color: var(--jf-ink); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
     .exp-block, .sa-block {
-      background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 9px; margin-bottom: 7px;
+      background: var(--jf-surface); border: 1px solid var(--jf-line); border-radius: 8px; padding: 9px; margin-bottom: 7px;
     }
     .toast {
-      position: fixed; bottom: 12px; left: 12px; right: 12px; background: #0f766e; color: #ffffff;
+      position: fixed; bottom: 12px; left: 12px; right: 12px; background: var(--jf-accent); color: var(--jf-on-accent);
       padding: 8px 12px; border-radius: 8px; font-size: 11.5px; font-weight: 700; display: none; text-align: center;
       box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
     }
   </style>
 </head>
 <body>
+<main>
   <div class="hdr">
     <div class="brand">
       <div class="logo">J</div>
       <div>
-        <div class="title">Jobify SidePanel</div>
-        <div class="sub">1-Click Autofill &amp; Quick-Copy</div>
+        <h1 class="title">Jobify</h1>
+        <div class="sub">Fill and copy verified details</div>
       </div>
     </div>
-    <button class="btn hub" id="sp-hub">Hub ↗</button>
+    <button class="btn hub" id="sp-hub">Hub</button>
   </div>
 
   <div class="section">
     <div class="sec-title">Active Tab Actions</div>
     <div style="display:flex;flex-direction:column;gap:6px;">
       <button class="btn" id="sp-full-auto" style="width:100%;">
-        🚀 Tailor &amp; Auto-Apply
+        Tailor and prepare
       </button>
       <div class="grid">
-        <button class="btn sec" id="sp-fill-only" style="width:100%;">⚡ Autofill Page</button>
-        <button class="btn sec" id="sp-fast-auto" style="width:100%;color:#0f766e;border-color:#99f6e4;">⚡ Fast Apply</button>
+        <button class="btn sec" id="sp-fill-only" style="width:100%;">Fill this page</button>
+        <button class="btn sec" id="sp-fast-auto" style="width:100%;color:var(--jf-accent);border-color:var(--jf-accent-soft);">Fast Apply</button>
       </div>
-      <div id="sp-live-status" style="font-size:11px;color:#0f766e;font-weight:700;min-height:14px;"></div>
+      <div id="sp-live-status" style="font-size:11px;color:var(--jf-accent);font-weight:700;min-height:14px;"></div>
     </div>
   </div>
 
@@ -84,6 +86,7 @@
     <div id="sp-sa-list"></div>
   </div>
 
+</main>
   <div class="toast" id="sp-toast">Copied!</div>
   <script type="module" src="sidepanel.js"></script>
 </body>

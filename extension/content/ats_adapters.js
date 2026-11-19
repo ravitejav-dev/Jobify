@@ -280,7 +280,7 @@
       );
       for (const b of btns) {
         const rawTxt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-          .replace(/[→›»↗⟶➔▶]+/g, "")
+          .replace(/[→›»↗⟶▶]+/g, "")
           .replace(/\s+/g, " ")
           .trim();
         if (isAgreementOrTermsButton(b, rawTxt)) {
@@ -826,7 +826,7 @@
     const compensation = extractCompensationFromJob(combinedJobText);
     const mentionsCoverLetter = doesJobMentionCoverLetter(description);
 
-    // Distinguish directory/search boards from specific job postings & active forms (Simplify Copilot pattern)
+    // Distinguish directory/search boards from specific job postings & active forms
     const isRootBoardUrl =
       /^https?:\/\/(boards|job-boards)\.greenhouse\.io\/[^/?#]+\/?(\?.*)?$/i.test(url) ||
       /^https?:\/\/jobs\.lever\.co\/[^/?#]+\/?(\?.*)?$/i.test(url) ||
@@ -2528,7 +2528,7 @@
       candidates.find((el) => {
         if (el.hasAttribute("data-jobify-guest-apply")) return true;
         const txt = (el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "")
-          .replace(/[→›»↗⟶➔▶]+/g, "")
+          .replace(/[→›»↗⟶▶]+/g, "")
           .replace(/\s+/g, " ")
           .trim();
         if (!txt || txt.length > 80) return false;
@@ -2552,7 +2552,7 @@
           return true;
         }
         const txt = (el.innerText || el.textContent || el.getAttribute("aria-label") || "")
-          .replace(/[→›»↗⟶➔▶]+/g, "")
+          .replace(/[→›»↗⟶▶]+/g, "")
           .replace(/\s+/g, " ")
           .trim();
         return /^(sign\s*(in|up)\s*(with|using)\s*email|continue\s*(with|using)\s*email|use\s*(my\s*|an?\s*)?email(\s*address|\s*instead)?|log\s*in\s*(with|using)\s*email|register\s*(with|using)\s*email|apply\s*(with|using)\s*email|email\s*(and|&)\s*password|sign\s*in\s*with\s*credentials)$/i.test(
@@ -2614,7 +2614,7 @@
 
     for (const el of candidates) {
       const rawTxt = (el.innerText || el.textContent || el.value || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       const aria = (el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
@@ -2816,7 +2816,7 @@
       return (
         btns.find((b) => {
           const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-            .replace(/[→›»↗⟶➔▶]+/g, "")
+            .replace(/[→›»↗⟶▶]+/g, "")
             .replace(/\s+/g, " ")
             .trim();
           if (isAgreementOrTermsButtonText(txt)) return false;
@@ -3014,7 +3014,7 @@
       .filter((b) => !isButtonDisabledState(b) && isElementVisible(b) && !isHeaderOrNavButton(b) && !b.closest("#jobify-copilot-host"))
       .find((b) => {
         const t = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-          .replace(/[→›»↗⟶➔▶]+/g, "")
+          .replace(/[→›»↗⟶▶]+/g, "")
           .replace(/\s+/g, " ")
           .trim();
         return (
@@ -3443,7 +3443,7 @@
       if (/^(createAccountLink|signInLink|forgotPasswordLink|createAccountExpandButton)$/i.test(autoId)) return false;
       if (b.hasAttribute("data-jobify-switch-signup") || b.hasAttribute("data-jobify-switch-signin")) return false;
       const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       if (/with\s+(google|apple|linkedin|microsoft|facebook|sso|github|indeed)/i.test(txt)) return false;
@@ -3459,7 +3459,7 @@
     // Pass 1: Strict match for preferred mode (Create Account vs Sign In)
     for (const b of candidates) {
       const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       const autoId = b.dataset?.automationId || "";
@@ -3476,7 +3476,7 @@
     // Pass 2: Fallback to any valid auth submit button inside the form
     for (const b of candidates) {
       const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       if (createPattern.test(txt) || signInPattern.test(txt)) {
@@ -3512,7 +3512,7 @@
     // 2. Direct text match on link / button / tab
     const directMatch = els.find((el) => {
       const txt = (el.innerText || el.textContent || el.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       if (!txt || txt.length > 95) return false;
@@ -3552,7 +3552,7 @@
 
     const directMatch = els.find((el) => {
       const txt = (el.innerText || el.textContent || el.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       if (!txt || txt.length > 90) return false;
@@ -5202,7 +5202,7 @@
 
     const manualTextBtn = visibleInteractive.find((el) => {
       const txt = (el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       return /^(apply\s*manually|manually\s*apply|fill\s*out\s*manually|manual\s*application|continue\s*manually|apply\s*without\s*linkedin)$/i.test(
@@ -5243,7 +5243,7 @@
         if (!isElementVisible(el) || el.disabled) return false;
         const autoId = el.dataset?.automationId || "";
         if (/linkedin|useMyLast|close|cancel/i.test(autoId)) return false;
-        const txt = (el.innerText || el.textContent || "").replace(/[→›»↗⟶➔▶]+/g, "").replace(/\s+/g, " ").trim();
+        const txt = (el.innerText || el.textContent || "").replace(/[→›»↗⟶▶]+/g, "").replace(/\s+/g, " ").trim();
         if (/linkedin|indeed|last\s*(application|location)|cancel|close|back/i.test(txt)) return false;
         return (
           autoId === "autofillWithResume" ||
@@ -5360,7 +5360,7 @@
       const autoId = el.dataset?.automationId || "";
       if (/^(applyWithLinkedIn|useMyLastApplication|utilityButtonSignIn)$/i.test(autoId)) return false;
       const rawTxt = (el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       if (
@@ -5478,7 +5478,7 @@
           c.hasAttribute("data-jobify-apply-btn") ||
           c.dataset?.automationId === "adventureButton" ||
           /^apply(\s+(now|(for|to)\s+(this\s+|the\s+|a\s+)?(job|role|position|opening|opportunity)))?$/i.test(
-            (c.innerText || "").replace(/[→›»↗⟶➔▶]+/g, "").replace(/\s+/g, " ").trim()
+            (c.innerText || "").replace(/[→›»↗⟶▶]+/g, "").replace(/\s+/g, " ").trim()
           )
       ) || candidates[0];
 
@@ -5637,7 +5637,7 @@
         continue;
       }
       const rawTxt = (b.innerText || b.value || b.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
-      const txt = rawTxt.replace(/[→›»↗⟶➔▶]+/g, "").replace(/\s+/g, " ").trim();
+      const txt = rawTxt.replace(/[→›»↗⟶▶]+/g, "").replace(/\s+/g, " ").trim();
       const autoId = b.dataset?.automationId || "";
       const clsId = `${b.id || ""} ${typeof b.className === "string" ? b.className : ""} ${b.dataset?.uxiElementId || ""}`;
 
@@ -6179,7 +6179,7 @@
     const reportStep = async (label) => {
       filledFieldsLog.push(label);
       if (typeof onProgress === "function") {
-        onProgress(`✍️ [${filledCount}] ${label}`);
+        onProgress(`[${filledCount}] ${label}`);
       }
       if (stepDelay > 0) await sleep(stepDelay);
     };
@@ -6220,7 +6220,7 @@
     // Extract structured field inventory BEFORE filling so we know exact fields & cover letter requirement
     const preInventory = extractFormFieldsInventory(profile, meta);
     if (typeof onProgress === "function" && preInventory.totalFields > 0) {
-      onProgress(`📋 Extracted ${preInventory.totalFields} field(s) — filling cleanly 1 by 1...`);
+      onProgress(`Extracted ${preInventory.totalFields} field(s) — filling cleanly 1 by 1...`);
     }
 
     const shouldAttachCoverLetter =
@@ -6583,7 +6583,7 @@
     if (pendingAiQuestions.length > 0) {
       if (typeof onProgress === "function") {
         onProgress(
-          `⚡ Filled ${filledCount} fields — answering ${pendingAiQuestions.length} required question(s) in parallel...`
+          `Filled ${filledCount} fields — answering ${pendingAiQuestions.length} required question(s) in parallel...`
         );
       }
       const batch = pendingAiQuestions.slice(0, 10);
