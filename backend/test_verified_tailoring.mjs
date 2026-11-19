@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { createRunLedger, jobKeyFromUrl, RUN_LEDGER_KEY } from "../extension/shared/run_ledger.js";
+import { redactDiagnosticText } from "../extension/shared/diagnostics.js";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
@@ -2466,3 +2468,100 @@ test("25. Audit Finding 5: another document never counts as the resume", () => {
   assert.equal(badgeState("cover_letter.pdf").resumeUploaded, false);
   assert.equal(badgeState("Candidate_Resume.pdf").resumeUploaded, true);
 });
+
+function memoryStorageArea() {
+  const data = {};
+  return { data, get: async (key) => ({ [key]: data[key] }), set: async (patch) => Object.assign(data, patch) };
+}
+
+test("26. Run ledger recovers safely after worker restart and blocks a second submit", async () => {
+  const area = memoryStorageArea();
+  const before = createRunLedger(area);
+  const key = jobKeyFromUrl("https://boards.greenhouse.io/acme/jobs/1?utm_source=x");
+  await before.beginRun({ runId: "run_a", url: "https://boards.greenhouse.io/acme/jobs/1" });
+  await before.enqueue({ id: "q1", url: "https://jobs.lever.co/acme/1" });
+  assert.equal((await before.markSubmitIntent("run_a", key)).allowed, true);
+  await before.markSubmitClicked("run_a", key);
+
+  const after = createRunLedger(area);
+  const recovery = await after.recoverAfterRestart();
+  assert.equal(recovery.interruptedRun.runId, "run_a");
+  assert.equal(recovery.pausedQueue[0].status, "paused");
+  assert.equal(recovery.unresolvedSubmissions[0].status, "clicked");
+  assert.equal((await after.markSubmitIntent("run_b", key)).allowed, false);
+  assert.equal((await after.takePausedQueue()).length, 1);
+  assert.equal((await after.read()).queue.length, 0);
+
+  await after.beginRun({ runId: "run_c" });
+  await after.markSubmitIntent("run_c", "other");
+  await after.finishRun("run_c");
+  assert.equal((await after.read()).submitIntents.other, undefined);
+  await after.clearSubmitIntent(key);
+  assert.equal((await after.markSubmitIntent("run_d", key)).allowed, true);
+});
+
+test("27. Unconfirmed consent checkboxes hold, while an exact saved confirmation allows that item", async () => {
+  const dom = createDomEnvironment("https://boards.greenhouse.io/consentco/jobs/2701");
+  const form = dom.el("form", { id: "application_form" });
+  form.appendChild(dom.el("label", { text: "I agree to the privacy policy *", attrs: { for: "privacy_box" } }));
+  const box = dom.el("input", { id: "privacy_box", name: "privacy", type: "checkbox", attrs: { required: "" } });
+  form.appendChild(box);
+  const submit = dom.el("button", { type: "submit", text: "Submit Application" });
+  form.appendChild(submit);
+  dom.doc.body.appendChild(form);
+  const adapters = dom.loadAdapters();
+  const [item] = adapters.detectUnconfirmedConsentItems(dom.doc);
+  assert.match(item.label, /privacy policy/i);
+  const blocked = await adapters.clickWizardNextOrSubmit({ allowFinalSubmit: true, gateDecision: { allowSubmit: true } });
+  assert.equal(blocked.action, "blocked_consent");
+  assert.equal(submit.clickCount, 0);
+  assert.equal(box.checked, false);
+  adapters.setConsentConfirmations([`${"other.example"}|${item.key.split("|")[1]}`]);
+  assert.equal(adapters.detectUnconfirmedConsentItems(dom.doc).length, 1);
+  adapters.setConsentConfirmations([item.key]);
+  assert.equal(adapters.detectUnconfirmedConsentItems(dom.doc).length, 0);
+});
+
+test("28. A pending submission from an earlier run holds the job without clicking submit", async () => {
+  const bank = { ...makeSyntheticEvidenceBank(), workAuthorization: { status: "confirmed", authorizedToWorkInUS: true, requiresSponsorship: true, currentVisaStatus: "H-1B", requiresH1BTransfer: true, isUSCitizenOrPR: false } };
+  const url = "https://boards.greenhouse.io/restartco/jobs/2801";
+  const dom = createDomEnvironment(url);
+  dom.doc.body.appendChild(dom.el("div", { attrs: { "data-company-name": "RestartCo" }, text: "RestartCo" }));
+  dom.doc.body.appendChild(dom.el("h1", { attrs: { "data-jobify-title": "" }, text: "AI Engineer" }));
+  const jd = dom.el("div", { attrs: { "data-jobify-jd": "" }, text: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines." });
+  dom.doc.body.appendChild(jd);
+  const form = dom.el("form", { id: "application_form" });
+  form.appendChild(dom.el("input", { id: "first_name", name: "first_name", type: "text" }));
+  form.appendChild(dom.el("input", { id: "resume_file", name: "resume", type: "file" }));
+  const submit = dom.el("button", { type: "submit", text: "Submit Application" });
+  form.appendChild(submit);
+  dom.doc.body.appendChild(form);
+  const adapters = dom.loadAdapters();
+  const sw = await loadServiceWorkerRuntime({
+    syntheticBank: bank,
+    initialStorage: {
+      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tailoringDryRun: false, autoSubmitEnabled: true },
+      [RUN_LEDGER_KEY]: { activeRun: null, lastRunId: "old", queue: [], submitIntents: { [jobKeyFromUrl(url)]: { runId: "old", status: "clicked", url } } }
+    },
+    onGetAdaptersForTab: () => adapters
+  });
+  try {
+    const result = await sw.sendMessage({ type: "START_FULL_AUTO_APPLY", payload: { tabId: 2801, awaitCompletion: true, options: { tailorResume: true, autoSubmit: true, jobMeta: { company: "RestartCo", title: "AI Engineer", url, description: jd.innerText } } } });
+    assert.equal(result.submitted, false);
+    assert.equal(submit.clickCount, 0);
+    assert.ok(["submission_unconfirmed", "resume_upload_failed"].includes(result.holdReason), result.holdReason);
+  } finally {
+    sw.restore();
+  }
+});
+
+test("29. Diagnostics redact personal values and manifest permissions stay narrow", () => {
+  const redacted = redactDiagnosticText("mail me@test.dev phone +1 (555) 123-4567 url https://x.test?key=abc");
+  assert.equal(/me@test|555|abc/.test(redacted), false);
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "extension/manifest.json"), "utf8"));
+  assert.equal(manifest.host_permissions.includes("<all_urls>"), false);
+  assert.equal(manifest.web_accessible_resources, undefined);
+  assert.equal(manifest.content_scripts[0].matches.some((m) => /^https?:\/\/\*\/\*$/.test(m)), false);
+  for (const removed of ["notifications", "clipboardWrite"]) assert.equal(manifest.permissions.includes(removed), false);
+});
+

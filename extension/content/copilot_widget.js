@@ -3,6 +3,17 @@
   if (window.__JOBIFY_WIDGET_LOADED__) return;
   window.__JOBIFY_WIDGET_LOADED__ = true;
 
+  const ignoredErrors = [];
+  function noteIgnoredError(scope, error) {
+    const message = String(error?.message || error || "Unknown error")
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+      .replace(/\+?\d[\d ().-]{7,}\d/g, "[number]")
+      .slice(0, 240);
+    ignoredErrors.push({ at: new Date().toISOString(), scope, message });
+    if (ignoredErrors.length > 40) ignoredErrors.shift();
+  }
+
+
   const IS_TOP_FRAME = (() => {
     try {
       return window === window.top;
@@ -1158,7 +1169,9 @@
         if (resp?.ok && resp.record) {
           try {
             await navigator.clipboard.writeText(resp.record.coverLetter || "");
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("widget:startAutoApply", err);
+}
           if (resp.record.pdfBase64) {
             downloadBase64Pdf(resp.record.pdfBase64, resp.record.fileName);
           }
@@ -2005,7 +2018,9 @@
             }
           });
           domObserver.observe(document.documentElement, { childList: true, subtree: true });
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("widget:lastHeadingSig", err);
+}
       }
 
       const pollTimer = setInterval(async () => {
@@ -2101,8 +2116,10 @@
               }
             }
           }
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("widget:curHeading", err);
+}
       }, 900);
     }
-  })().catch(() => {});
+  })().catch((err) => noteIgnoredError("widget:curHeading", err));
 })();

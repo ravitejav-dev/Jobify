@@ -152,6 +152,19 @@ class CDPClient {
   }
 }
 
+// These sandbox consents represent explicit confirmations already saved by the user.
+// Consent holds for unconfirmed items are covered by unit tests and sections 6h and 7d.
+const SANDBOX_CONFIRMED_CONSENTS = [
+  "I acknowledge Mistral AI's candidate data privacy policy *",
+  "Yes, I have read and consent to the terms and conditions *",
+  "I agree to create a candidate account and accept terms",
+  "I confirm I have read the above Candidate Privacy Notice.",
+  "I agree to the Candidate Privacy Terms and Account Creation",
+  "I Agree to the Candidate Privacy & Terms *",
+  "I have read and agree to the Microsoft Careers Candidate Privacy Statement and Terms *",
+  "I have read and agree to the Candidate Privacy Policy and Terms of Service *"
+];
+
 // Deterministic feed for offline UI checks. It uses the production parser and is not a seeded live list.
 async function buildOfflineFixtureFeed() {
   const now = new Date();
@@ -169,6 +182,8 @@ async function buildOfflineFixtureFeed() {
     now: () => now
   });
 }
+
+let dashCdpForAudit = async () => null;
 
 async function main() {
   fs.rmSync(USER_DATA_DIR, { recursive: true, force: true });
@@ -249,15 +264,18 @@ async function main() {
     browserCdp = new CDPClient(browserInfo.webSocketDebuggerUrl);
     await browserCdp.connect();
     // Offline runs load a copy without local secrets, so no sandbox flow can reach Gemini.
-    let runtimeExtDir = EXT_DIR;
-    if (SKIP_LIVE) {
-      fs.rmSync(OFFLINE_EXT_DIR, { recursive: true, force: true });
-      fs.cpSync(EXT_DIR, OFFLINE_EXT_DIR, {
-        recursive: true,
-        filter: (src) => path.basename(src) !== "local_secrets.json"
-      });
-      runtimeExtDir = OFFLINE_EXT_DIR;
-    }
+    fs.rmSync(OFFLINE_EXT_DIR, { recursive: true, force: true });
+    fs.cpSync(EXT_DIR, OFFLINE_EXT_DIR, {
+      recursive: true,
+      filter: (src) => !SKIP_LIVE || path.basename(src) !== "local_secrets.json"
+    });
+    const testManifestPath = path.join(OFFLINE_EXT_DIR, "manifest.json");
+    const testManifest = JSON.parse(fs.readFileSync(testManifestPath, "utf8"));
+    const untrustedPattern = `*://${UNTRUSTED_TEST_HOST}/*`;
+    testManifest.host_permissions.push(untrustedPattern);
+    testManifest.content_scripts[0].matches.push(untrustedPattern);
+    fs.writeFileSync(testManifestPath, JSON.stringify(testManifest));
+    const runtimeExtDir = OFFLINE_EXT_DIR;
     const unpackedRes = await browserCdp.send("Extensions.loadUnpacked", { path: runtimeExtDir });
     const extId = unpackedRes.id;
 
@@ -279,6 +297,10 @@ async function main() {
     await swCdp.send("Runtime.enable", {}).catch(() => {});
     const offlineFeed = await buildOfflineFixtureFeed();
     await swCdp.eval(`chrome.storage.local.set({ jobify_job_feed_v2: ${JSON.stringify(offlineFeed)} })`, 30000);
+    const consentKeys = ["127.0.0.1", UNTRUSTED_TEST_HOST, extId].flatMap((host) =>
+      SANDBOX_CONFIRMED_CONSENTS.map((label) => `${host}|${label.replace(/[*\s]+/g, " ").trim().toLowerCase()}`)
+    );
+    await swCdp.eval(`chrome.storage.local.set({ jobify_consent_confirmations: ${JSON.stringify(consentKeys)} })`);
 
     // The auth gates need a portal password. On a machine with no gitignored
     // shared/local_secrets.json, seed a throwaway sandbox-only value into this
@@ -1106,6 +1128,7 @@ async function main() {
 
     // 4e. Autonomous AI Form Error Doctor + Simplify-Style Widget Lifecycle (/sandbox/ai-error-heal)
     await runSection("6e", "AI Form Error Doctor & Widget Lifecycle (/sandbox/ai-error-heal)", async () => {
+    dashCdpForAudit = async () => (await getDashCdp()).eval(`chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).then((r) => r.state.applications.slice(0, 3).map((a) => [a.company, a.status, a.holdReason, a.detail, a.consentItems]))`);
     const aiHealCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/ai-error-heal");
     let initialPopupState = null;
     for (let i = 0; i < 25; i++) {
@@ -1236,7 +1259,7 @@ async function main() {
       postDonePopupState.pillDockedVisible !== true ||
       postDonePopupState.pillScore !== "✓ Applied"
     ) {
-      throw new Error(`AI Error Doctor or Edge-Pill Lifecycle assertion failed: ${JSON.stringify({ sawTakeControlHud, aiHealAudit, postDonePopupState })}`);
+      throw new Error(`AI Error Doctor or Edge-Pill Lifecycle assertion failed: ${JSON.stringify({ consentItems: await aiHealCdp.eval(`window.__JOBIFY_ADAPTERS__?.detectUnconfirmedConsentItems?.(document) || "isolated"`).catch(() => null), appStatus: await dashCdpForAudit(), sawTakeControlHud, aiHealAudit, postDonePopupState })}`);
     }
     aiHealCdp.close();
     });

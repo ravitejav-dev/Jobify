@@ -25,6 +25,7 @@ class Cdp {
     await new Promise((ok, no) => { this.ws.onopen = ok; this.ws.onerror = no; });
     this.ws.onmessage = (ev) => {
       const m = JSON.parse(String(ev.data));
+      if (m.method === "Runtime.executionContextCreated" && m.params.context?.name === "Jobify Copilot - 1-Click Autofill, AI Resumes & Job Tracker") this.contentScripts = true;
       if (m.method === "Runtime.exceptionThrown") {
         const d = m.params.exceptionDetails;
         this.problems.push(`exception: ${d.exception?.description || d.text}`.slice(0, 300));
@@ -77,7 +78,7 @@ async function main() {
     res.end("<!doctype html><title>Plain page</title><h1>Not a job site</h1><p>Plain page.</p>");
   }).listen(PAGE_PORT, "127.0.0.1");
   const server = spawn("python3", [path.join(ROOT, "backend/server.py")], { stdio: "ignore", env: { ...process.env, JOBIFY_PORT: String(SERVER_PORT) } });
-  const chrome = spawn(CHROME, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--enable-unsafe-extension-debugging", `--user-data-dir=${PROFILE}`, `--remote-debugging-port=${CDP_PORT}`, "about:blank"], { stdio: "ignore" });
+  const chrome = spawn(CHROME, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--host-resolver-rules=MAP jobify-plain.test 127.0.0.1", "--enable-unsafe-extension-debugging", `--user-data-dir=${PROFILE}`, `--remote-debugging-port=${CDP_PORT}`, "about:blank"], { stdio: "ignore" });
   const report = { surfaces: {}, plainPage: {}, atsPage: {}, serviceWorkerRestart: {}, jobs: {}, problems: [] };
   try {
     let version;
@@ -99,12 +100,13 @@ async function main() {
       report.surfaces[name] = { ...info, problems: c.problems };
       await closeTab(c);
     }
-    const page = await openTab(`http://127.0.0.1:${PAGE_PORT}/plain`);
+    const page = await openTab(`http://jobify-plain.test:${PAGE_PORT}/plain`);
     await page.send("Performance.enable");
     await sleep(2500);
     const metrics = Object.fromEntries((await page.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
     report.plainPage = {
       widgetInjected: await page.eval(`Boolean(document.getElementById("jobify-copilot-host"))`),
+      contentScriptsLoaded: Boolean(page.contentScripts),
       scriptMs: Math.round((metrics.ScriptDuration || 0) * 1000),
       heapMb: Number(((metrics.JSHeapUsedSize || 0) / 1048576).toFixed(1)),
       problems: page.problems
@@ -141,6 +143,7 @@ async function main() {
   if (report.plainPage.problems.length) report.problems.push(`plain page: ${report.plainPage.problems[0]}`);
   if (report.atsPage.problems.length) report.problems.push(`ATS page: ${report.atsPage.problems[0]}`);
   if (!report.atsPage.widgetInjected) report.problems.push("ATS page: widget missing");
+  if (report.plainPage.contentScriptsLoaded) report.problems.push("plain page: content scripts were injected");
   if (!report.serviceWorkerRestart.stopped) report.problems.push("service worker did not stop");
   if (!report.serviceWorkerRestart.wake?.ok) report.problems.push("service worker did not answer after restart");
   console.log(JSON.stringify(report, null, 2));

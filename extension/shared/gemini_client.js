@@ -1,3 +1,4 @@
+import { noteIgnoredError } from "./diagnostics.js";
 // Jobify Gemini AI Engine
 // Supports Gemini 3.x models with Smart Quota Fallback and verified tailoring integration.
 
@@ -104,7 +105,9 @@ async function tryCompanionRelay({ companionUrl, apiKey, chain, baseReqBody, err
         };
       }
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("gemini:tryCompanionRelay", err);
+}
   return null;
 }
 
@@ -531,7 +534,9 @@ export async function diagnoseFormErrorsWithGemini(
               });
               break;
             }
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("gemini:buildDeterministicFallback", err);
+}
         }
       }
     }
@@ -585,7 +590,9 @@ Return JSON: { "analysisSummary": "...", "repairs": [{ "refId": "...", "action":
         modelUsed: res.modelUsed
       };
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("gemini:module", err);
+}
 
   return {
     diagnosis: fallbackDiag,

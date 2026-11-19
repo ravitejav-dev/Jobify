@@ -1,3 +1,4 @@
+import { noteIgnoredError } from "./diagnostics.js";
 // Verified Resume Tailoring, Requirement Mapping, Repair, Fallback & Submit Gate.
 // Evidence bank is loaded strictly inside the service worker / Node test context
 // and must never be sent to content scripts or web pages.
@@ -1300,7 +1301,9 @@ export async function answerVerifiedApplicationQuestion({
           detail: ver.blockers.map((b) => b.message).join("; ")
         };
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("tailor:answerVerifiedApplicationQuestion", err);
+}
   }
 
   // Finding 1 & 2: Single shared work-authorization & employer-restriction classifier

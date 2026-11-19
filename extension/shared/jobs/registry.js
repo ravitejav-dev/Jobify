@@ -1,6 +1,6 @@
-// Public job sources live in sources.json so the extension and local server share one list.
+// Public job sources live in sources.js so the extension and local server share one list.
 // A source belongs there only if its read endpoint is public and needs no login.
-import sources from "./sources.json" with { type: "json" };
+import sources from "./sources.js";
 
 export const JOB_SOURCES = Object.freeze(sources);
 

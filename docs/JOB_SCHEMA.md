@@ -1,6 +1,6 @@
 # Live job schema
 
-`extension/shared/jobs/` is the only job pipeline. `sources.json` lists public sources, `parsers.js` reads each API, `normalize.js` creates this schema, `pipeline.js` fetches and ranks, and `store.js` caches. The local web app reuses these modules through `/api/source-proxy`, which only allows URLs from `sources.json`.
+`extension/shared/jobs/` is the only job pipeline. `sources.js` lists public sources, `parsers.js` reads each API, `normalize.js` creates this schema, `pipeline.js` fetches and ranks, and `store.js` caches. The local web app reuses these modules through `/api/source-proxy`, which only allows URLs from `sources.js`.
 
 | Field | Meaning |
 |---|---|
