@@ -5,42 +5,49 @@
   <title>Jobify Panel</title>
   <link rel="stylesheet" href="../shared/ui/tokens.css" />
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--jf-font), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    html { background: var(--jf-bg); } body { min-width: 0; overflow-x: hidden; background: var(--jf-bg); color: var(--jf-ink); padding: 12px 14px; }
-    .hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--jf-surface-2); }
-    .brand { display: flex; align-items: center; gap: 8px; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--jf-font); }
+    html { background: var(--jf-bg); }
+    body { min-width: 0; overflow-x: hidden; background: var(--jf-bg); color: var(--jf-ink); padding: 14px; font-size: 13px; line-height: 1.45; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 11px; margin-bottom: 12px; border-bottom: 1px solid var(--jf-line); gap: 8px; }
+    .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
     .logo {
-      width: 26px; height: 26px; border-radius: 7px;
-      background: var(--jf-accent);
-      color: var(--jf-on-accent); font-weight: 680; font-size: 13px; display: flex; align-items: center; justify-content: center;
+      width: 28px; height: 28px; border-radius: 8px; flex: none;
+      background: var(--jf-accent); color: var(--jf-on-accent);
+      font-weight: 760; font-size: 13.5px; display: grid; place-items: center;
     }
-    .title { font-size: 14px; font-weight: 680; color: var(--jf-ink); }
-    .sub { font-size: 10.5px; color: var(--jf-muted); }
+    .title { font-size: 14.5px; font-weight: 720; color: var(--jf-ink); font-family: var(--jf-font-display); }
+    .sub { font-size: 11px; color: var(--jf-muted); }
     .btn {
-      background: var(--jf-accent); color: var(--jf-on-accent); border: none;
-      border-radius: 8px; padding: 8px 11px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+      background: var(--jf-accent); color: var(--jf-on-accent); border: 1px solid var(--jf-accent);
+      border-radius: 9px; padding: 8px 11px; min-height: 36px; font-size: 12px; font-weight: 640; cursor: pointer;
+      transition: background var(--jf-fast) var(--jf-ease);
     }
-    .btn:hover { opacity: 0.94; }
-    .btn.sec { background: var(--jf-surface-2); color: var(--jf-ink); border: 1px solid var(--jf-line-strong); }
+    .btn:hover { background: var(--jf-accent-hover); }
+    .btn.sec { background: var(--jf-surface); color: var(--jf-ink); border-color: var(--jf-line-strong); }
     .btn.sec:hover { background: var(--jf-surface-2); }
-    .btn.hub { background: var(--jf-accent-soft); color: var(--jf-accent); border: 1px solid var(--jf-accent-soft); padding: 5px 9px; font-size: 11px; }
-    .section { background: var(--jf-surface-2); border: 1px solid var(--jf-line); border-radius: 11px; padding: 11px; margin-bottom: 11px; }
-    .sec-title { font-size: 10px; font-weight: 680; color: var(--jf-muted); text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 8px; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .btn.hub { background: var(--jf-accent-soft); color: var(--jf-accent); border-color: transparent; padding: 5px 10px; min-height: 30px; font-size: 11.5px; }
+    :focus-visible { outline: 2px solid var(--jf-focus); outline-offset: 2px; }
+    .section { background: var(--jf-surface); border: 1px solid var(--jf-line); border-radius: 12px; padding: 12px; margin-bottom: 11px; box-shadow: var(--jf-shadow-1); }
+    .sec-title { font-size: 10.5px; font-weight: 700; color: var(--jf-muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .ctx-badge { padding: 2px 7px; border-radius: 5px; background: var(--jf-accent-soft); color: var(--jf-accent); font-size: 10.5px; text-transform: none; letter-spacing: 0; }
+    .ctx-title { font-weight: 660; font-size: 13px; color: var(--jf-ink); margin-bottom: 2px; overflow-wrap: anywhere; }
+    .ctx-sub { font-size: 11.5px; color: var(--jf-muted); margin-bottom: 9px; overflow-wrap: anywhere; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
     .copy-card {
-      background: var(--jf-surface); border: 1px solid var(--jf-line); border-radius: 8px; padding: 7px 9px;
-      text-align: left; color: var(--jf-ink); cursor: pointer; transition: border-color 0.14s;
+      background: var(--jf-bg); border: 1px solid var(--jf-line); border-radius: 9px; padding: 8px 9px;
+      text-align: left; color: var(--jf-ink); cursor: pointer; min-width: 0;
+      transition: border-color var(--jf-fast) var(--jf-ease), background var(--jf-fast) var(--jf-ease);
     }
     .copy-card:hover { border-color: var(--jf-accent); background: var(--jf-accent-soft); }
-    .k { font-size: 9.5px; color: var(--jf-muted); font-weight: 700; text-transform: uppercase; display: block; }
-    .copy-card { min-width: 0; } .v { font-size: 11.5px; font-weight: 600; color: var(--jf-ink); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+    .k { font-size: 9.5px; color: var(--jf-muted); font-weight: 700; text-transform: uppercase; display: block; letter-spacing: 0.03em; }
+    .v { font-size: 12px; font-weight: 600; color: var(--jf-ink); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
     .exp-block, .sa-block {
-      background: var(--jf-surface); border: 1px solid var(--jf-line); border-radius: 8px; padding: 9px; margin-bottom: 7px;
+      background: var(--jf-bg); border: 1px solid var(--jf-line); border-radius: 9px; padding: 10px; margin-bottom: 8px;
     }
     .toast {
-      position: fixed; bottom: 12px; left: 12px; right: 12px; background: var(--jf-accent); color: var(--jf-on-accent);
-      padding: 8px 12px; border-radius: 8px; font-size: 11.5px; font-weight: 700; display: none; text-align: center;
-      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+      position: fixed; bottom: 12px; left: 12px; right: 12px; background: var(--jf-ink); color: var(--jf-bg);
+      padding: 8px 12px; border-radius: 9px; font-size: 12px; font-weight: 650; display: none; text-align: center;
+      box-shadow: var(--jf-shadow-2);
     }
   </style>
 </head>
@@ -48,46 +55,45 @@
 <main>
   <div class="hdr">
     <div class="brand">
-      <div class="logo">J</div>
+      <div class="logo" aria-hidden="true">J</div>
       <div>
-        <h1 class="title">Jobify</h1>
-        <div class="sub">Fill and copy verified details</div>
+        <h1 class="title">Jobify Panel</h1>
+        <div class="sub" id="sp-safety-pill">Dry run safety active</div>
       </div>
     </div>
-    <button class="btn hub" id="sp-hub">Hub</button>
+    <button class="btn hub" id="sp-hub">Open Hub</button>
   </div>
 
-  <div class="section">
-    <div class="sec-title">Active Tab Actions</div>
-    <div style="display:flex;flex-direction:column;gap:6px;">
-      <button class="btn" id="sp-full-auto" style="width:100%;">
-        Tailor and prepare
-      </button>
+  <div class="section" id="sp-page-context">
+    <div class="sec-title"><span>Current Tab</span><span class="ctx-badge" id="sp-ctx-ats">Checking</span></div>
+    <div class="ctx-title" id="sp-ctx-title">Reading active tab...</div>
+    <div class="ctx-sub" id="sp-ctx-sub">Open any job application to tailor, fill, and copy details.</div>
+    <div style="display:flex;flex-direction:column;gap:7px;">
+      <button class="btn" id="sp-full-auto" style="width:100%;">Tailor and prepare</button>
       <div class="grid">
         <button class="btn sec" id="sp-fill-only" style="width:100%;">Fill this page</button>
-        <button class="btn sec" id="sp-fast-auto" style="width:100%;color:var(--jf-accent);border-color:var(--jf-accent-soft);">Fast Apply</button>
+        <button class="btn sec" id="sp-fast-auto" style="width:100%;color:var(--jf-accent);">Use standard PDF</button>
       </div>
-      <div id="sp-live-status" style="font-size:11px;color:var(--jf-accent);font-weight:700;min-height:14px;"></div>
+      <div id="sp-live-status" role="status" aria-live="polite" style="font-size:11.5px;color:var(--jf-accent);font-weight:650;min-height:16px;"></div>
     </div>
   </div>
 
   <div class="section">
-    <div class="sec-title">Tap Any Field to Copy</div>
+    <div class="sec-title"><span>Verified Profile (Tap to Copy)</span></div>
     <div class="grid" id="sp-identity-grid"></div>
   </div>
 
   <div class="section">
-    <div class="sec-title">Work Experience Bullets</div>
+    <div class="sec-title"><span>Work Experience Bullets</span></div>
     <div id="sp-exp-list"></div>
   </div>
 
   <div class="section">
-    <div class="sec-title">Saved Common Answers</div>
+    <div class="sec-title"><span>Saved Common Answers</span></div>
     <div id="sp-sa-list"></div>
   </div>
-
 </main>
-  <div class="toast" id="sp-toast">Copied!</div>
+  <div class="toast" id="sp-toast" role="status" aria-live="polite">Copied!</div>
   <script type="module" src="sidepanel.js"></script>
 </body>
 </html>

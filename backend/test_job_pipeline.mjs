@@ -8,6 +8,7 @@ import { parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseLeverL
 import { explainEmptyQuery, fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
 import { isAllowedSourceUrl, JOB_SOURCES } from "../extension/shared/jobs/registry.js";
+import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "../extension/shared/jobs/applied_match.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const NOW = new Date("2026-11-18T12:00:00Z");
@@ -203,4 +204,65 @@ test("filters keep jobs with unlisted values and explain empty results", () => {
   assert.equal(pick({ sponsorship: "sponsors", maxHoursAgo: 24 }).length, 0);
   assert.deepEqual(reasons.map((item) => [item.key, item.wouldShow]), [["sponsorship", 3], ["maxHoursAgo", 0]]);
 });
+
+test("fetchJson disables browser HTTP cache and sortBy newest prioritizes fresh postings", async () => {
+  let seenInit = null;
+  await fetchJson("https://example.test/jobs", {
+    wait: noWait,
+    fetchImpl: async (_url, init) => {
+      seenInit = init;
+      return Response.json({ ok: true });
+    }
+  });
+  assert.equal(seenInit.cache, "no-store");
+
+  const base = { company: "Acme", location: "Remote - US", workMode: "Remote", descriptionStatus: "full", sponsorship: { status: "unknown" } };
+  const feed = {
+    jobs: [
+      { ...base, id: "older_high", title: "Software Engineer", description: "Python TypeScript Kubernetes Docker LangGraph RAG", postedAt: { ageHours: 240 } },
+      { ...base, id: "newer_mid", title: "Software Engineer", description: "Python software engineering systems", postedAt: { ageHours: 2 } }
+    ]
+  };
+  const newest = queryJobs(feed, { sortBy: "newest" }, { skills: ["Python", "TypeScript", "Kubernetes", "Docker", "LangGraph", "RAG"] });
+  assert.equal(newest[0].id, "newer_mid");
+});
+
+test("applied_match excludes already-applied, skipped, and hidden jobs via canonical URLs or company+title", () => {
+  assert.equal(
+    canonicalJobUrl("https://boards.greenhouse.io/stripe/jobs/12345/?gh_src=abc"),
+    canonicalJobUrl("https://job-boards.greenhouse.io/stripe/jobs/12345")
+  );
+  assert.equal(
+    canonicalJobUrl("https://company.com/careers?gh_jid=98765"),
+    canonicalJobUrl("https://company.com/careers/?gh_jid=98765&utm_source=linkedin")
+  );
+  assert.equal(
+    canonicalJobUrl("https://jobs.lever.co/zoox/abc-123/apply"),
+    canonicalJobUrl("https://jobs.lever.co/zoox/abc-123")
+  );
+  assert.equal(
+    canonicalJobUrl("https://nvidia.wd5.myworkdayjobs.com/en-US/NVIDIAExternalCareerSite/job/US-CA/SWE_R1/apply"),
+    canonicalJobUrl("https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/US-CA/SWE_R1")
+  );
+
+  const jobGh = { id: "gh:1", company: "Stripe", title: "Backend Engineer", url: "https://job-boards.greenhouse.io/stripe/jobs/12345" };
+  const jobTitle = { id: "ashby:2", company: "OpenAI", title: "Platform Engineer", url: "https://jobs.ashbyhq.com/openai/new-url" };
+  const jobManual = { id: "lever:3", company: "Zoox", title: "AI Engineer", url: "https://jobs.lever.co/zoox/z-99" };
+  const jobFresh = { id: "gh:4", company: "Anthropic", title: "Software Engineer", url: "https://job-boards.greenhouse.io/anthropic/jobs/777" };
+
+  const apps = [
+    { company: "Stripe", role: "Backend Engineer", url: "https://boards.greenhouse.io/stripe/jobs/12345/", status: "Applied", pipelineStage: "submitted" },
+    { company: "OpenAI", role: "Platform Engineer", url: "https://jobs.ashbyhq.com/openai/old-url", status: "Recruiter Screen", pipelineStage: "submitted" }
+  ];
+  assert.ok(findTrackedApplication(jobGh, apps));
+  assert.ok(findTrackedApplication(jobTitle, apps));
+
+  const manualApplied = [{ id: "lever:3", url: "https://jobs.lever.co/zoox/z-99/apply", company: "Zoox", title: "AI Engineer" }];
+  assert.deepEqual(isJobExcluded(jobGh, { applications: apps }).reason, "applied");
+  assert.deepEqual(isJobExcluded(jobTitle, { applications: apps }).reason, "applied");
+  assert.deepEqual(isJobExcluded(jobManual, { applications: apps, manualApplied }).reason, "applied");
+  assert.deepEqual(isJobExcluded(jobFresh, { applications: apps, hiddenIds: ["gh:4"] }).reason, "hidden");
+  assert.equal(isJobExcluded(jobFresh, { applications: apps, manualApplied }).excluded, false);
+});
+
 

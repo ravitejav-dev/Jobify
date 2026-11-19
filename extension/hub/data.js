@@ -1,16 +1,24 @@
 // Data access for the Hub. The same code runs as the extension Hub page and as the local web app.
-import { explainEmptyQuery, feedSummary, hydrateJob, queryJobs, refreshJobFeed, FEED_FRESH_MS } from "/shared/jobs/pipeline.js";
+import { explainEmptyQuery, feedSummary, hydrateJob, queryJobs, refreshJobFeed } from "/shared/jobs/pipeline.js";
 import { JOB_SOURCES } from "/shared/jobs/registry.js";
 
 export const IN_EXTENSION = location.protocol === "chrome-extension:";
+export const HUB_FRESH_MS = 5 * 60 * 1000;
 const FEED_KEY = "jobify_job_feed_v2";
+const PREFS_KEY = "jobify_hub_user_lists_v1";
 const DB_NAME = "jobify-web";
 const STORE = "feed";
 
 // Extension pages have host access to the job APIs; the web app goes through the local allowlisted proxy.
 const sourceFetch = (url, init = {}) => {
-  if (IN_EXTENSION) return fetch(url, init);
-  return fetch(`/api/source-proxy?url=${encodeURIComponent(url)}`, { method: init.method || "GET", body: init.body, signal: init.signal, headers: init.body ? { "Content-Type": "application/json" } : undefined });
+  if (IN_EXTENSION) return fetch(url, { ...init, cache: "no-store" });
+  return fetch(`/api/source-proxy?url=${encodeURIComponent(url)}`, {
+    method: init.method || "GET",
+    body: init.body,
+    signal: init.signal,
+    cache: "no-store",
+    headers: init.body ? { "Content-Type": "application/json" } : undefined
+  });
 };
 
 function idb(mode, action) {
@@ -47,10 +55,57 @@ export async function writeCachedFeed(feed) {
 }
 
 export const clearCachedFeed = () => (IN_EXTENSION ? chrome.storage.local.remove(FEED_KEY) : idb("readwrite", (store) => store.delete("latest")));
-export const isFeedFresh = (feed) => Boolean(feed?.fetchedAt) && Date.now() - new Date(feed.fetchedAt).getTime() < FEED_FRESH_MS;
-export const loadLiveFeed = (previous, onProgress) => refreshJobFeed({ fetchImpl: sourceFetch, previous, onProgress, concurrency: 6, timeoutMs: 12000 });
+export const isFeedFresh = (feed) => Boolean(feed?.fetchedAt) && Date.now() - new Date(feed.fetchedAt).getTime() < HUB_FRESH_MS;
+
+export async function readUserLists() {
+  const fallback = { manualApplied: [], hiddenIds: [], customSources: [] };
+  try {
+    if (IN_EXTENSION) {
+      const stored = (await chrome.storage.local.get(PREFS_KEY))[PREFS_KEY];
+      return { ...fallback, ...(stored || {}) };
+    }
+    return { ...fallback, ...(local.get("userLists", fallback) || {}) };
+  } catch (err) {
+    console.warn("User job lists could not be read", err);
+    return fallback;
+  }
+}
+
+export async function writeUserLists(lists) {
+  const payload = {
+    manualApplied: lists?.manualApplied || [],
+    hiddenIds: lists?.hiddenIds || [],
+    customSources: lists?.customSources || []
+  };
+  try {
+    if (IN_EXTENSION) await chrome.storage.local.set({ [PREFS_KEY]: payload });
+    else local.set("userLists", payload);
+  } catch (err) {
+    console.warn("User job lists could not be saved", err);
+  }
+}
+
+export function loadLiveFeed(previous, onProgress, customSources = []) {
+  const extra = IN_EXTENSION
+    ? (customSources || []).filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && s?.slug)
+    : [];
+  const existingIds = new Set(JOB_SOURCES.map((s) => s.id));
+  const mergedSources = [...JOB_SOURCES, ...extra.filter((s) => !existingIds.has(s.id))];
+  return refreshJobFeed({ fetchImpl: sourceFetch, sources: mergedSources, previous, onProgress, concurrency: 6, timeoutMs: 12000 });
+}
+
 export const loadJobDetail = (job) => hydrateJob(job, { fetchImpl: sourceFetch });
 export { explainEmptyQuery, feedSummary, JOB_SOURCES, queryJobs };
+
+export function externalSearchLinks(query = "") {
+  const q = String(query || "").trim() || "Software Engineer";
+  const encoded = encodeURIComponent(q);
+  return [
+    { label: "LinkedIn", url: `https://www.linkedin.com/jobs/search/?keywords=${encoded}&location=United%20States` },
+    { label: "Indeed", url: `https://www.indeed.com/jobs?q=${encoded}&l=United+States` },
+    { label: "Google Jobs", url: `https://www.google.com/search?q=${encoded}+jobs` }
+  ];
+}
 
 export const local = {
   get(key, fallback) {
@@ -83,6 +138,9 @@ const RUNTIME_MAP = {
   JOBIFY_WEB_DELETE_APPLICATION: (payload) => chrome.runtime.sendMessage({ type: "DELETE_APPLICATION", payload }),
   JOBIFY_WEB_STOP_AUTO_APPLY: () => chrome.runtime.sendMessage({ type: "STOP_FULL_AUTO_APPLY" }),
   JOBIFY_WEB_OPEN_HUB: () => chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD", payload: { legacy: true, tab: "vault" } }),
+  JOBIFY_WEB_UPDATE_PROFILE: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_PROFILE", payload }),
+  JOBIFY_WEB_UPDATE_SETTINGS: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_SETTINGS", payload }),
+  JOBIFY_WEB_GET_RESUME_PDF: (payload) => chrome.runtime.sendMessage({ type: "GET_RESUME_PDF_BYTES", payload }),
   CONFIRM_CONSENT: (payload) => chrome.runtime.sendMessage({ type: "CONFIRM_CONSENT", payload }),
   RESUME_PAUSED_QUEUE: () => chrome.runtime.sendMessage({ type: "RESUME_PAUSED_QUEUE" })
 };
@@ -91,8 +149,11 @@ if (IN_EXTENSION) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.jobify_auto_apply_session?.newValue) emit("JOBIFY_EXT_PROGRESS", changes.jobify_auto_apply_session.newValue);
-    if (changes.jobify_applications?.newValue || changes.jobify_tailored_resumes?.newValue) {
-      emit("JOBIFY_EXT_STATE_CHANGED", { applications: changes.jobify_applications?.newValue || null, tailoredResumes: changes.jobify_tailored_resumes?.newValue || null });
+    if (changes.jobify_applications?.newValue || changes.jobify_tailored_resumes?.newValue || changes.jobify_profile?.newValue || changes.jobify_settings?.newValue) {
+      emit("JOBIFY_EXT_STATE_CHANGED", {
+        applications: changes.jobify_applications?.newValue || null,
+        tailoredResumes: changes.jobify_tailored_resumes?.newValue || null
+      });
     }
   });
 } else {
@@ -108,7 +169,7 @@ if (IN_EXTENSION) {
   });
 }
 
-export const canUse = (type) => !IN_EXTENSION ? type.startsWith("JOBIFY_WEB_") : Boolean(RUNTIME_MAP[type]);
+export const canUse = (type) => (!IN_EXTENSION ? type.startsWith("JOBIFY_WEB_") : Boolean(RUNTIME_MAP[type]));
 
 const pending = new Map();
 let sequence = 0;

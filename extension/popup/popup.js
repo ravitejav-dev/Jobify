@@ -65,7 +65,13 @@ async function initPopup() {
 
   renderStats(state);
   const dryRunOn = state.settings?.tailoringDryRun !== false;
-  document.getElementById("dry-run-state").textContent = dryRunOn ? "On: nothing is submitted" : "Off";
+  document.getElementById("dry-run-state").textContent = dryRunOn ? "On · holds before submit" : "Off · live submit allowed";
+  const autoSubLabel = document.getElementById("auto-submit-label");
+  if (autoSubLabel) {
+    autoSubLabel.textContent = dryRunOn
+      ? "Auto-submit if unlocked (held while Dry run is on)"
+      : "Submit automatically when every check passes";
+  }
 
   const autoSubChk = document.getElementById("chk-auto-submit");
   if (autoSubChk) {

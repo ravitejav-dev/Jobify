@@ -145,6 +145,30 @@ export default [
     "company": "Samsara"
   },
   {
+    "id": "greenhouse:waymo",
+    "type": "greenhouse",
+    "slug": "waymo",
+    "company": "Waymo"
+  },
+  {
+    "id": "greenhouse:gleanwork",
+    "type": "greenhouse",
+    "slug": "gleanwork",
+    "company": "Glean"
+  },
+  {
+    "id": "greenhouse:chime",
+    "type": "greenhouse",
+    "slug": "chime",
+    "company": "Chime"
+  },
+  {
+    "id": "greenhouse:intercom",
+    "type": "greenhouse",
+    "slug": "intercom",
+    "company": "Intercom"
+  },
+  {
     "id": "ashby:openai",
     "type": "ashby",
     "slug": "openai",
@@ -221,6 +245,42 @@ export default [
     "type": "ashby",
     "slug": "supabase",
     "company": "Supabase"
+  },
+  {
+    "id": "ashby:langchain",
+    "type": "ashby",
+    "slug": "langchain",
+    "company": "LangChain"
+  },
+  {
+    "id": "ashby:baseten",
+    "type": "ashby",
+    "slug": "baseten",
+    "company": "Baseten"
+  },
+  {
+    "id": "ashby:crusoe",
+    "type": "ashby",
+    "slug": "crusoe",
+    "company": "Crusoe"
+  },
+  {
+    "id": "ashby:modal",
+    "type": "ashby",
+    "slug": "modal",
+    "company": "Modal"
+  },
+  {
+    "id": "ashby:writer",
+    "type": "ashby",
+    "slug": "writer",
+    "company": "Writer"
+  },
+  {
+    "id": "ashby:pinecone",
+    "type": "ashby",
+    "slug": "pinecone",
+    "company": "Pinecone"
   },
   {
     "id": "lever:palantir",

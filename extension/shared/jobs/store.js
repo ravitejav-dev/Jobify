@@ -8,6 +8,18 @@ let refreshPromise = null;
 
 const hasStorage = () => typeof chrome !== "undefined" && Boolean(chrome.storage?.local);
 
+if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes[JOB_FEED_STORAGE_KEY]) {
+      memoryFeed = changes[JOB_FEED_STORAGE_KEY].newValue || null;
+    }
+  });
+}
+
+export function invalidateFeedMemoryCache() {
+  memoryFeed = null;
+}
+
 async function readStoredFeed() {
   if (memoryFeed || !hasStorage()) return memoryFeed;
   const stored = await chrome.storage.local.get(JOB_FEED_STORAGE_KEY);
