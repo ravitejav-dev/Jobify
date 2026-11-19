@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+// Loads the unpacked extension in a clean Chrome profile and checks every surface against
+// local pages only. It never opens a live career site and never submits anything.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const SOURCE_EXT = path.join(ROOT, "extension");
+const EXT_COPY = path.join(ROOT, ".tmp_smoke_extension");
+const PROFILE = path.join(ROOT, ".tmp_chrome_smoke");
+const CDP_PORT = 9343;
+const PAGE_PORT = 18779;
+const SERVER_PORT = 18778;
+const CHROME = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"]
+  .filter(Boolean)
+  .find((p) => fs.existsSync(p));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class Cdp {
+  constructor(url) { this.url = url; this.id = 1; this.pending = new Map(); this.problems = []; }
+  async connect() {
+    this.ws = new WebSocket(this.url);
+    await new Promise((ok, no) => { this.ws.onopen = ok; this.ws.onerror = no; });
+    this.ws.onmessage = (ev) => {
+      const m = JSON.parse(String(ev.data));
+      if (m.method === "Runtime.exceptionThrown") {
+        const d = m.params.exceptionDetails;
+        this.problems.push(`exception: ${d.exception?.description || d.text}`.slice(0, 300));
+      }
+      if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") {
+        this.problems.push(`console.error: ${m.params.args.map((a) => a.value || a.description || "").join(" ")}`.slice(0, 300));
+      }
+      if (m.id && this.pending.has(m.id)) {
+        const p = this.pending.get(m.id);
+        this.pending.delete(m.id);
+        m.error ? p.no(new Error(JSON.stringify(m.error))) : p.ok(m.result);
+      }
+    };
+    return this;
+  }
+  send(method, params = {}, ms = 20000) {
+    const id = this.id++;
+    return new Promise((ok, no) => {
+      const t = setTimeout(() => { this.pending.delete(id); no(new Error(`timeout ${method}`)); }, ms);
+      this.pending.set(id, { ok: (v) => { clearTimeout(t); ok(v); }, no: (e) => { clearTimeout(t); no(e); } });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async eval(expression, ms = 25000) {
+    const r = await this.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, ms);
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  }
+  close() { try { this.ws.close(); } catch { /* socket already closed */ } }
+}
+
+const targets = () => fetch(`http://127.0.0.1:${CDP_PORT}/json/list`).then((r) => r.json());
+async function openTab(url) {
+  const t = await fetch(`http://127.0.0.1:${CDP_PORT}/json/new?${encodeURIComponent(url)}`, { method: "PUT" }).then((r) => r.json());
+  const c = await new Cdp(t.webSocketDebuggerUrl).connect();
+  await c.send("Runtime.enable");
+  await c.send("Page.enable");
+  c.targetId = t.id;
+  return c;
+}
+const closeTab = async (c) => { c.close(); await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${c.targetId}`).catch(() => null); };
+
+async function main() {
+  if (!CHROME) throw new Error("Chrome not found. Set CHROME_PATH.");
+  fs.rmSync(PROFILE, { recursive: true, force: true });
+  fs.rmSync(EXT_COPY, { recursive: true, force: true });
+  fs.cpSync(SOURCE_EXT, EXT_COPY, { recursive: true, filter: (s) => path.basename(s) !== "local_secrets.json" });
+  const plain = http.createServer((_, res) => {
+    res.setHeader("Content-Type", "text/html");
+    res.end("<!doctype html><title>Plain page</title><h1>Not a job site</h1><p>Plain page.</p>");
+  }).listen(PAGE_PORT, "127.0.0.1");
+  const server = spawn("python3", [path.join(ROOT, "backend/server.py")], { stdio: "ignore", env: { ...process.env, JOBIFY_PORT: String(SERVER_PORT) } });
+  const chrome = spawn(CHROME, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--enable-unsafe-extension-debugging", `--user-data-dir=${PROFILE}`, `--remote-debugging-port=${CDP_PORT}`, "about:blank"], { stdio: "ignore" });
+  const report = { surfaces: {}, plainPage: {}, atsPage: {}, serviceWorkerRestart: {}, jobs: {}, problems: [] };
+  try {
+    let version;
+    for (let i = 0; i < 30 && !version; i++) {
+      await sleep(300);
+      version = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`).then((r) => r.json()).catch(() => null);
+    }
+    const browser = await new Cdp(version.webSocketDebuggerUrl).connect();
+    const { id: extId } = await browser.send("Extensions.loadUnpacked", { path: EXT_COPY });
+    const swUrl = `chrome-extension://${extId}/background/service_worker.js`;
+    for (let i = 0; i < 30; i++) {
+      await sleep(250);
+      if ((await targets()).some((t) => t.type === "service_worker" && t.url === swUrl)) break;
+    }
+    for (const [name, rel] of [["popup", "popup/popup.html"], ["sidepanel", "sidepanel/sidepanel.html"], ["dashboard", "dashboard/dashboard.html"]]) {
+      const c = await openTab(`chrome-extension://${extId}/${rel}`);
+      await sleep(2500);
+      const info = await c.eval(`({ title: document.title, textLength: document.body.innerText.length, overflow: document.documentElement.scrollWidth > innerWidth + 1 })`);
+      report.surfaces[name] = { ...info, problems: c.problems };
+      await closeTab(c);
+    }
+    const page = await openTab(`http://127.0.0.1:${PAGE_PORT}/plain`);
+    await page.send("Performance.enable");
+    await sleep(2500);
+    const metrics = Object.fromEntries((await page.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
+    report.plainPage = {
+      widgetInjected: await page.eval(`Boolean(document.getElementById("jobify-copilot-host"))`),
+      scriptMs: Math.round((metrics.ScriptDuration || 0) * 1000),
+      heapMb: Number(((metrics.JSHeapUsedSize || 0) / 1048576).toFixed(1)),
+      problems: page.problems
+    };
+    await closeTab(page);
+    const ats = await openTab(`http://127.0.0.1:${SERVER_PORT}/sandbox/greenhouse`);
+    await sleep(3000);
+    report.atsPage = { widgetInjected: await ats.eval(`Boolean(document.getElementById("jobify-copilot-host"))`), problems: ats.problems };
+    await closeTab(ats);
+    const ctl = await openTab(`chrome-extension://${extId}/popup/popup.html`);
+    await sleep(800);
+    await ctl.send("ServiceWorker.enable");
+    await ctl.send("ServiceWorker.stopAllWorkers");
+    await sleep(1200);
+    const stopped = !(await targets()).some((t) => t.type === "service_worker" && t.url === swUrl);
+    const wake = await ctl.eval(`chrome.runtime.sendMessage({ type: "GET_AUTO_APPLY_STATUS" }).then((r) => ({ ok: true, hasStatus: Boolean(r?.status) }), (e) => ({ ok: false, error: e.message }))`);
+    report.serviceWorkerRestart = { stopped, wake };
+    const jobs = await ctl.eval(`chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { forceRefresh: true, limit: 1000 } }).then((r) => {
+      const list = r?.jobs || [];
+      return { total: list.length, h1bTrue: list.filter((j) => j.h1bSponsor === true).length, seeded: list.filter((j) => j.seeded).length, error: r?.error || null };
+    })`, 60000);
+    report.jobs = jobs;
+    ctl.close();
+    browser.close();
+  } finally {
+    chrome.kill("SIGKILL");
+    server.kill("SIGKILL");
+    plain.close();
+  }
+  for (const [name, s] of Object.entries(report.surfaces)) {
+    if (s.problems.length) report.problems.push(`${name}: ${s.problems[0]}`);
+    if (!s.textLength) report.problems.push(`${name}: rendered no text`);
+  }
+  if (report.plainPage.problems.length) report.problems.push(`plain page: ${report.plainPage.problems[0]}`);
+  if (report.atsPage.problems.length) report.problems.push(`ATS page: ${report.atsPage.problems[0]}`);
+  if (!report.atsPage.widgetInjected) report.problems.push("ATS page: widget missing");
+  if (!report.serviceWorkerRestart.stopped) report.problems.push("service worker did not stop");
+  if (!report.serviceWorkerRestart.wake?.ok) report.problems.push("service worker did not answer after restart");
+  console.log(JSON.stringify(report, null, 2));
+  process.exit(report.problems.length ? 1 : 0);
+}
+main().catch((err) => { console.error(err); process.exit(2); });

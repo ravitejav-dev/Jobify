@@ -27,6 +27,7 @@ const EXT_DIR = path.join(ROOT, "extension");
 const USER_DATA_DIR = path.join(ROOT, ".tmp_chrome_e2e");
 const SAMPLE_PDF_OUT = path.join(ROOT, formatCompanyResumeFileName("Anthropic"));
 const CDP_PORT = 9339;
+const OFFLINE_EXT_DIR = path.join(ROOT, ".tmp_e2e_extension");
 
 // Same source order as the extension and sandbox server; these files are gitignored.
 function readLocalCandidateEmail() {
@@ -226,7 +227,17 @@ async function main() {
 
     browserCdp = new CDPClient(browserInfo.webSocketDebuggerUrl);
     await browserCdp.connect();
-    const unpackedRes = await browserCdp.send("Extensions.loadUnpacked", { path: EXT_DIR });
+    // Offline runs load a copy without local secrets, so no sandbox flow can reach Gemini.
+    let runtimeExtDir = EXT_DIR;
+    if (SKIP_LIVE) {
+      fs.rmSync(OFFLINE_EXT_DIR, { recursive: true, force: true });
+      fs.cpSync(EXT_DIR, OFFLINE_EXT_DIR, {
+        recursive: true,
+        filter: (src) => path.basename(src) !== "local_secrets.json"
+      });
+      runtimeExtDir = OFFLINE_EXT_DIR;
+    }
+    const unpackedRes = await browserCdp.send("Extensions.loadUnpacked", { path: runtimeExtDir });
     const extId = unpackedRes.id;
 
     let targets = [];
@@ -2724,10 +2735,10 @@ async function main() {
         "We are hiring an AI Platform & Evaluation Engineer to architect autonomous browser AI agent sandboxes, multi-modal synthetic user state pipelines, red-teaming & adversarial safety evaluations, and real-time OpenTelemetry dashboards. Required skills: Python, TypeScript, React, LangGraph, Docker, Kubernetes, GCP, BigQuery, PyTorch, Playwright, RAG, Vector Databases, and CI/CD."
     };
 
-    HAS_GEMINI_KEY = Boolean((runtimeSettings.geminiApiKey || "").trim());
+    HAS_GEMINI_KEY = !SKIP_LIVE && Boolean((runtimeSettings.geminiApiKey || "").trim());
     await runSection("8-11", "From-Scratch Resume, PDFs, Cover Letter & QA", async () => {
     if (!HAS_GEMINI_KEY) {
-      console.log("8-11. ⏭️  Skipped live Gemini gates (no API key: set GEMINI_API_KEY or extension/shared/local_secrets.json)");
+      console.log(`8-11. ⏭️  Skipped live Gemini gates (${SKIP_LIVE ? "JOBIFY_SKIP_LIVE=1" : "no API key: set GEMINI_API_KEY or extension/shared/local_secrets.json"})`);
     } else {
     let aiTailor = null;
     for (let attempt = 0; attempt < 3; attempt++) {
