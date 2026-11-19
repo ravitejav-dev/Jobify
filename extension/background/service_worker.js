@@ -101,6 +101,19 @@ async function syncConsentConfirmations(tabId) {
 async function recoverInterruptedAutoApply() {
   try {
     const recovery = await runLedger.recoverAfterRestart();
+    // Rows left "In Flight" by an earlier worker cannot still be running after a restart.
+    const queuedIds = new Set(recovery.pausedQueue.map((item) => item.id));
+    const orphanedApps = ((await getAllState()).applications || []).filter((app) => app.status === "In Flight" && !queuedIds.has(app.id));
+    for (const app of orphanedApps) {
+      await upsertApplication({
+        id: app.id,
+        status: "Needs You",
+        pipelineStage: "needs_you",
+        stepLabel: "Held: interrupted_by_restart",
+        holdReason: "interrupted_by_restart",
+        detail: "This run stopped when the browser restarted Jobify. Start it again when ready."
+      });
+    }
     const run = recovery.interruptedRun;
     if (run) {
       const unconfirmed = recovery.unresolvedSubmissions.some((item) => item.runId === run.runId);
@@ -1696,9 +1709,33 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
 
 // End-to-End Autonomous Full Auto-Apply Workflow:
 // Pull Job Details -> Tailor Resume (+ Cover Letter if needed) -> Click Apply / Modal Apply Manually -> SSO Email Gate -> Create Account / Login (+ Verify Password + Email Link/OTP) -> Extract & Cleanly Fill 1-by-1 -> Next -> Auto-Submit
+const RUN_TIMEOUT_MS = 8 * 60 * 1000;
+
 async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   await recoveryReady;
-  const result = await runFullAutoApplyWorkflowInner(initialTabId, options);
+  let timer = null;
+  const timedOut = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      autoApplyAbortFlag = true;
+      resolve({ ok: false, timedOut: true });
+    }, RUN_TIMEOUT_MS);
+  });
+  const result = await Promise.race([runFullAutoApplyWorkflowInner(initialTabId, options), timedOut]).finally(() => clearTimeout(timer));
+  if (result?.timedOut) {
+    const url = options.jobMeta?.url || "";
+    if (url || options.applicationId) {
+      await upsertApplication({
+        ...(options.applicationId ? { id: options.applicationId } : {}),
+        url,
+        status: "Needs You",
+        pipelineStage: "needs_you",
+        stepLabel: "Held: run_timed_out",
+        holdReason: "run_timed_out",
+        detail: "This run took longer than 8 minutes and was stopped. Open the page to check its state."
+      });
+    }
+    return { ok: false, held: true, holdReason: "run_timed_out", submitted: false };
+  }
   if (result?.submitted) await runLedger.confirmLastRun();
   return result;
 }
@@ -3044,9 +3081,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           pipelineStage: "filled",
           holdReason: submitGate.holdReason || null,
           isTruthFailure: Boolean(submitGate.isTruthFailure),
-          stepLabel: `Autofilled ${totalFilledFields} fields cleanly`,
-          detail: allowFinalSubmit
-            ? "All visible fields filled — ready in tracker."
+          stepLabel: totalFilledFields ? `Filled ${totalFilledFields} fields` : "No fields filled",
+          detail: !totalFilledFields
+            ? "Jobify found no fields it could fill. The page may need sign-in or may not be an application form."
+            : allowFinalSubmit
+            ? "Filled every field Jobify could verify. Review it in the tracker."
             : "Paused before final submit (Safe Review Mode).",
           fieldsReceipt: receipt.fields,
           resumeDiff: resumeDiffItems
@@ -3798,9 +3837,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "OPEN_DASHBOARD": {
-        const dashUrl = chrome.runtime.getURL(
-          `dashboard/dashboard.html${payload.tab ? "#" + payload.tab : ""}`
-        );
+        const hubRoutes = { jobs: "jobs", tracker: "tracker", overview: "today", autopilot: "tracker" };
+        const dashUrl = payload.legacy || (payload.tab && !hubRoutes[payload.tab])
+          ? chrome.runtime.getURL(`dashboard/dashboard.html${payload.tab ? "#" + payload.tab : ""}`)
+          : chrome.runtime.getURL(`hub/index.html#/${hubRoutes[payload.tab] || "today"}`);
         await chrome.tabs.create({ url: dashUrl });
         return { ok: true };
       }

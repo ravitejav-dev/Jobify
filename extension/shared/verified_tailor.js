@@ -221,6 +221,27 @@ function employerRuleText(evidenceBank) {
     : "Name employers exactly as they appear in CANDIDATE_EVIDENCE.";
 }
 
+// Stops roles the candidate's verified experience cannot honestly support from being prepared or sent.
+export function classifyRoleFit(title = "", evidenceBank = {}, settings = {}) {
+  const value = String(title || "");
+  if (!value.trim()) return null;
+  if (/\b(student|intern(ship)?|apprentice|part[- ]time|\d+\s*hrs?\b|temporary|seasonal)\b/i.test(value)) {
+    return { code: "role_type_mismatch", decision: "skip", message: `"${value}" is a student, intern, part-time or temporary role.`, isTruthFailure: false };
+  }
+  if (!/\b(engineer|engineering|developer|programmer|swe|sde|member of technical staff|mts|scientist)\b/i.test(value) || /\b(policy|counsel|recruit|sales|account|marketing|designer|product manager|program manager)\b/i.test(value)) {
+    return { code: "role_mismatch", decision: "skip", message: `"${value}" is not an engineering role.`, isTruthFailure: false };
+  }
+  if (settings.allowSeniorTitles === true) return null;
+  const years = verifiedExperience(evidenceBank).years;
+  if (/\b(director|vp|vice president|head of|manager|principal|distinguished|staff|fellow)\b/i.test(value) && (years === null || years < 8)) {
+    return { code: "seniority_conflict", decision: "skip", message: `"${value}" is above the verified experience level (${verifiedExperience(evidenceBank).text}).`, isTruthFailure: true };
+  }
+  if (/\b(senior|sr\.?|lead)\b/i.test(value) && (years === null || years < 5)) {
+    return { code: "seniority_review", decision: "hold", message: `"${value}" usually expects more than ${verifiedExperience(evidenceBank).text}. Review before preparing.`, isTruthFailure: false };
+  }
+  return null;
+}
+
 export function extractMinimumYearsRequired(description = "") {
   const src = String(description || "");
   if (!src) return [];
@@ -357,6 +378,9 @@ export function analyzeJobPosting(jobMeta = {}, evidenceBank = {}, settings = {}
       isTruthFailure: false
     });
   }
+
+  const roleFit = classifyRoleFit(title, evidenceBank, settings);
+  if (roleFit) knockouts.push(roleFit);
 
   const sponsorshipKo = classifyJobSponsorshipAndWorkAuth(description, evidenceBank?.workAuthorization);
   if (sponsorshipKo) knockouts.push(sponsorshipKo);
@@ -622,6 +646,15 @@ export function evaluateEligibility(analysis = {}, reqMap = {}, state = {}, opti
   }
 
   // 4. Must-have evidence coverage check
+  if (!(analysis.mustHaves || []).length) {
+    return {
+      eligible: false,
+      decision: "hold",
+      holdReason: "requirements_unreadable",
+      detail: "Jobify could not read clear requirements from this posting. Open it and check the role yourself.",
+      isTruthFailure: false
+    };
+  }
   if (reqMap.mustHaveCoveragePct < minCov) {
     return {
       eligible: false,

@@ -2520,7 +2520,7 @@ def _build_seeded_multi_platform_jobs() -> list:
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-WEB_ROOT = REPO_ROOT / "backend" / "web"
+WEB_ROOT = REPO_ROOT / "extension" / "hub"
 DEV_ROOT = REPO_ROOT / "backend" / "dev"
 SHARED_ROOT = REPO_ROOT / "extension" / "shared"
 STATIC_TYPES = {
@@ -3566,8 +3566,8 @@ class JobifyHandler(BaseHTTPRequestHandler):
             if not seed_jobs_enabled():
                 return self._send_json(404, {"ok": False, "error": "Development route is disabled"})
             return self._send_html((DEV_ROOT / "legacy_webapp.html").read_text(encoding="utf-8"))
-        if path.startswith("/web/"):
-            return self._send_static(safe_child(WEB_ROOT, path[len("/web/"):]))
+        if path.startswith("/hub/"):
+            return self._send_static(safe_child(WEB_ROOT, path[len("/hub/"):]))
         if path.startswith("/shared/"):
             return self._send_static(safe_shared_asset(path[len("/shared/"):]))
         if path in ("/health", "/api/health"):

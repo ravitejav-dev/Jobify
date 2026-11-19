@@ -24,7 +24,8 @@ import {
   answerVerifiedApplicationQuestion,
   evaluateFinalSubmitGate,
   extractMinimumYearsRequired,
-  classifyJobSponsorshipAndWorkAuth
+  classifyJobSponsorshipAndWorkAuth,
+  classifyRoleFit
 } from "../extension/shared/verified_tailor.js";
 import { analyzeJobKeywords, scoreResumeATS, evaluateJobMatch } from "../extension/shared/ats_analyzer.js";
 import { buildPureJsResumePdfBase64 } from "../extension/shared/pdf_generator.js";
@@ -2611,5 +2612,33 @@ test("30. Tracked files contain no private identity or resume details", () => {
     });
   }
   assert.deepEqual(hits, []);
+});
+
+test("31. Role fit stops wrong-level and non-engineering roles before preparation", () => {
+  const bank = { experienceSummary: { totalYearsText: "about 3 years" } };
+  const code = (title, settings) => classifyRoleFit(title, bank, settings)?.code || null;
+  assert.equal(code("Software Engineer"), null);
+  assert.equal(code("Machine Learning Engineer, Search"), null);
+  assert.equal(code("AI Policy Lead"), "role_mismatch");
+  assert.equal(code("Contract Student Worker - Data Scientist (20 hrs wk)"), "role_type_mismatch");
+  assert.equal(code("Regional Director, Forward Deployed Engineering"), "seniority_conflict");
+  assert.equal(code("Senior / Staff Software Engineer, Connectors Platform"), "seniority_conflict");
+  assert.equal(code("Senior Software Engineer"), "seniority_review");
+  assert.equal(code("Senior Software Engineer", { allowSeniorTitles: true }), null);
+  const analysis = analyzeJobPosting({ title: "AI Policy Lead", company: "Acme", description: "Python ".repeat(40) }, bank);
+  assert.ok(analysis.knockouts.some((item) => item.code === "role_mismatch"));
+});
+
+test("32. Tracker merges the same job opened with different tracking parameters", async () => {
+  const data = {};
+  globalThis.chrome = { storage: { local: { get: async (keys) => (keys === null || keys === undefined ? { ...data } : Object.fromEntries([].concat(keys).map((k) => [k, data[k]]))), set: async (patch) => Object.assign(data, patch) } } };
+  const { upsertApplication, getAllState } = await import("../extension/shared/storage.js");
+  await upsertApplication({ company: "Atlassian", role: "Engineer", url: "https://careers-americas.icims.com/jobs/25561/x/job?iis=LinkedIn" });
+  await upsertApplication({ company: "Atlassian", role: "Engineer", url: "https://careers-americas.icims.com/jobs/25561/x/job?in_iframe=1", status: "Needs You" });
+  await upsertApplication({ company: "Scale", role: "Engineer", url: "https://job-boards.greenhouse.io/scaleai/jobs/4752554005" });
+  await upsertApplication({ company: "Scale", role: "Engineer", url: "https://job-boards.greenhouse.io/scaleai/jobs/4752554005/confirmation", status: "Applied" });
+  const apps = (await getAllState()).applications;
+  assert.equal(apps.length, 2);
+  delete globalThis.chrome;
 });
 

@@ -14,10 +14,12 @@ import {
   parseWorkdayList
 } from "./parsers.js";
 import { evaluateJobMatch } from "../ats_analyzer.js";
+import { classifyRoleFit } from "../verified_tailor.js";
 
 export const FEED_FRESH_MS = 15 * 60 * 1000;
+const ENGINEERING_NOUN_RE = /\b(engineer|engineering|developer|scientist|swe|sde|mts|member of technical staff)\b/i;
 const TITLE_RE = /\b(software|full[- ]?stack|back[- ]?end|front[- ]?end|platform|machine learning|ml|ai|llm|data engineer|data scientist|applied scientist|research engineer|forward deployed|site reliability|sre|devops|cloud engineer|infrastructure engineer|systems engineer|security engineer|member of technical staff|mts|swe|sde)\b/i;
-const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b)/i;
+const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b|policy|student|part[- ]time)/i;
 const MAX_PER_SOURCE = 60;
 const DETAILS_PER_SOURCE = 12;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -67,7 +69,7 @@ async function mapLimit(items, limit, worker) {
 }
 
 function isRelevant(raw) {
-  return TITLE_RE.test(raw.title) && !TITLE_EXCLUDE_RE.test(raw.title) && raw.locationScope !== "non_us";
+  return TITLE_RE.test(raw.title) && ENGINEERING_NOUN_RE.test(raw.title) && !TITLE_EXCLUDE_RE.test(raw.title) && raw.locationScope !== "non_us";
 }
 
 function postedSortValue(raw) {
@@ -335,10 +337,13 @@ function cachedScore(job, profile, evidenceBank) {
   return scoreCache.get(key);
 }
 
-function sponsorshipBlockers(job) {
-  if (job.sponsorship.status === "does_not_sponsor") return ["Posting says it does not sponsor."];
-  if (job.sponsorship.status === "citizenship_or_clearance") return ["Posting requires citizenship or clearance."];
-  return [];
+function sponsorshipBlockers(job, evidenceBank = null) {
+  const blockers = [];
+  if (job.sponsorship.status === "does_not_sponsor") blockers.push("Posting says it does not sponsor.");
+  if (job.sponsorship.status === "citizenship_or_clearance") blockers.push("Posting requires citizenship or clearance.");
+  const fit = classifyRoleFit(job.title, evidenceBank || { experienceSummary: { totalYearsText: "about 3 years" } });
+  if (fit) blockers.push(fit.message);
+  return blockers;
 }
 
 export function scoreJob(job, profile = {}, evidenceBank = null) {
@@ -346,7 +351,7 @@ export function scoreJob(job, profile = {}, evidenceBank = null) {
     return { score: null, matched: [], gaps: [], blockers: [], note: "Full job description is not loaded yet." };
   }
   const result = evaluateJobMatch({ title: job.title, company: job.company, location: job.location, description: job.description }, profile, evidenceBank);
-  const blockers = [...sponsorshipBlockers(job), ...(result.dealbreakers || [])];
+  const blockers = [...sponsorshipBlockers(job, evidenceBank), ...(result.dealbreakers || [])];
   const requirementCount = (result.keywords?.matched?.length || 0) + (result.keywords?.missing?.length || 0);
   return {
     score: requirementCount >= 3 ? result.matchScore : null,
@@ -368,12 +373,12 @@ export function queryJobs(feed, filters = {}, profile = {}, evidenceBank = null)
   const filtered = (feed?.jobs || []).filter((job) => matchesFilters(job, filters)).sort(newestFirst);
   const scored = filtered.map((job, index) => {
     const match = filters.skipScoring
-      ? { score: null, matched: [], gaps: [], blockers: sponsorshipBlockers(job), note: "Connect the extension to score this job against your verified profile." }
+      ? { score: null, matched: [], gaps: [], blockers: sponsorshipBlockers(job, evidenceBank), note: "Connect the extension to score this job against your verified profile." }
       : index < MAX_SCORED_PER_QUERY
       ? cachedScore(job, profile, evidenceBank)
       : { score: null, matched: [], gaps: [], blockers: [], note: "Open this job to score it." };
     return { ...job, match, matchScore: match.score };
   });
-  scored.sort((a, b) => (b.matchScore ?? -1) - (a.matchScore ?? -1) || newestFirst(a, b));
+  scored.sort((a, b) => Number(a.match.blockers.length > 0) - Number(b.match.blockers.length > 0) || (b.matchScore ?? -1) - (a.matchScore ?? -1) || newestFirst(a, b));
   return scored.slice(0, limit);
 }

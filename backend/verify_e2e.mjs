@@ -329,6 +329,8 @@ async function main() {
       SANDBOX_CONFIRMED_CONSENTS.map((label) => `${host}|${label.replace(/[*\s]+/g, " ").trim().toLowerCase()}`)
     );
     await swCdp.eval(`chrome.storage.local.set({ jobify_consent_confirmations: ${JSON.stringify(consentKeys)} })`);
+    // Sandbox fixtures use senior-sounding fictional titles; role-fit rules are covered by unit tests.
+    await swCdp.eval(`chrome.storage.local.get("jobify_settings").then((r) => chrome.storage.local.set({ jobify_settings: { ...(r.jobify_settings || {}), allowSeniorTitles: true } }))`);
 
     // The auth gates need a portal password. On a machine with no gitignored
     // shared/local_secrets.json, seed a throwaway sandbox-only value into this
@@ -2380,9 +2382,9 @@ async function main() {
     if (
       !appAudit?.connected ||
       appAudit.title !== "Tracker" ||
-      appAudit.tabs.join("|") !== "In Flight|Needs You|Submitted|Failed|Skipped" ||
+      appAudit.tabs.join("|") !== "All|Needs You|In Flight|Submitted|Failed|Skipped|Saved" ||
       appAudit.counts < 1 ||
-      appAudit.navLinks !== 9 ||
+      appAudit.navLinks !== 8 ||
       appAudit.badProxy !== 403 ||
       appAudit.secretFile !== 404 ||
       appAudit.evidenceFile !== 404 ||

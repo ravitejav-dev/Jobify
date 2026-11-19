@@ -107,7 +107,8 @@ async function main() {
     for (const [name, rel, sizes, views] of [
       ["popup", "popup/popup.html", [[360, 620]], [null]],
       ["sidepanel", "sidepanel/sidepanel.html", [[360, 780], [768, 1024]], [null]],
-      ["dashboard", "dashboard/dashboard.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["overview", "jobs", "autopilot", "tracker", "vault", "resume", "cover", "interview", "network"]]
+      ["dashboard", "dashboard/dashboard.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["overview", "jobs", "autopilot", "tracker", "vault", "resume", "cover", "interview", "network"]],
+      ["hub", "hub/index.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["today", "jobs", "tracker", "review", "resume", "profile", "sources", "settings"]]
     ]) {
       const c = await openTab(`chrome-extension://${extId}/${rel}`);
       await sleep(1200);
@@ -117,10 +118,11 @@ async function main() {
         for (const [width, height] of sizes) {
           await c.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 });
           for (const view of views) {
-            if (view) { await c.eval(`document.querySelector('#main-nav [data-view="${view}"]')?.click()`); await sleep(view === "jobs" ? 500 : 260); } else await sleep(250);
+            if (view && name === "hub") { await c.eval(`location.hash = "#/${view}"`); await sleep(view === "jobs" ? 700 : 300); }
+            else if (view) { await c.eval(`document.querySelector('#main-nav [data-view="${view}"]')?.click()`); await sleep(view === "jobs" ? 500 : 260); } else await sleep(250);
             const audit = await c.eval(AUDIT);
             report.ui.push({ surface: name, view, width, theme, overflow: audit.overflow, issues: audit.issues });
-            if (shots && (!view || ["overview", "jobs", "tracker"].includes(view)) && [360, 1440].includes(width)) {
+            if (shots && (!view || ["overview", "jobs", "tracker", "today"].includes(view)) && [360, 1440].includes(width)) {
               const shot = await c.send("Page.captureScreenshot", { format: "png" });
               fs.writeFileSync(path.join(shots, `${name}-${view || "main"}-${width}-${theme}.png`), Buffer.from(shot.data, "base64"));
             }
