@@ -56,6 +56,12 @@ def main() -> int:
         for name in names:
             print(f"{rel}: undefined name: {name}")
             failures += 1
+    js_files = subprocess.run(["git", "ls-files", "extension/*.js", "backend/web/*.js"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    for rel in js_files:
+        result = subprocess.run(["node", "--experimental-default-type=module", "--check", rel], cwd=ROOT, capture_output=True, text=True)
+        if result.returncode:
+            print(f"{rel}: module syntax error: {result.stderr.strip().splitlines()[-1] if result.stderr.strip() else 'unknown'}")
+            failures += 1
     for line in empty_catches():
         print(line)
         failures += 1

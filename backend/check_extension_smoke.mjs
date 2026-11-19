@@ -159,6 +159,25 @@ async function main() {
       return { total: list.length, h1bTrue: list.filter((j) => j.h1bSponsor === true).length, seeded: list.filter((j) => j.seeded).length, error: r?.error || null };
     })`, 60000);
     report.jobs = jobs;
+    const hub = await openTab(`chrome-extension://${extId}/dashboard/dashboard.html`);
+    await sleep(1500);
+    report.hubFilters = await hub.eval(`(async () => {
+      document.querySelector('#main-nav [data-view="jobs"]').click();
+      await new Promise((r) => setTimeout(r, 1500));
+      for (const [id, value] of [["jf-recency", "24"], ["jf-sponsorship", "H-1B Sponsor"], ["jf-role-type", "Full-Time"], ["jf-exp", "2-3"]]) {
+        const el = document.getElementById(id);
+        el.value = value;
+        el.dispatchEvent(new Event("change"));
+        await new Promise((r) => setTimeout(r, 900));
+      }
+      return {
+        cards: document.querySelectorAll('[data-hub-job-card="true"]').length,
+        explained: Boolean(document.querySelector(".empty-filters")),
+        dropButtons: document.querySelectorAll(".jf-drop-filter").length
+      };
+    })()`, 30000);
+    if (!report.hubFilters.cards && !report.hubFilters.dropButtons) report.problems.push("Hub filters: no jobs and no explanation for the common visa filter set");
+    await closeTab(hub);
     report.sources = await ctl.eval(`chrome.runtime.sendMessage({ type: "GET_JOB_FEED_HEALTH" }).then((r) => r.summary)`, 30000);
     if (report.sources.sources && report.sources.healthy / report.sources.sources < 0.8) report.problems.push(`job sources: ${JSON.stringify(report.sources.failed.slice(0, 3))}`);
     if (jobs.h1bTrue > 0 && !jobs.total) report.problems.push("job feed returned invalid sponsorship data");

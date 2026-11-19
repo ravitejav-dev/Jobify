@@ -1,4 +1,4 @@
-import { feedSummary, hydrateJob, queryJobs, refreshJobFeed, FEED_FRESH_MS } from "/shared/jobs/pipeline.js";
+import { explainEmptyQuery, feedSummary, hydrateJob, queryJobs, refreshJobFeed, FEED_FRESH_MS } from "/shared/jobs/pipeline.js";
 import { JOB_SOURCES } from "/shared/jobs/registry.js";
 
 const DB_NAME = "jobify-web";
@@ -37,7 +37,7 @@ export const clearCachedFeed = () => storeValue("readwrite", (store) => store.de
 export const isFeedFresh = (feed) => Boolean(feed?.fetchedAt) && Date.now() - new Date(feed.fetchedAt).getTime() < FEED_FRESH_MS;
 export const loadLiveFeed = (previous, onProgress) => refreshJobFeed({ fetchImpl: proxyFetch, previous, onProgress, concurrency: 6, timeoutMs: 12000 });
 export const loadJobDetail = (job) => hydrateJob(job, { fetchImpl: proxyFetch });
-export { feedSummary, JOB_SOURCES, queryJobs };
+export { explainEmptyQuery, feedSummary, JOB_SOURCES, queryJobs };
 
 export const local = {
   get(key, fallback) {

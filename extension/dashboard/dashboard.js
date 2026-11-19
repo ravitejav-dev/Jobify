@@ -415,27 +415,21 @@ function sponsorshipChip(job) {
   return `<span class="chip ${tone}" title="${esc(info.evidence || "No sponsorship statement found in the posting.")}">${esc(info.label)}</span>`;
 }
 
+let lastJobQueryInfo = { total: 0, emptyReasons: [] };
+
 async function fetchLiveJobsHelper(filterPayload) {
-  let jobs = [];
   try {
-    const resp = await chrome.runtime.sendMessage({
-      type: "FETCH_RECOMMENDED_JOBS",
-      payload: filterPayload
-    });
-    if (Array.isArray(resp?.jobs) && resp.jobs.length > 0) {
-      jobs = resp.jobs;
+    const resp = await chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: filterPayload });
+    if (resp?.ok) {
+      lastJobQueryInfo = { total: resp.total || 0, emptyReasons: resp.emptyReasons || [] };
+      return Array.isArray(resp.jobs) ? resp.jobs : [];
     }
+    throw new Error(resp?.error || "The job feed did not respond.");
   } catch (err) {
-  noteIgnoredError("dashboard:fetchLiveJobsHelper", err);
-}
-  if (jobs.length === 0) {
-    try {
-      jobs = await fetchPersonalizedRecommendations(STATE?.profile || {}, filterPayload);
-    } catch (err) {
-  noteIgnoredError("dashboard:fetchLiveJobsHelper", err);
-}
+    noteIgnoredError("dashboard:fetchLiveJobsHelper", err);
+    lastJobQueryInfo = { total: 0, emptyReasons: [] };
+    return fetchPersonalizedRecommendations(STATE?.profile || {}, filterPayload);
   }
-  return jobs;
 }
 
 async function renderOverview(c) {
@@ -522,9 +516,8 @@ async function renderOverview(c) {
           <label class="filter-lbl" for="ov-filter-sponsorship">Visa / H-1B</label>
           <select class="filter-select-clean" id="ov-filter-sponsorship">
             <option value="ALL" ${ovFilterSponsorship === "ALL" ? "selected" : ""}>All Roles</option>
-            <option value="H-1B Sponsor" ${ovFilterSponsorship === "H-1B Sponsor" ? "selected" : ""}>H-1B &amp; Visa Sponsors</option>
-            <option value="STEM OPT" ${ovFilterSponsorship === "STEM OPT" ? "selected" : ""}>F-1 OPT / STEM OPT</option>
-            <option value="W2 / C2C" ${ovFilterSponsorship === "W2 / C2C" ? "selected" : ""}>W2 / C2C</option>
+            <option value="H-1B Sponsor" ${ovFilterSponsorship === "H-1B Sponsor" ? "selected" : ""}>Not ruled out for visa holders</option>
+            <option value="sponsors" ${ovFilterSponsorship === "sponsors" ? "selected" : ""}>Posting says it sponsors</option>
           </select>
         </div>
         <div class="filter-group">
@@ -2237,17 +2230,11 @@ async function renderLiveJobs(c) {
           <label class="filter-lbl" for="jf-platform">Platform / ATS</label>
           <select class="filter-select-clean" id="jf-platform">
             <option value="ALL">All Platforms</option>
-            <option value="Workday">Workday</option>
-            <option value="LinkedIn">LinkedIn</option>
-            <option value="Dice">Dice</option>
-            <option value="Staffing">Staffing Agencies (128)</option>
-            <option value="Microsoft">Microsoft Careers</option>
             <option value="Greenhouse">Greenhouse</option>
             <option value="Ashby">Ashby</option>
             <option value="Lever">Lever</option>
             <option value="SmartRecruiters">SmartRecruiters</option>
-            <option value="Indeed">Indeed / iCIMS</option>
-            <option value="BuiltIn">BuiltIn / Wellfound</option>
+            <option value="Workday">Workday</option>
           </select>
         </div>
 
@@ -2268,10 +2255,9 @@ async function renderLiveJobs(c) {
           <label class="filter-lbl" for="jf-sponsorship">Visa / H-1B</label>
           <select class="filter-select-clean" id="jf-sponsorship">
             <option value="ALL">All Roles</option>
-            <option value="H-1B Sponsor">H-1B &amp; Visa Sponsors</option>
-            <option value="H-1B Transfer">H-1B Transfer &amp; Cap</option>
-            <option value="STEM OPT">F-1 OPT / STEM OPT</option>
-            <option value="W2 / C2C">W2 / C2C Sponsor</option>
+            <option value="H-1B Sponsor">Not ruled out for visa holders</option>
+            <option value="sponsors">Posting says it sponsors</option>
+            <option value="unknown">Sponsorship not mentioned</option>
           </select>
         </div>
 
@@ -2435,7 +2421,15 @@ async function renderLiveJobs(c) {
     const wrap = c.querySelector("#jf-grid-wrap");
     if (!wrap) return;
     if (cachedLiveJobs.length === 0) {
-      wrap.innerHTML = `<div class="card" style="text-align:center;color:var(--jf-muted);">No matching roles found for this filter combination. Click <strong>Reset Filters</strong> to show all live jobs.</div>`;
+      const reasons = lastJobQueryInfo.emptyReasons.filter((item) => item.wouldShow > 0).slice(0, 3);
+      wrap.innerHTML = `<div class="card empty-filters" role="status"><h3>No jobs match all ${lastJobQueryInfo.emptyReasons.length} filters</h3><p>${lastJobQueryInfo.total} live jobs are loaded.${reasons.length ? " Removing one filter would help:" : " Reset filters to see them."}</p><div class="empty-filter-actions">${reasons.map((item) => `<button type="button" class="btn sm secondary jf-drop-filter" data-filter="${esc(item.key)}">Remove ${esc(item.label)} · show ${item.wouldShow}</button>`).join("")}</div></div>`;
+      const ids = { platform: "#jf-platform", maxHoursAgo: "#jf-recency", sponsorship: "#jf-sponsorship", roleType: "#jf-role-type", experienceRange: "#jf-exp", workMode: "#jf-work-mode", location: "#jf-location", degreeLevel: "#jf-degree", query: "#jf-q" };
+      wrap.querySelectorAll(".jf-drop-filter").forEach((btn) => btn.addEventListener("click", () => {
+        const input = c.querySelector(ids[btn.dataset.filter]);
+        if (!input) return;
+        input.value = btn.dataset.filter === "maxHoursAgo" ? "0" : btn.dataset.filter === "query" ? "" : "ALL";
+        input.dispatchEvent(new Event(btn.dataset.filter === "query" ? "input" : "change"));
+      }));
       return;
     }
 

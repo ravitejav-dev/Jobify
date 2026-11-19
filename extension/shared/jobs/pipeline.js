@@ -230,28 +230,95 @@ export function feedSummary(feed) {
 
 const isAll = (value) => value === undefined || value === null || ["", "all", "any", "0"].includes(String(value).trim().toLowerCase());
 
-function matchesFilters(job, f) {
-  if (!isAll(f.platform) && !`${job.ats} ${job.source}`.toLowerCase().includes(String(f.platform).toLowerCase())) return false;
-  if (f.maxHoursAgo && Number(f.maxHoursAgo) > 0) {
-    if (job.postedAt.ageHours === null || job.postedAt.ageHours > Number(f.maxHoursAgo)) return false;
-  }
-  if (!isAll(f.sponsorship)) {
-    const wanted = String(f.sponsorship).toLowerCase();
-    const status = job.sponsorship.status;
-    if (/h-?1b|^sponsors?$|transfer|opt/.test(wanted) && status !== "sponsors") return false;
-    if (wanted === "not_blocked" && !["sponsors", "unknown"].includes(status)) return false;
-    if (wanted === "unknown" && status !== "unknown") return false;
-  }
-  if (!isAll(f.roleType) && !String(job.employmentType).toLowerCase().includes(String(f.roleType).toLowerCase().replace("full-time", "full"))) return false;
-  if (!isAll(f.workMode) && !String(job.workMode).toLowerCase().includes(String(f.workMode).toLowerCase())) return false;
-  if (!isAll(f.location) && !`${job.location} ${job.workMode}`.toLowerCase().includes(String(f.location).toLowerCase().replace("bay area", "san francisco"))) return false;
-  if (!isAll(f.experienceRange)) {
-    const max = Number(String(f.experienceRange).match(/(\d+)(?!.*\d)/)?.[1]);
-    if (job.minimumYears === null || (Number.isFinite(max) && job.minimumYears > max)) return false;
-  }
-  if (!isAll(f.degreeLevel) && !new RegExp(String(f.degreeLevel).replace(/[^a-z]/gi, ".?"), "i").test(job.description)) return false;
-  const q = String(f.query || "").trim().toLowerCase();
-  return !q || `${job.company} ${job.title} ${job.location} ${job.ats}`.toLowerCase().includes(q);
+const METRO_PATTERNS = {
+  remote: /\bremote\b|anywhere/i,
+  "bay area": /san francisco|bay area|south san francisco|oakland|berkeley|palo alto|menlo park|mountain view|sunnyvale|santa clara|san jose|redwood city|san mateo|foster city|cupertino/i,
+  seattle: /seattle|bellevue|redmond|kirkland|\bwa\b|washington(?!,? d\.?c)/i,
+  "new york": /new york|nyc|\bny\b|brooklyn|manhattan|jersey city/i,
+  austin: /austin|dallas|houston|\btx\b|texas/i,
+  boston: /boston|cambridge|somerville|\bma\b|massachusetts/i,
+  "los angeles": /los angeles|irvine|santa monica|pasadena|culver city|san diego/i,
+  chicago: /chicago|\bil\b|illinois/i
+};
+const OTHER_EMPLOYMENT_RE = /part[- ]?time|contract|temporary|temp\b|intern|freelance|seasonal/i;
+const FILTER_KEYS = ["platform", "maxHoursAgo", "sponsorship", "roleType", "experienceRange", "workMode", "location", "degreeLevel", "query"];
+const FILTER_LABELS = { platform: "Platform", maxHoursAgo: "Date posted", sponsorship: "Visa / sponsorship", roleType: "Role type", experienceRange: "Experience", workMode: "Work mode", location: "Location", degreeLevel: "Degree", query: "Search" };
+
+// Visa filters never require an explicit "we sponsor" sentence, because few postings state one.
+// "Not blocked" removes only postings that rule out sponsorship or require citizenship or clearance.
+function sponsorshipMode(value) {
+  const wanted = String(value).toLowerCase();
+  if (wanted === "sponsors" || wanted === "states sponsorship") return "sponsors";
+  if (wanted === "unknown") return "unknown";
+  return "not_blocked";
+}
+
+function maxYearsFor(value) {
+  const text = String(value);
+  if (/\+/.test(text)) return Infinity;
+  const numbers = text.match(/\d+/g);
+  return numbers ? Number(numbers[numbers.length - 1]) : Infinity;
+}
+
+function degreeAllowed(job, value) {
+  const text = job.description || "";
+  const needsPhd = /\b(ph\.?d|doctorate)\b[^.\n]{0,40}\b(required|must)\b|\b(required|must have)\b[^.\n]{0,40}\b(ph\.?d|doctorate)\b/i.test(text);
+  const needsMasters = /\b(master'?s|m\.s\.)\b[^.\n]{0,40}\b(required|must)\b|\b(required|must have)\b[^.\n]{0,40}\b(master'?s|m\.s\.)\b/i.test(text);
+  const wanted = String(value).toLowerCase();
+  if (wanted.includes("phd")) return true;
+  if (wanted.includes("master")) return !needsPhd;
+  return !needsPhd && !needsMasters;
+}
+
+const FILTER_TESTS = {
+  platform: (job, value) => `${job.ats} ${job.source}`.toLowerCase().includes(String(value).toLowerCase()),
+  maxHoursAgo: (job, value) => !(Number(value) > 0) || (job.postedAt.ageHours !== null && job.postedAt.ageHours <= Number(value)),
+  sponsorship: (job, value) => {
+    const mode = sponsorshipMode(value);
+    if (mode === "sponsors") return job.sponsorship.status === "sponsors";
+    if (mode === "unknown") return job.sponsorship.status === "unknown";
+    return ["sponsors", "unknown"].includes(job.sponsorship.status);
+  },
+  roleType: (job, value) => {
+    const type = String(job.employmentType || "");
+    if (!type) return true;
+    if (/full/i.test(value)) return !OTHER_EMPLOYMENT_RE.test(type);
+    return type.toLowerCase().includes(String(value).toLowerCase().split(/[ /]/)[0]);
+  },
+  experienceRange: (job, value) => {
+    const limit = maxYearsFor(value);
+    // Titles like Staff or Principal signal well above junior and mid-level experience even when years are unlisted.
+    if (limit <= 4 && /\b(staff|principal|distinguished|director|head of)\b/i.test(job.title)) return false;
+    return job.minimumYears === null || job.minimumYears <= limit;
+  },
+  workMode: (job, value) => {
+    const wanted = String(value).toLowerCase().replace(/[^a-z]/g, "");
+    const mode = String(job.workMode || "").toLowerCase().replace(/[^a-z]/g, "");
+    return mode === "unknown" || mode === wanted || (wanted === "remote" && /remote/i.test(job.location));
+  },
+  location: (job, value) => {
+    const pattern = METRO_PATTERNS[String(value).toLowerCase()];
+    const where = `${job.location} ${job.workMode}`;
+    return pattern ? pattern.test(where) : where.toLowerCase().includes(String(value).toLowerCase());
+  },
+  degreeLevel: (job, value) => degreeAllowed(job, value),
+  query: (job, value) => `${job.company} ${job.title} ${job.location} ${job.ats}`.toLowerCase().includes(String(value).trim().toLowerCase())
+};
+
+function activeFilters(filters) {
+  return FILTER_KEYS.filter((key) => (key === "query" ? String(filters.query || "").trim() : key === "maxHoursAgo" ? Number(filters.maxHoursAgo) > 0 : !isAll(filters[key])));
+}
+
+function matchesFilters(job, filters, skip = null) {
+  return activeFilters(filters).every((key) => key === skip || FILTER_TESTS[key](job, filters[key]));
+}
+
+// When nothing matches, report how many jobs each single filter is hiding.
+export function explainEmptyQuery(feed, filters = {}) {
+  const jobs = feed?.jobs || [];
+  return activeFilters(filters)
+    .map((key) => ({ key, label: FILTER_LABELS[key], wouldShow: jobs.filter((job) => matchesFilters(job, filters, key)).length }))
+    .sort((a, b) => b.wouldShow - a.wouldShow);
 }
 
 const scoreCache = new Map();

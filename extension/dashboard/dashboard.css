@@ -1080,3 +1080,7 @@ body { overflow-x: hidden; }
 .brand-name { color: var(--jf-accent); }
 .tsenta-navbar { background: var(--jf-surface); border-bottom: 1px solid var(--jf-line); }
 .nav-item { color: var(--jf-ink-2); }
+
+.empty-filters { text-align: left; color: var(--jf-ink-2); }
+.empty-filters h3 { margin-bottom: 4px; font-size: 15px; color: var(--jf-ink); }
+.empty-filter-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
