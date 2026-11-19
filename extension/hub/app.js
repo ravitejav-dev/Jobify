@@ -1028,7 +1028,11 @@ function failureInsights() {
   const groups = failureGroups();
   if (!groups.length) return "";
   const total = failingApps().length;
-  return `<section class="panel insights"><div class="panel-head"><h2>What went wrong <span class="count-inline">${total}</span></h2><button class="btn small" data-action="failure-report">${icon("download", 14)}Download report</button></div>
+  const interrupted = interruptedApps();
+  const retryBtn = interrupted.length && canUse("JOBIFY_WEB_AUTO_APPLY")
+    ? `<button class="btn small primary" data-action="retry-interrupted" ${state.connected ? "" : "disabled"}>${icon("play", 14)}Retry ${plural(interrupted.length, "interrupted run")}</button>`
+    : "";
+  return `<section class="panel insights"><div class="panel-head"><h2>What went wrong <span class="count-inline">${total}</span></h2><div class="head-actions">${retryBtn}<button class="btn small" data-action="failure-report">${icon("download", 14)}Download report</button></div></div>
     <div class="insight-bars">${groups.slice(0, 8).map((group) => `<div class="insight"><div class="insight-top"><strong>${esc(group.label)}</strong><span>${group.apps.length}</span></div><div class="bar"><i style="width:${Math.round((group.apps.length / total) * 100)}%"></i></div><small>${esc(group.apps.slice(0, 3).map((app) => app.company).join(", "))}${group.apps[0]?.detail ? ` · ${esc(group.apps[0].detail.slice(0, 110))}` : ""}</small></div>`).join("")}</div></section>`;
 }
 
@@ -1081,8 +1085,30 @@ async function prepareJobs(ids) {
   await syncExtension();
 }
 
-async function retryApplication(appId) {
-  const app = apps().find((item) => item.id === appId);
+function interruptedApps() {
+  return failingApps().filter((app) => app.holdReason === "interrupted_by_restart" && app.url);
+}
+
+// Re-queue every run that a browser or extension restart cut short. Each one goes
+// through the same launch path, so all verification and consent holds still apply.
+async function retryInterrupted() {
+  const list = interruptedApps();
+  let queued = 0;
+  const errors = [];
+  for (const app of list) {
+    try {
+      await launchApplication(app);
+      queued++;
+    } catch (err) {
+      errors.push(`${app.company || "Job"}: ${err?.message || err}`);
+    }
+  }
+  if (errors.length) console.warn("[Jobify] Some interrupted runs could not be re-queued", errors);
+  toast(`${plural(queued, "interrupted run")} queued again${errors.length ? `, ${errors.length} could not start` : ""}.`);
+  await syncExtension();
+}
+
+async function launchApplication(app) {
   if (!app?.url) throw new Error("This application has no job URL to launch.");
   const autoSubmit = canAutoSubmitNow();
   const response = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", {
@@ -1094,6 +1120,12 @@ async function retryApplication(appId) {
     }
   }, 8000);
   if (!response?.ok) throw new Error(response?.error || "The extension could not launch this application.");
+  return autoSubmit;
+}
+
+async function retryApplication(appId) {
+  const app = apps().find((item) => item.id === appId);
+  const autoSubmit = await launchApplication(app);
   toast(`${app.company || "Application"} queued ${autoSubmit ? "for auto-apply" : "in dry run"}`);
   await syncExtension();
 }
@@ -1267,6 +1299,7 @@ document.addEventListener("click", async (event) => {
       await syncExtension();
     }
     if (action === "failure-report") downloadFailureReport();
+    if (action === "retry-interrupted") await retryInterrupted();
     if (action === "run-auto-apply") {
       const result = await extensionRequest("RUN_AUTO_APPLY_NOW");
       toast(result?.result?.queued ? `Queued ${plural(result.result.queued, "job")}` : result?.result?.reason || "Nothing to queue right now");

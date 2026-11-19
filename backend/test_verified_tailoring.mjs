@@ -2642,3 +2642,43 @@ test("32. Tracker merges the same job opened with different tracking parameters"
   delete globalThis.chrome;
 });
 
+
+test("33. Failure-report fixes: generic upload labels, location, past employer, office days, sponsor wording", () => {
+  const dom = createDomEnvironment("https://jobs.ashbyhq.com/acme/123");
+  const adapters = dom.loadAdapters();
+  const pick = (labels) => {
+    const inputs = labels.map((l, i) => ({ id: `f${i}`, label: l }));
+    return Array.from(adapters.selectResumeFileInputs(inputs, (fi) => fi.label)).map((fi) => fi.id);
+  };
+  assert.deepEqual(pick(["File Upload", "Cover letter"]), ["f0"]);
+  assert.deepEqual(pick(["Choose a file or drop it here", "Choose a file or drop it here"]), ["f0"]);
+  assert.deepEqual(pick(["Cover letter (optional)", "Attach"]), ["f1"]);
+  assert.deepEqual(pick(["Resume/CV", "File Upload"]), ["f0"]);
+  assert.deepEqual(pick(["Transcript", "Portfolio"]), []);
+
+  const wa = { status: "confirmed", workAuthConfirmed: true, currentVisaStatus: "H-1B", requiresSponsorship: true, authorizedToWorkInUS: true };
+  const notion = "Will you now or in the future require Notion to sponsor an immigration case in order to employ you?";
+  assert.deepEqual(classifyWorkAuthorizationQuestion(notion, wa).answer, "Yes");
+  assert.deepEqual(adapters.classifyWorkAuthorizationQuestion(notion, wa, { hasOptions: true }), classifyWorkAuthorizationQuestion(notion, wa, { hasOptions: true }));
+  // Unconfirmed status still holds for the new wording.
+  assert.equal(classifyWorkAuthorizationQuestion(notion, {}).action, "hold");
+
+  const profile = (personal, eeo = {}) => ({ ...DEFAULT_PROFILE, personal: { ...DEFAULT_PROFILE.personal, ...personal }, workAuthAndEEO: { ...wa, ...eeo } });
+  const yn = (label, prof) => {
+    const r = adapters.resolveBinaryYesNoFallback(label, prof, null, []);
+    return r ? Array.from(r) : r;
+  };
+  assert.deepEqual(yn("Are you currently located in the US?*", profile({ country: "United States" })), ["Yes"]);
+  assert.deepEqual(yn("Are you currently located in the US?*", profile({ country: "India" })), ["No"]);
+  assert.equal(yn("Are you currently located in the US?*", profile({ country: "" })), null);
+  assert.deepEqual(yn("Have you previously been employed by Coinbase in any capacity?*", profile({})), ["No"]);
+  const anchor = "We work from our offices on Mondays, Tuesdays, and Thursdays (Anchor Days). Are you able to work from the office on these days?";
+  assert.deepEqual(yn(anchor, profile({}, { workArrangement: "Hybrid" })), ["Yes"]);
+  assert.deepEqual(yn(anchor, profile({}, { workArrangement: "Remote" })), ["No"]);
+  assert.equal(yn(anchor, profile({}, { workArrangement: "" })), null);
+  // Consent wording is never auto-answered.
+  assert.equal(yn("Please confirm receipt of the above linked Global Data Privacy Notice and US Arbitration Agreement.*", profile({})), null);
+
+  const loc = adapters.resolveDesiredValueForField({ primaryLabel: "Location", fullLabel: "Location", helperText: "" }, profile({ city: "Austin", state: "Texas", stateCode: "TX" }), null, null, []);
+  assert.equal(Array.from(loc)[0], "Austin, Texas");
+});
