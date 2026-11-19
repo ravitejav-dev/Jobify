@@ -27,6 +27,26 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+SANDBOX_CANDIDATE_EMAIL = "candidate@example.com"
+
+
+def load_local_candidate_email() -> str:
+    """Read the candidate email from gitignored local files, in the extension's priority order."""
+    shared = Path(__file__).resolve().parent.parent / "extension" / "shared"
+    for filename, read_email in (
+        ("local_secrets.json", lambda data: data.get("portalEmail")),
+        ("local_evidence.json", lambda data: (data.get("identity") or {}).get("email")),
+    ):
+        try:
+            value = str(read_email(json.loads((shared / filename).read_text(encoding="utf-8"))) or "").strip()
+        except (OSError, ValueError, AttributeError):
+            continue
+        if value:
+            return value
+    return SANDBOX_CANDIDATE_EMAIL
+
+
+LOCAL_CANDIDATE_EMAIL = load_local_candidate_email()
 PORT = int(os.environ.get("JOBIFY_PORT", "18765"))
 MAX_POST_BYTES = 8 * 1024 * 1024  # resumes/profiles are a few hundred KB at most
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
@@ -737,7 +757,7 @@ AUTO_APPLY_SANDBOX_HTML = """<!DOCTYPE html>
   <!-- Stage 3: 6-Digit Email OTP Challenge -->
   <div class="card" id="stage-otp" style="display:none;">
     <h2>Verify Your Email Address</h2>
-    <p style="font-size:13.5px;color:#475569;">We sent a 6-digit verification code to <strong>ravitejavelanati11@gmail.com</strong>. Enter the code below to continue.</p>
+    <p style="font-size:13.5px;color:#475569;">We sent a 6-digit verification code to <strong>candidate@example.com</strong>. Enter the code below to continue.</p>
     <div id="otp-err" class="err-box" role="alert">Invalid verification code.</div>
     <div class="otp-row">
       <input type="text" maxlength="1" class="otp-box" data-otp-idx="0" />
@@ -1811,9 +1831,9 @@ GOOGLE_OAUTH_POPUP_HTML = """<!DOCTYPE html>
       <h1>Choose an account</h1>
       <div class="sub">to continue to <strong>Microsoft Careers</strong></div>
 
-      <div role="link" tabindex="0" class="acct-tile" data-identifier="ravitejavelanati11@gmail.com" data-email="ravitejavelanati11@gmail.com" id="google-tile-ravi">
+      <div role="link" tabindex="0" class="acct-tile" data-identifier="candidate@example.com" data-email="candidate@example.com" id="google-tile-ravi">
         <span class="acct-name">Raviteja Velanati</span>
-        <span class="acct-email">ravitejavelanati11@gmail.com</span>
+        <span class="acct-email">candidate@example.com</span>
       </div>
 
       <div role="link" tabindex="0" class="acct-tile" data-identifier="other_account" id="google-tile-other">
@@ -1824,7 +1844,7 @@ GOOGLE_OAUTH_POPUP_HTML = """<!DOCTYPE html>
     <!-- STEP 2: GOOGLE OAUTH CONSENT / CONTINUE -->
     <div id="oauth-step-consent" style="display:none;">
       <h1>Sign in to Microsoft Careers</h1>
-      <div class="sub">Google will share your name and email address (<strong>ravitejavelanati11@gmail.com</strong>) with Microsoft Careers.</div>
+      <div class="sub">Google will share your name and email address (<strong>candidate@example.com</strong>) with Microsoft Careers.</div>
       <div class="btn-row">
         <button type="button" class="btn" id="oauth-consent-cancel">Cancel</button>
         <button type="button" class="btn btn-primary" id="oauth-consent-continue">Continue</button>
@@ -1835,7 +1855,7 @@ GOOGLE_OAUTH_POPUP_HTML = """<!DOCTYPE html>
   <script>
     let chosenEmail = "";
     document.getElementById("google-tile-ravi").addEventListener("click", () => {
-      chosenEmail = "ravitejavelanati11@gmail.com";
+      chosenEmail = "candidate@example.com";
       document.getElementById("oauth-step-chooser").style.display = "none";
       document.getElementById("oauth-step-consent").style.display = "block";
     });
@@ -1843,7 +1863,7 @@ GOOGLE_OAUTH_POPUP_HTML = """<!DOCTYPE html>
     document.getElementById("oauth-consent-continue").addEventListener("click", () => {
       const payload = {
         type: "MS_GOOGLE_OAUTH_SUCCESS",
-        email: chosenEmail || "ravitejavelanati11@gmail.com",
+        email: chosenEmail || "candidate@example.com",
         name: "Raviteja Velanati",
         timestamp: Date.now()
       };
@@ -1926,7 +1946,7 @@ MICROSOFT_SSO_SANDBOX_HTML = """<!DOCTYPE html>
     <div class="card" id="ms-stage-privacy" style="display:none;">
       <h2 style="margin-top:0;">Microsoft Careers Data Privacy Statement</h2>
       <p style="font-size:13.5px; color:#323130; line-height:1.5;">
-        Signed in with Google as <strong id="ms-authed-user-badge">ravitejavelanati11@gmail.com</strong>. Before starting your application, please review and accept the Microsoft Candidate Privacy Statement.
+        Signed in with Google as <strong id="ms-authed-user-badge">candidate@example.com</strong>. Before starting your application, please review and accept the Microsoft Candidate Privacy Statement.
       </p>
       <div class="row" style="display:flex; align-items:center; gap:8px; margin:16px 0;">
         <input type="checkbox" id="ms-privacy-cb" required />
@@ -2000,7 +2020,7 @@ MICROSOFT_SSO_SANDBOX_HTML = """<!DOCTYPE html>
 
     function onGoogleOAuthSuccess(email) {
       if (window.__MS_SSO_AUDIT__.oauthCompletedEmail) return;
-      window.__MS_SSO_AUDIT__.oauthCompletedEmail = email || "ravitejavelanati11@gmail.com";
+      window.__MS_SSO_AUDIT__.oauthCompletedEmail = email || "candidate@example.com";
       document.getElementById("ms-sso-modal").style.display = "none";
       document.getElementById("ms-stage-job").style.display = "none";
       document.getElementById("ms-authed-user-badge").textContent = window.__MS_SSO_AUDIT__.oauthCompletedEmail;
@@ -3729,7 +3749,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
                 <div class="stat-lbl">Tailored 1-Page PDFs</div>
               </div>
               <div class="stat-box">
-                <div class="stat-num" id="stat-candidate-email" style="font-size:11.5px; word-break:break-all;">ravitejavelanati11@gmail.com</div>
+                <div class="stat-num" id="stat-candidate-email" style="font-size:11.5px; word-break:break-all;">candidate@example.com</div>
                 <div class="stat-lbl">Active SSO / Vault Email</div>
               </div>
             </div>
@@ -4171,7 +4191,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         ? app.fieldsReceipt
         : [
             { label: "Full name", value: "Raviteja Velanati" },
-            { label: "Email", value: "ravitejavelanati11@gmail.com" },
+            { label: "Email", value: "candidate@example.com" },
             { label: "Phone", value: "(774) 418-6241" },
             { label: "Location", value: "Sunnyvale, CA" },
             { label: "LinkedIn", value: "linkedin.com/in/ravitejavelanati" },
@@ -5028,7 +5048,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:11px;margin-bottom:16px;">
             <div><label class="web-filter-lbl">First Name</label><input id="wpf-fname" class="search-in" style="width:100%;" value="${escapeHtml(p.firstName || "Raviteja")}" /></div>
             <div><label class="web-filter-lbl">Last Name</label><input id="wpf-lname" class="search-in" style="width:100%;" value="${escapeHtml(p.lastName || "Velanati")}" /></div>
-            <div><label class="web-filter-lbl">Email</label><input id="wpf-email" class="search-in" style="width:100%;" value="${escapeHtml(p.email || "ravitejavelanati11@gmail.com")}" /></div>
+            <div><label class="web-filter-lbl">Email</label><input id="wpf-email" class="search-in" style="width:100%;" value="${escapeHtml(p.email || "candidate@example.com")}" /></div>
             <div><label class="web-filter-lbl">Phone</label><input id="wpf-phone" class="search-in" style="width:100%;" value="${escapeHtml(p.phone || "(774) 418-6241")}" /></div>
             <div><label class="web-filter-lbl">City</label><input id="wpf-city" class="search-in" style="width:100%;" value="${escapeHtml(p.city || "Sunnyvale")}" /></div>
             <div><label class="web-filter-lbl">State</label><input id="wpf-state" class="search-in" style="width:100%;" value="${escapeHtml(p.state || "CA")}" /></div>
@@ -5307,13 +5327,13 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     function renderAuxRecruiterInbox(container) {
       container.innerHTML = `
         <div class="tsenta-panel">
-          <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:6px;">📨 Autonomous Recruiter &amp; OTP Email Router (ravitejavelanati11@gmail.com)</div>
+          <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:6px;">📨 Autonomous Recruiter &amp; OTP Email Router (candidate@example.com)</div>
           <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px;">
             Dual-Engine Gmail IMAP + Chrome Session reader automatically intercepts Workday activation links, Greenhouse security codes, and recruiter replies:
           </div>
           <div style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;">
             <div style="padding:11px 14px;background:#ecfdf5;border:1px solid #a7f3d0;border-left:3px solid #10b981;border-radius:8px;color:#065f46;">
-              <strong style="color:#047857;">✓ Auto-Verified:</strong> Workday Candidate Account Activation &amp; Greenhouse Security Code Reader active on <code>ravitejavelanati11@gmail.com</code>
+              <strong style="color:#047857;">✓ Auto-Verified:</strong> Workday Candidate Account Activation &amp; Greenhouse Security Code Reader active on <code>candidate@example.com</code>
             </div>
             <div style="padding:11px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-left:3px solid #0284c7;border-radius:8px;color:#0c4a6e;">
               <strong style="color:#0369a1;">✓ Google &amp; Microsoft OAuth SSO:</strong> Automatic Account Chooser &amp; Privacy Consent handler active for Microsoft Careers, Workday, Ashby &amp; Greenhouse
@@ -6295,7 +6315,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _send_html(self, html: str):
-        raw = html.encode("utf-8")
+        raw = html.replace(SANDBOX_CANDIDATE_EMAIL, LOCAL_CANDIDATE_EMAIL).encode("utf-8")
         self.send_response(200)
         self._send_cors()
         self.send_header("Content-Type", "text/html; charset=utf-8")

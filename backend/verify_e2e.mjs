@@ -28,6 +28,19 @@ const USER_DATA_DIR = path.join(ROOT, ".tmp_chrome_e2e");
 const SAMPLE_PDF_OUT = path.join(ROOT, formatCompanyResumeFileName("Anthropic"));
 const CDP_PORT = 9339;
 
+// Same source order as the extension and sandbox server; these files are gitignored.
+function readLocalCandidateEmail() {
+  const readJson = (name) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(EXT_DIR, "shared", name), "utf8")) || {};
+    } catch (_) {
+      return {};
+    }
+  };
+  return readJson("local_secrets.json").portalEmail || readJson("local_evidence.json").identity?.email || "candidate@example.com";
+}
+const EXPECTED_CANDIDATE_EMAIL = readLocalCandidateEmail();
+
 // Chrome binary: override with CHROME_PATH, otherwise pick the platform default.
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -887,7 +900,7 @@ async function main() {
     if (
       gh.firstName !== "Raviteja" ||
       gh.lastName !== "Velanati" ||
-      gh.email !== "ravitejavelanati11@gmail.com" ||
+      gh.email !== EXPECTED_CANDIDATE_EMAIL ||
       gh.resumeFile !== "Raviteja_velanati_Anthropic.pdf" ||
       gh.resumeBytes < 1000 ||
       gh.workAuth !== "Yes" ||
@@ -941,7 +954,7 @@ async function main() {
     console.log("5. ✅ Workday Account Signup + Multi-Entry Autofill Verified:", JSON.stringify(wd, null, 2));
 
     if (
-      wd.portalEmail !== "ravitejavelanati11@gmail.com" ||
+      wd.portalEmail !== EXPECTED_CANDIDATE_EMAIL ||
       !wd.pwMatch ||
       !wd.pwVerifyMatch ||
       !wd.consentChecked ||
@@ -1344,7 +1357,7 @@ async function main() {
       !step2RegRes?.submitted ||
       step2SubVals?.firstName !== "Raviteja" ||
       step2SubVals?.lastName !== "Velanati" ||
-      !step2SubVals?.email?.includes("raviteja") ||
+      step2SubVals?.email !== EXPECTED_CANDIDATE_EMAIL ||
       step2SubVals?.resumeFile !== "Raviteja_velanati_Databricks.pdf"
     ) {
       throw new Error(`Step 2 Anti-Hang Regression failed: ${JSON.stringify({ step2RegRes, step2SubVals })}`);
@@ -1504,8 +1517,8 @@ async function main() {
       !authRegAudit?.createdAccountSuccess ||
       authRegAudit?.registrationFieldsFilled?.fn !== "Raviteja" ||
       authRegAudit?.registrationFieldsFilled?.ln !== "Velanati" ||
-      authRegAudit?.registrationFieldsFilled?.em !== "ravitejavelanati11@gmail.com" ||
-      authRegAudit?.registrationFieldsFilled?.em2 !== "ravitejavelanati11@gmail.com" ||
+      authRegAudit?.registrationFieldsFilled?.em !== EXPECTED_CANDIDATE_EMAIL ||
+      authRegAudit?.registrationFieldsFilled?.em2 !== EXPECTED_CANDIDATE_EMAIL ||
       authRegAudit?.registrationFieldsFilled?.co !== "United States" ||
       !authRegAudit?.registrationFieldsFilled?.tm ||
       authRegAudit?.submittedApp?.resumeFile !== "Raviteja_velanati_Cohere.pdf"
@@ -1542,7 +1555,7 @@ async function main() {
       msSsoHoldAudit?.navSignInTrapClicked !== false ||
       msSsoHoldAudit?.applyClicked !== true ||
       msSsoHoldAudit?.ssoProviderClicked !== "google" ||
-      msSsoHoldAudit?.oauthCompletedEmail !== "ravitejavelanati11@gmail.com" ||
+      msSsoHoldAudit?.oauthCompletedEmail !== EXPECTED_CANDIDATE_EMAIL ||
       msSsoHoldAudit?.privacyAccepted !== false
     ) {
       throw new Error(`Microsoft SSO consent hold gate failed: ${JSON.stringify({ msSsoHoldRes, msSsoHoldAudit })}`);
@@ -1587,12 +1600,12 @@ async function main() {
       msSsoAudit?.navSignInTrapClicked !== false ||
       msSsoAudit?.applyClicked !== true ||
       msSsoAudit?.ssoProviderClicked !== "google" ||
-      msSsoAudit?.oauthCompletedEmail !== "ravitejavelanati11@gmail.com" ||
+      msSsoAudit?.oauthCompletedEmail !== EXPECTED_CANDIDATE_EMAIL ||
       msSsoAudit?.privacyAccepted !== true ||
       msSsoAudit?.submitted !== true ||
       msSsoAudit?.finalValues?.firstName !== "Raviteja" ||
       msSsoAudit?.finalValues?.lastName !== "Velanati" ||
-      msSsoAudit?.finalValues?.email !== "ravitejavelanati11@gmail.com" ||
+      msSsoAudit?.finalValues?.email !== EXPECTED_CANDIDATE_EMAIL ||
       msSsoAudit?.finalValues?.resumeName !== "Raviteja_velanati_Microsoft.pdf" ||
       msSsoAudit?.finalValues?.workAuth !== "Yes"
     ) {
