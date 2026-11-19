@@ -648,6 +648,15 @@ const views = {
           <label>Require sponsorship<select name="requireSponsorship"><option value="Yes" ${w.requireSponsorship === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.requireSponsorship === "No" ? "selected" : ""}>No</option><option value="" ${!w.requireSponsorship ? "selected" : ""}>Not set</option></select></label>
           <label>Years experience<input name="yearsOfExperienceRange" value="${esc(p.yearsOfExperienceRange || "")}" placeholder="e.g. about 3 years"></label>
           <label class="span-2">Desired salary<input name="desiredSalaryDisplay" value="${esc(w.desiredSalaryDisplay || "")}" placeholder="e.g. $140,000 - $170,000"></label>
+        </div>`)}
+        ${section("Location & Work Preferences", `<p class="caption">Used for "Where are you located?", "Are you in the US?", office-days, relocation, and start-date questions. Leave a field blank and Jobify will ask you instead of guessing.</p><div class="form-grid">
+          <label>City<input name="city" value="${esc(p.city || "")}" autocomplete="address-level2"></label>
+          <label>State<input name="state" value="${esc(p.state || "")}" placeholder="e.g. Texas" autocomplete="address-level1"></label>
+          <label>State code<input name="stateCode" value="${esc(p.stateCode || "")}" placeholder="e.g. TX" maxlength="3"></label>
+          <label>Country<input name="country" value="${esc(p.country || "")}" placeholder="e.g. United States" autocomplete="country-name"></label>
+          <label>Office preference<select name="workArrangement">${[["", "Not set (ask me)"], ["Remote", "Remote only"], ["Hybrid", "Hybrid"], ["On-site", "On-site"], ["Hybrid / Remote / On-site", "Any (remote, hybrid or on-site)"]].map(([v, l]) => `<option value="${esc(v)}" ${(w.workArrangement || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          <label>Willing to relocate<select name="willingToRelocate">${[["", "Not set (ask me)"], ["Yes", "Yes"], ["No", "No"]].map(([v, l]) => `<option value="${v}" ${(w.willingToRelocate || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+          <label class="span-2">Earliest start<input name="earliestStartDate" value="${esc(w.earliestStartDate || "")}" placeholder="e.g. 2 weeks notice"></label>
         </div><div class="form-actions"><button class="btn primary" type="submit" ${canSave ? "" : "disabled"}>Save profile</button></div>`)}
       </form>`;
     } else if (state.profileTab === "experience") {
@@ -1528,14 +1537,22 @@ document.addEventListener("submit", async (event) => {
           headline: String(fd.get("headline") || "").trim(),
           linkedin: String(fd.get("linkedin") || "").trim(),
           github: String(fd.get("github") || "").trim(),
-          yearsOfExperienceRange: String(fd.get("yearsOfExperienceRange") || "").trim()
+          yearsOfExperienceRange: String(fd.get("yearsOfExperienceRange") || "").trim(),
+          city: String(fd.get("city") || "").trim(),
+          state: String(fd.get("state") || "").trim(),
+          stateCode: String(fd.get("stateCode") || "").trim().toUpperCase(),
+          country: String(fd.get("country") || "").trim(),
+          locationDisplay: [fd.get("city"), fd.get("stateCode") || fd.get("state")].map((v) => String(v || "").trim()).filter(Boolean).join(", ")
         },
         workAuthAndEEO: {
           ...(cur.workAuthAndEEO || {}),
           workAuthConfirmed: fd.get("workAuthConfirmed") === "true",
           visaStatus: String(fd.get("visaStatus") || "").trim(),
           requireSponsorship: String(fd.get("requireSponsorship") || "").trim(),
-          desiredSalaryDisplay: String(fd.get("desiredSalaryDisplay") || "").trim()
+          desiredSalaryDisplay: String(fd.get("desiredSalaryDisplay") || "").trim(),
+          workArrangement: String(fd.get("workArrangement") || "").trim(),
+          willingToRelocate: String(fd.get("willingToRelocate") || "").trim(),
+          earliestStartDate: String(fd.get("earliestStartDate") || "").trim()
         }
       };
       const resp = await extensionRequest("JOBIFY_WEB_UPDATE_PROFILE", { profile: updated });
