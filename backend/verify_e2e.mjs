@@ -1290,6 +1290,7 @@ async function main() {
                 <div class="field"><label for="input-gen-2">Last Name *</label><input id="input-gen-2" type="text" required /></div>
                 <div class="field"><label for="input-gen-3">Email Address *</label><input id="input-gen-3" type="email" required /></div>
                 <div class="field"><label for="input-gen-4">Phone Number *</label><input id="input-gen-4" type="tel" required /></div>
+                <div class="field"><label for="input-gen-res">Resume / CV (PDF) *</label><input id="input-gen-res" type="file" accept=".pdf" required /></div>
                 <button id="div-form-submit" data-jobify-submit="true" type="button">Submit Application</button>
               </main>
             \`;
@@ -1298,7 +1299,8 @@ async function main() {
                 firstName: document.getElementById("input-gen-1").value,
                 lastName: document.getElementById("input-gen-2").value,
                 email: document.getElementById("input-gen-3").value,
-                phone: document.getElementById("input-gen-4").value
+                phone: document.getElementById("input-gen-4").value,
+                resumeFile: document.getElementById("input-gen-res").files[0]?.name || null
               };
               const banner = document.createElement("div");
               banner.id = "submit-banner";
@@ -1342,7 +1344,8 @@ async function main() {
       !step2RegRes?.submitted ||
       step2SubVals?.firstName !== "Raviteja" ||
       step2SubVals?.lastName !== "Velanati" ||
-      !step2SubVals?.email?.includes("raviteja")
+      !step2SubVals?.email?.includes("raviteja") ||
+      step2SubVals?.resumeFile !== "Raviteja_velanati_Databricks.pdf"
     ) {
       throw new Error(`Step 2 Anti-Hang Regression failed: ${JSON.stringify({ step2RegRes, step2SubVals })}`);
     }
