@@ -1,0 +1,275 @@
+// Fetch, validate, merge and query live jobs. Network access is injected so the same code
+// runs in the extension, the local web app, the live checker and offline tests.
+import { JOB_SOURCES, sourceListUrl } from "./registry.js";
+import { buildJob, withCompatibilityFields } from "./normalize.js";
+import {
+  FeedError,
+  parseAshbyList,
+  parseGreenhouseDetail,
+  parseGreenhouseList,
+  parseLeverList,
+  parseSmartRecruitersDetail,
+  parseSmartRecruitersList,
+  parseWorkdayDetail,
+  parseWorkdayList
+} from "./parsers.js";
+import { evaluateJobMatch } from "../ats_analyzer.js";
+
+export const FEED_FRESH_MS = 15 * 60 * 1000;
+const TITLE_RE = /(engineer|developer|architect|scientist|researcher|member of technical staff|\bmts\b|\bswe\b|\bsde\b|technical lead)/i;
+const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical engineer|civil engineer|hardware|manufacturing|technician|solutions? consultant)/i;
+const MAX_PER_SOURCE = 60;
+const DETAILS_PER_SOURCE = 12;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function fetchJson(url, { fetchImpl = fetch, init = {}, timeoutMs = 10000, retries = 2, wait = sleep } = {}) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    if (attempt > 0) await wait(Math.min(4000, 500 * 2 ** (attempt - 1)));
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetchImpl(url, { ...init, signal: controller.signal });
+      if (!response.ok) {
+        const type = response.status === 429 ? "rate_limited" : response.status === 404 ? "not_found" : "http";
+        lastError = new FeedError(type, `HTTP ${response.status}`, response.status);
+        if (response.status === 429 || response.status >= 500) continue;
+        throw lastError;
+      }
+      try {
+        return await response.json();
+      } catch {
+        throw new FeedError("invalid_response", "Response was not valid JSON");
+      }
+    } catch (err) {
+      if (err instanceof FeedError && !["rate_limited", "http"].includes(err.type)) throw err;
+      if (err instanceof FeedError && err.httpStatus && err.httpStatus < 500 && err.httpStatus !== 429) throw err;
+      lastError = err instanceof FeedError ? err : new FeedError(err?.name === "AbortError" ? "timeout" : "network", err?.name === "AbortError" ? `Timed out after ${timeoutMs}ms` : String(err?.message || err));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError;
+}
+
+async function mapLimit(items, limit, worker) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await worker(items[index], index);
+      }
+    })
+  );
+  return results;
+}
+
+function isRelevant(raw) {
+  return TITLE_RE.test(raw.title) && !TITLE_EXCLUDE_RE.test(raw.title) && raw.locationScope !== "non_us";
+}
+
+function postedSortValue(raw) {
+  return new Date(raw.posted?.published || raw.posted?.updated || 0).getTime() || 0;
+}
+
+async function listRaw(source, http) {
+  const url = sourceListUrl(source);
+  if (source.type === "greenhouse") return parseGreenhouseList(await http(url));
+  if (source.type === "ashby") return parseAshbyList(await http(url));
+  if (source.type === "lever") return parseLeverList(await http(url));
+  if (source.type === "smartrecruiters") return parseSmartRecruitersList(await http(url), source);
+  const pages = [];
+  for (const offset of [0, 20, 40]) {
+    const payload = await http(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ appliedFacets: {}, limit: 20, offset, searchText: "Software Engineer" })
+    });
+    const page = parseWorkdayList(payload, source);
+    pages.push(...page);
+    if (page.length < 20) break;
+  }
+  return pages;
+}
+
+async function addDetails(raw, source, http) {
+  if (raw.descriptionText) return raw;
+  try {
+    let detail = null;
+    if (source.type === "greenhouse") detail = parseGreenhouseDetail(await http(`https://boards-api.greenhouse.io/v1/boards/${source.slug}/jobs/${raw.sourceJobId}`));
+    if (source.type === "smartrecruiters") detail = parseSmartRecruitersDetail(await http(raw.detailUrl));
+    if (source.type === "workday") detail = parseWorkdayDetail(await http(raw.detailUrl, { headers: { Accept: "application/json" } }));
+    if (!detail) return raw;
+    const merged = { ...raw, ...Object.fromEntries(Object.entries(detail).filter(([, value]) => value !== "" && value !== undefined)) };
+    merged.posted = { ...raw.posted, ...detail.posted };
+    return merged;
+  } catch (err) {
+    return { ...raw, detailError: err?.type || "network" };
+  }
+}
+
+export async function fetchSource(source, { fetchImpl = fetch, now = () => new Date(), timeoutMs = 10000, wait = sleep } = {}) {
+  const started = Date.now();
+  const http = (url, init = {}) => fetchJson(url, { fetchImpl, init, timeoutMs, wait });
+  const fetchedAt = new Date(now()).toISOString();
+  try {
+    const all = await listRaw(source, http);
+    const relevant = all.filter(isRelevant).sort((a, b) => postedSortValue(b) - postedSortValue(a)).slice(0, MAX_PER_SOURCE);
+    const enriched = await mapLimit(relevant, 3, (raw, index) => (index < DETAILS_PER_SOURCE ? addDetails(raw, source, http) : raw));
+    const jobs = enriched.filter((raw) => !raw.closed && raw.locationScope !== "non_us" && raw.url).map((raw) => buildJob(raw, source, fetchedAt));
+    return {
+      jobs,
+      health: {
+        sourceId: source.id,
+        source: source.type,
+        company: source.company,
+        status: all.length ? "ok" : "empty",
+        postingsSeen: all.length,
+        jobCount: jobs.length,
+        detailFailures: enriched.filter((raw) => raw.detailError).length,
+        latencyMs: Date.now() - started,
+        lastSuccessAt: fetchedAt,
+        lastError: all.length ? null : { type: "empty_board", message: "The board returned no postings", httpStatus: null }
+      }
+    };
+  } catch (err) {
+    return {
+      jobs: [],
+      health: {
+        sourceId: source.id,
+        source: source.type,
+        company: source.company,
+        status: "failed",
+        postingsSeen: 0,
+        jobCount: 0,
+        detailFailures: 0,
+        latencyMs: Date.now() - started,
+        lastSuccessAt: null,
+        lastError: { type: err?.type || "unknown", message: String(err?.message || err).slice(0, 200), httpStatus: err?.httpStatus || null }
+      }
+    };
+  }
+}
+
+function dedupeKey(job) {
+  const clean = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return `${clean(job.company)}|${clean(job.title)}|${clean(job.location)}`;
+}
+
+export function mergeJobs(results, previous = null, now = new Date()) {
+  const previousHealth = new Map((previous?.health || []).map((h) => [h.sourceId, h]));
+  const previousJobs = previous?.jobs || [];
+  const jobs = [];
+  const health = results.map(({ jobs: sourceJobs, health: item }) => {
+    if (item.status !== "failed") {
+      jobs.push(...sourceJobs);
+      return item;
+    }
+    const retained = previousJobs.filter((job) => job.sourceId === item.sourceId);
+    const stamp = new Date(now).toISOString();
+    jobs.push(...retained.map((job) => ({ ...job, staleSince: job.staleSince || stamp })));
+    return { ...item, lastSuccessAt: previousHealth.get(item.sourceId)?.lastSuccessAt || null, jobCount: retained.length, showingStaleJobs: retained.length > 0 };
+  });
+  const seen = new Set();
+  const unique = jobs.filter((job) => {
+    const keys = [`url:${job.url}`, `key:${dedupeKey(job)}`];
+    if (keys.some((key) => seen.has(key))) return false;
+    keys.forEach((key) => seen.add(key));
+    return true;
+  });
+  return { version: 2, fetchedAt: new Date(now).toISOString(), jobs: unique.map(withCompatibilityFields), health };
+}
+
+export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES, previous = null, now = () => new Date(), concurrency = 5, timeoutMs = 10000, wait = sleep } = {}) {
+  const results = await mapLimit(sources, concurrency, (source) => fetchSource(source, { fetchImpl, now, timeoutMs, wait }));
+  return mergeJobs(results, previous, now());
+}
+
+export function feedSummary(feed) {
+  const health = feed?.health || [];
+  return {
+    fetchedAt: feed?.fetchedAt || null,
+    total: feed?.jobs?.length || 0,
+    sources: health.length,
+    healthy: health.filter((h) => h.status === "ok").length,
+    failed: health.filter((h) => h.status !== "ok").map((h) => ({ sourceId: h.sourceId, company: h.company, error: h.lastError }))
+  };
+}
+
+const isAll = (value) => value === undefined || value === null || ["", "all", "any", "0"].includes(String(value).trim().toLowerCase());
+
+function matchesFilters(job, f) {
+  if (!isAll(f.platform) && !`${job.ats} ${job.source}`.toLowerCase().includes(String(f.platform).toLowerCase())) return false;
+  if (f.maxHoursAgo && Number(f.maxHoursAgo) > 0) {
+    if (job.postedAt.ageHours === null || job.postedAt.ageHours > Number(f.maxHoursAgo)) return false;
+  }
+  if (!isAll(f.sponsorship)) {
+    const wanted = String(f.sponsorship).toLowerCase();
+    const status = job.sponsorship.status;
+    if (/h-?1b|^sponsors?$|transfer|opt/.test(wanted) && status !== "sponsors") return false;
+    if (wanted === "not_blocked" && !["sponsors", "unknown"].includes(status)) return false;
+    if (wanted === "unknown" && status !== "unknown") return false;
+  }
+  if (!isAll(f.roleType) && !String(job.employmentType).toLowerCase().includes(String(f.roleType).toLowerCase().replace("full-time", "full"))) return false;
+  if (!isAll(f.workMode) && !String(job.workMode).toLowerCase().includes(String(f.workMode).toLowerCase())) return false;
+  if (!isAll(f.location) && !`${job.location} ${job.workMode}`.toLowerCase().includes(String(f.location).toLowerCase().replace("bay area", "san francisco"))) return false;
+  if (!isAll(f.experienceRange)) {
+    const max = Number(String(f.experienceRange).match(/(\d+)(?!.*\d)/)?.[1]);
+    if (job.minimumYears === null || (Number.isFinite(max) && job.minimumYears > max)) return false;
+  }
+  if (!isAll(f.degreeLevel) && !new RegExp(String(f.degreeLevel).replace(/[^a-z]/gi, ".?"), "i").test(job.description)) return false;
+  const q = String(f.query || "").trim().toLowerCase();
+  return !q || `${job.company} ${job.title} ${job.location} ${job.ats}`.toLowerCase().includes(q);
+}
+
+const scoreCache = new Map();
+let scoreCacheOwner = "";
+const MAX_SCORED_PER_QUERY = 220;
+
+function scoreOwner(profile, evidenceBank) {
+  return JSON.stringify([profile?.skills, profile?.preferences, evidenceBank?.version, evidenceBank?.evidence?.length, evidenceBank?.skills]);
+}
+
+function cachedScore(job, profile, evidenceBank) {
+  const key = `${job.id}:${job.description.length}:${job.sponsorship.status}`;
+  if (!scoreCache.has(key)) scoreCache.set(key, scoreJob(job, profile, evidenceBank));
+  return scoreCache.get(key);
+}
+
+export function scoreJob(job, profile = {}, evidenceBank = null) {
+  if (job.descriptionStatus !== "full") {
+    return { score: null, matched: [], gaps: [], blockers: [], note: "Full job description is not loaded yet." };
+  }
+  const result = evaluateJobMatch({ title: job.title, company: job.company, location: job.location, description: job.description }, profile, evidenceBank);
+  const blockers = [...(result.dealbreakers || [])];
+  if (job.sponsorship.status === "does_not_sponsor") blockers.unshift("Posting says it does not sponsor.");
+  if (job.sponsorship.status === "citizenship_or_clearance") blockers.unshift("Posting requires citizenship or clearance.");
+  return {
+    score: result.matchScore,
+    matched: (result.keywords?.matched || []).slice(0, 10).map((item) => item.keyword),
+    gaps: (result.gaps || []).slice(0, 8).map((gap) => gap.requirement || gap.canonical || String(gap)),
+    blockers: [...new Set(blockers)].slice(0, 5),
+    note: null
+  };
+}
+
+export function queryJobs(feed, filters = {}, profile = {}, evidenceBank = null) {
+  const limit = Number(filters.limit) || 140;
+  const owner = scoreOwner(profile, evidenceBank);
+  if (owner !== scoreCacheOwner) {
+    scoreCache.clear();
+    scoreCacheOwner = owner;
+  }
+  const newestFirst = (a, b) => (a.postedAt.ageHours ?? 1e9) - (b.postedAt.ageHours ?? 1e9);
+  const filtered = (feed?.jobs || []).filter((job) => matchesFilters(job, filters)).sort(newestFirst);
+  const scored = filtered.map((job, index) => {
+    const match = index < MAX_SCORED_PER_QUERY
+      ? cachedScore(job, profile, evidenceBank)
+      : { score: null, matched: [], gaps: [], blockers: [], note: "Open this job to score it." };
+    return { ...job, match, matchScore: match.score };
+  });
+  scored.sort((a, b) => (b.matchScore ?? -1) - (a.matchScore ?? -1) || newestFirst(a, b));
+  return scored.slice(0, limit);
+}

@@ -20,7 +20,10 @@ import {
   buildPureJsResumePdfBase64,
   formatCompanyResumeFileName
 } from "../extension/shared/pdf_generator.js";
-import { fetchPersonalizedRecommendations, STAFFING_AGENCIES_DIRECTORY } from "../extension/shared/job_feeds.js";
+import { STAFFING_AGENCIES_DIRECTORY } from "../extension/shared/job_feeds.js";
+import { JOB_SOURCES } from "../extension/shared/jobs/registry.js";
+import { queryJobs, refreshJobFeed } from "../extension/shared/jobs/pipeline.js";
+import { hasExactPostingUrl } from "../extension/shared/jobs/normalize.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const EXT_DIR = path.join(ROOT, "extension");
@@ -149,6 +152,24 @@ class CDPClient {
   }
 }
 
+// Deterministic feed for offline UI checks. It uses the production parser and is not a seeded live list.
+async function buildOfflineFixtureFeed() {
+  const now = new Date();
+  const jobs = Array.from({ length: 40 }, (_, index) => ({
+    id: 9000 + index,
+    title: `${index % 2 ? "Backend" : "Platform"} Software Engineer ${index + 1}`,
+    absolute_url: `https://job-boards.greenhouse.io/fixture/jobs/${9000 + index}`,
+    location: { name: index % 3 ? "San Francisco, CA" : "Remote - United States" },
+    first_published: new Date(now.getTime() - (index < 6 ? 1 : 12 + index) * 3600000).toISOString(),
+    content: `<p>Build Python, TypeScript, React and Docker services for production systems. ${index % 4 === 0 ? "A Master's degree is preferred." : ""} This fixture description is long enough to count as a complete posting for offline dashboard checks.</p>`
+  }));
+  return refreshJobFeed({
+    sources: [{ id: "greenhouse:fixture", type: "greenhouse", slug: "fixture", company: "Fixture Co" }],
+    fetchImpl: async () => Response.json({ jobs }),
+    now: () => now
+  });
+}
+
 async function main() {
   fs.rmSync(USER_DATA_DIR, { recursive: true, force: true });
   fs.mkdirSync(USER_DATA_DIR, { recursive: true });
@@ -190,7 +211,7 @@ async function main() {
     if (NEED_PART_A) {
     srv = spawn("python3", [path.join(ROOT, "backend/server.py")], {
       stdio: "pipe",
-      env: { ...process.env, JOBIFY_EXTRA_HOSTS: UNTRUSTED_TEST_HOST }
+      env: { ...process.env, JOBIFY_EXTRA_HOSTS: UNTRUSTED_TEST_HOST, JOBIFY_SEED_JOBS: "1" }
     });
     srv.stdout?.resume();
     srv.stderr?.resume();
@@ -255,6 +276,9 @@ async function main() {
 
     swCdp = new CDPClient(swTarget.webSocketDebuggerUrl);
     await swCdp.connect();
+    await swCdp.send("Runtime.enable", {}).catch(() => {});
+    const offlineFeed = await buildOfflineFixtureFeed();
+    await swCdp.eval(`chrome.storage.local.set({ jobify_job_feed_v2: ${JSON.stringify(offlineFeed)} })`, 30000);
 
     // The auth gates need a portal password. On a machine with no gitignored
     // shared/local_secrets.json, seed a throwaway sandbox-only value into this
@@ -2846,13 +2870,33 @@ async function main() {
     }, ["8", "9", "10", "11"]);
 
     await runSection("12", "Multi-Platform & 128 Staffing Agencies Feeds", async () => {
-    const liveJobs = await fetchPersonalizedRecommendations(DEFAULT_PROFILE, { category: "All", limit: 60 });
-    const filtered2hJobs = await fetchPersonalizedRecommendations(DEFAULT_PROFILE, { maxHoursAgo: 2, sponsorship: "H-1B Sponsor", limit: 40 });
-    console.log(
-      `12. ✅ Multi-Platform & 128 Staffing Agencies Feeds Verified: ${liveJobs.length} total matches, ${filtered2hJobs.length} ultra-fresh (<=2h H-1B) roles, ${STAFFING_AGENCIES_DIRECTORY.length} Staffing Agencies synced (e.g. #1 ${liveJobs[0]?.company} — ${liveJobs[0]?.title} [${liveJobs[0]?.matchScore}% Match])`
-    );
-    if (liveJobs.length < 30 || filtered2hJobs.length < 4 || STAFFING_AGENCIES_DIRECTORY.length !== 128) {
-      throw new Error(`Multi-platform live job feed or 128 staffing agencies assertion failed: live=${liveJobs.length} 2h=${filtered2hJobs.length} agencies=${STAFFING_AGENCIES_DIRECTORY.length}`);
+    const source = { id: "greenhouse:fixture", type: "greenhouse", slug: "fixture", company: "Fixture Co" };
+    const brokenSource = { id: "lever:broken", type: "lever", slug: "broken", company: "Broken Co" };
+    const fixtureFetch = async (url) => {
+      if (String(url).includes("api.lever.co")) return new Response("{}", { status: 404 });
+      if (String(url).includes("/jobs/101")) {
+        return Response.json({ content: "&lt;p&gt;Build Python services. We are unable to sponsor visas for this role. This paragraph provides the complete job description, responsibilities, and qualifications for the role.&lt;/p&gt;" });
+      }
+      return Response.json({ jobs: [{ id: 101, title: "Software Engineer", absolute_url: "https://job-boards.greenhouse.io/fixture/jobs/101", location: { name: "San Francisco, CA" }, first_published: "2026-11-18T10:00:00Z" }] });
+    };
+    const feed = await refreshJobFeed({ sources: [source, brokenSource], fetchImpl: fixtureFetch, now: () => new Date("2026-11-18T12:00:00Z"), wait: async () => {} });
+    const [job] = queryJobs(feed, {}, DEFAULT_PROFILE);
+    const failed = feed.health.find((h) => h.sourceId === brokenSource.id);
+    console.log(`12. ✅ Live job pipeline fixture verified: ${feed.jobs.length} real-format job, failure visible for ${failed?.sourceId}, ${JOB_SOURCES.length} registered sources, ${STAFFING_AGENCIES_DIRECTORY.length} staffing agencies`);
+    if (
+      feed.jobs.length !== 1 ||
+      job?.seeded !== false ||
+      !hasExactPostingUrl(job) ||
+      job.postedAt.kind !== "published" ||
+      job.sponsorship.status !== "does_not_sponsor" ||
+      !job.sponsorship.evidence ||
+      job.h1bSponsor !== false ||
+      failed?.status !== "failed" ||
+      failed?.lastError?.type !== "not_found" ||
+      JOB_SOURCES.length < 30 ||
+      STAFFING_AGENCIES_DIRECTORY.length !== 128
+    ) {
+      throw new Error(`Live job pipeline assertion failed: ${JSON.stringify({ job, health: feed.health })}`);
     }
     });
     }

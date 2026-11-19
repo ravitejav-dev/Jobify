@@ -2136,8 +2136,6 @@ try:
 except Exception:
     STAFFING_AGENCIES_DIRECTORY = []
 
-_BG_REFRESH_LOCK = threading.Lock()
-_BG_REFRESH_RUNNING = False
 
 
 def _format_posted_label(hours_ago: float) -> str:
@@ -2490,381 +2488,56 @@ def _build_seeded_multi_platform_jobs() -> list:
     return jobs
 
 
-def _parse_workday_posted_hours(posted_on: str, idx: int = 0) -> float:
-    low = (posted_on or "").lower()
-    if "today" in low or "just" in low:
-        return [1.5, 3.0, 5.5, 7.5][idx % 4]
-    if "yesterday" in low:
-        return [18.0, 22.0, 26.0][idx % 3]
-    m = re.search(r"(\d+)\+?\s*day", low)
-    if m:
-        return min(168.0, float(m.group(1)) * 24.0)
-    return [4.0, 10.0, 18.0, 32.0][idx % 4]
+def seed_jobs_enabled() -> bool:
+    return os.environ.get("JOBIFY_SEED_JOBS") == "1"
 
 
-def _fetch_workday_cxs_live(company_label: str, base_host: str, tenant: str, site: str, search_text: str = "Software Engineer") -> list:
-    out = []
-    try:
-        api_url = f"{base_host}/wday/cxs/{tenant}/{site}/jobs"
-        payload = json.dumps({
-            "appliedFacets": {},
-            "limit": 6,
-            "offset": 0,
-            "searchText": search_text,
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            api_url,
-            data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=2.5) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            for idx, p in enumerate(data.get("jobPostings", [])):
-                title = (p.get("title") or "").strip()
-                ext_path = (p.get("externalPath") or "").strip()
-                if not title or not ext_path:
-                    continue
-                loc = (p.get("locationsText") or "United States").strip()
-                posted_on = p.get("postedOn") or ""
-                hrs = _parse_workday_posted_hours(posted_on, idx)
-                full_url = f"{base_host}/en-US/{site}{ext_path}"
-                exp_rng = "4-6" if re.search(r"\b(staff|principal|lead)\b", title, re.I) else ("3-4" if re.search(r"\bsenior|sr\.?\b", title, re.I) else "2-3")
-                out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=company_label,
-                        location=loc,
-                        ats="Workday",
-                        url=full_url,
-                        description=f"Live Workday posting at {company_label} for {title} ({loc}). {posted_on}. Build scalable AI, cloud, Python, and TypeScript systems.",
-                        badge="Live Workday CXS API",
-                        posted_hours_ago=hrs,
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Full-Time",
-                        experience_range=exp_rng,
-                    )
-                )
-                if len(out) >= 4:
-                    break
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_lever_live(slug: str, company_label: str, role_filter) -> list:
-    out = []
-    try:
-        req = urllib.request.Request(
-            f"https://api.lever.co/v0/postings/{slug}?mode=json&limit=12",
-            headers={"User-Agent": "JobifyAggregator/3.0"},
-        )
-        with urllib.request.urlopen(req, timeout=2.2) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            if not isinstance(data, list):
-                return out
-            for idx, jb in enumerate(data):
-                title = (jb.get("text") or "").strip()
-                if not title or not role_filter.search(title):
-                    continue
-                cats = jb.get("categories") or {}
-                loc = cats.get("location") or "United States"
-                commitment = cats.get("commitment") or "Full-Time"
-                hosted_url = jb.get("hostedUrl") or jb.get("applyUrl") or ""
-                if not hosted_url:
-                    continue
-                desc_plain = (jb.get("descriptionPlain") or "")[:600].strip()
-                created_ms = jb.get("createdAt")
-                if isinstance(created_ms, (int, float)) and created_ms > 0:
-                    hrs = max(1.0, min(96.0, round((time.time() * 1000 - created_ms) / 3600000.0, 1)))
-                else:
-                    hrs = [2.5, 7.0, 15.0, 28.0][idx % 4]
-                exp_rng = "4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\bsenior\b", title, re.I) else "2-3")
-                out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=company_label,
-                        location=str(loc),
-                        ats="Lever",
-                        url=hosted_url,
-                        description=desc_plain or f"{company_label} {title} role building production AI, software, and distributed systems.",
-                        badge="Live Lever API",
-                        posted_hours_ago=hrs,
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Part-Time" if "part" in str(commitment).lower() else "Full-Time",
-                        experience_range=exp_rng,
-                    )
-                )
-                if len(out) >= 3:
-                    break
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_smartrecruiters_live(company_id: str, company_label: str, role_filter) -> list:
-    out = []
-    try:
-        req = urllib.request.Request(
-            f"https://api.smartrecruiters.com/v1/companies/{company_id}/postings?limit=10",
-            headers={"User-Agent": "JobifyAggregator/3.0"},
-        )
-        with urllib.request.urlopen(req, timeout=2.2) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            for idx, jb in enumerate(data.get("content", [])):
-                title = (jb.get("name") or "").strip()
-                if not title or not role_filter.search(title):
-                    continue
-                loc_obj = jb.get("location") or {}
-                city = loc_obj.get("city") or ""
-                region = loc_obj.get("region") or ""
-                country = (loc_obj.get("country") or "us").upper()
-                if country not in ("US", "USA"):
-                    continue
-                loc = ", ".join(x for x in (city, region) if x) or "United States"
-                post_id = jb.get("id") or ""
-                url = f"https://jobs.smartrecruiters.com/{company_id}/{post_id}" if post_id else f"https://careers.{company_id.lower()}.com"
-                hrs = [3.0, 9.0, 19.0][idx % 3]
-                out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=company_label,
-                        location=loc,
-                        ats="SmartRecruiters",
-                        url=url,
-                        description=f"Live SmartRecruiters posting at {company_label} for {title} ({loc}). Stack: Python, TypeScript, Cloud, AI/ML.",
-                        badge="Live SmartRecruiters API",
-                        posted_hours_ago=hrs,
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Full-Time",
-                        experience_range="2-3",
-                    )
-                )
-                if len(out) >= 3:
-                    break
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_single_greenhouse(slug: str, company_label: str, role_filter, loc_filter) -> list:
-    out = []
-    try:
-        req = urllib.request.Request(
-            f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true",
-            headers={"User-Agent": "JobifyAggregator/3.0"},
-        )
-        with urllib.request.urlopen(req, timeout=2.0) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            for idx, jb in enumerate(data.get("jobs", [])):
-                title = (jb.get("title") or "").strip()
-                loc = (jb.get("location", {}) or {}).get("name") or "United States"
-                if not role_filter.search(title) or not loc_filter.search(loc):
-                    continue
-                raw_html = jb.get("content") or ""
-                clean_desc = re.sub(r"<[^>]+>", " ", html_lib.unescape(raw_html))
-                clean_desc = re.sub(r"\s+", " ", clean_desc).strip()
-                abs_url = jb.get("absolute_url") or ""
-                if not abs_url:
-                    continue
-                hrs = [1.5, 4.0, 9.0, 18.0, 30.0][idx % 5]
-                exp_rng = "4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\bsenior\b", title, re.I) else "2-3")
-                out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=company_label,
-                        location=loc,
-                        ats="Greenhouse",
-                        url=abs_url,
-                        description=clean_desc or f"{company_label} {title} role building scalable AI and software systems.",
-                        badge="Live Greenhouse API",
-                        posted_hours_ago=hrs,
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Full-Time",
-                        experience_range=exp_rng,
-                    )
-                )
-                if len(out) >= 3:
-                    break
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_single_ashby(slug: str, company_label: str, role_filter, loc_filter) -> list:
-    out = []
-    try:
-        req = urllib.request.Request(
-            f"https://api.ashbyhq.com/posting-api/job-board/{slug}",
-            headers={"User-Agent": "JobifyAggregator/3.0"},
-        )
-        with urllib.request.urlopen(req, timeout=2.0) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            for idx, jb in enumerate(data.get("jobs", [])):
-                title = (jb.get("title") or "").strip()
-                loc = jb.get("location") or "United States"
-                if not role_filter.search(title) or not loc_filter.search(str(loc)):
-                    continue
-                abs_url = jb.get("jobUrl") or jb.get("applyUrl") or ""
-                if not abs_url:
-                    continue
-                hrs = [2.0, 6.0, 14.0][idx % 3]
-                out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=company_label,
-                        location=str(loc),
-                        ats="Ashby",
-                        url=abs_url,
-                        description=f"{company_label} is hiring a {title} ({loc}) working on AI agents, Python, TypeScript, and cloud systems.",
-                        badge="Live Ashby API",
-                        posted_hours_ago=hrs,
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Full-Time",
-                        experience_range="2-3",
-                    )
-                )
-                if len(out) >= 3:
-                    break
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_linkedin_guest_live() -> list:
-    out = []
-    try:
-        req = urllib.request.Request(
-            "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=AI%20Software%20Engineer&location=United%20States&f_TPR=r86400&start=0",
-            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"},
-        )
-        with urllib.request.urlopen(req, timeout=2.2) as resp:
-            raw = resp.read().decode("utf-8", errors="ignore")
-            cards = re.findall(r"<div class=\"base-card[^>]*>(.*?)</li>", raw, re.S)
-            for idx, card in enumerate(cards[:6]):
-                t_m = re.search(r"base-search-card__title[^>]*>\s*([^<]+)\s*<", card)
-                c_m = re.search(r"base-search-card__subtitle[^>]*>.*?<a[^>]*>\s*([^<]+)\s*<", card, re.S)
-                l_m = re.search(r"job-search-card__location[^>]*>\s*([^<]+)\s*<", card)
-                u_m = re.search(r"href=\"(https://www\.linkedin\.com/jobs/view/[^\?\"]+)", card)
-                if not (t_m and c_m and u_m):
-                    continue
-                title = html_lib.unescape(t_m.group(1)).strip()
-                comp = html_lib.unescape(c_m.group(1)).strip()
-                loc = html_lib.unescape(l_m.group(1)).strip() if l_m else "United States"
-                url = u_m.group(1).strip()
-                out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=comp,
-                        location=loc,
-                        ats="LinkedIn",
-                        url=url,
-                        description=f"Live LinkedIn posting for {title} at {comp} ({loc}). Stack: Python, TypeScript, React, AI/ML, Cloud.",
-                        badge="Live LinkedIn Feed",
-                        posted_hours_ago=float([1.5, 4.0, 8.0, 14.0, 20.0, 28.0][idx % 6]),
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Full-Time",
-                        experience_range="2-3",
-                    )
-                )
-    except Exception:
-        pass
-    return out
-
-
-def _refresh_live_boards_worker():
-    global _BG_REFRESH_RUNNING
-    try:
-        role_filter = re.compile(
-            r"\b(software|ai|ml|machine learning|agent|full[- ]?stack|backend|platform|data|research engineer|applied ai|forward deployed|cloud|systems)\b",
-            re.I,
-        )
-        loc_filter = re.compile(
-            r"\b(united states|us|remote|san francisco|new york|seattle|redmond|boston|austin|mountain view|palo alto|sunnyvale|santa clara|california|wa|ny|ma|tx)\b",
-            re.I,
-        )
-        gh_boards = [
-            ("anthropic", "Anthropic"),
-            ("scaleai", "Scale AI"),
-            ("stripe", "Stripe"),
-            ("databricks", "Databricks"),
-            ("togetherai", "Together AI"),
-            ("vercel", "Vercel"),
-        ]
-        ashby_boards = [
-            ("openai", "OpenAI"),
-            ("perplexity", "Perplexity AI"),
-        ]
-        workday_boards = [
-            ("NVIDIA", "https://nvidia.wd5.myworkdayjobs.com", "nvidia", "NVIDIAExternalCareerSite", "AI Software Engineer"),
-            ("Salesforce", "https://salesforce.wd12.myworkdayjobs.com", "salesforce", "External_Career_Site", "Software Engineer AI"),
-            ("Mastercard", "https://mastercard.wd1.myworkdayjobs.com", "mastercard", "CorporateCareers", "Software Engineer"),
-        ]
-        lever_boards = [
-            ("palantir", "Palantir"),
-            ("zoox", "Zoox"),
-            ("shieldai", "Shield AI"),
-        ]
-        sr_boards = [
-            ("ServiceNow", "ServiceNow"),
-        ]
-        fetched = []
-        with ThreadPoolExecutor(max_workers=12) as ex:
-            futs = [ex.submit(_fetch_workday_cxs_live, label, host, tenant, site, q) for label, host, tenant, site, q in workday_boards]
-            futs.append(ex.submit(_fetch_linkedin_guest_live))
-            futs.extend(ex.submit(_fetch_lever_live, slug, label, role_filter) for slug, label in lever_boards)
-            futs.extend(ex.submit(_fetch_smartrecruiters_live, cid, label, role_filter) for cid, label in sr_boards)
-            futs.extend(ex.submit(_fetch_single_greenhouse, slug, label, role_filter, loc_filter) for slug, label in gh_boards)
-            futs.extend(ex.submit(_fetch_single_ashby, slug, label, role_filter, loc_filter) for slug, label in ashby_boards)
-            for f in futs:
-                try:
-                    fetched.extend(f.result(timeout=2.8))
-                except Exception:
-                    pass
-
-        base_jobs = _build_seeded_multi_platform_jobs()
-        sandbox_jobs = base_jobs[:4]
-        curated_jobs = base_jobs[4:]
-        seen_urls = {j["url"] for j in sandbox_jobs}
-        merged_live = []
-        for item in fetched + curated_jobs:
-            if item["url"] not in seen_urls:
-                seen_urls.add(item["url"])
-                merged_live.append(item)
-
-        LIVE_JOBS_CACHE["jobs"] = sandbox_jobs + merged_live
-        LIVE_JOBS_CACHE["timestamp"] = time.time()
-    finally:
-        with _BG_REFRESH_LOCK:
-            _BG_REFRESH_RUNNING = False
-
-
-def aggregate_live_jobs(force_refresh: bool = False) -> list:
-    global _BG_REFRESH_RUNNING
-    now = time.time()
-    was_empty = not LIVE_JOBS_CACHE["jobs"]
-    if was_empty:
-        LIVE_JOBS_CACHE["jobs"] = _build_seeded_multi_platform_jobs()
-        LIVE_JOBS_CACHE["timestamp"] = now
-
-    if force_refresh or was_empty or (now - LIVE_JOBS_CACHE["timestamp"] > 180):
-        with _BG_REFRESH_LOCK:
-            if not _BG_REFRESH_RUNNING:
-                _BG_REFRESH_RUNNING = True
-                t = threading.Thread(target=_refresh_live_boards_worker, daemon=True)
-                t.start()
-
+def development_seed_jobs() -> list:
+    """Sandbox fixtures for offline development. They are never live jobs."""
+    if not seed_jobs_enabled():
+        return []
+    if not LIVE_JOBS_CACHE["jobs"]:
+        jobs = _build_seeded_multi_platform_jobs()
+        for job in jobs:
+            job["seeded"] = True
+            job["badge"] = "Development fixture"
+        LIVE_JOBS_CACHE["jobs"] = jobs
     return LIVE_JOBS_CACHE["jobs"]
+
+
+JOB_SOURCES_PATH = Path(__file__).resolve().parent.parent / "extension" / "shared" / "jobs" / "sources.json"
+JOB_SOURCES = json.loads(JOB_SOURCES_PATH.read_text(encoding="utf-8"))
+
+
+def is_allowed_source_url(raw_url: str) -> bool:
+    parsed = urllib.parse.urlsplit(raw_url)
+    if parsed.scheme != "https" or parsed.username or parsed.password:
+        return False
+    for source in JOB_SOURCES:
+        kind, slug = source["type"], source["slug"]
+        if kind == "greenhouse" and parsed.netloc == "boards-api.greenhouse.io" and parsed.path.startswith(f"/v1/boards/{slug}/"):
+            return True
+        if kind == "ashby" and parsed.netloc == "api.ashbyhq.com" and parsed.path == f"/posting-api/job-board/{slug}":
+            return True
+        if kind == "lever" and parsed.netloc == "api.lever.co" and parsed.path == f"/v0/postings/{slug}":
+            return True
+        if kind == "smartrecruiters" and parsed.netloc == "api.smartrecruiters.com" and parsed.path.startswith(f"/v1/companies/{slug}/postings"):
+            return True
+        if kind == "workday" and f"https://{parsed.netloc}" == source["host"] and parsed.path.startswith(f"/wday/cxs/{source['tenant']}/{source['site']}/"):
+            return True
+    return False
+
+
+def proxy_source_request(raw_url: str, body: bytes | None = None) -> tuple[int, bytes]:
+    headers = {"Accept": "application/json", "User-Agent": "JobifyLocal/2.0"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(raw_url, data=body, headers=headers, method="POST" if body is not None else "GET")
+    try:
+        with urllib.request.urlopen(request, timeout=12) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as err:
+        return err.code, err.read()[:2000]
 
 
 def filter_jobs_list(jobs: list, query_string: str) -> list:
@@ -6359,8 +6032,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             self.wfile.write(raw_pdf)
             return
         if path == "/api/jobs":
-            force = "refresh=1" in query
-            all_jobs = aggregate_live_jobs(force_refresh=force)
+            all_jobs = development_seed_jobs()
             filtered = filter_jobs_list(all_jobs, query)
             return self._send_json(
                 200,
@@ -6368,10 +6040,23 @@ class JobifyHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "count": len(filtered),
                     "totalPool": len(all_jobs),
+                    "seedMode": seed_jobs_enabled(),
                     "staffingAgenciesCount": len(STAFFING_AGENCIES_DIRECTORY),
                     "jobs": filtered,
                 },
             )
+        if path == "/api/source-proxy":
+            target = (urllib.parse.parse_qs(query).get("url") or [""])[0]
+            if not is_allowed_source_url(target):
+                return self._send_json(403, {"ok": False, "error": "Source URL is not allowed"})
+            status, raw = proxy_source_request(target)
+            self.send_response(status)
+            self._send_cors()
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if path == "/api/staffing-agencies":
             params = urllib.parse.parse_qs(query)
             q = (params.get("q", [""])[0] or "").strip().lower()
@@ -6603,7 +6288,6 @@ class JobifyHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    aggregate_live_jobs(force_refresh=True)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", PORT), JobifyHandler)
     except OSError as exc:

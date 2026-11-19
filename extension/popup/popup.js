@@ -205,7 +205,7 @@ async function initPopup() {
           ats: pageCtx?.pageMeta?.ats || "Web",
           url: tab.url,
           status: "Bookmarked",
-          matchScore: pageCtx?.analysis?.match?.matchScore || 85
+          matchScore: pageCtx?.analysis?.match?.matchScore ?? null
         }
       }
     });
