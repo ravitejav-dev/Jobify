@@ -262,6 +262,21 @@
     return /attach/i.test(label) || fileInputCount === 1;
   }
 
+  // Generic upload widgets ("File Upload", "Choose a file or drop it here", "Attach").
+  const GENERIC_UPLOAD_RE =
+    /file\s*upload|upload\s*(?:a\s*|your\s*)?file|choose\s*(?:a\s*)?file|drop\s*(?:it|files?|here)|drag\s*(?:and|&|n)\s*drop|browse|\battach/i;
+
+  // Pick the inputs that should receive the resume. Explicitly labelled resume inputs win;
+  // when a form only has generic upload widgets, the first one that is not a cover
+  // letter / transcript / other document is the resume (the ATS lists resume first).
+  function selectResumeFileInputs(fileInputs = [], labelOf = (fi) => getFieldContext(fi).fullLabel) {
+    const labels = fileInputs.map((fi) => String(labelOf(fi) || "").toLowerCase());
+    const chosen = fileInputs.filter((_, i) => isResumeUploadLabel(labels[i], fileInputs.length));
+    if (chosen.length) return chosen;
+    const idx = labels.findIndex((l) => GENERIC_UPLOAD_RE.test(l) && !NON_RESUME_UPLOAD_RE.test(l));
+    return idx >= 0 ? [fileInputs[idx]] : [];
+  }
+
   function looksLikeNonResumeUpload(text = "") {
     return NON_RESUME_UPLOAD_RE.test(text) && !EXPLICIT_RESUME_UPLOAD_RE.test(text);
   }
@@ -1510,7 +1525,7 @@
     if (!label) return { matched: false };
 
     const isQuestion =
-      /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+      /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\s+(?:visa|authori[sz]ation))\w*|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
         label
       );
     if (!isQuestion) return { matched: false };
@@ -1594,7 +1609,7 @@
       };
     }
 
-    if (/\b(sponsorship|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status)\b/i.test(label)) {
+    if (/\b(sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work|employment)\w*|immigration\s+(?:case|petition|sponsorship|benefit)|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status)\b/i.test(label)) {
       const ans = requiresSponsorship ? "Yes" : "No";
       return {
         matched: true,
@@ -1641,6 +1656,19 @@
     const listSaved = savedAnswers?.length ? savedAnswers : profile?.savedAnswers || [];
     if (!q) return null;
 
+    // In-office / anchor-day attendance: answer only from the saved work arrangement.
+    if (
+      !/sponsor|visa|authori[sz]|citizen|immigration|h-?1b|green\s*card|legally/i.test(q) &&
+      /\banchor\s+days?\b|work\s+from\s+(?:our|the)\s+offices?|in[- ]?office|on[- ]?site|come\s+(?:in)?to\s+the\s+office|days?\s+(?:per|a)\s+week\s+in|\bhybrid\b/i.test(q)
+    ) {
+      const arr = String(eeo.workArrangement || "").toLowerCase();
+      if (/hybrid|on-?site|in-?office|office|flexible|any/.test(arr)) return ["Yes"];
+      if (/^remote(?:\s+only)?$/.test(arr)) return ["No"];
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      return null;
+    }
     const waClass = classifyWorkAuthorizationQuestion(cleanLabel || labelRaw, eeo, { hasOptions: true });
     if (waClass.matched) {
       if (waClass.action === "hold") {
@@ -1675,11 +1703,20 @@
     }
 
     if (
-      /previously\s*(worked|employed|contracted|interned)|former\s*(employee|contractor|intern|worker)|currently\s*(employed|working)\s*(at|by|for)|relativ|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor|\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student|hispanic|latino|transgender|disabil|veteran/i.test(
+      /previously\s*(?:been\s+)?(worked|employed|contracted|interned)|ever\s+been\s+employed\s+by|former\s*(employee|contractor|intern|worker)|currently\s*(employed|working)\s*(at|by|for)|relativ|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor|\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student|hispanic|latino|transgender|disabil|veteran/i.test(
         q
       )
     ) {
       return ["No"];
+    }
+    // "Are you currently located in the US?" -> from the profile's saved country only.
+    if (/\b(?:currently\s+)?(?:located|based|living|residing|reside)\s+in\s+the\s+(?:u\.?s\.?a?|united\s+states)\b/i.test(q)) {
+      const country = String(profile?.personal?.country || "").trim();
+      if (country) {
+        return [/^(?:us|usa|u\.s\.a?\.?|united\s+states(?:\s+of\s+america)?)$/i.test(country) ? "Yes" : "No"];
+      }
+      if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      return null;
     }
     // Unknown question (e.g. "Do you have a PhD?", "Willing to relocate?"): guessing
     // "Yes" could submit a false attestation. Leave it for the user instead.
@@ -1831,7 +1868,7 @@
       return waClass.candidates || (waClass.answer ? [waClass.answer] : { skip: true });
     }
     if (
-      /previously\s*(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i.test(
+      /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i.test(
         pLow
       )
     ) {
@@ -2023,7 +2060,8 @@
     if (
       /candidate[_ -]?location|current\s*location|location\s*\(city\)|where\s*are\s*you\s*(currently\s*)?(based|located)|^location\s*\*?$/i.test(
         combinedLow
-      )
+      ) ||
+      /^\s*(?:current\s+)?location\s*\*?\s*$/i.test(pLow)
     ) {
       return [`${p.city}, ${p.state}`, p.locationDisplay, `${p.city}, ${p.stateCode}`];
     }
@@ -2452,11 +2490,7 @@
     let hasResumeInput = false;
     for (const d of docs) {
       const fileInputs = queryAllDeep(d, "input[type='file']").filter(isActionableFileInput);
-      const resumeInputs = fileInputs.filter((fi) => {
-        const ctx = getFieldContext(fi);
-        const lbl = ctx.fullLabel.toLowerCase();
-        return isResumeUploadLabel(lbl, fileInputs.length);
-      });
+      const resumeInputs = selectResumeFileInputs(fileInputs);
       if (resumeInputs.length > 0) {
         hasResumeInput = true;
         for (const fi of resumeInputs) {
@@ -6288,6 +6322,7 @@
     let resumeAttachFailed = false;
     let attachedCover = false;
     let expectedResumeName = "";
+    const resumeTargets = new Set(selectResumeFileInputs(fileInputs));
     for (const fi of fileInputs) {
       const ctx = getFieldContext(fi);
       const lbl = ctx.fullLabel.toLowerCase();
@@ -6301,7 +6336,7 @@
             await reportStep(`Cover Letter PDF (${coverLetterPdfPayload.fileName})`);
           }
         }
-      } else if (isResumeUploadLabel(lbl, fileInputs.length)) {
+      } else if (resumeTargets.has(fi)) {
         if (resumePdfPayload?.base64 && (forceOverwrite || !fi.files?.length)) {
           const attachFileName =
             /\.pdf$/i.test(resumePdfPayload.fileName || "") &&
@@ -7373,6 +7408,7 @@
     collectLiveFormDiagnostics,
     attachBase64PdfToInput,
     detectResumeAttachmentState,
+    selectResumeFileInputs,
     autofillPortalAuth,
     performAutonomousAuth,
     findGuestOrSkipAuthButton,
