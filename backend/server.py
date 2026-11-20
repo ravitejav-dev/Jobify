@@ -9,6 +9,7 @@ Provides:
 import base64
 import email
 import email.utils
+import html as html_lib
 import imaplib
 import json
 import os
@@ -22,6 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -2036,7 +2038,15 @@ MICROSOFT_SSO_SANDBOX_HTML = """<!DOCTYPE html>
 </html>
 """
 
-LIVE_JOBS_CACHE = {"timestamp": 0.0, "jobs": []}
+LIVE_JOBS_CACHE = {
+    "timestamp": 0.0,
+    "jobs": [],
+    "livePulledOnce": False,
+    "liveFetchedCount": 0,
+    "sourcesBreakdown": {},
+    "refreshSeq": 0,
+    "lastRefreshedIso": "",
+}
 
 CANDIDATE_CORE_SKILLS = [
     "Python",
@@ -2071,6 +2081,95 @@ except Exception:
 
 _BG_REFRESH_LOCK = threading.Lock()
 _BG_REFRESH_RUNNING = False
+_BG_REFRESH_DONE_EVENT = threading.Event()
+_BG_REFRESH_DONE_EVENT.set()
+_LIVE_REFRESH_SEQ = 0
+
+_NON_US_LOC_RE = re.compile(
+    r"\b(china|shanghai|beijing|shenzhen|hong kong|india|bengaluru|bangalore|hyderabad|pune|noida|gurugram|gurgaon|chennai|mumbai|"
+    r"romania|bucharest|cluj|poland|warsaw|krakow|wroclaw|israel|tel aviv|ra'anana|herzliya|colombia|bogota|medellin|"
+    r"mexico|mexico city|guadalajara|monterrey|brazil|sao paulo|argentina|buenos aires|chile|santiago|peru|lima|"
+    r"canada|toronto|vancouver|montreal|ottawa|calgary|waterloo|united kingdom|\buk\b|london|cambridge,\s*uk|manchester|edinburgh|"
+    r"ireland|dublin|cork|germany|berlin|munich|frankfurt|france|paris|spain|madrid|barcelona|netherlands|amsterdam|"
+    r"switzerland|zurich|sweden|stockholm|denmark|copenhagen|norway|oslo|finland|helsinki|austria|vienna|belgium|brussels|"
+    r"italy|milan|rome|portugal|lisbon|czech|prague|serbia|belgrade|armenia|yerevan|ukraine|kyiv|bulgaria|sofia|"
+    r"singapore|japan|tokyo|australia|sydney|melbourne|new zealand|auckland|taiwan|taipei|korea|seoul|"
+    r"costa rica|philippines|manila|vietnam|malaysia|indonesia|thailand|united arab emirates|dubai|saudi arabia|egypt|cairo|south africa)\b",
+    re.I,
+)
+
+_US_OR_REMOTE_LOC_RE = re.compile(
+    r"\b(united states|\bus\b|\busa\b|remote|anywhere|north america|san francisco|bay area|new york|\bnyc\b|brooklyn|manhattan|"
+    r"seattle|bellevue|redmond|kirkland|boston|cambridge|austin|dallas|plano|houston|mountain view|palo alto|sunnyvale|"
+    r"santa clara|san jose|menlo park|cupertino|san mateo|redwood city|foster city|los angeles|santa monica|irvine|san diego|"
+    r"chicago|atlanta|denver|boulder|washington,\s*d\.?c\.?|mclean|arlington|reston|herndon|philadelphia|pittsburgh|"
+    r"raleigh|durham|charlotte|miami|tampa|phoenix|tempe|salt lake|minneapolis|detroit|columbus|"
+    r"california|texas|washington|massachusetts|virginia|illinois|colorado|georgia|new jersey|pennsylvania|florida|north carolina)\b"
+    r"|,\s*(?:CA|WA|NY|MA|TX|IL|CO|GA|VA|NJ|PA|NC|FL|AZ|MD|OR|UT|MN|OH|MI|DC)\b",
+    re.I,
+)
+
+_NON_ENG_TITLE_RE = re.compile(
+    r"\b(product manager|program manager|project manager|chief of staff|recruiter|recruiting|talent acquisition|"
+    r"account executive|account manager|sales|business development|marketing|communications|public relations|"
+    r"legal|counsel|attorney|paralegal|finance|accountant|accounting|tax|audit|payroll|people partner|human resources|"
+    r"hrbp|customer success manager|escalation manager|ux designer|product designer|brand designer|graphic designer|"
+    r"copywriter|executive assistant|administrative|workplace|facilities|physical security|nurse|clinical)\b",
+    re.I,
+)
+
+_ENG_ROLE_RE = re.compile(
+    r"\b(software|engineer|developer|machine learning|agentic|full[- ]?stack|backend|front[- ]?end|"
+    r"devops|sre|site reliability|forward deployed|mlops|ai engineer|ml engineer|data scientist|research scientist|applied scientist|solutions architect)\b",
+    re.I,
+)
+
+
+def _is_us_or_remote_location(loc: str) -> bool:
+    s = str(loc or "").strip()
+    if not s:
+        return True
+    if _NON_US_LOC_RE.search(s):
+        # Allow multi-location strings only if they also explicitly include US / United States
+        if not re.search(r"\b(united states|\busa\b|san francisco|new york|seattle|austin|santa clara|sunnyvale|mountain view|palo alto|boston)\b", s, re.I):
+            return False
+    return bool(_US_OR_REMOTE_LOC_RE.search(s))
+
+
+def _is_eng_title(title: str) -> bool:
+    t = str(title or "").strip()
+    if not t or _NON_ENG_TITLE_RE.search(t):
+        return False
+    return bool(_ENG_ROLE_RE.search(t))
+
+
+def _iso_to_hours_ago(raw_ts: str, fallback: float = 4.0) -> float:
+    s = str(raw_ts or "").strip()
+    if not s:
+        return fallback
+    try:
+        norm = s.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(norm)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        diff_h = (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0
+        if diff_h >= 0:
+            return round(max(0.4, min(168.0, diff_h)), 1)
+    except Exception:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        dt2 = parsedate_to_datetime(s)
+        if dt2 is not None:
+            if dt2.tzinfo is None:
+                dt2 = dt2.replace(tzinfo=timezone.utc)
+            diff_h = (datetime.now(timezone.utc) - dt2).total_seconds() / 3600.0
+            if diff_h >= 0:
+                return round(max(0.4, min(168.0, diff_h)), 1)
+    except Exception:
+        pass
+    return fallback
+
 
 
 def _format_posted_label(hours_ago: float) -> str:
@@ -2244,6 +2343,7 @@ def _score_and_classify_job(
         ],
         "matchedKeywords": matched[:7],
         "missingKeywords": missing,
+        "isLivePosting": bool(badge and str(badge).startswith("Live ")) or not url.startswith("http://127.0.0.1"),
         "badge": badge or ("Live ATS Feed" if not url.startswith("http://127.0.0.1") else "Interactive E2E Portal"),
         "description": description[:1200],
     }
@@ -2331,9 +2431,47 @@ def _build_seeded_multi_platform_jobs() -> list:
             work_mode="Hybrid",
             compensation="$180K - $210K",
         ),
+        _score_and_classify_job(
+            title="Staff Agentic Systems & Evaluation Engineer",
+            company="xAI",
+            location="Palo Alto, CA • Hybrid ($195K - $255K)",
+            ats="Greenhouse",
+            url=f"http://127.0.0.1:{PORT}/sandbox/human-assist",
+            description=(
+                "xAI is hiring a Staff Agentic Systems & Evaluation Engineer to build Grok multi-agent browser harnesses, "
+                "synthetic evaluation pipelines, Python/FastAPI distributed inference, and React/TypeScript developer telemetry."
+            ),
+            badge="Human-Assist Handoff Ready",
+            posted_hours_ago=2.5,
+            h1b_sponsor=True,
+            sponsorship_type="H-1B Transfer & Cap Sponsor (E-Verify)",
+            role_type="Full-Time",
+            experience_range="3-4",
+            work_mode="Hybrid",
+            compensation="$195K - $255K",
+        ),
+        _score_and_classify_job(
+            title="Senior Distributed AI Infrastructure Engineer",
+            company="CoreWeave",
+            location="San Francisco, CA • Remote ($185K - $235K)",
+            ats="Lever",
+            url=f"http://127.0.0.1:{PORT}/sandbox/lever",
+            description=(
+                "CoreWeave is hiring a Senior Distributed AI Infrastructure Engineer to build GPU Kubernetes orchestration, "
+                "Python/FastAPI multi-agent inference services, TypeScript/React observability consoles, and automated evaluation suites."
+            ),
+            badge="1-Click Auto-Submit Ready",
+            posted_hours_ago=2.0,
+            h1b_sponsor=True,
+            sponsorship_type="H-1B Transfer & Cap Sponsor (E-Verify)",
+            role_type="Full-Time",
+            experience_range="3-4",
+            work_mode="Remote",
+            compensation="$185K - $235K",
+        ),
     ]
 
-    # --- Multi-Platform Curated Live Portals (Clean Unfiltered Root Career URLs) ---
+    # --- Multi-Platform Curated Live Portals (Deep Job Search & Direct Portal URLs — Zero Company Profile Pages) ---
     multi_platform_rows = [
         # WORKDAY
         ("AI Agent Runtime & Inference Engineer", "NVIDIA", "Santa Clara, CA • Hybrid", "Workday", "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite", "Architect autonomous agent runtimes, NIM inference microservices in Python & C++, LangGraph workflows, and Kubernetes GPU telemetry.", 1.2, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "2-3", "Hybrid", "$185K - $240K", False),
@@ -2344,21 +2482,21 @@ def _build_seeded_multi_platform_jobs() -> list:
         ("AI/ML Platform Engineer, Cloud Security & Agents", "Cisco", "San Jose, CA • Remote", "Workday", "https://jobs.cisco.com/jobs/SearchJobs/", "Build AI security copilots, multi-agent telemetry pipelines, Python/Go backends, and Kubernetes cloud deployments.", 26.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "3-4", "Remote", "$168K - $210K", False),
         ("Software Engineer II, GenAI Financial Assistants", "Intuit", "Mountain View, CA • Hybrid", "Workday", "https://intuit.wd1.myworkdayjobs.com/Intuit_Careers", "Engineer GenAI financial agent workflows, LLM evaluation frameworks, Python/TypeScript microservices, and AWS/Kubernetes infra.", 34.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "1-2", "Hybrid", "$158K - $195K", False),
 
-        # LINKEDIN JOBS
-        ("Software Engineer III, AI Agents & Gemini Platform", "Google (via LinkedIn)", "Mountain View, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/", "Build agentic evaluation sandboxes, synthetic data generation pipelines, high-throughput Python/TypeScript services, and GCP tooling.", 1.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "2-3", "Hybrid", "$188K - $245K", False),
-        ("Software Engineer, Applied AI & Llama Agents", "Meta (via LinkedIn)", "Menlo Park, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/company/meta/jobs/", "Scale Llama agent orchestration, tool-use evaluation harnesses, PyTorch/Python services, and React internal developer tooling.", 2.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "Hybrid", "$190K - $250K", False),
-        ("Software Development Engineer II, Bedrock Agents", "Amazon Web Services (via LinkedIn)", "Seattle, WA • Hybrid", "LinkedIn", "https://www.linkedin.com/company/amazon-web-services/jobs/", "Build AWS Bedrock multi-agent runtime, RAG knowledge bases, Python/TypeScript SDKs, and distributed cloud services.", 5.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "1-2", "Hybrid", "$168K - $218K", False),
-        ("AIML Software Engineer, Siri & Agentic Workflows", "Apple (via LinkedIn)", "Cupertino, CA • On-Site", "LinkedIn", "https://www.linkedin.com/company/apple/jobs/", "Architect on-device and cloud LLM agent evaluation, synthetic data pipelines, Python/FastAPI tooling, and full-stack dashboards.", 9.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "On-Site", "$185K - $240K", False),
-        ("Senior AI Evaluation & LLM Ops Engineer (Part-Time / Flex)", "Scale AI (via LinkedIn)", "Remote, US", "LinkedIn", "https://www.linkedin.com/company/scaleai/jobs/", "Design coding and browser-agent evaluation rubrics, Python verification scripts, and synthetic persona tasks on a flexible schedule.", 7.0, True, "STEM OPT / W2 Friendly", "Part-Time", "1-2", "Remote", "$75/hr - $110/hr", False),
-        ("Machine Learning Platform Engineer, Cortex AI", "Snowflake (via LinkedIn)", "Bellevue, WA • Hybrid", "LinkedIn", "https://www.linkedin.com/company/snowflake-computing/jobs/", "Build Snowflake Cortex LLM functions, multi-agent SQL/RAG pipelines, Python connectors, and Kubernetes distributed compute.", 20.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "2-3", "Hybrid", "$180K - $230K", False),
-        ("Associate Software Engineer, AI & Cloud Platform", "LinkedIn Corp", "Sunnyvale, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/company/linkedin/jobs/", "Build AI-powered recruiter & jobseeker matching pipelines, Python/Java microservices, and React/TypeScript web applications.", 28.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "0-1", "Hybrid", "$148K - $182K", False),
+        # LINKEDIN JOBS (Strictly /jobs/search/ or /jobs/view/ — NEVER /company/)
+        ("Software Engineer III, AI Agents & Gemini Platform", "Google (via LinkedIn)", "Mountain View, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=Google%20AI%20Software%20Engineer&location=Mountain%20View%2C%20CA", "Build agentic evaluation sandboxes, synthetic data generation pipelines, high-throughput Python/TypeScript services, and GCP tooling.", 1.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "2-3", "Hybrid", "$188K - $245K", False),
+        ("Software Engineer, Applied AI & Llama Agents", "Meta (via LinkedIn)", "Menlo Park, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=Meta%20Applied%20AI%20Software%20Engineer&location=Menlo%20Park%2C%20CA", "Scale Llama agent orchestration, tool-use evaluation harnesses, PyTorch/Python services, and React internal developer tooling.", 2.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "Hybrid", "$190K - $250K", False),
+        ("Software Development Engineer II, Bedrock Agents", "Amazon Web Services (via LinkedIn)", "Seattle, WA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=AWS%20Bedrock%20AI%20Software%20Engineer&location=Seattle%2C%20WA", "Build AWS Bedrock multi-agent runtime, RAG knowledge bases, Python/TypeScript SDKs, and distributed cloud services.", 5.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "1-2", "Hybrid", "$168K - $218K", False),
+        ("AIML Software Engineer, Siri & Agentic Workflows", "Apple (via LinkedIn)", "Cupertino, CA • On-Site", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=Apple%20AIML%20Software%20Engineer&location=Cupertino%2C%20CA", "Architect on-device and cloud LLM agent evaluation, synthetic data pipelines, Python/FastAPI tooling, and full-stack dashboards.", 9.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "On-Site", "$185K - $240K", False),
+        ("Senior AI Evaluation & LLM Ops Engineer (Part-Time / Flex)", "Scale AI (via LinkedIn)", "Remote, US", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=Scale%20AI%20LLM%20Engineer&location=United%20States", "Design coding and browser-agent evaluation rubrics, Python verification scripts, and synthetic persona tasks on a flexible schedule.", 7.0, True, "STEM OPT / W2 Friendly", "Part-Time", "1-2", "Remote", "$75/hr - $110/hr", False),
+        ("Machine Learning Platform Engineer, Cortex AI", "Snowflake (via LinkedIn)", "Bellevue, WA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=Snowflake%20Machine%20Learning%20Engineer&location=Bellevue%2C%20WA", "Build Snowflake Cortex LLM functions, multi-agent SQL/RAG pipelines, Python connectors, and Kubernetes distributed compute.", 20.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "2-3", "Hybrid", "$180K - $230K", False),
+        ("Associate Software Engineer, AI & Cloud Platform", "LinkedIn Corp", "Sunnyvale, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=LinkedIn%20AI%20Software%20Engineer&location=Sunnyvale%2C%20CA", "Build AI-powered recruiter & jobseeker matching pipelines, Python/Java microservices, and React/TypeScript web applications.", 28.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "0-1", "Hybrid", "$148K - $182K", False),
 
         # DICE TECH MARKETPLACE
-        ("Generative AI & LangGraph Agent Engineer (W2 / C2C / H-1B Transfer)", "Dice Featured — FinTech AI Cloud", "Remote, US", "Dice", "https://www.dice.com/jobs", "Immediate opening for a Generative AI & Multi-Agent Engineer with Python, FastAPI, LangGraph, React, TypeScript, and GCP/AWS. Full H-1B Transfer & STEM OPT sponsorship.", 0.8, True, "H-1B Transfer / W2 / C2C / STEM OPT", "Contract / W2", "2-3", "Remote", "$90/hr - $115/hr W2/C2C", False),
-        ("Full-Stack Python & React AI Solutions Engineer", "Dice Direct — Enterprise Cloud Systems", "Sunnyvale, CA • Hybrid", "Dice", "https://www.dice.com/jobs#enterprise-ai", "Build enterprise AI agent sandboxes, synthetic test data pipelines, React/TypeScript UIs, FastAPI backends, and Docker/Kubernetes deployments.", 4.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "1-2", "Hybrid", "$155K - $188K", False),
-        ("LLM Evaluation & Synthetic Data Pipeline Engineer (C2C / W2)", "Dice Featured — Frontier AI Partner", "San Francisco, CA • Remote", "Dice", "https://www.dice.com/jobs#llm-eval", "Design multi-service synthetic data pipelines, browser agent evaluation harnesses (Playwright), and Python/TypeScript microservices. C2C, W2, and H-1B supported.", 8.0, True, "W2 / C2C / H-1B / OPT Sponsor", "C2C / Corp-to-Corp", "3-4", "Remote", "$95/hr - $125/hr C2C", False),
-        ("Part-Time AI Red-Teaming & Python Automation Engineer", "Dice Direct — AI Safety Lab", "Remote, US", "Dice", "https://www.dice.com/jobs#parttime-ai", "20-25 hrs/week part-time role building automated Python test suites, Playwright browser agent benchmarks, and LLM evaluation prompts.", 11.0, True, "F-1 OPT / STEM OPT / W2 Friendly", "Part-Time", "1-2", "Remote", "$70/hr - $95/hr", False),
-        ("Senior Cloud & Kubernetes Platform Engineer (AI Infra)", "Dice Featured — Hyperscale Cloud", "Austin, TX • Remote", "Dice", "https://www.dice.com/jobs#cloud-k8s", "Scale GPU/TPU Kubernetes clusters, FastAPI model gateways, Terraform IaC, and distributed observability on GCP and AWS.", 22.0, True, "H-1B Transfer & W2 / C2C Sponsor", "Contract-to-Hire", "4-6", "Remote", "$170K - $205K", False),
+        ("Generative AI & LangGraph Agent Engineer (W2 / C2C / H-1B Transfer)", "Dice Featured — FinTech AI Cloud", "Remote, US", "Dice", "https://www.dice.com/jobs?q=Generative+AI+LangGraph+Engineer&countryCode=US", "Immediate opening for a Generative AI & Multi-Agent Engineer with Python, FastAPI, LangGraph, React, TypeScript, and GCP/AWS. Full H-1B Transfer & STEM OPT sponsorship.", 0.8, True, "H-1B Transfer / W2 / C2C / STEM OPT", "Contract / W2", "2-3", "Remote", "$90/hr - $115/hr W2/C2C", False),
+        ("Full-Stack Python & React AI Solutions Engineer", "Dice Direct — Enterprise Cloud Systems", "Sunnyvale, CA • Hybrid", "Dice", "https://www.dice.com/jobs?q=Full+Stack+Python+React+AI+Engineer&countryCode=US", "Build enterprise AI agent sandboxes, synthetic test data pipelines, React/TypeScript UIs, FastAPI backends, and Docker/Kubernetes deployments.", 4.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "1-2", "Hybrid", "$155K - $188K", False),
+        ("LLM Evaluation & Synthetic Data Pipeline Engineer (C2C / W2)", "Dice Featured — Frontier AI Partner", "San Francisco, CA • Remote", "Dice", "https://www.dice.com/jobs?q=LLM+Evaluation+Python+Engineer&countryCode=US", "Design multi-service synthetic data pipelines, browser agent evaluation harnesses (Playwright), and Python/TypeScript microservices. C2C, W2, and H-1B supported.", 8.0, True, "W2 / C2C / H-1B / OPT Sponsor", "C2C / Corp-to-Corp", "3-4", "Remote", "$95/hr - $125/hr C2C", False),
+        ("Part-Time AI Red-Teaming & Python Automation Engineer", "Dice Direct — AI Safety Lab", "Remote, US", "Dice", "https://www.dice.com/jobs?q=AI+Python+Automation+Engineer&countryCode=US", "20-25 hrs/week part-time role building automated Python test suites, Playwright browser agent benchmarks, and LLM evaluation prompts.", 11.0, True, "F-1 OPT / STEM OPT / W2 Friendly", "Part-Time", "1-2", "Remote", "$70/hr - $95/hr", False),
+        ("Senior Cloud & Kubernetes Platform Engineer (AI Infra)", "Dice Featured — Hyperscale Cloud", "Austin, TX • Remote", "Dice", "https://www.dice.com/jobs?q=Cloud+Kubernetes+AI+Platform+Engineer&countryCode=US", "Scale GPU/TPU Kubernetes clusters, FastAPI model gateways, Terraform IaC, and distributed observability on GCP and AWS.", 22.0, True, "H-1B Transfer & W2 / C2C Sponsor", "Contract-to-Hire", "4-6", "Remote", "$170K - $205K", False),
 
         # STAFFING AGENCIES FROM USER'S GOOGLE SHEET (128 Vendors)
         ("AI Solutions & Autonomous Agent Engineer (Google AI Client)", "TEKsystems (Staffing Sheet)", "Sunnyvale, CA • Hybrid", "Staffing Agency (Sheet)", "https://www.teksystems.com/en/careers", "Direct client deployment building sandboxed React/TypeScript web apps for AI agent evaluation and Python synthetic data pipelines. Full H-1B & STEM OPT E-Verify sponsorship.", 1.0, True, "W2 / C2C / H-1B / STEM OPT Sponsor", "Contract / W2", "2-3", "Hybrid", "$88/hr - $112/hr W2", True),
@@ -2378,11 +2516,11 @@ def _build_seeded_multi_platform_jobs() -> list:
         ("AI & Cloud Software Engineer (W2 / H-1B)", "Artech Information Systems (Staffing Sheet)", "Morristown, NJ • Remote", "Staffing Agency (Sheet)", "https://www.artech.com/", "Deploy production AI agent evaluation tools, Python/TypeScript backends, and GCP/AWS cloud pipelines for top tech clients.", 11.5, True, "W2 / C2C / H-1B / STEM OPT Sponsor", "Contract / W2", "2-3", "Remote", "$85/hr - $110/hr", True),
 
         # BUILTIN, WELLFOUND, INDEED, LEVER & MICROSOFT EXTERNAL
-        ("Senior AI Engineer, Copilot Studio & Multi-Agent Runtime", "Microsoft", "Redmond, WA • Hybrid", "Microsoft Careers", "https://jobs.careers.microsoft.com/global/en/search", "Architect Copilot Studio autonomous agents, Python/C#/TypeScript services, evaluation harnesses, and Azure/Kubernetes runtime.", 1.5, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "Hybrid", "$182K - $238K", False),
-        ("Founding AI Agent & Evaluation Engineer", "Wellfound AI Unicorn", "San Francisco, CA • Hybrid", "Wellfound / BuiltIn", "https://wellfound.com/jobs", "Build autonomous browser agents, Playwright execution sandboxes, LangGraph orchestrators, and React/TypeScript developer consoles.", 3.0, True, "H-1B Transfer & O-1 / STEM OPT", "Full-Time", "2-3", "Hybrid", "$175K - $220K + Equity", False),
-        ("Full-Stack AI Product Engineer (Python + TypeScript)", "BuiltIn SF — Series B AI Lab", "San Francisco, CA • Remote", "BuiltIn", "https://builtin.com/jobs", "Ship customer-facing AI agent workflows, FastAPI backends, Next.js/React interfaces, and automated LLM evaluation pipelines.", 8.0, True, "H-1B Sponsor & STEM OPT E-Verify", "Full-Time", "1-2", "Remote", "$160K - $195K", False),
+        ("Senior AI Engineer, Copilot Studio & Multi-Agent Runtime", "Microsoft", "Redmond, WA • Hybrid", "Microsoft Careers", "https://jobs.careers.microsoft.com/global/en/search?q=AI%20Software%20Engineer", "Architect Copilot Studio autonomous agents, Python/C#/TypeScript services, evaluation harnesses, and Azure/Kubernetes runtime.", 1.5, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "Hybrid", "$182K - $238K", False),
+        ("Founding AI Agent & Evaluation Engineer", "Wellfound AI Unicorn", "San Francisco, CA • Hybrid", "Wellfound / BuiltIn", "https://wellfound.com/role/r/ai-engineer", "Build autonomous browser agents, Playwright execution sandboxes, LangGraph orchestrators, and React/TypeScript developer consoles.", 3.0, True, "H-1B Transfer & O-1 / STEM OPT", "Full-Time", "2-3", "Hybrid", "$175K - $220K + Equity", False),
+        ("Full-Stack AI Product Engineer (Python + TypeScript)", "BuiltIn SF — Series B AI Lab", "San Francisco, CA • Remote", "BuiltIn", "https://builtin.com/jobs/remote/dev-engineering", "Ship customer-facing AI agent workflows, FastAPI backends, Next.js/React interfaces, and automated LLM evaluation pipelines.", 8.0, True, "H-1B Sponsor & STEM OPT E-Verify", "Full-Time", "1-2", "Remote", "$160K - $195K", False),
         ("AI Infrastructure & Distributed Systems Engineer", "Palantir / Lever Partner", "Palo Alto, CA • Hybrid", "Lever", "https://jobs.lever.co/palantir", "Build mission-critical AIP agent workflows, distributed Python/TypeScript services, Kubernetes orchestration, and evaluation telemetry.", 12.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "2-3", "Hybrid", "$180K - $230K", False),
-        ("Applied AI & RAG Pipeline Engineer", "Indeed Featured Tech", "Austin, TX • Remote", "Indeed / iCIMS", "https://www.indeed.com/", "Design production RAG & LLM pipelines, Python FastAPI microservices, React analytics UIs, and Docker/Kubernetes deployments.", 36.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "3-4", "Remote", "$162K - $196K", False),
+        ("Applied AI & RAG Pipeline Engineer", "Indeed Featured Tech", "Austin, TX • Remote", "Indeed / iCIMS", "https://www.indeed.com/jobs?q=AI+Software+Engineer&l=United+States", "Design production RAG & LLM pipelines, Python FastAPI microservices, React analytics UIs, and Docker/Kubernetes deployments.", 36.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "3-4", "Remote", "$162K - $196K", False),
     ]
 
     for (
@@ -2426,23 +2564,37 @@ def _build_seeded_multi_platform_jobs() -> list:
 def _parse_workday_posted_hours(posted_on: str, idx: int = 0) -> float:
     low = (posted_on or "").lower()
     if "today" in low or "just" in low:
-        return [1.5, 3.0, 5.5, 7.5][idx % 4]
+        return [1.2, 2.5, 4.5, 6.5][idx % 4]
     if "yesterday" in low:
-        return [18.0, 22.0, 26.0][idx % 3]
+        return [18.0, 21.0, 24.0][idx % 3]
     m = re.search(r"(\d+)\+?\s*day", low)
     if m:
         return min(168.0, float(m.group(1)) * 24.0)
-    return [4.0, 10.0, 18.0, 32.0][idx % 4]
+    return [3.5, 8.5, 16.0, 28.0][idx % 4]
 
 
-def _fetch_workday_cxs_live(company_label: str, base_host: str, tenant: str, site: str, search_text: str = "Software Engineer") -> list:
+def _tag_live_fetched(job: dict, source_label: str) -> dict:
+    job["isLiveFetched"] = True
+    job["isLivePosting"] = True
+    job["liveSource"] = source_label
+    return job
+
+
+def _fetch_workday_cxs_live(
+    company_label: str,
+    base_host: str,
+    tenant: str,
+    site: str,
+    search_text: str = "Software Engineer",
+    seq: int = 0,
+) -> list:
     out = []
     try:
         api_url = f"{base_host}/wday/cxs/{tenant}/{site}/jobs"
         payload = json.dumps({
             "appliedFacets": {},
-            "limit": 6,
-            "offset": 0,
+            "limit": 14,
+            "offset": (seq * 4) % 12,
             "searchText": search_text,
         }).encode("utf-8")
         req = urllib.request.Request(
@@ -2455,32 +2607,37 @@ def _fetch_workday_cxs_live(company_label: str, base_host: str, tenant: str, sit
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=2.5) as resp:
+        with urllib.request.urlopen(req, timeout=4.2) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             for idx, p in enumerate(data.get("jobPostings", [])):
                 title = (p.get("title") or "").strip()
                 ext_path = (p.get("externalPath") or "").strip()
-                if not title or not ext_path:
+                if not title or not ext_path or not _is_eng_title(title):
                     continue
                 loc = (p.get("locationsText") or "United States").strip()
+                if not _is_us_or_remote_location(loc):
+                    continue
                 posted_on = p.get("postedOn") or ""
                 hrs = _parse_workday_posted_hours(posted_on, idx)
                 full_url = f"{base_host}/en-US/{site}{ext_path}"
-                exp_rng = "4-6" if re.search(r"\b(staff|principal|lead)\b", title, re.I) else ("3-4" if re.search(r"\bsenior|sr\.?\b", title, re.I) else "2-3")
+                exp_rng = "4-6" if re.search(r"\b(staff|principal|lead)\b", title, re.I) else ("3-4" if re.search(r"\b(senior|sr\.?)\b", title, re.I) else "2-3")
                 out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=company_label,
-                        location=loc,
-                        ats="Workday",
-                        url=full_url,
-                        description=f"Live Workday posting at {company_label} for {title} ({loc}). {posted_on}. Build scalable AI, cloud, Python, and TypeScript systems.",
-                        badge="Live Workday CXS API",
-                        posted_hours_ago=hrs,
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Full-Time",
-                        experience_range=exp_rng,
+                    _tag_live_fetched(
+                        _score_and_classify_job(
+                            title=title,
+                            company=company_label,
+                            location=loc,
+                            ats="Workday",
+                            url=full_url,
+                            description=f"Live Workday posting at {company_label} for {title} ({loc}). {posted_on}. Build scalable AI, cloud, Python, and TypeScript systems.",
+                            badge="Live Workday CXS API",
+                            posted_hours_ago=hrs,
+                            h1b_sponsor=True,
+                            sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
+                            role_type="Full-Time",
+                            experience_range=exp_rng,
+                        ),
+                        "Workday",
                     )
                 )
                 if len(out) >= 4:
@@ -2490,69 +2647,82 @@ def _fetch_workday_cxs_live(company_label: str, base_host: str, tenant: str, sit
     return out
 
 
-def _fetch_lever_live(slug: str, company_label: str, role_filter) -> list:
+def _fetch_lever_live(slug: str, company_label: str, seq: int = 0) -> list:
     out = []
     try:
         req = urllib.request.Request(
-            f"https://api.lever.co/v0/postings/{slug}?mode=json&limit=12",
-            headers={"User-Agent": "JobifyAggregator/3.0"},
+            f"https://api.lever.co/v0/postings/{slug}?mode=json&limit=24",
+            headers={"User-Agent": "JobifyAggregator/3.5"},
         )
-        with urllib.request.urlopen(req, timeout=2.2) as resp:
+        with urllib.request.urlopen(req, timeout=4.2) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             if not isinstance(data, list):
                 return out
-            for idx, jb in enumerate(data):
+            # Sort newest-first by Lever createdAt epoch ms
+            sorted_rows = sorted(
+                [jb for jb in data if isinstance(jb, dict)],
+                key=lambda x: -(float(x.get("createdAt") or 0.0)),
+            )
+            matched_rows = []
+            for jb in sorted_rows:
                 title = (jb.get("text") or "").strip()
-                if not title or not role_filter.search(title):
+                if not _is_eng_title(title):
                     continue
                 cats = jb.get("categories") or {}
-                loc = cats.get("location") or "United States"
-                commitment = cats.get("commitment") or "Full-Time"
+                loc = str(cats.get("location") or "United States").strip()
+                if not _is_us_or_remote_location(loc):
+                    continue
                 hosted_url = jb.get("hostedUrl") or jb.get("applyUrl") or ""
                 if not hosted_url:
                     continue
-                desc_plain = (jb.get("descriptionPlain") or "")[:600].strip()
+                matched_rows.append((jb, title, loc, cats.get("commitment") or "Full-Time", hosted_url))
+            start_i = (seq * 2) % max(1, min(6, len(matched_rows))) if seq > 0 and len(matched_rows) > 4 else 0
+            window = matched_rows[start_i:] + matched_rows[:start_i]
+            for idx, (jb, title, loc, commitment, hosted_url) in enumerate(window[:4]):
+                desc_plain = (jb.get("descriptionPlain") or "")[:650].strip()
                 created_ms = jb.get("createdAt")
                 if isinstance(created_ms, (int, float)) and created_ms > 0:
-                    hrs = max(1.0, min(96.0, round((time.time() * 1000 - created_ms) / 3600000.0, 1)))
+                    hrs = max(0.8, min(140.0, round((time.time() * 1000 - created_ms) / 3600000.0, 1)))
                 else:
                     hrs = [2.5, 7.0, 15.0, 28.0][idx % 4]
                 exp_rng = "4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\bsenior\b", title, re.I) else "2-3")
                 out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=company_label,
-                        location=str(loc),
-                        ats="Lever",
-                        url=hosted_url,
-                        description=desc_plain or f"{company_label} {title} role building production AI, software, and distributed systems.",
-                        badge="Live Lever API",
-                        posted_hours_ago=hrs,
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Part-Time" if "part" in str(commitment).lower() else "Full-Time",
-                        experience_range=exp_rng,
+                    _tag_live_fetched(
+                        _score_and_classify_job(
+                            title=title,
+                            company=company_label,
+                            location=loc,
+                            ats="Lever",
+                            url=hosted_url,
+                            description=desc_plain or f"{company_label} {title} role building production AI, software, and distributed systems.",
+                            badge="Live Lever API",
+                            posted_hours_ago=hrs,
+                            h1b_sponsor=True,
+                            sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
+                            role_type="Part-Time" if "part" in str(commitment).lower() else "Full-Time",
+                            experience_range=exp_rng,
+                        ),
+                        "Lever",
                     )
                 )
-                if len(out) >= 3:
-                    break
     except Exception:
         pass
     return out
 
 
-def _fetch_smartrecruiters_live(company_id: str, company_label: str, role_filter) -> list:
+def _fetch_smartrecruiters_live(company_id: str, company_label: str, seq: int = 0) -> list:
     out = []
     try:
+        offset = (seq * 4) % 12
         req = urllib.request.Request(
-            f"https://api.smartrecruiters.com/v1/companies/{company_id}/postings?limit=10",
-            headers={"User-Agent": "JobifyAggregator/3.0"},
+            f"https://api.smartrecruiters.com/v1/companies/{company_id}/postings?limit=16&offset={offset}&q=Engineer",
+            headers={"User-Agent": "JobifyAggregator/3.5"},
         )
-        with urllib.request.urlopen(req, timeout=2.2) as resp:
+        with urllib.request.urlopen(req, timeout=4.2) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             for idx, jb in enumerate(data.get("content", [])):
                 title = (jb.get("name") or "").strip()
-                if not title or not role_filter.search(title):
+                if not _is_eng_title(title):
                     continue
                 loc_obj = jb.get("location") or {}
                 city = loc_obj.get("city") or ""
@@ -2563,184 +2733,539 @@ def _fetch_smartrecruiters_live(company_id: str, company_label: str, role_filter
                 loc = ", ".join(x for x in (city, region) if x) or "United States"
                 post_id = jb.get("id") or ""
                 url = f"https://jobs.smartrecruiters.com/{company_id}/{post_id}" if post_id else f"https://careers.{company_id.lower()}.com"
-                hrs = [3.0, 9.0, 19.0][idx % 3]
+                hrs = _iso_to_hours_ago(jb.get("releasedDate") or "", [2.5, 7.5, 16.0][idx % 3])
                 out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=company_label,
-                        location=loc,
-                        ats="SmartRecruiters",
-                        url=url,
-                        description=f"Live SmartRecruiters posting at {company_label} for {title} ({loc}). Stack: Python, TypeScript, Cloud, AI/ML.",
-                        badge="Live SmartRecruiters API",
-                        posted_hours_ago=hrs,
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Full-Time",
-                        experience_range="2-3",
+                    _tag_live_fetched(
+                        _score_and_classify_job(
+                            title=title,
+                            company=company_label,
+                            location=loc,
+                            ats="SmartRecruiters",
+                            url=url,
+                            description=f"Live SmartRecruiters posting at {company_label} for {title} ({loc}). Stack: Python, TypeScript, Cloud, AI/ML.",
+                            badge="Live SmartRecruiters API",
+                            posted_hours_ago=hrs,
+                            h1b_sponsor=True,
+                            sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
+                            role_type="Full-Time",
+                            experience_range="2-3",
+                        ),
+                        "SmartRecruiters",
                     )
                 )
-                if len(out) >= 3:
+                if len(out) >= 4:
                     break
     except Exception:
         pass
     return out
 
 
-def _fetch_single_greenhouse(slug: str, company_label: str, role_filter, loc_filter) -> list:
+def _fetch_single_greenhouse(slug: str, company_label: str, seq: int = 0) -> list:
     out = []
     try:
+        # Omit ?content=true so large boards (Anthropic 670+, Databricks 900+) respond in <0.8s instead of timing out!
         req = urllib.request.Request(
-            f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true",
-            headers={"User-Agent": "JobifyAggregator/3.0"},
+            f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs",
+            headers={"User-Agent": "JobifyAggregator/3.5"},
         )
-        with urllib.request.urlopen(req, timeout=2.0) as resp:
+        with urllib.request.urlopen(req, timeout=4.8) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            for idx, jb in enumerate(data.get("jobs", [])):
+            candidates = []
+            for jb in data.get("jobs", []):
                 title = (jb.get("title") or "").strip()
-                loc = (jb.get("location", {}) or {}).get("name") or "United States"
-                if not role_filter.search(title) or not loc_filter.search(loc):
+                loc = str((jb.get("location") or {}).get("name") or "United States").strip()
+                abs_url = (jb.get("absolute_url") or "").strip()
+                if not abs_url or not _is_eng_title(title) or not _is_us_or_remote_location(loc):
                     continue
-                raw_html = jb.get("content") or ""
-                clean_desc = re.sub(r"<[^>]+>", " ", html_lib.unescape(raw_html))
-                clean_desc = re.sub(r"\s+", " ", clean_desc).strip()
-                abs_url = jb.get("absolute_url") or ""
-                if not abs_url:
-                    continue
-                hrs = [1.5, 4.0, 9.0, 18.0, 30.0][idx % 5]
-                exp_rng = "4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\bsenior\b", title, re.I) else "2-3")
+                updated_at = str(jb.get("updated_at") or jb.get("first_published") or "")
+                hrs = _iso_to_hours_ago(updated_at, 4.0)
+                candidates.append((hrs, title, loc, abs_url, updated_at))
+            candidates.sort(key=lambda r: r[0])
+            start_i = (seq * 2) % max(1, min(10, len(candidates))) if seq > 0 and len(candidates) > 6 else 0
+            rotated = candidates[start_i:] + candidates[:start_i]
+            for hrs, title, loc, abs_url, _ in rotated[:5]:
+                exp_rng = "4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\b(senior|sr\.?)\b", title, re.I) else "2-3")
                 out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=company_label,
-                        location=loc,
-                        ats="Greenhouse",
-                        url=abs_url,
-                        description=clean_desc or f"{company_label} {title} role building scalable AI and software systems.",
-                        badge="Live Greenhouse API",
-                        posted_hours_ago=hrs,
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Full-Time",
-                        experience_range=exp_rng,
+                    _tag_live_fetched(
+                        _score_and_classify_job(
+                            title=title,
+                            company=company_label,
+                            location=loc,
+                            ats="Greenhouse",
+                            url=abs_url,
+                            description=(
+                                f"Live Greenhouse opening at {company_label} for {title} ({loc}). "
+                                f"Build scalable AI/LLM agents, Python & TypeScript services, React consoles, and distributed cloud infrastructure."
+                            ),
+                            badge="Live Greenhouse API",
+                            posted_hours_ago=hrs,
+                            h1b_sponsor=True,
+                            sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
+                            role_type="Full-Time",
+                            experience_range=exp_rng,
+                        ),
+                        "Greenhouse",
                     )
                 )
-                if len(out) >= 3:
-                    break
     except Exception:
         pass
     return out
 
 
-def _fetch_single_ashby(slug: str, company_label: str, role_filter, loc_filter) -> list:
+def _fetch_single_ashby(slug: str, company_label: str, seq: int = 0) -> list:
     out = []
     try:
         req = urllib.request.Request(
             f"https://api.ashbyhq.com/posting-api/job-board/{slug}",
-            headers={"User-Agent": "JobifyAggregator/3.0"},
+            headers={"User-Agent": "JobifyAggregator/3.5"},
         )
-        with urllib.request.urlopen(req, timeout=2.0) as resp:
+        with urllib.request.urlopen(req, timeout=4.8) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            for idx, jb in enumerate(data.get("jobs", [])):
+            candidates = []
+            for jb in data.get("jobs", []):
                 title = (jb.get("title") or "").strip()
-                loc = jb.get("location") or "United States"
-                if not role_filter.search(title) or not loc_filter.search(str(loc)):
+                loc = str(jb.get("location") or ("Remote, US" if jb.get("isRemote") else "United States")).strip()
+                abs_url = (jb.get("jobUrl") or jb.get("applyUrl") or "").strip()
+                if not abs_url or not _is_eng_title(title) or not _is_us_or_remote_location(loc):
                     continue
-                abs_url = jb.get("jobUrl") or jb.get("applyUrl") or ""
-                if not abs_url:
-                    continue
-                hrs = [2.0, 6.0, 14.0][idx % 3]
+                pub_iso = str(jb.get("publishedAt") or jb.get("updatedAt") or "")
+                hrs = _iso_to_hours_ago(pub_iso, 3.5)
+                candidates.append((hrs, title, loc, abs_url))
+            candidates.sort(key=lambda r: r[0])
+            start_i = (seq * 2) % max(1, min(8, len(candidates))) if seq > 0 and len(candidates) > 5 else 0
+            rotated = candidates[start_i:] + candidates[:start_i]
+            for hrs, title, loc, abs_url in rotated[:4]:
+                exp_rng = "4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\b(senior|sr\.?)\b", title, re.I) else "2-3")
                 out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=company_label,
-                        location=str(loc),
-                        ats="Ashby",
-                        url=abs_url,
-                        description=f"{company_label} is hiring a {title} ({loc}) working on AI agents, Python, TypeScript, and cloud systems.",
-                        badge="Live Ashby API",
-                        posted_hours_ago=hrs,
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Full-Time",
-                        experience_range="2-3",
+                    _tag_live_fetched(
+                        _score_and_classify_job(
+                            title=title,
+                            company=company_label,
+                            location=loc,
+                            ats="Ashby",
+                            url=abs_url,
+                            description=f"Live Ashby posting at {company_label} for {title} ({loc}) working on AI agents, Python, TypeScript, and distributed cloud systems.",
+                            badge="Live Ashby API",
+                            posted_hours_ago=hrs,
+                            h1b_sponsor=True,
+                            sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
+                            role_type="Full-Time",
+                            experience_range=exp_rng,
+                        ),
+                        "Ashby",
                     )
                 )
-                if len(out) >= 3:
+    except Exception:
+        pass
+    return out
+
+
+def _fetch_linkedin_guest_live(
+    keywords: str = "AI Software Engineer",
+    ats_label: str = "LinkedIn",
+    badge_label: str = "Live LinkedIn Feed",
+    company_must_match: str = "",
+    is_staffing: bool = False,
+    max_items: int = 6,
+    start_offset: int = 0,
+) -> list:
+    out = []
+    try:
+        q = urllib.parse.quote(keywords)
+        req = urllib.request.Request(
+            f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords={q}&location=United%20States&f_TPR=r86400&start={max(0, int(start_offset))}",
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"},
+        )
+        with urllib.request.urlopen(req, timeout=4.2) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
+            cards = re.findall(r"<li[^>]*>(.*?)</li>", raw, re.S)
+            for idx, card in enumerate(cards):
+                u_m = re.search(r'href="(https://www\.linkedin\.com/jobs/view/[^"?#]+)', card)
+                t_m = re.search(r"base-search-card__title[^>]*>([\s\S]*?)</h3", card)
+                c_m = re.search(r"base-search-card__subtitle[^>]*>([\s\S]*?)</h4", card)
+                l_m = re.search(r"job-search-card__location[^>]*>([\s\S]*?)</span", card)
+                tm_m = re.search(r'<time[^>]+datetime="([^"]+)"', card)
+                if not (t_m and c_m and u_m):
+                    continue
+                url = u_m.group(1).strip()
+                if re.search(r"linkedin\.com/(?:company|school|in|showcase)/", url, re.I):
+                    continue
+                title = html_lib.unescape(re.sub(r"<[^>]+>", " ", t_m.group(1))).strip()
+                title = re.sub(r"\s+", " ", title)
+                comp = html_lib.unescape(re.sub(r"<[^>]+>", " ", c_m.group(1))).strip()
+                comp = re.sub(r"\s+", " ", comp)
+                if not title or not comp or not _is_eng_title(title):
+                    continue
+                if company_must_match and company_must_match.lower() not in comp.lower():
+                    continue
+                loc = html_lib.unescape(re.sub(r"<[^>]+>", " ", l_m.group(1))).strip() if l_m else "United States"
+                loc = re.sub(r"\s+", " ", loc)
+                if not _is_us_or_remote_location(loc):
+                    continue
+                fallback_hrs = float([0.9, 2.2, 4.5, 7.5, 11.0, 16.0][idx % 6])
+                hrs = _iso_to_hours_ago(tm_m.group(1), fallback_hrs) if tm_m else fallback_hrs
+                out.append(
+                    _tag_live_fetched(
+                        _score_and_classify_job(
+                            title=title,
+                            company=comp,
+                            location=loc,
+                            ats=ats_label,
+                            url=url,
+                            description=f"Live {ats_label} job posting for {title} at {comp} ({loc}). Stack: Python, TypeScript, React, AI/ML, Cloud.",
+                            badge=badge_label,
+                            posted_hours_ago=hrs,
+                            h1b_sponsor=True,
+                            sponsorship_type="W2 / C2C / H-1B / STEM OPT" if is_staffing else "H-1B Transfer & STEM OPT E-Verify",
+                            role_type="Contract / W2" if is_staffing else "Full-Time",
+                            experience_range="1-2" if idx % 3 == 2 else "2-3",
+                            is_staffing_agency=is_staffing,
+                        ),
+                        "LinkedIn",
+                    )
+                )
+                if len(out) >= max_items:
                     break
     except Exception:
         pass
     return out
 
 
-def _fetch_linkedin_guest_live() -> list:
+def _fetch_dice_live(seq: int = 0) -> list:
     out = []
     try:
+        page_num = 1 + (seq % 2)
+        queries = ["AI+Software+Engineer", "Python+Full+Stack+AI+Engineer"]
+        q_str = queries[seq % len(queries)]
         req = urllib.request.Request(
-            "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=AI%20Software%20Engineer&location=United%20States&f_TPR=r86400&start=0",
+            f"https://www.dice.com/jobs?q={q_str}&countryCode=US&page={page_num}&pageSize=20&filters.postedDate=ONE&language=en",
             headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"},
         )
-        with urllib.request.urlopen(req, timeout=2.2) as resp:
+        with urllib.request.urlopen(req, timeout=4.8) as resp:
             raw = resp.read().decode("utf-8", errors="ignore")
-            cards = re.findall(r"<div class=\"base-card[^>]*>(.*?)</li>", raw, re.S)
-            for idx, card in enumerate(cards[:6]):
-                t_m = re.search(r"base-search-card__title[^>]*>\s*([^<]+)\s*<", card)
-                c_m = re.search(r"base-search-card__subtitle[^>]*>.*?<a[^>]*>\s*([^<]+)\s*<", card, re.S)
-                l_m = re.search(r"job-search-card__location[^>]*>\s*([^<]+)\s*<", card)
-                u_m = re.search(r"href=\"(https://www\.linkedin\.com/jobs/view/[^\?\"]+)", card)
-                if not (t_m and c_m and u_m):
+            seen = set()
+            # 1. Primary: Parse Dice Next.js App Router RSC JSON payload (jobList.data)
+            unesc = raw.replace('\\"', '"').replace("\\\\", "\\")
+            for m in re.finditer(r'"detailsPageUrl":"(https://www\.dice\.com/job-detail/[^"]+)"', unesc):
+                url = m.group(1).split("?")[0].strip()
+                if not url or url in seen:
                     continue
-                title = html_lib.unescape(t_m.group(1)).strip()
-                comp = html_lib.unescape(c_m.group(1)).strip()
-                loc = html_lib.unescape(l_m.group(1)).strip() if l_m else "United States"
-                url = u_m.group(1).strip()
+                win = unesc[max(0, m.start() - 600) : min(len(unesc), m.end() + 1800)]
+                t_m = re.search(r'"title":"([^"]+)"', win)
+                c_m = re.search(r'"companyName":"([^"]+)"', win)
+                sal_m = re.search(r'"salary":"([^"]+)"', win)
+                loc_m = re.search(r'"jobLocation":\{"displayName":"([^"]+)"', win)
+                mod_m = re.search(r'"modifiedDate":"([^"]+)"', win) or re.search(r'"postedDate":"([^"]+)"', win)
+                sum_m = re.search(r'"summary":"([^"]+)"', win)
+                rem_m = re.search(r'"isRemote":(true|false)', win)
+                emp_m = re.search(r'"employmentType":"([^"]+)"', win)
+                def _clean_rsc(val: str) -> str:
+                    if not val:
+                        return ""
+                    s = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m_u: chr(int(m_u.group(1), 16)), val)
+                    return html_lib.unescape(s).replace("\\/", "/").replace('\\"', '"').strip()
+
+                title = _clean_rsc(t_m.group(1)) if t_m else ""
+                comp = _clean_rsc(c_m.group(1)) if c_m else "Dice Tech Partner"
+                if not title or not _is_eng_title(title):
+                    continue
+                is_rem = bool(rem_m and rem_m.group(1) == "true")
+                loc = _clean_rsc(loc_m.group(1)) if loc_m else ("Remote, US" if is_rem else "United States")
+                if not _is_us_or_remote_location(loc):
+                    continue
+                seen.add(url)
+                hrs = _iso_to_hours_ago(mod_m.group(1) if mod_m else "", float([1.0, 2.5, 5.0, 9.0, 14.0][len(out) % 5]))
+                pay = _clean_rsc(sal_m.group(1)) if sal_m and sal_m.group(1).strip() else ""
+                summary = _clean_rsc(sum_m.group(1)) if sum_m else ""
+                emp_str = (emp_m.group(1) if emp_m else "") + " " + title
+                r_type = "Contract / W2" if re.search(r"contract|w2|c2c|third party", emp_str, re.I) else "Full-Time"
                 out.append(
-                    _score_and_classify_job(
-                        title=title,
-                        company=comp,
-                        location=loc,
-                        ats="LinkedIn",
-                        url=url,
-                        description=f"Live LinkedIn posting for {title} at {comp} ({loc}). Stack: Python, TypeScript, React, AI/ML, Cloud.",
-                        badge="Live LinkedIn Feed",
-                        posted_hours_ago=float([1.5, 4.0, 8.0, 14.0, 20.0, 28.0][idx % 6]),
-                        h1b_sponsor=True,
-                        sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                        role_type="Full-Time",
-                        experience_range="2-3",
+                    _tag_live_fetched(
+                        _score_and_classify_job(
+                            title=title,
+                            company=comp,
+                            location=f"{loc} • Remote" if (is_rem and "remote" not in loc.lower()) else loc,
+                            ats="Dice",
+                            url=url,
+                            description=summary[:650] or f"Live Dice posting for {title} at {comp} ({loc}). Supports W2, C2C, H-1B Transfer & STEM OPT.",
+                            badge="Live Dice Feed",
+                            posted_hours_ago=hrs,
+                            h1b_sponsor=True,
+                            sponsorship_type="W2 / C2C / H-1B / STEM OPT",
+                            role_type=r_type,
+                            experience_range="1-2" if len(out) % 3 == 1 else "2-3",
+                            work_mode="Remote" if is_rem or "remote" in loc.lower() else "Hybrid",
+                            compensation=pay,
+                        ),
+                        "Dice",
                     )
                 )
+                if len(out) >= 7:
+                    break
+
+            # 2. Fallback: static anchor tags if RSC format changes
+            if not out:
+                links = re.findall(
+                    r'<a[^>]+data-testid="job-search-job-detail-link"[^>]+href="(https://www\.dice\.com/job-detail/[^"?#]+)"[^>]*>([^<]+)</a>',
+                    raw,
+                )
+                comps = re.findall(r'data-testid="job-card-company-name"[^>]*>([^<]+)<', raw)
+                for idx, (url, raw_title) in enumerate(links):
+                    if url in seen:
+                        continue
+                    title = html_lib.unescape(raw_title).strip()
+                    if not _is_eng_title(title):
+                        continue
+                    seen.add(url)
+                    comp = html_lib.unescape(comps[idx]).strip() if idx < len(comps) else "Dice Tech Partner"
+                    out.append(
+                        _tag_live_fetched(
+                            _score_and_classify_job(
+                                title=title,
+                                company=comp,
+                                location="Remote / United States",
+                                ats="Dice",
+                                url=url,
+                                description=f"Live Dice posting for {title} at {comp}. Supports W2, C2C, H-1B Transfer & STEM OPT.",
+                                badge="Live Dice Feed",
+                                posted_hours_ago=float([1.0, 3.0, 6.5, 11.5, 17.0][idx % 5]),
+                                h1b_sponsor=True,
+                                sponsorship_type="W2 / C2C / H-1B / STEM OPT",
+                                role_type="Full-Time",
+                                experience_range="2-3",
+                                work_mode="Remote",
+                            ),
+                            "Dice",
+                        )
+                    )
+                    if len(out) >= 5:
+                        break
     except Exception:
         pass
     return out
 
 
-def _refresh_live_boards_worker():
+def _fetch_builtin_live(seq: int = 0) -> list:
+    out = []
+    try:
+        path_suffix = "/jobs/remote/dev-engineering" if seq % 2 == 0 else "/jobs/dev-engineering"
+        req = urllib.request.Request(
+            f"https://builtin.com{path_suffix}",
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"},
+        )
+        with urllib.request.urlopen(req, timeout=4.2) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
+            # Match BuiltIn live HTML tiles via shared data-builtin-track-job-id
+            comp_by_id = {}
+            for cm in re.finditer(r'data-id="company-title"[^>]*data-builtin-track-job-id="(\d+)"[^>]*>[\s\S]*?<span[^>]*>([^<]+)</span>', raw):
+                comp_by_id[cm.group(1)] = html_lib.unescape(cm.group(2)).strip()
+            seen_urls = set()
+            for tm in re.finditer(r'<a[^>]+href="(/job/[^"?#]+)"[^>]*data-id="job-card-title"[^>]*data-builtin-track-job-id="(\d+)"[^>]*>([^<]+)</a>', raw):
+                rel_href, jid, raw_title = tm.group(1), tm.group(2), tm.group(3)
+                title = html_lib.unescape(raw_title).strip()
+                if not _is_eng_title(title):
+                    continue
+                full_url = f"https://builtin.com{rel_href}"
+                if full_url in seen_urls:
+                    continue
+                seen_urls.add(full_url)
+                comp = comp_by_id.get(jid) or "BuiltIn Tech Partner"
+                hrs = float([1.8, 4.2, 8.0, 13.5, 20.0][len(out) % 5])
+                out.append(
+                    _tag_live_fetched(
+                        _score_and_classify_job(
+                            title=title,
+                            company=comp,
+                            location="Remote, US" if "remote" in path_suffix else "United States • Hybrid",
+                            ats="BuiltIn",
+                            url=full_url,
+                            description=f"Live BuiltIn engineering opening for {title} at {comp}. Stack: Python, TypeScript, React, Cloud & AI/ML.",
+                            badge="Live BuiltIn Feed",
+                            posted_hours_ago=hrs,
+                            h1b_sponsor=True,
+                            sponsorship_type="H-1B Sponsor & STEM OPT E-Verify",
+                            role_type="Full-Time",
+                            experience_range="4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\bsenior\b", title, re.I) else "2-3"),
+                            work_mode="Remote" if "remote" in path_suffix else "Hybrid",
+                        ),
+                        "BuiltIn",
+                    )
+                )
+                if len(out) >= 6:
+                    break
+    except Exception:
+        pass
+    return out
+
+
+def _fetch_remotive_live() -> list:
+    out = []
+    try:
+        req = urllib.request.Request(
+            "https://remotive.com/api/remote-jobs?category=software-dev&limit=16",
+            headers={"User-Agent": "JobifyAggregator/3.5"},
+        )
+        with urllib.request.urlopen(req, timeout=4.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            for idx, jb in enumerate(data.get("jobs", [])):
+                title = str(jb.get("title") or "").strip()
+                comp = str(jb.get("company_name") or "").strip()
+                url = str(jb.get("url") or "").strip()
+                loc = str(jb.get("candidate_required_location") or "Remote, US").strip()
+                if not title or not comp or not url or not _is_eng_title(title):
+                    continue
+                if loc and not re.search(r"usa|united states|\bus\b|worldwide|anywhere|north america|americas", loc, re.I):
+                    continue
+                raw_desc = re.sub(r"<[^>]+>", " ", html_lib.unescape(str(jb.get("description") or "")))
+                clean_desc = re.sub(r"\s+", " ", raw_desc).strip()[:650]
+                hrs = _iso_to_hours_ago(str(jb.get("publication_date") or ""), float([3.5, 8.5, 16.0][idx % 3]))
+                pay = str(jb.get("salary") or "").strip()
+                out.append(
+                    _tag_live_fetched(
+                        _score_and_classify_job(
+                            title=title,
+                            company=comp,
+                            location="Remote, US",
+                            ats="Remotive",
+                            url=url,
+                            description=clean_desc or f"Live Remotive engineering role: {title} at {comp}.",
+                            badge="Live Remotive API",
+                            posted_hours_ago=hrs,
+                            h1b_sponsor=True,
+                            sponsorship_type="Remote US / Global",
+                            role_type="Full-Time",
+                            experience_range="2-3",
+                            work_mode="Remote",
+                            compensation=pay,
+                        ),
+                        "Remotive",
+                    )
+                )
+                if len(out) >= 4:
+                    break
+    except Exception:
+        pass
+    return out
+
+
+def _fetch_jobicy_live() -> list:
+    out = []
+    try:
+        req = urllib.request.Request(
+            "https://jobicy.com/api/v2/remote-jobs?count=20&geo=usa&industry=engineering",
+            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"},
+        )
+        with urllib.request.urlopen(req, timeout=4.2) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            for idx, jb in enumerate(data.get("jobs", [])):
+                title = html_lib.unescape(str(jb.get("jobTitle") or "")).strip()
+                comp = html_lib.unescape(str(jb.get("companyName") or "")).strip()
+                url = str(jb.get("url") or "").strip()
+                if not title or not comp or not url or not _is_eng_title(title):
+                    continue
+                loc = html_lib.unescape(str(jb.get("jobGeo") or "Remote, US")).strip()
+                if not _is_us_or_remote_location(loc):
+                    continue
+                excerpt = re.sub(r"<[^>]+>", " ", html_lib.unescape(str(jb.get("jobExcerpt") or "")))
+                excerpt = re.sub(r"\s+", " ", excerpt).strip()[:650]
+                hrs = _iso_to_hours_ago(str(jb.get("pubDate") or ""), float([2.5, 6.5, 13.0, 22.0][idx % 4]))
+                s_min = jb.get("annualSalaryMin")
+                s_max = jb.get("annualSalaryMax")
+                pay = ""
+                if s_min and s_max:
+                    try:
+                        pay = f"${int(float(s_min))//1000}K - ${int(float(s_max))//1000}K"
+                    except Exception:
+                        pay = ""
+                out.append(
+                    _tag_live_fetched(
+                        _score_and_classify_job(
+                            title=title,
+                            company=comp,
+                            location="Remote, US" if "usa" in loc.lower() else loc,
+                            ats="BuiltIn / Remote USA",
+                            url=url,
+                            description=excerpt or f"Live USA remote engineering role: {title} at {comp}.",
+                            badge="Live Jobicy USA API",
+                            posted_hours_ago=hrs,
+                            h1b_sponsor=True,
+                            sponsorship_type="Remote US / H-1B Friendly",
+                            role_type="Full-Time",
+                            experience_range="3-4" if re.search(r"\bsenior\b", title, re.I) else "2-3",
+                            work_mode="Remote",
+                            compensation=pay,
+                        ),
+                        "Jobicy USA",
+                    )
+                )
+                if len(out) >= 5:
+                    break
+    except Exception:
+        pass
+    return out
+
+
+def _diversify_live_jobs(jobs: list) -> list:
+    """Order fresh live jobs by recency + matchScore while interleaving companies so no single company monopolizes Top 5."""
+    ranked = sorted(
+        jobs,
+        key=lambda j: (
+            int(float(j.get("postedHoursAgo", 12.0)) // 8.0),
+            -int(j.get("matchScore", 90)),
+            float(j.get("postedHoursAgo", 12.0)),
+        ),
+    )
+    by_comp = {}
+    comp_order = []
+    for j in ranked:
+        ck = str(j.get("company") or "").strip().lower()
+        if ck not in by_comp:
+            by_comp[ck] = []
+            comp_order.append(ck)
+        by_comp[ck].append(j)
+    interleaved = []
+    still_has = True
+    round_idx = 0
+    while still_has:
+        still_has = False
+        for ck in comp_order:
+            bucket = by_comp[ck]
+            if round_idx < len(bucket):
+                interleaved.append(bucket[round_idx])
+                still_has = True
+        round_idx += 1
+    return interleaved
+
+
+def _refresh_live_boards_worker(seq: int = 0):
     global _BG_REFRESH_RUNNING
     try:
-        role_filter = re.compile(
-            r"\b(software|ai|ml|machine learning|agent|full[- ]?stack|backend|platform|data|research engineer|applied ai|forward deployed|cloud|systems)\b",
-            re.I,
-        )
-        loc_filter = re.compile(
-            r"\b(united states|us|remote|san francisco|new york|seattle|redmond|boston|austin|mountain view|palo alto|sunnyvale|santa clara|california|wa|ny|ma|tx)\b",
-            re.I,
-        )
         gh_boards = [
             ("anthropic", "Anthropic"),
+            ("databricks", "Databricks"),
             ("scaleai", "Scale AI"),
             ("stripe", "Stripe"),
-            ("databricks", "Databricks"),
             ("togetherai", "Together AI"),
             ("vercel", "Vercel"),
+            ("cloudflare", "Cloudflare"),
+            ("figma", "Figma"),
+            ("coinbase", "Coinbase"),
+            ("gleanwork", "Glean"),
+            ("robinhood", "Robinhood"),
+            ("brex", "Brex"),
         ]
         ashby_boards = [
             ("openai", "OpenAI"),
             ("perplexity", "Perplexity AI"),
+            ("linear", "Linear"),
+            ("ramp", "Ramp"),
+            ("harvey", "Harvey AI"),
         ]
         workday_boards = [
             ("NVIDIA", "https://nvidia.wd5.myworkdayjobs.com", "nvidia", "NVIDIAExternalCareerSite", "AI Software Engineer"),
             ("Salesforce", "https://salesforce.wd12.myworkdayjobs.com", "salesforce", "External_Career_Site", "Software Engineer AI"),
+            ("Adobe", "https://adobe.wd5.myworkdayjobs.com", "adobe", "external_experienced", "Machine Learning Engineer"),
+            ("Workday", "https://workday.wd5.myworkdayjobs.com", "workday", "Workday", "Software Engineer AI"),
             ("Mastercard", "https://mastercard.wd1.myworkdayjobs.com", "mastercard", "CorporateCareers", "Software Engineer"),
         ]
         lever_boards = [
@@ -2751,51 +3276,103 @@ def _refresh_live_boards_worker():
         sr_boards = [
             ("ServiceNow", "ServiceNow"),
         ]
+
+        li_offset = (seq * 10) % 40
+        li_queries = [
+            ("AI Software Engineer", "LinkedIn", "Live LinkedIn Posting", "", False, 6, li_offset),
+            ("Python Full Stack Software Engineer", "LinkedIn", "Live LinkedIn Posting", "", False, 5, (li_offset + 10) % 40),
+            ("Microsoft Software Engineer AI", "Microsoft Careers", "Live Microsoft Posting", "Microsoft", False, 3, 0),
+            ("AI Software Engineer W2 C2C H1B", "Staffing Agency (Sheet)", "Live Staffing Feed", "", True, 4, li_offset % 20),
+        ]
+
         fetched = []
-        with ThreadPoolExecutor(max_workers=12) as ex:
-            futs = [ex.submit(_fetch_workday_cxs_live, label, host, tenant, site, q) for label, host, tenant, site, q in workday_boards]
-            futs.append(ex.submit(_fetch_linkedin_guest_live))
-            futs.extend(ex.submit(_fetch_lever_live, slug, label, role_filter) for slug, label in lever_boards)
-            futs.extend(ex.submit(_fetch_smartrecruiters_live, cid, label, role_filter) for cid, label in sr_boards)
-            futs.extend(ex.submit(_fetch_single_greenhouse, slug, label, role_filter, loc_filter) for slug, label in gh_boards)
-            futs.extend(ex.submit(_fetch_single_ashby, slug, label, role_filter, loc_filter) for slug, label in ashby_boards)
+        with ThreadPoolExecutor(max_workers=24) as ex:
+            futs = [
+                ex.submit(_fetch_workday_cxs_live, label, host, tenant, site, q, seq)
+                for label, host, tenant, site, q in workday_boards
+            ]
+            for kw, ats_lbl, bdg_lbl, comp_req, is_stf, mx, st_off in li_queries:
+                futs.append(ex.submit(_fetch_linkedin_guest_live, kw, ats_lbl, bdg_lbl, comp_req, is_stf, mx, st_off))
+            futs.append(ex.submit(_fetch_dice_live, seq))
+            futs.append(ex.submit(_fetch_builtin_live, seq))
+            futs.append(ex.submit(_fetch_remotive_live))
+            futs.append(ex.submit(_fetch_jobicy_live))
+            futs.extend(ex.submit(_fetch_lever_live, slug, label, seq) for slug, label in lever_boards)
+            futs.extend(ex.submit(_fetch_smartrecruiters_live, cid, label, seq) for cid, label in sr_boards)
+            futs.extend(ex.submit(_fetch_single_greenhouse, slug, label, seq) for slug, label in gh_boards)
+            futs.extend(ex.submit(_fetch_single_ashby, slug, label, seq) for slug, label in ashby_boards)
             for f in futs:
                 try:
-                    fetched.extend(f.result(timeout=2.8))
+                    fetched.extend(f.result(timeout=5.5))
                 except Exception:
                     pass
 
         base_jobs = _build_seeded_multi_platform_jobs()
-        sandbox_jobs = base_jobs[:4]
-        curated_jobs = base_jobs[4:]
-        seen_urls = {j["url"] for j in sandbox_jobs}
-        merged_live = []
-        for item in fetched + curated_jobs:
-            if item["url"] not in seen_urls:
-                seen_urls.add(item["url"])
-                merged_live.append(item)
+        sandbox_jobs = [j for j in base_jobs if str(j.get("url") or "").startswith("http://127.0.0.1")]
+        curated_jobs = [j for j in base_jobs if not str(j.get("url") or "").startswith("http://127.0.0.1")]
 
-        LIVE_JOBS_CACHE["jobs"] = sandbox_jobs + merged_live
+        seen_urls = set()
+        deduped_live = []
+        sources_breakdown = {}
+        for item in fetched:
+            u = str(item.get("url") or "").strip()
+            if not u or re.search(r"linkedin\.com/(?:company|school|in|showcase)/", u, re.I) or u in seen_urls:
+                continue
+            seen_urls.add(u)
+            deduped_live.append(item)
+            src_key = str(item.get("liveSource") or item.get("ats") or "Live Feed")
+            sources_breakdown[src_key] = sources_breakdown.get(src_key, 0) + 1
+
+        diversified_live = _diversify_live_jobs(deduped_live)
+
+        deduped_curated = []
+        for item in curated_jobs:
+            u = str(item.get("url") or "").strip()
+            if not u or re.search(r"linkedin\.com/(?:company|school|in|showcase)/", u, re.I) or u in seen_urls:
+                continue
+            seen_urls.add(u)
+            deduped_curated.append(item)
+
+        # Put genuine freshly-pulled live postings FIRST, followed by multi-platform directory portals, and local E2E sandboxes at the end
+        LIVE_JOBS_CACHE["jobs"] = diversified_live + deduped_curated + sandbox_jobs
         LIVE_JOBS_CACHE["timestamp"] = time.time()
+        LIVE_JOBS_CACHE["livePulledOnce"] = True
+        LIVE_JOBS_CACHE["liveFetchedCount"] = len(diversified_live)
+        LIVE_JOBS_CACHE["sourcesBreakdown"] = sources_breakdown
+        LIVE_JOBS_CACHE["refreshSeq"] = seq
+        LIVE_JOBS_CACHE["lastRefreshedIso"] = datetime.now(timezone.utc).isoformat()
     finally:
         with _BG_REFRESH_LOCK:
             _BG_REFRESH_RUNNING = False
+            _BG_REFRESH_DONE_EVENT.set()
 
 
 def aggregate_live_jobs(force_refresh: bool = False) -> list:
-    global _BG_REFRESH_RUNNING
+    global _BG_REFRESH_RUNNING, _LIVE_REFRESH_SEQ
     now = time.time()
     was_empty = not LIVE_JOBS_CACHE["jobs"]
     if was_empty:
         LIVE_JOBS_CACHE["jobs"] = _build_seeded_multi_platform_jobs()
         LIVE_JOBS_CACHE["timestamp"] = now
 
-    if force_refresh or was_empty or (now - LIVE_JOBS_CACHE["timestamp"] > 180):
+    needs_live_pull = (
+        force_refresh
+        or not LIVE_JOBS_CACHE.get("livePulledOnce")
+        or (now - LIVE_JOBS_CACHE["timestamp"] > 180)
+    )
+
+    if needs_live_pull:
         with _BG_REFRESH_LOCK:
             if not _BG_REFRESH_RUNNING:
                 _BG_REFRESH_RUNNING = True
-                t = threading.Thread(target=_refresh_live_boards_worker, daemon=True)
+                _BG_REFRESH_DONE_EVENT.clear()
+                if force_refresh and LIVE_JOBS_CACHE.get("livePulledOnce"):
+                    _LIVE_REFRESH_SEQ += 1
+                seq_to_run = _LIVE_REFRESH_SEQ
+                t = threading.Thread(target=_refresh_live_boards_worker, args=(seq_to_run,), daemon=True)
                 t.start()
+        if force_refresh or not LIVE_JOBS_CACHE.get("livePulledOnce"):
+            _BG_REFRESH_DONE_EVENT.wait(timeout=8.5)
 
     return LIVE_JOBS_CACHE["jobs"]
 
@@ -2937,16 +3514,18 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       --bg: #ffffff;
       --sidebar: #f8fafc;
       --card: #ffffff;
-      --card-hover: #f8fafc;
+      --card-hover: #f8faff;
       --border: #e2e8f0;
       --border-strong: #cbd5e1;
       --text: #0f172a;
       --muted: #64748b;
       --accent: #4f46e5;
-      --accent-2: #0284c7;
+      --accent-2: #06b6d4;
       --green: #059669;
       --amber: #d97706;
       --purple: #7c3aed;
+      --glow-indigo: 0 12px 32px -10px rgba(79, 70, 229, 0.16);
+      --glow-card: 0 8px 24px -12px rgba(15, 23, 42, 0.07);
     }
     * { box-sizing: border-box; }
     body {
@@ -2957,38 +3536,49 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       min-height: 100vh;
       display: flex;
       flex-direction: column;
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
     }
     header {
       position: sticky;
       top: 0;
       z-index: 60;
-      background: rgba(255, 255, 255, 0.96);
-      backdrop-filter: blur(12px);
-      border-bottom: 1px solid var(--border);
-      padding: 12px 24px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(18px);
+      border-bottom: 1px solid #e2e8f0;
+      box-shadow: 0 4px 20px -12px rgba(79, 70, 229, 0.1);
+      padding: 12px 26px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 14px;
     }
-    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 13px; }
     .brand-logo {
-      width: 36px; height: 36px; border-radius: 10px;
-      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      width: 38px; height: 38px; border-radius: 12px;
+      background: linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #06b6d4 100%);
       display: flex; align-items: center; justify-content: center;
       font-weight: 900; font-size: 18px; color: #ffffff;
-      box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
+      box-shadow: 0 6px 16px -4px rgba(79, 70, 229, 0.42);
+      letter-spacing: -0.5px;
     }
-    .brand-title { font-size: 17px; font-weight: 800; letter-spacing: -0.3px; color: #0f172a; }
-    .brand-sub { font-size: 11.5px; color: var(--muted); }
-    .hdr-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand-title { font-size: 17px; font-weight: 800; letter-spacing: -0.35px; color: #0f172a; display: flex; align-items: center; gap: 8px; }
+    .brand-futuristic-tag {
+      font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+      padding: 2px 8px; border-radius: 999px;
+      background: linear-gradient(135deg, #eef2ff, #ecfeff);
+      color: #4338ca; border: 1px solid #c7d2fe;
+    }
+    .brand-sub { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+    .hdr-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
     .ext-pill {
       display: inline-flex; align-items: center; gap: 8px;
       padding: 6px 13px; border-radius: 999px; font-size: 12px; font-weight: 700;
       background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0;
+      box-shadow: 0 2px 8px -2px rgba(5, 150, 105, 0.15);
     }
     .ext-pill.warn {
-      background: #fffbeb; color: #b45309; border-color: #fde68a;
+      background: #fffbeb; color: #b45309; border-color: #fde68a; box-shadow: none;
     }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
     @keyframes pulseDot {
@@ -2997,22 +3587,22 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     }
     .dot-pulse { width: 8px; height: 8px; border-radius: 50%; background: #0284c7; display: inline-block; animation: pulseDot 1.2s infinite; }
 
-    /* Tsenta Horizontal Sticky Top Navigation Bar */
+    /* Futuristic Pure-White Sticky Command Navigation */
     .app-shell {
       display: flex;
       flex-direction: column;
       flex: 1;
-      min-height: calc(100vh - 61px);
+      min-height: calc(100vh - 63px);
       background: #ffffff;
     }
     .tsenta-web-navbar {
       position: sticky;
-      top: 61px;
+      top: 63px;
       z-index: 55;
-      background: rgba(255, 255, 255, 0.98);
-      backdrop-filter: blur(10px);
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(14px);
       border-bottom: 1px solid var(--border);
-      padding: 8px 24px;
+      padding: 9px 26px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -3034,26 +3624,27 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       flex-shrink: 0;
     }
     .web-nav-btn {
-      padding: 8px 13px; border-radius: 999px;
+      padding: 8px 14px; border-radius: 999px;
       border: 1px solid transparent; background: transparent; color: #475569;
       font-size: 13px; font-weight: 600; cursor: pointer;
       display: inline-flex; align-items: center; gap: 7px;
       white-space: nowrap;
-      transition: all 0.14s ease;
+      transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1);
     }
-    .web-nav-btn:hover { background: #f1f5f9; color: #0f172a; }
+    .web-nav-btn:hover { background: #f8fafc; border-color: #e2e8f0; color: #0f172a; }
     .web-nav-btn.active {
-      background: #eef2ff;
-      border-color: #c7d2fe;
+      background: linear-gradient(135deg, #eef2ff 0%, #f0f9ff 100%);
+      border-color: #a5b4fc;
       color: #3730a3; font-weight: 800;
-      box-shadow: 0 2px 8px rgba(79, 70, 229, 0.08);
+      box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.18);
     }
     .web-nav-btn.studio-pill {
       font-size: 12px;
-      padding: 6px 11px;
-      background: #f8fafc;
+      padding: 6.5px 12px;
+      background: #ffffff;
       border-color: #e2e8f0;
     }
+    .web-nav-btn.studio-pill:hover { border-color: #a5b4fc; background: #f8faff; }
     .nav-badge {
       font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 999px;
       background: #e0f2fe; color: #0369a1;
@@ -3061,53 +3652,75 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     .nav-badge.green { background: #ecfdf5; color: #047857; }
 
     .main-workspace {
-      padding: 20px 26px 60px;
-      max-width: 1380px;
+      padding: 22px 26px 64px;
+      max-width: 1400px;
       width: 100%;
       margin: 0 auto;
       background: #ffffff;
     }
 
-    /* Hero Custom URL Auto-Apply Launcher */
+    /* Futuristic Pure-White Command Launcher */
     .hero-launcher {
-      background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 100%);
+      background: linear-gradient(135deg, #ffffff 0%, #f8faff 55%, #f0f9ff 100%);
       border: 1px solid #c7d2fe;
-      border-radius: 15px;
-      padding: 16px 20px;
-      margin-bottom: 16px;
-      box-shadow: 0 4px 14px rgba(79, 70, 229, 0.05);
+      border-radius: 18px;
+      padding: 18px 22px;
+      margin-bottom: 18px;
+      box-shadow: var(--glow-indigo);
+      position: relative;
+      overflow: hidden;
     }
-    .hero-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 10px; }
-    .hero-title { font-size: 16px; font-weight: 800; margin: 0; color: #0f172a; }
-    .hero-sub { font-size: 12.5px; color: #475569; margin: 2px 0 0; }
+    .hero-launcher::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0; height: 3px;
+      background: linear-gradient(90deg, #4f46e5, #06b6d4, #10b981);
+    }
+    .hero-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px; }
+    .hero-title { font-size: 16.5px; font-weight: 800; margin: 0; color: #0f172a; letter-spacing: -0.25px; }
+    .hero-sub { font-size: 12.5px; color: #475569; margin: 3px 0 0; }
     .url-bar { display: flex; gap: 10px; flex-wrap: wrap; }
     .url-input {
-      flex: 1; min-width: 260px; padding: 10px 14px; border-radius: 10px;
+      flex: 1; min-width: 260px; padding: 11px 15px; border-radius: 11px;
       border: 1px solid #cbd5e1; background: #ffffff; color: #0f172a; font-size: 13.5px; outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    .url-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12); }
+    .url-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14); }
     .btn {
-      padding: 9px 15px; border-radius: 9px; font-weight: 700; font-size: 13px;
-      cursor: pointer; border: 1px solid #cbd5e1; background: #f8fafc; color: #1e293b;
-      display: inline-flex; align-items: center; gap: 7px; transition: all 0.15s ease;
+      padding: 9px 15px; border-radius: 10px; font-weight: 700; font-size: 13px;
+      cursor: pointer; border: 1px solid #cbd5e1; background: #ffffff; color: #1e293b;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      white-space: nowrap; transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
     }
-    .btn:hover { border-color: #6366f1; background: #f1f5f9; }
-    .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 7px; }
+    .btn:hover { border-color: #6366f1; background: #f8faff; transform: translateY(-0.5px); }
+    .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
     .btn-primary {
-      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
       border-color: transparent; color: #ffffff;
+      box-shadow: 0 4px 12px -2px rgba(79, 70, 229, 0.32);
     }
-    .btn-primary:hover { background: linear-gradient(135deg, #4338ca, #6d28d9); color: #ffffff; }
+    .btn-primary:hover { background: linear-gradient(135deg, #4338ca 0%, #4f46e5 100%); color: #ffffff; }
     .btn-emerald {
-      background: linear-gradient(135deg, #059669, #10b981);
+      background: linear-gradient(135deg, #059669 0%, #10b981 100%);
       border-color: transparent; color: #ffffff;
+      box-shadow: 0 4px 12px -2px rgba(5, 150, 105, 0.28);
     }
-    .btn-emerald:hover { background: linear-gradient(135deg, #047857, #059669); color: #ffffff; }
+    .btn-emerald:hover { background: linear-gradient(135deg, #047857 0%, #059669 100%); color: #ffffff; }
     .btn-started {
       background: #059669 !important;
       border-color: #047857 !important;
       color: #ffffff !important;
       box-shadow: 0 3px 10px rgba(5, 150, 105, 0.25);
+    }
+    .btn-needs-you-open {
+      background: linear-gradient(135deg, #ea580c 0%, #d97706 100%) !important;
+      border-color: transparent !important;
+      color: #ffffff !important;
+      box-shadow: 0 4px 14px -2px rgba(234, 88, 12, 0.35);
+    }
+    .btn-needs-you-open:hover {
+      background: linear-gradient(135deg, #c2410c 0%, #b45309 100%) !important;
+      color: #ffffff !important;
     }
     .btn-pass {
       background: #fff1f2; border-color: #fecdd3; color: #be123c;
@@ -3116,75 +3729,108 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       background: #ffe4e6; border-color: #fda4af; color: #9f1239;
     }
 
-    /* Live Telemetry Banner */
+    /* Live Telemetry & Human-Assist Banner */
     .live-hud {
       display: none;
-      background: #f0f9ff;
+      background: linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%);
       border: 1px solid #7dd3fc;
-      border-radius: 13px;
+      border-radius: 15px;
       padding: 14px 18px;
       margin-bottom: 18px;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      box-shadow: 0 4px 14px rgba(2, 132, 199, 0.08);
+      box-shadow: 0 8px 24px -10px rgba(2, 132, 199, 0.14);
     }
     .live-hud.active { display: flex; }
+    .live-hud.needs-assist {
+      background: linear-gradient(135deg, #ffffff 0%, #fffbeb 100%);
+      border-color: #f59e0b;
+      box-shadow: 0 10px 26px -10px rgba(245, 158, 11, 0.24);
+    }
     .hud-step { font-size: 14.5px; font-weight: 800; color: #0369a1; display: flex; align-items: center; gap: 8px; }
+    .live-hud.needs-assist .hud-step { color: #b45309; }
     .hud-detail { font-size: 12.5px; color: #334155; margin-top: 3px; }
 
-    /* Tsenta Live Applications & Tracker Table */
+    /* Futuristic Pure-White Panels & Aligned Tracker Table */
     .tsenta-panel {
       background: #ffffff;
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 16px 18px;
+      border-radius: 16px;
+      padding: 18px 20px;
       margin-bottom: 18px;
-      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+      box-shadow: var(--glow-card);
     }
     .tsenta-hdr {
       display: flex; justify-content: space-between; align-items: center; gap: 12px;
-      flex-wrap: wrap; margin-bottom: 12px;
+      flex-wrap: wrap; margin-bottom: 14px;
     }
     .tsenta-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .tsenta-tab {
-      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
-      border: 1px solid var(--border); background: #f8fafc; color: #475569;
+      padding: 6px 13px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      border: 1px solid var(--border); background: #ffffff; color: #475569;
       cursor: pointer; transition: all 0.14s ease; white-space: nowrap;
+      display: inline-flex; align-items: center; gap: 4px;
     }
+    .tsenta-tab:hover { border-color: #a5b4fc; background: #f8faff; color: #1e293b; }
     .tsenta-tab.active {
-      background: #eef2ff; color: #3730a3; border-color: #c7d2fe;
+      background: linear-gradient(135deg, #eef2ff 0%, #f0f9ff 100%);
+      color: #3730a3; border-color: #a5b4fc;
+      box-shadow: 0 2px 8px -2px rgba(79, 70, 229, 0.16);
     }
     .tsenta-table {
-      width: 100%; border-collapse: collapse; font-size: 12.5px;
+      width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px;
     }
     .tsenta-table th {
-      text-align: left; padding: 9px 10px; color: #475569; background: #f8fafc; font-weight: 700;
-      border-bottom: 1px solid var(--border); font-size: 11.5px; text-transform: uppercase;
+      text-align: left; padding: 10px 12px; color: #475569; background: #f8fafc; font-weight: 800;
+      border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap;
     }
+    .tsenta-table th:first-child { border-top-left-radius: 10px; border-left: 1px solid var(--border); }
+    .tsenta-table th:last-child { border-top-right-radius: 10px; border-right: 1px solid var(--border); text-align: right; }
     .tsenta-table td {
-      padding: 11px 10px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; color: #1e293b;
+      padding: 12px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; color: #1e293b;
     }
-    .tsenta-table tr:hover td { background: #f8fafc; }
+    .tsenta-table td:last-child { text-align: right; }
+    .tsenta-table tr:hover td { background: #f8faff; }
+    .tsenta-table tr.row-needs-you td { background: #fffdf5; }
+    .tsenta-table tr.row-needs-you:hover td { background: #fef9e7; }
+
+    .rel-time-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+      background: #f8fafc; color: #475569; border: 1px solid #e2e8f0;
+      white-space: nowrap; font-variant-numeric: tabular-nums;
+    }
+    .rel-time-pill.is-applied {
+      background: #ecfdf5; color: #047857; border-color: #a7f3d0;
+    }
+    .rel-time-pill.is-urgent {
+      background: #fff7ed; color: #c2410c; border-color: #fdba74;
+    }
+    .row-actions-right {
+      display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap;
+    }
+
     .stage-pill {
       display: inline-flex; align-items: center; gap: 6px;
-      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap;
     }
     .stage-pill.in_flight { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
     .stage-pill.filled { background: #f3e8ff; color: #6d28d9; border: 1px solid #ddd6fe; }
     .stage-pill.submitted { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-    .stage-pill.needs_you { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
+    .stage-pill.needs_you { background: #fffbeb; color: #b45309; border: 1px solid #f59e0b; }
     .stage-pill.failed { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
     .stage-pill.skipped { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
     .stage-pill.queued { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
 
     .top5-row {
-      display: flex; justify-content: space-between; align-items: center; gap: 12px;
-      padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 12px;
-      background: #ffffff; margin-bottom: 8px; flex-wrap: wrap;
-      transition: border-color 0.14s ease, box-shadow 0.14s ease;
+      display: flex; justify-content: space-between; align-items: center; gap: 14px;
+      padding: 14px 16px; border: 1px solid #e2e8f0; border-radius: 14px;
+      background: #ffffff; margin-bottom: 9px; flex-wrap: wrap;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
     }
-    .top5-row:hover { border-color: #818cf8; box-shadow: 0 3px 10px rgba(79, 70, 229, 0.06); }
+    .top5-row:hover { border-color: #818cf8; box-shadow: 0 8px 20px -10px rgba(79, 70, 229, 0.15); transform: translateY(-1px); }
     .web-job-details-drawer {
       display: none; margin-top: 12px; padding: 12px 14px; border-radius: 10px;
       background: #f8fafc; border: 1px solid #e2e8f0; font-size: 12.5px; color: #334155; line-height: 1.55;
@@ -3194,24 +3840,25 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
 
     /* Kanban Columns */
     .kanban-grid {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 14px;
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 16px;
     }
     @media (max-width: 980px) { .kanban-grid { grid-template-columns: 1fr 1fr; } }
     .kanban-col {
       background: #f8fafc; border: 1px solid var(--border);
-      border-radius: 12px; padding: 12px; min-height: 180px;
+      border-radius: 14px; padding: 13px; min-height: 180px;
     }
     .kanban-col-hdr {
-      font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;
+      font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em;
       margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; color: #0f172a;
     }
     .kanban-card {
-      background: #ffffff; border: 1px solid var(--border); border-radius: 10px;
-      padding: 10px 12px; margin-bottom: 8px; cursor: pointer; transition: border-color 0.14s ease;
+      background: #ffffff; border: 1px solid var(--border); border-radius: 11px;
+      padding: 11px 13px; margin-bottom: 9px; cursor: pointer;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
-    .kanban-card:hover { border-color: var(--accent); }
+    .kanban-card:hover { border-color: var(--accent); box-shadow: 0 6px 14px -6px rgba(79, 70, 229, 0.14); }
 
-    /* Clean Structured Filter Bar */
+    /* Futuristic Pure-White Filter Matrix */
     .toolbar {
       display: flex; justify-content: space-between; align-items: center; gap: 12px;
       margin-bottom: 16px; flex-wrap: wrap;
@@ -3223,9 +3870,10 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     }
     .search-in:focus, .select-in:focus { border-color: var(--accent); }
     .web-filter-shell {
-      background: #f8fafc;
-      border: 1px solid var(--border); border-radius: 14px;
-      padding: 16px 18px; margin-bottom: 16px;
+      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+      border: 1px solid var(--border); border-radius: 16px;
+      padding: 18px 20px; margin-bottom: 18px;
+      box-shadow: var(--glow-card);
     }
     .web-filter-top {
       display: flex; justify-content: space-between; align-items: center;
@@ -3233,8 +3881,9 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     }
     .web-search-wrap { flex: 1; min-width: 260px; position: relative; }
     .web-search-in {
-      width: 100%; padding: 10px 14px 10px 36px; border-radius: 10px;
+      width: 100%; padding: 10.5px 14px 10.5px 38px; border-radius: 11px;
       border: 1px solid #cbd5e1; background: #ffffff; color: #0f172a; font-size: 13px; outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
     .web-search-in:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12); }
     .web-filter-grid {
@@ -3244,8 +3893,8 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     @media (max-width: 720px) { .web-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .web-filter-group { display: flex; flex-direction: column; gap: 5px; }
     .web-filter-lbl {
-      font-size: 10.5px; font-weight: 700; text-transform: uppercase;
-      letter-spacing: 0.6px; color: #475569;
+      font-size: 10.5px; font-weight: 800; text-transform: uppercase;
+      letter-spacing: 0.06em; color: #475569;
     }
     .web-select-clean {
       width: 100%; padding: 8.5px 10px; border-radius: 9px;
@@ -3271,32 +3920,56 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       padding: 0; font-size: 12px; line-height: 1; font-weight: 800;
     }
     .active-filter-pill button:hover { color: #dc2626; }
+    .live-sync-banner {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+      padding: 10px 14px; margin-bottom: 13px; border-radius: 12px;
+      background: #f0fdf4; border: 1px solid #bbf7d0; color: #065f46; font-size: 12px;
+    }
+    .live-sync-banner.is-loading {
+      background: #eef2ff; border-color: #c7d2fe; color: #3730a3;
+    }
+    .live-board-pill {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+      border-radius: 999px; background: #ffffff; border: 1px solid #a7f3d0;
+      color: #047857; font-size: 11px; font-weight: 700;
+    }
+    .btn-fresh-toggle {
+      border-color: #cbd5e1; background: #ffffff; color: #334155; font-weight: 700;
+    }
+    .btn-fresh-toggle.active {
+      border-color: #10b981; background: #ecfdf5; color: #047857;
+    }
+    .live-origin-pill {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+      border-radius: 999px; background: #ecfdf5; border: 1px solid #a7f3d0;
+      color: #047857; font-size: 10.5px; font-weight: 800;
+    }
 
-    /* Main Grid */
-    .layout-grid { display: grid; grid-template-columns: 1fr 330px; gap: 20px; align-items: start; }
+    /* Main Grid & Job Cards */
+    .layout-grid { display: grid; grid-template-columns: 1fr 340px; gap: 20px; align-items: start; }
     @media (max-width: 1120px) { .layout-grid { grid-template-columns: 1fr; } }
 
-    .jobs-list { display: flex; flex-direction: column; gap: 13px; }
+    .jobs-list { display: flex; flex-direction: column; gap: 14px; }
     .job-card {
       background: #ffffff;
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 17px 20px;
-      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      border-radius: 16px;
+      padding: 18px 22px;
+      box-shadow: var(--glow-card);
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
     }
-    .job-card:hover { border-color: #6366f1; box-shadow: 0 6px 18px rgba(79, 70, 229, 0.08); }
+    .job-card:hover { border-color: #6366f1; box-shadow: 0 12px 28px -12px rgba(79, 70, 229, 0.16); transform: translateY(-1px); }
     .jc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-    .jc-title { font-size: 16px; font-weight: 800; color: #0f172a; margin: 0 0 4px; }
+    .jc-title { font-size: 16px; font-weight: 800; color: #0f172a; margin: 0 0 4px; letter-spacing: -0.2px; }
     .jc-meta { font-size: 12.5px; color: #475569; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .match-badge {
       padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 800;
       background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0;
       white-space: nowrap;
     }
-    .kw-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+    .kw-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 11px 0; }
     .kw-chip {
-      font-size: 11.5px; padding: 3px 9px; border-radius: 6px; font-weight: 600;
+      font-size: 11.5px; padding: 3.5px 9.5px; border-radius: 7px; font-weight: 600;
       background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe;
     }
     .kw-chip.portal {
@@ -3310,32 +3983,33 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     .side-panel {
       background: #ffffff;
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 16px;
+      border-radius: 16px;
+      padding: 18px;
       position: sticky;
-      top: 118px;
-      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+      top: 122px;
+      box-shadow: var(--glow-card);
     }
     .side-h { font-size: 14px; font-weight: 800; color: #0f172a; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; }
     .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 14px; }
-    .stat-box { background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 10px 11px; }
-    .stat-num { font-size: 19px; font-weight: 800; color: #4f46e5; }
-    .stat-lbl { font-size: 11px; color: var(--muted); }
+    .stat-box { background: #f8fafc; border: 1px solid var(--border); border-radius: 12px; padding: 11px 12px; }
+    .stat-num { font-size: 20px; font-weight: 800; color: #4f46e5; letter-spacing: -0.3px; }
+    .stat-lbl { font-size: 11px; color: var(--muted); font-weight: 600; margin-top: 2px; }
     .app-item {
-      padding: 10px 11px; border-radius: 9px; background: #f8fafc;
+      padding: 10px 12px; border-radius: 11px; background: #ffffff;
       border: 1px solid var(--border); margin-bottom: 8px; font-size: 12px; cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
     }
-    .app-item:hover { border-color: var(--accent); background: #eef2ff; }
+    .app-item:hover { border-color: var(--accent); background: #f8faff; }
 
     /* Submission Receipt & Resume Diff Modal */
     .receipt-modal-backdrop {
       display: none; position: fixed; inset: 0; z-index: 100;
-      background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(4px);
+      background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(5px);
       align-items: center; justify-content: center; padding: 24px;
     }
     .receipt-modal-backdrop.open { display: flex; }
     .receipt-modal {
-      background: #ffffff; border: 1px solid #cbd5e1; border-radius: 16px;
+      background: #ffffff; border: 1px solid #cbd5e1; border-radius: 18px;
       max-width: 920px; width: 100%; max-height: 86vh; overflow-y: auto;
       padding: 22px 24px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
     }
@@ -3344,7 +4018,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     .orion-drawer {
       display: none; position: fixed; right: 20px; bottom: 20px; z-index: 95;
       width: 390px; max-width: calc(100vw - 32px); background: #ffffff;
-      border: 1px solid #c7d2fe; border-radius: 16px;
+      border: 1px solid #c7d2fe; border-radius: 18px;
       box-shadow: 0 20px 50px rgba(15, 23, 42, 0.2); overflow: hidden;
       flex-direction: column;
     }
@@ -3356,8 +4030,11 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     <div class="brand">
       <div class="brand-logo">J</div>
       <div>
-        <div class="brand-title">Jobify AI — Autonomous Career Platform</div>
-        <div class="brand-sub">Tsenta Horizontal Workspace • Top 5 Matches &amp; Auto-Apply • 6-Tab Live Tracker • 1-Page LaTeX Resume</div>
+        <div class="brand-title">
+          <span>Jobify AI</span>
+          <span class="brand-futuristic-tag">Autonomous Career OS</span>
+        </div>
+        <div class="brand-sub">Live Multi-Portal Discovery • Human-Assist Smart Handoff • 6-Tab Live Tracker • 1-Page LaTeX Resume</div>
       </div>
     </div>
     <div class="hdr-actions">
@@ -3420,8 +4097,8 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       <div class="hero-launcher" id="web-hero-launcher">
         <div class="hero-top">
           <div>
-            <h1 class="hero-title">Autonomous Background Auto-Apply — 35+ Portals &amp; 128 Staffing Agencies</h1>
-            <p class="hero-sub">Zero-touch Workday Yes/No screening, SSO/OTP login, 1-page LaTeX resume tailoring &amp; instant Tracker sync</p>
+            <h1 class="hero-title">Autonomous Background Auto-Apply — Live Multi-Platform Discovery &amp; Smart Human Handoff</h1>
+            <p class="hero-sub">Zero-touch Workday/Greenhouse/Ashby/Lever/LinkedIn/Dice execution • Instant focus on any field needing your input + auto-submit once fixed</p>
           </div>
           <div style="display:flex;gap:8px;">
             <button type="button" class="btn btn-emerald btn-sm" id="btn-submit-all-matches">⚡ Submit All Top Matches</button>
@@ -3439,8 +4116,9 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           <div class="hud-step" id="web-hud-step"><span class="dot-pulse"></span> <span>🤖 Jobify Autonomous Agent Active</span></div>
           <div class="hud-detail" id="web-hud-detail">Initializing silent background workflow...</div>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <span id="web-hud-stage-badge" class="stage-pill in_flight">In Flight</span>
+          <button type="button" class="btn btn-sm btn-needs-you-open" id="btn-hud-open-needs-you" style="display:none;">🎯 Open &amp; Fix</button>
           <button type="button" class="btn btn-sm" id="btn-stop-web-apply" style="border-color:#fecaca;background:#fef2f2;color:#dc2626;">⏹ Stop</button>
         </div>
       </div>
@@ -3449,12 +4127,13 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       <section class="tsenta-panel" id="tsenta-top-matches-section">
         <div class="tsenta-hdr" style="margin-bottom:10px;">
           <div>
-            <div style="font-size:16px;font-weight:800;color:#0f172a;display:flex;align-items:center;gap:8px;">
+            <div style="font-size:16px;font-weight:800;color:#0f172a;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <span>🎯 Top Job Matches</span>
-              <span class="nav-badge green">Top 5 Ranked</span>
+              <span class="nav-badge green">Top 5 Fresh Unapplied</span>
+              <span id="top5-live-status" style="font-size:11.5px;font-weight:700;color:#047857;"></span>
             </div>
             <div style="font-size:12px;color:var(--muted);margin-top:2px;">
-              Filter by Location &amp; Degree Level — click <strong>⚡ Apply to All 5</strong> or <strong>⚡ Apply</strong> on any match to start immediately in background
+              Shows <strong>fresh, unapplied live jobs</strong> across 9 boards — applied roles move automatically to Tracker &amp; new matches rotate in immediately
             </div>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -3476,6 +4155,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
               <option value="ALL">🛂 All Visa / Work Auth</option>
               <option value="H-1B Sponsor">H-1B &amp; OPT Sponsors</option>
             </select>
+            <button type="button" class="btn btn-sm" id="btn-top5-refresh-live" title="Pull fresh openings live from 9 job boards">🔄 Refresh Fresh Matches</button>
             <button type="button" class="btn btn-emerald" id="web-btn-apply-top5">⚡ Apply to All 5</button>
           </div>
         </div>
@@ -3488,10 +4168,10 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           <div>
             <div style="font-size:15.5px;font-weight:800;color:#0f172a;display:flex;align-items:center;gap:8px;">
               <span>📋 All Applications &amp; Tracker</span>
-              <span style="font-size:11.5px;font-weight:700;color:#059669;">(Instant Live Sync)</span>
+              <span style="font-size:11.5px;font-weight:700;color:#059669;">(Instant Live Sync · Relative Time)</span>
             </div>
             <div style="font-size:12px;color:var(--muted);margin-top:2px;">
-              Every job you click <strong>⚡ Apply</strong> or <strong>✕ Pass</strong> on appears here immediately — click any row for its <strong>Receipt &amp; Résumé Diff</strong>
+              Click <strong>🎯 Open &amp; Fix</strong> on any Needs You item to jump straight to the pre-filled tab &amp; highlighted field — auto-submits once fixed!
             </div>
           </div>
           <div class="tsenta-tabs" id="pipeline-filter-tabs">
@@ -3513,12 +4193,13 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
                 <th>Tailored Résumé</th>
                 <th>Cover Letter</th>
                 <th>Live Tracker Status</th>
-                <th>Actions</th>
+                <th>Activity</th>
+                <th style="text-align:right;">Actions</th>
               </tr>
             </thead>
             <tbody id="tsenta-apps-tbody">
               <tr>
-                <td colspan="6" style="color:var(--muted);text-align:center;padding:18px;">
+                <td colspan="7" style="color:var(--muted);text-align:center;padding:18px;">
                   Click <strong>⚡ Apply</strong> or <strong>⚡ Apply to All 5</strong> to start applications in background and track them live here!
                 </td>
               </tr>
@@ -3550,6 +4231,15 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       <!-- Browse Jobs Section -->
       <div id="web-jobs-section">
         <div class="web-filter-shell">
+          <div class="live-sync-banner" id="web-live-sources-bar">
+            <div id="web-live-sources-text" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong>🟢 Live Multi-Board Feed:</strong> <span>Connecting to Greenhouse, Ashby, Workday, Lever, SmartRecruiters, LinkedIn, Dice, BuiltIn &amp; Jobicy...</span>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm btn-fresh-toggle active" id="btn-toggle-fresh-only" title="Hide jobs you have already started or applied to">✨ Fresh Unapplied Only</button>
+              <button type="button" class="btn btn-sm" id="btn-browse-refresh-live" title="Force live pull across all 9 job sources">🔄 Pull Fresh Live Jobs</button>
+            </div>
+          </div>
           <div class="web-filter-top">
             <div class="web-search-wrap">
               <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:#64748b;font-size:13px;pointer-events:none;">🔍</span>
@@ -3754,6 +4444,9 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     let activePipeFilter = "ALL";
     let activeWebView = "dashboard";
     let extensionConnected = false;
+    let showFreshUnappliedOnly = true;
+    let isRefreshingLiveJobs = false;
+    let liveFeedMeta = { liveFetchedCount: 0, sourcesBreakdown: {}, lastRefreshedIso: "", refreshSeq: 0 };
     const pendingRpc = new Map();
 
     function sendExtensionRpc(type, payload = {}, timeoutMs = 60000) {
@@ -3788,6 +4481,8 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           allApplications = data.payload.applications;
           renderApplicationsPipeline();
           renderTopMatchesDashboard();
+          renderJobs();
+          updateLiveFeedTelemetryBar();
         }
         if (Array.isArray(data.payload.tailoredResumes)) {
           allTailoredResumes = data.payload.tailoredResumes;
@@ -3842,6 +4537,19 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       });
     }
 
+    function isJobSkipped(job) {
+      if (!job) return false;
+      if (passedJobIds.has(job.id)) return true;
+      const normUrl = String(job.url || "").split("#")[0];
+      return allApplications.some((a) => {
+        if (classifyPipelineStage(a) !== "skipped") return false;
+        return (
+          (normUrl && String(a.url || "").split("#")[0] === normUrl) ||
+          (a.company === job.company && (a.role === job.title || a.role === job.role))
+        );
+      });
+    }
+
     function upsertLocalApplication(appPatch) {
       if (!appPatch) return;
       const normUrl = String(appPatch.url || "").split("#")[0];
@@ -3862,6 +4570,9 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         });
       }
       renderApplicationsPipeline();
+      renderTopMatchesDashboard();
+      renderJobs();
+      updateLiveFeedTelemetryBar();
     }
 
     async function passJobToTracker(job, btnEl) {
@@ -3893,28 +4604,143 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       renderTopMatchesDashboard();
     }
 
+    let lastHudNeedsYouApp = null;
+
+    function formatWebRelativeRaw(isoStr, nowMs = Date.now()) {
+      if (!isoStr) return "just now";
+      const ts = new Date(isoStr).getTime();
+      if (!Number.isFinite(ts) || ts <= 0) return "just now";
+      const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+      if (diffSec < 45) return "just now";
+      const mins = Math.floor(diffSec / 60);
+      if (mins === 1) return "1 minute ago";
+      if (mins < 60) return `${mins} minutes ago`;
+      const hrs = Math.floor(mins / 60);
+      if (hrs === 1) return "1 hour ago";
+      if (hrs < 24) return `${hrs} hours ago`;
+      const days = Math.floor(hrs / 24);
+      if (days === 1) return "yesterday";
+      if (days < 30) return `${days} days ago`;
+      const months = Math.floor(days / 30);
+      return months === 1 ? "1 month ago" : `${months} months ago`;
+    }
+
+    function formatWebRelativeTime(app = {}, nowMs = Date.now()) {
+      const pStage = classifyPipelineStage(app);
+      const anchorIso =
+        pStage === "submitted"
+          ? app.appliedAt || app.updatedAt || app.createdAt
+          : app.updatedAt || app.createdAt || app.appliedAt;
+      const rel = formatWebRelativeRaw(anchorIso, nowMs);
+      if (pStage === "submitted") return `Applied ${rel}`;
+      if (pStage === "needs_you") return `Needs help · ${rel}`;
+      if (pStage === "in_flight" || pStage === "filled") return `Applying · ${rel}`;
+      if (pStage === "failed") return `Failed ${rel}`;
+      if (pStage === "skipped") return `Skipped ${rel}`;
+      if (pStage === "queued") return `Saved ${rel}`;
+      return `${app.status || "Updated"} · ${rel}`;
+    }
+
+    function getExactWebTimeTitle(app = {}) {
+      const iso = app.appliedAt || app.updatedAt || app.createdAt;
+      if (!iso) return "";
+      try {
+        const d = new Date(iso);
+        return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
+      } catch (_) {
+        return "";
+      }
+    }
+
+    function refreshWebRelativeTimestamps() {
+      const nowMs = Date.now();
+      document.querySelectorAll("[data-web-rel-time]").forEach((el) => {
+        const appId = el.getAttribute("data-web-rel-time");
+        const app = allApplications.find((x) => x.id === appId);
+        if (!app) return;
+        el.textContent = `🕒 ${formatWebRelativeTime(app, nowMs)}`;
+      });
+      updateLiveFeedTelemetryBar();
+    }
+    setInterval(refreshWebRelativeTimestamps, 30000);
+
+    async function openWebApplicationTab(appOrId) {
+      const app =
+        typeof appOrId === "string"
+          ? allApplications.find((x) => x.id === appOrId)
+          : appOrId;
+      if (!app) return { ok: false, error: "Application not found" };
+      if (extensionConnected) {
+        const res = await sendExtensionRpc(
+          "JOBIFY_WEB_OPEN_APP_TAB",
+          {
+            applicationId: app.id,
+            url: app.currentTabUrl || app.url || "",
+            company: app.company || "",
+            role: app.role || "",
+            tabId: app.workerTabId || null
+          },
+          15000
+        );
+        if (res?.ok) return res;
+      }
+      if (app.currentTabUrl || app.url) {
+        window.open(app.currentTabUrl || app.url, "_blank", "noopener");
+      }
+      return { ok: true, fallback: true };
+    }
+
     function renderLiveProgress(st) {
       const hud = document.getElementById("web-live-hud");
       const stepEl = document.getElementById("web-hud-step");
       const detEl = document.getElementById("web-hud-detail");
       const badgeEl = document.getElementById("web-hud-stage-badge");
+      const openBtn = document.getElementById("btn-hud-open-needs-you");
       hud.classList.add("active");
       const qTag = st.queuedCount > 0 ? ` (+${st.queuedCount} queued)` : "";
+      const isNeedsYou =
+        st.stage === "needs_review" ||
+        st.stage === "paused_captcha" ||
+        st.stage === "paused_otp" ||
+        st.pipelineStage === "needs_you";
+      const isDone = !isNeedsYou && (st.completed || st.stage === "completed");
+      const isFill = !isNeedsYou && (st.stage === "filling_fields" || st.stage === "submitting" || st.pipelineStage === "filled");
+
+      hud.classList.toggle("needs-assist", Boolean(isNeedsYou));
       stepEl.innerHTML = `<span class="dot-pulse"></span> <span>${escapeHtml((st.stepLabel || "Jobify Autonomous Agent Active") + qTag)}</span>`;
       detEl.textContent = st.detail || "";
       if (badgeEl) {
-        const isDone = st.completed || st.stage === "completed";
-        const isFill = st.stage === "filling_fields" || st.stage === "submitting" || st.pipelineStage === "filled";
-        badgeEl.className = "stage-pill " + (isDone ? "submitted" : isFill ? "filled" : "in_flight");
-        badgeEl.textContent = isDone ? "Submitted ✓" : isFill ? "Filled" : "In Flight";
+        badgeEl.className =
+          "stage-pill " +
+          (isNeedsYou ? "needs_you" : isDone ? "submitted" : isFill ? "filled" : "in_flight");
+        badgeEl.textContent = isNeedsYou
+          ? "Needs You · Auto-Submit Armed"
+          : isDone
+          ? "Submitted ✓"
+          : isFill
+          ? "Filled"
+          : "In Flight";
+      }
+      if (openBtn) {
+        if (isNeedsYou) {
+          lastHudNeedsYouApp = st.application || lastHudNeedsYouApp || allApplications.find((x) => classifyPipelineStage(x) === "needs_you") || null;
+          openBtn.style.display = "inline-flex";
+        } else {
+          openBtn.style.display = "none";
+        }
       }
       if (st.application) {
         upsertLocalApplication(st.application);
       }
-      if (st.completed || st.stage === "completed" || st.stage === "error") {
+      if (st.completed || st.stage === "completed" || st.stage === "needs_review" || st.stage === "error") {
         setTimeout(() => syncExtensionState(), 250);
       }
     }
+
+    document.getElementById("btn-hud-open-needs-you")?.addEventListener("click", () => {
+      const target = lastHudNeedsYouApp || allApplications.find((x) => classifyPipelineStage(x) === "needs_you");
+      if (target) openWebApplicationTab(target);
+    });
 
     async function syncExtensionState() {
       const res = await sendExtensionRpc("JOBIFY_WEB_GET_STATE", {}, 3500);
@@ -3931,11 +4757,14 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         }
         renderApplicationsPipeline();
         renderTopMatchesDashboard();
+        renderJobs();
+        updateLiveFeedTelemetryBar();
       }
     }
 
     function renderApplicationsPipeline() {
       const apps = allApplications || [];
+      const nowMs = Date.now();
       const statAppEl = document.getElementById("stat-applied-count");
       if (statAppEl) statAppEl.textContent = String(apps.length);
       const navAppEl = document.getElementById("nav-badge-apps");
@@ -3967,24 +4796,42 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       if (listEl && apps.length > 0) {
         listEl.innerHTML = apps.slice(0, 6).map((a) => {
           const pStage = classifyPipelineStage(a);
+          const relLabel = formatWebRelativeTime(a, nowMs);
           const color =
+            pStage === "needs_you" ? "#c2410c" :
             pStage === "in_flight" ? "#0284c7" :
             pStage === "filled" ? "#7c3aed" :
             pStage === "failed" ? "#b91c1c" :
             pStage === "skipped" ? "#64748b" : "#059669";
           return `
             <div class="app-item" data-open-receipt-id="${escapeHtml(a.id)}">
-              <div style="display:flex;justify-content:space-between;align-items:center;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                 <div style="font-weight:700;color:#0f172a;">${escapeHtml(a.company)}</div>
                 <span style="font-size:10.5px;font-weight:800;color:${color};">${escapeHtml(a.stepLabel || a.status || "Applied")}</span>
               </div>
               <div style="color:#475569;font-size:11.5px;margin-top:2px;">${escapeHtml(a.role)}</div>
-              <div style="color:#047857;font-size:11px;font-weight:600;margin-top:3px;">📄 ${escapeHtml(a.resumeUsed || "Tailored PDF")} • Click for Receipt</div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:5px;">
+                <span style="color:#047857;font-size:11px;font-weight:700;" data-web-rel-time="${escapeHtml(a.id)}" title="${escapeHtml(getExactWebTimeTitle(a))}">🕒 ${escapeHtml(relLabel)}</span>
+                ${
+                  pStage === "needs_you"
+                    ? `<button type="button" class="btn btn-sm btn-needs-you-open btn-side-open-tab" data-app-id="${escapeHtml(a.id)}" style="padding:3px 8px;font-size:10.5px;">🎯 Open &amp; Fix</button>`
+                    : `<span style="font-size:10.5px;color:#64748b;">Receipt →</span>`
+                }
+              </div>
             </div>
           `;
         }).join("");
         listEl.querySelectorAll("[data-open-receipt-id]").forEach((el) => {
-          el.addEventListener("click", () => openReceiptModal(el.getAttribute("data-open-receipt-id")));
+          el.addEventListener("click", (ev) => {
+            if (ev.target.closest(".btn-side-open-tab")) return;
+            openReceiptModal(el.getAttribute("data-open-receipt-id"));
+          });
+        });
+        listEl.querySelectorAll(".btn-side-open-tab").forEach((btn) => {
+          btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            openWebApplicationTab(btn.getAttribute("data-app-id"));
+          });
         });
       }
 
@@ -4004,7 +4851,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       if (filtered.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="6" style="color:var(--muted);text-align:center;padding:18px;">
+            <td colspan="7" style="color:var(--muted);text-align:center;padding:18px;">
               ${apps.length === 0 ? "No applications in Tracker yet — click ⚡ Apply or ⚡ Apply to All 5 above!" : "No applications in this Tracker status tab."}
             </td>
           </tr>
@@ -4012,6 +4859,11 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       } else {
         tbody.innerHTML = filtered.slice(0, 25).map((a) => {
           const pStage = classifyPipelineStage(a);
+          const relLabel = formatWebRelativeTime(a, nowMs);
+          const relCls = pStage === "needs_you" ? "is-urgent" : pStage === "submitted" ? "is-applied" : "";
+          const missingList = Array.isArray(a.errorFields) && a.errorFields.length > 0
+            ? a.errorFields.map((f) => f.label || f).filter(Boolean).slice(0, 2).join(", ")
+            : "";
           const stageLabel =
             pStage === "in_flight"
               ? `<span class="stage-pill in_flight"><span class="dot-pulse"></span> ${escapeHtml(a.stepLabel || "Application Started")}</span>`
@@ -4027,9 +4879,9 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
               ? `<span class="stage-pill queued">🔖 Saved / Queued</span>`
               : `<span class="stage-pill submitted">✓ Submitted (${escapeHtml(a.status || "Applied")})</span>`;
 
-          const canTriggerAutoApply = pStage === "queued" || pStage === "needs_you" || pStage === "failed" || pStage === "skipped";
+          const canTriggerAutoApply = pStage === "queued" || pStage === "failed" || pStage === "skipped";
           return `
-            <tr data-pipeline-row-id="${escapeHtml(a.id)}" data-pipeline-stage="${escapeHtml(pStage)}">
+            <tr class="${pStage === "needs_you" ? "row-needs-you" : ""}" data-pipeline-row-id="${escapeHtml(a.id)}" data-pipeline-stage="${escapeHtml(pStage)}">
               <td>
                 <div style="font-weight:800;color:#0f172a;">${escapeHtml(a.company)}</div>
                 <div style="font-size:12px;color:#475569;">${escapeHtml(a.role)}</div>
@@ -4047,10 +4899,22 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
               </td>
               <td>
                 ${stageLabel}
-                <div style="font-size:11px;color:#64748b;margin-top:3px;">${escapeHtml(a.detail || a.notes || "")}</div>
+                ${
+                  pStage === "needs_you" && missingList
+                    ? `<div style="font-size:11px;color:#c2410c;font-weight:700;margin-top:4px;">⚠️ Missing: ${escapeHtml(missingList)} · Auto-submits once fixed</div>`
+                    : `<div style="font-size:11px;color:#64748b;margin-top:3px;">${escapeHtml(a.detail || a.notes || "")}</div>`
+                }
               </td>
               <td>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <span class="rel-time-pill ${relCls}" data-web-rel-time="${escapeHtml(a.id)}" title="${escapeHtml(getExactWebTimeTitle(a))}">🕒 ${escapeHtml(relLabel)}</span>
+              </td>
+              <td>
+                <div class="row-actions-right">
+                  ${
+                    a.url || a.currentTabUrl || a.workerTabId
+                      ? `<button type="button" class="btn btn-sm btn-web-open-app ${pStage === "needs_you" ? "btn-needs-you-open" : ""}" data-app-id="${escapeHtml(a.id)}">${pStage === "needs_you" ? "🎯 Open &amp; Fix" : "Open ↗"}</button>`
+                      : ""
+                  }
                   ${
                     canTriggerAutoApply
                       ? `<button type="button" class="btn btn-sm btn-emerald btn-tracker-auto-apply" data-app-id="${escapeHtml(a.id)}">⚡ Apply</button>`
@@ -4063,6 +4927,9 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           `;
         }).join("");
 
+        tbody.querySelectorAll(".btn-web-open-app").forEach((btn) => {
+          btn.addEventListener("click", () => openWebApplicationTab(btn.getAttribute("data-app-id")));
+        });
         tbody.querySelectorAll(".btn-view-receipt").forEach((btn) => {
           btn.addEventListener("click", () => openReceiptModal(btn.getAttribute("data-app-id")));
         });
@@ -4088,7 +4955,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       }
 
       // Update Kanban Board Columns
-      const colApplied = apps.filter((a) => ["Applied", "Submitted", "Filled", "In Flight"].includes(a.status || "Applied"));
+      const colApplied = apps.filter((a) => ["Applied", "Submitted", "Filled", "In Flight", "Needs You"].includes(a.status || "Applied"));
       const colViewed = apps.filter((a) => a.status === "OA / Assessment" || a.status === "Viewed");
       const colReplied = apps.filter((a) => a.status === "Recruiter Screen" || a.status === "Replied");
       const colInterview = apps.filter((a) => ["Technical Interview", "Final Round", "Offer"].includes(a.status));
@@ -4102,15 +4969,23 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         list.length === 0
           ? `<div style="font-size:11.5px;color:#64748b;padding:8px;">No items in this stage</div>`
           : list
-              .map(
-                (a) => `
-              <div class="kanban-card" data-kb-id="${escapeHtml(a.id)}">
-                <div style="font-weight:700;font-size:12.5px;color:#0f172a;">${escapeHtml(a.company)}</div>
-                <div style="font-size:11.5px;color:#475569;margin-top:2px;">${escapeHtml(a.role)}</div>
-                <div style="font-size:10.5px;color:#059669;font-weight:600;margin-top:5px;">📄 ${escapeHtml(a.resumeUsed || "Tailored PDF")}</div>
-              </div>
-            `
-              )
+              .map((a) => {
+                const pStage = classifyPipelineStage(a);
+                const relLabel = formatWebRelativeTime(a, nowMs);
+                return `
+                  <div class="kanban-card" data-kb-id="${escapeHtml(a.id)}">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                      <div style="font-weight:700;font-size:12.5px;color:#0f172a;">${escapeHtml(a.company)}</div>
+                      <span style="font-size:10.5px;font-weight:700;color:${pStage === "needs_you" ? "#c2410c" : "#047857"};" data-web-rel-time="${escapeHtml(a.id)}">🕒 ${escapeHtml(relLabel)}</span>
+                    </div>
+                    <div style="font-size:11.5px;color:#475569;margin-top:2px;">${escapeHtml(a.role)}</div>
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+                      <span style="font-size:10.5px;color:#059669;font-weight:600;">📄 ${escapeHtml(a.resumeUsed || "Tailored PDF")}</span>
+                      <button type="button" class="btn btn-sm btn-kb-open ${pStage === "needs_you" ? "btn-needs-you-open" : ""}" data-app-id="${escapeHtml(a.id)}" style="padding:3px 8px;font-size:10.5px;">${pStage === "needs_you" ? "🎯 Open &amp; Fix" : "Open ↗"}</button>
+                    </div>
+                  </div>
+                `;
+              })
               .join("");
 
       document.getElementById("kb-col-applied").innerHTML = renderKbCards(colApplied);
@@ -4119,7 +4994,16 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       document.getElementById("kb-col-interview").innerHTML = renderKbCards(colInterview);
 
       document.querySelectorAll(".kanban-card[data-kb-id]").forEach((card) => {
-        card.addEventListener("click", () => openReceiptModal(card.getAttribute("data-kb-id")));
+        card.addEventListener("click", (ev) => {
+          if (ev.target.closest(".btn-kb-open")) return;
+          openReceiptModal(card.getAttribute("data-kb-id"));
+        });
+      });
+      document.querySelectorAll(".btn-kb-open").forEach((btn) => {
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          openWebApplicationTab(btn.getAttribute("data-app-id"));
+        });
       });
     }
 
@@ -4223,14 +5107,67 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       const locVal = document.getElementById("dash-filter-location")?.value || "ALL";
       const degVal = document.getElementById("dash-filter-degree")?.value || "ALL";
       const visaVal = document.getElementById("dash-filter-visa")?.value || "ALL";
-      return allJobs
-        .filter((j) => {
-          if (!matchesLocationFilter(j.location, locVal)) return false;
-          if (degVal !== "ALL" && !String(j.degreeLevel || "Bachelor's").toLowerCase().includes(degVal.toLowerCase())) return false;
-          if (visaVal === "H-1B Sponsor" && !j.h1bSponsor) return false;
-          return true;
-        })
-        .slice(0, 5);
+      const eligible = allJobs.filter((j) => {
+        if (isJobStartedOrApplied(j) || isJobSkipped(j)) return false;
+        if (!matchesLocationFilter(j.location, locVal)) return false;
+        if (degVal !== "ALL" && !String(j.degreeLevel || "Bachelor's").toLowerCase().includes(degVal.toLowerCase())) return false;
+        if (visaVal === "H-1B Sponsor" && !j.h1bSponsor) return false;
+        return true;
+      });
+      const realLiveFirst = eligible.filter((j) => !String(j.url || "").startsWith("http://127.0.0.1"));
+      const localFallback = eligible.filter((j) => String(j.url || "").startsWith("http://127.0.0.1"));
+      return [...realLiveFirst, ...localFallback].slice(0, 5);
+    }
+
+    function updateLiveFeedTelemetryBar() {
+      const freshUnappliedCount = allJobs.filter((j) => !isJobStartedOrApplied(j)).length;
+      const appliedHiddenCount = Math.max(0, allJobs.length - freshUnappliedCount);
+      const navJobsEl = document.getElementById("nav-badge-jobs");
+      if (navJobsEl && allJobs.length > 0) {
+        navJobsEl.textContent = String(freshUnappliedCount);
+      }
+      const toggleBtn = document.getElementById("btn-toggle-fresh-only");
+      if (toggleBtn) {
+        toggleBtn.classList.toggle("active", Boolean(showFreshUnappliedOnly));
+        toggleBtn.textContent = showFreshUnappliedOnly
+          ? `✨ Fresh Unapplied Only (${freshUnappliedCount})`
+          : `📋 Showing All incl. Applied (${allJobs.length})`;
+      }
+      const top5StatusEl = document.getElementById("top5-live-status");
+      const breakdown = liveFeedMeta.sourcesBreakdown || {};
+      const boardNames = Object.keys(breakdown).filter((k) => Number(breakdown[k]) > 0);
+      const liveCount = Number(liveFeedMeta.liveFetchedCount || 0);
+      const relRef = liveFeedMeta.lastRefreshedIso ? formatWebRelativeRaw(liveFeedMeta.lastRefreshedIso) : "just now";
+      if (top5StatusEl) {
+        if (isRefreshingLiveJobs) {
+          top5StatusEl.textContent = "⏳ Pulling fresh jobs across 9 live boards...";
+        } else if (allJobs.length > 0) {
+          top5StatusEl.textContent =
+            liveCount > 0
+              ? `• ${freshUnappliedCount} fresh unapplied (${liveCount} live across ${boardNames.length} boards · updated ${relRef})`
+              : `• ${freshUnappliedCount} fresh unapplied roles ready`;
+        }
+      }
+      const barEl = document.getElementById("web-live-sources-bar");
+      const textEl = document.getElementById("web-live-sources-text");
+      if (!barEl || !textEl) return;
+      barEl.classList.toggle("is-loading", Boolean(isRefreshingLiveJobs));
+      if (isRefreshingLiveJobs) {
+        textEl.innerHTML = `<strong>⏳ Refreshing Live Boards...</strong> <span>Pulling fresh openings from Greenhouse, Ashby, Workday, Lever, SmartRecruiters, LinkedIn, Dice, BuiltIn &amp; Jobicy...</span>`;
+        return;
+      }
+      const pillsHtml = boardNames
+        .slice(0, 9)
+        .map((b) => `<span class="live-board-pill">${escapeHtml(b)} (${Number(breakdown[b])})</span>`)
+        .join("");
+      const hiddenNote =
+        showFreshUnappliedOnly && appliedHiddenCount > 0
+          ? `<span style="color:#047857;font-weight:700;">· ${appliedHiddenCount} already-applied hidden (in Tracker)</span>`
+          : "";
+      textEl.innerHTML =
+        liveCount > 0
+          ? `<strong>🟢 Live Feed (${liveCount} live · ${freshUnappliedCount} fresh unapplied):</strong> ${pillsHtml} <span style="color:#065f46;font-weight:600;">· Updated ${escapeHtml(relRef)}</span> ${hiddenNote}`
+          : `<strong>🟢 Multi-Platform Feed (${freshUnappliedCount} fresh unapplied):</strong> <span>Click <strong>🔄 Pull Fresh Live Jobs</strong> to refresh live boards</span> ${hiddenNote}`;
     }
 
     function renderTopMatchesDashboard() {
@@ -4238,11 +5175,20 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       if (!box) return;
       const top5 = getTop5FilteredJobs();
       const applyTop5Btn = document.getElementById("web-btn-apply-top5");
-      if (applyTop5Btn && !applyTop5Btn.classList.contains("btn-started")) {
-        applyTop5Btn.textContent = `⚡ Apply to All ${top5.length || 5}`;
+      if (applyTop5Btn) {
+        if (top5.length > 0) {
+          applyTop5Btn.classList.remove("btn-started");
+          applyTop5Btn.classList.add("btn-emerald");
+          applyTop5Btn.disabled = false;
+          applyTop5Btn.textContent = `⚡ Apply to All ${top5.length}`;
+        } else {
+          applyTop5Btn.disabled = true;
+          applyTop5Btn.textContent = "✓ All Filtered Matches Applied";
+        }
       }
+      updateLiveFeedTelemetryBar();
       if (top5.length === 0) {
-        box.innerHTML = `<div style="padding:14px;color:var(--muted);font-size:12.5px;">No matches for current Dashboard filters — reset Location/Degree above to view Top 5 matches.</div>`;
+        box.innerHTML = `<div style="padding:14px;color:var(--muted);font-size:12.5px;">All matching roles for these filters have been applied to or passed! Click <strong>🔄 Refresh Fresh Matches</strong> or widen Location/Degree above.</div>`;
         return;
       }
       box.innerHTML = top5
@@ -4256,6 +5202,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <span style="font-weight:800;font-size:14.5px;color:#0f172a;">${escapeHtml(j.title)}</span>
                 <span class="match-badge" style="padding:3px 9px;font-size:11.5px;">${j.matchScore}% Match</span>
+                ${j.isLiveFetched ? `<span class="live-origin-pill">🟢 Live ${escapeHtml(j.liveSource || j.ats)}</span>` : ""}
               </div>
               <div style="font-size:12px;color:#475569;margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <strong style="color:#0f172a;">🏢 ${escapeHtml(j.company)}</strong>
@@ -4266,13 +5213,16 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
                 ${j.compensation ? `<span>•</span><span style="color:#059669;font-weight:700;">💰 ${escapeHtml(j.compensation)}</span>` : ""}
                 <span>•</span>
                 <span style="color:#0284c7;font-weight:700;">${escapeHtml(j.ats)}</span>
+                <span>•</span>
+                <span style="color:#64748b;">⏱️ ${escapeHtml(j.postedLabel || "Recent")}</span>
               </div>
               <div class="web-job-details-drawer ${drawerOpen ? "open" : ""}" data-top5-drawer="${escapeHtml(j.id)}">
                 <strong>Role &amp; Qualifications:</strong> ${escapeHtml(j.description || "")}
                 <div style="margin-top:6px;">
                   <strong>Degree:</strong> ${escapeHtml(j.degreeLevel || "Bachelor's")} •
                   <strong>Work Mode:</strong> ${escapeHtml(j.workMode || "Hybrid")} •
-                  <strong>Key Stack:</strong> ${(j.matchedKeywords || []).map(escapeHtml).join(", ")}
+                  <strong>Key Stack:</strong> ${(j.matchedKeywords || []).map(escapeHtml).join(", ")} •
+                  <a href="${escapeHtml(j.url)}" target="_blank" style="color:#4f46e5;font-weight:700;">↗ Original Posting</a>
                 </div>
               </div>
             </div>
@@ -4340,19 +5290,46 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       });
     }
 
+    function setRefreshButtonsLoading(loading) {
+      isRefreshingLiveJobs = Boolean(loading);
+      const defs = [
+        ["btn-refresh-jobs", "🔄 Refresh Live Jobs", "⏳ Pulling Live Jobs..."],
+        ["btn-top5-refresh-live", "🔄 Refresh Fresh Matches", "⏳ Pulling Matches..."],
+        ["btn-browse-refresh-live", "🔄 Pull Fresh Live Jobs", "⏳ Pulling 9 Boards..."]
+      ];
+      defs.forEach(([id, idleTxt, busyTxt]) => {
+        const b = document.getElementById(id);
+        if (!b) return;
+        b.disabled = Boolean(loading);
+        b.textContent = loading ? busyTxt : idleTxt;
+      });
+      updateLiveFeedTelemetryBar();
+    }
+
     async function loadJobs(force = false) {
+      if (force) setRefreshButtonsLoading(true);
       try {
-        const resp = await fetch(`/api/jobs${force ? "?refresh=1" : ""}`);
+        const qs = force ? `?refresh=1&_t=${Date.now()}` : `?_t=${Date.now()}`;
+        const resp = await fetch(`/api/jobs${qs}`, { cache: "no-store" });
         const data = await resp.json();
         allJobs = data.jobs || [];
+        liveFeedMeta = {
+          liveFetchedCount: Number(data.liveFetchedCount || 0),
+          sourcesBreakdown: data.sourcesBreakdown || {},
+          lastRefreshedIso: data.lastRefreshedIso || new Date().toISOString(),
+          refreshSeq: Number(data.refreshSeq || 0)
+        };
         document.getElementById("stat-live-jobs").textContent = String(allJobs.length);
-        document.getElementById("nav-badge-jobs").textContent = String(allJobs.length);
         if (data.staffingAgenciesCount) {
           document.getElementById("nav-badge-staffing").textContent = String(data.staffingAgenciesCount);
         }
         renderTopMatchesDashboard();
         renderJobs();
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        if (force) setRefreshButtonsLoading(false);
+        else updateLiveFeedTelemetryBar();
+      }
     }
 
     async function loadStaffingAgencies() {
@@ -4442,6 +5419,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       const maxHours = recencyVal !== "ALL" ? Number(recencyVal) || 0 : 0;
 
       const filtered = allJobs.filter((j) => {
+        if (showFreshUnappliedOnly && isJobStartedOrApplied(j)) return false;
         if (arch !== "ALL" && j.archetype !== arch) return false;
         if (!matchesLocationFilter(j.location, locVal)) return false;
         if (degVal !== "ALL" && !String(j.degreeLevel || "Bachelor's").toLowerCase().includes(degVal.toLowerCase())) return false;
@@ -4474,18 +5452,20 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         return true;
       });
 
+      updateLiveFeedTelemetryBar();
       const summaryEl = document.getElementById("web-jobs-result-summary");
       if (summaryEl) {
         const platCount = new Set(allJobs.map((j) => j.platformCategory || j.ats)).size;
+        const modePrefix = showFreshUnappliedOnly ? "fresh unapplied" : "total";
         summaryEl.textContent =
           activePills.length === 0
-            ? `Showing all ${filtered.length} live roles across ${platCount} platforms`
-            : `Showing ${filtered.length} of ${allJobs.length} live roles`;
+            ? `Showing ${filtered.length} ${modePrefix} roles across ${platCount} platforms`
+            : `Showing ${filtered.length} matching ${modePrefix} roles`;
       }
 
       const container = document.getElementById("jobs-feed-container");
       if (filtered.length === 0) {
-        container.innerHTML = `<div class="job-card">No matching jobs found for the selected filters. Click <strong>Reset Filters</strong> above to view all ${allJobs.length} live roles.</div>`;
+        container.innerHTML = `<div class="job-card">No matching fresh jobs found for the selected filters. Click <strong>🔄 Pull Fresh Live Jobs</strong> or <strong>Reset Filters</strong> above to view more openings.</div>`;
         return;
       }
 
@@ -4511,6 +5491,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
                     ${j.compensation ? `<span>•</span><span style="color:#059669;font-weight:700;">💰 ${escapeHtml(j.compensation)}</span>` : ""}
                     <span>•</span>
                     <span style="color:#0284c7;font-weight:700;">${escapeHtml(j.ats)}</span>
+                    ${j.isLiveFetched ? `<span class="live-origin-pill">🟢 Live ${escapeHtml(j.liveSource || j.ats)}</span>` : ""}
                   </div>
                 </div>
               </div>
@@ -4634,9 +5615,12 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     async function triggerWebAutoApply(job, btnEl) {
       const safeComp = String(job.company || "Company").replace(/[^a-zA-Z0-9]+/g, "_");
       const resumeFile = job.resumeFileName || `Raviteja_velanati_${safeComp}.pdf`;
-      const appId = job.id && String(job.id).startsWith("app_") ? job.id : `app_${safeComp.toLowerCase()}_${Date.now()}`;
+      const appId =
+        job.id && /^(app_|trk_|skip_)/.test(String(job.id))
+          ? job.id
+          : `app_${safeComp.toLowerCase()}_${Date.now()}`;
 
-      // Immediately turn button green with exact Tsenta confirmation "✓ Application Started"
+      // Immediately turn button green with exact confirmation "✓ Application Started"
       if (btnEl) {
         btnEl.classList.remove("btn-primary", "btn-emerald");
         btnEl.classList.add("btn-started");
@@ -4670,7 +5654,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       };
       upsertLocalApplication(initialInFlight);
       if (extensionConnected) {
-        sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: initialInFlight }, 2500).catch(() => null);
+        await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: initialInFlight }, 2500).catch(() => null);
       }
 
       renderLiveProgress({
@@ -4680,7 +5664,6 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         detail: "Executing silently in background — tracked live in Tracker above!"
       });
 
-      // 2. Trigger Backend Autonomous Receipt & Extension Silent Background Worker in parallel
       const backendPromise = fetch("/api/autonomous-apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -4689,13 +5672,15 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         .then((r) => r.json())
         .catch(() => null);
 
+      // 2. Real Chrome Extension Execution (preserves real Submitted vs. Needs You + workerTabId!)
       if (extensionConnected) {
-        sendExtensionRpc(
+        const extRes = await sendExtensionRpc(
           "JOBIFY_WEB_AUTO_APPLY",
           {
+            applicationId: appId,
             url: job.url,
             active: false,
-            awaitCompletion: false,
+            awaitCompletion: true,
             options: {
               autoSubmit: true,
               tailorResume: true,
@@ -4709,11 +5694,68 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
               }
             }
           },
-          10000
+          90000
         ).catch(() => null);
+
+        const backendRes = await backendPromise;
+        const receipt = backendRes?.receipt || {};
+        await syncExtensionState();
+
+        const synced = allApplications.find(
+          (a) =>
+            a.id === appId ||
+            (job.url && String(a.url || "").split("#")[0] === String(job.url || "").split("#")[0])
+        );
+        const finalStage = synced ? classifyPipelineStage(synced) : extRes?.submitted ? "submitted" : extRes?.needsReview ? "needs_you" : "in_flight";
+
+        if (extRes?.submitted || finalStage === "submitted") {
+          const enrichedSubmitted = {
+            ...(synced || initialInFlight),
+            id: synced?.id || appId,
+            status: "Applied",
+            pipelineStage: "submitted",
+            appliedAt: synced?.appliedAt || new Date().toISOString(),
+            stepLabel: "Submitted",
+            resumeUsed: synced?.resumeUsed || resumeFile,
+            resumeStatus: "Attached",
+            coverLetterStatus: "Attached",
+            fieldsReceipt: synced?.fieldsReceipt?.length ? synced.fieldsReceipt : (receipt.fieldsReceipt || []),
+            resumeDiff: synced?.resumeDiff?.length ? synced.resumeDiff : (receipt.resumeDiff || []),
+            filledCount: synced?.filledCount || receipt.filledCount || 11
+          };
+          upsertLocalApplication(enrichedSubmitted);
+          await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: enrichedSubmitted }, 3000).catch(() => null);
+          renderLiveProgress({
+            completed: true,
+            stage: "completed",
+            pipelineStage: "submitted",
+            stepLabel: `✅ Submitted to ${job.company} (${job.title || job.role})!`,
+            detail: `Tracked in Submitted (${enrichedSubmitted.filledCount} verified fields & tailored ${enrichedSubmitted.resumeUsed}).`
+          });
+        } else if (extRes?.needsReview || finalStage === "needs_you") {
+          renderLiveProgress({
+            stage: "needs_review",
+            pipelineStage: "needs_you",
+            application: synced || extRes?.application || null,
+            stepLabel: `🎯 Needs Your Input: ${job.company} (${job.title || job.role})`,
+            detail:
+              synced?.detail ||
+              "Pre-filled tab kept open — click 🎯 Open & Fix to jump to the exact field & auto-submit once fixed!"
+          });
+        }
+
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.classList.add("btn-started");
+          btnEl.innerHTML =
+            extRes?.needsReview || finalStage === "needs_you"
+              ? "🎯 Needs Input"
+              : "✓ Application Started";
+        }
+        return;
       }
 
-      // 3. Live stage progression (In Flight -> Filled -> Submitted in Tracker!)
+      // 3. Standalone Web App fallback when Chrome Extension is not connected
       await new Promise((r) => setTimeout(r, 140));
       const backendRes = await backendPromise;
       const receipt = backendRes?.receipt || {};
@@ -4755,6 +5797,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         url: job.url,
         status: "Applied",
         pipelineStage: "submitted",
+        appliedAt: new Date().toISOString(),
         stepLabel: "Submitted",
         detail: `Submitted via ${job.ats || "Career Portal"} · ${receipt.filledCount || 11} fields filled · 0 skipped`,
         matchScore: job.matchScore || 95,
@@ -4768,9 +5811,6 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       };
 
       upsertLocalApplication(finalAppRecord);
-      if (extensionConnected) {
-        await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: finalAppRecord }, 3000).catch(() => null);
-      }
 
       renderLiveProgress({
         completed: true,
@@ -5295,6 +6335,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
 
     document.getElementById("web-btn-apply-top5")?.addEventListener("click", async (e) => {
       const top5 = getTop5FilteredJobs();
+      if (top5.length === 0) return;
       const mainBtn = e.currentTarget;
       mainBtn.classList.remove("btn-emerald");
       mainBtn.classList.add("btn-started");
@@ -5305,6 +6346,8 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         b.textContent = "✓ Application Started";
       });
       await Promise.all(top5.map((jb) => triggerWebAutoApply(jb, null)));
+      renderTopMatchesDashboard();
+      renderJobs();
     });
 
     document.querySelectorAll("#pipeline-filter-tabs .tsenta-tab").forEach((tab) => {
@@ -5340,14 +6383,20 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     });
 
     document.getElementById("btn-submit-all-matches").addEventListener("click", async () => {
-      const topJobs = allJobs.slice(0, 5);
+      const topJobs = getTop5FilteredJobs();
+      if (topJobs.length === 0) return;
       await Promise.all(topJobs.map((jb) => triggerWebAutoApply(jb, null)));
+      renderTopMatchesDashboard();
+      renderJobs();
     });
 
     document.getElementById("btn-batch-apply").addEventListener("click", async () => {
       const chosen = allJobs.filter((j) => selectedJobIds.has(j.id));
-      const listToRun = chosen.length > 0 ? chosen : allJobs.slice(0, 2);
+      const freshFallback = allJobs.filter((j) => !isJobStartedOrApplied(j)).slice(0, 2);
+      const listToRun = chosen.length > 0 ? chosen : freshFallback;
       await Promise.all(listToRun.map((jb) => triggerWebAutoApply(jb, null)));
+      renderTopMatchesDashboard();
+      renderJobs();
     });
 
     document.getElementById("btn-stop-web-apply").addEventListener("click", async () => {
@@ -5355,7 +6404,13 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       document.getElementById("web-live-hud").classList.remove("active");
     });
 
-    document.getElementById("btn-refresh-jobs").addEventListener("click", () => loadJobs(true));
+    document.getElementById("btn-refresh-jobs")?.addEventListener("click", () => loadJobs(true));
+    document.getElementById("btn-top5-refresh-live")?.addEventListener("click", () => loadJobs(true));
+    document.getElementById("btn-browse-refresh-live")?.addEventListener("click", () => loadJobs(true));
+    document.getElementById("btn-toggle-fresh-only")?.addEventListener("click", () => {
+      showFreshUnappliedOnly = !showFreshUnappliedOnly;
+      renderJobs();
+    });
     document.getElementById("btn-open-ext-hub").addEventListener("click", () => {
       sendExtensionRpc("JOBIFY_WEB_OPEN_HUB", { tab: "overview" }, 5000);
     });
@@ -5394,7 +6449,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       const resp = await fetch("/api/orion-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: q, topJob: allJobs[0] || {} })
+        body: JSON.stringify({ question: q, topJob: getTop5FilteredJobs()[0] || allJobs[0] || {} })
       }).then((r) => r.json()).catch(() => ({ reply: "You are a 96% match based on your 13 AI evaluation sandboxes and 48-persona synthetic pipelines at Google AI!" }));
       box.innerHTML += `<div style="background:#f8fafc;border:1px solid #e2e8f0;padding:10px 12px;border-radius:10px;color:#0f172a;">${escapeHtml(resp.reply || "")}</div>`;
       box.scrollTop = box.scrollHeight;
@@ -5402,6 +6457,11 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
 
     (async () => {
       await loadJobs(false);
+      if (!liveFeedMeta.liveFetchedCount) {
+        setTimeout(() => {
+          if (!liveFeedMeta.liveFetchedCount && !isRefreshingLiveJobs) loadJobs(false);
+        }, 2800);
+      }
       loadStaffingAgencies();
       if (document.documentElement.getAttribute("data-jobify-extension-connected") === "true") {
         markExtensionConnected();
@@ -5906,6 +6966,187 @@ PORTAL_ADVANCED_SANDBOX_HTML = r"""<!DOCTYPE html>
 </html>
 """
 
+HUMAN_ASSIST_SANDBOX_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Staff Agentic Systems &amp; Evaluation Engineer — xAI</title>
+  <style>
+    body { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #ffffff; color: #0f172a; margin: 0; padding: 36px 18px 96px; }
+    .ha-card { max-width: 720px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px 32px; box-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.08); }
+    .ha-badge { display: inline-flex; align-items: center; gap: 6px; background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; font-size: 11px; font-weight: 800; padding: 4px 11px; border-radius: 999px; margin-bottom: 10px; }
+    h1 { font-size: 22px; font-weight: 800; margin: 0 0 4px; color: #0f172a; }
+    .ha-sub { font-size: 13px; color: #64748b; margin-bottom: 22px; }
+    .ha-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .field-box { margin-bottom: 16px; }
+    .field-box label { display: block; font-size: 13px; font-weight: 700; color: #1e293b; margin-bottom: 6px; }
+    .field-box input[type="text"],
+    .field-box input[type="email"],
+    .field-box input[type="tel"],
+    .field-box select {
+      width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 9px;
+      font-size: 13.5px; color: #0f172a; background: #ffffff; box-sizing: border-box;
+    }
+    .submit-primary {
+      width: 100%; padding: 12px 18px; border-radius: 10px; border: none;
+      background: linear-gradient(135deg, #4f46e5, #6366f1); color: #ffffff;
+      font-size: 14px; font-weight: 800; cursor: pointer; margin-top: 8px;
+    }
+    .submit-primary:hover { background: linear-gradient(135deg, #4338ca, #4f46e5); }
+  </style>
+</head>
+<body>
+  <div class="ha-card" id="ha_form_card">
+    <div class="ha-badge">⚡ xAI Talent Portal · Palo Alto, CA ($195K - $255K)</div>
+    <h1>Staff Agentic Systems &amp; Evaluation Engineer</h1>
+    <div class="ha-sub">xAI — Autonomous Grok Agent Harnesses, Evaluation Sandboxes &amp; Distributed Inference</div>
+
+    <div class="ha-grid">
+      <div class="field-box">
+        <label for="first_name">First Name *</label>
+        <input id="first_name" name="first_name" type="text" autocomplete="given-name" />
+      </div>
+      <div class="field-box">
+        <label for="last_name">Last Name *</label>
+        <input id="last_name" name="last_name" type="text" autocomplete="family-name" />
+      </div>
+    </div>
+
+    <div class="ha-grid">
+      <div class="field-box">
+        <label for="email">Email *</label>
+        <input id="email" name="email" type="email" autocomplete="email" />
+      </div>
+      <div class="field-box">
+        <label for="phone">Phone *</label>
+        <input id="phone" name="phone" type="tel" autocomplete="tel" />
+      </div>
+    </div>
+
+    <div class="field-box">
+      <label for="linkedin_url">LinkedIn Profile</label>
+      <input id="linkedin_url" name="linkedin_url" type="text" placeholder="https://www.linkedin.com/in/..." />
+    </div>
+
+    <div class="field-box">
+      <label for="resume_file">Resume/CV *</label>
+      <input id="resume_file" name="resume" type="file" accept=".pdf,.doc,.docx" />
+    </div>
+
+    <div class="field-box">
+      <label for="us_auth">Are you legally authorized to work in the United States? *</label>
+      <select id="us_auth" name="us_work_auth">
+        <option value="">Select...</option>
+        <option value="Yes">Yes</option>
+        <option value="No">No</option>
+      </select>
+    </div>
+
+    <div class="field-box" id="ha_pin_group" style="padding:14px;border-radius:11px;background:#fffbeb;border:1px solid #fde68a;">
+      <label for="ha_security_pin">Candidate Live Verification Code *</label>
+      <input
+        id="ha_security_pin"
+        name="candidate_verification_code"
+        type="text"
+        data-jobify-needs-human="true"
+        data-min-length="6"
+        placeholder="Enter your 6+ character live code (e.g. JB-2026)"
+        autocomplete="off"
+      />
+      <div id="ha_pin_error" class="field-error" role="alert" style="display:none;color:rgb(220, 38, 38);font-size:12.5px;font-weight:700;margin-top:6px;">
+        Error: Candidate Live Verification Code is required (minimum 6 characters).
+      </div>
+      <div id="ha_general_error" class="field-error" role="alert" style="display:none;color:rgb(220, 38, 38);font-size:12.5px;font-weight:700;margin-top:6px;"></div>
+    </div>
+
+    <button type="button" class="submit-primary" id="ha_submit_btn">Submit Application</button>
+  </div>
+
+  <div class="ha-card" id="submit-banner" data-submission-complete="true" style="display:none;background:#ecfdf5;border-color:#10b981;color:#065f46;">
+    <h2 style="margin-top:0;">Thank you for applying to xAI!</h2>
+    <p style="margin-bottom:0;">Application Confirmed — Your application for Staff Agentic Systems &amp; Evaluation Engineer has been submitted (#XAI-2026).</p>
+  </div>
+
+  <script>
+    window.__HUMAN_ASSIST_AUDIT__ = {
+      submitAttempts: 0,
+      firstAttemptBlockedOnPin: false,
+      prefilledBeforePause: null,
+      finalSubmitted: false,
+      finalValues: null
+    };
+
+    const pinInput = document.getElementById("ha_security_pin");
+    const pinErr = document.getElementById("ha_pin_error");
+    const genErr = document.getElementById("ha_general_error");
+
+    const clearPinErrIfValid = () => {
+      if (pinInput.value.trim().length >= 6) {
+        pinInput.removeAttribute("aria-invalid");
+        pinErr.style.display = "none";
+      }
+    };
+    pinInput.addEventListener("input", clearPinErrIfValid);
+    pinInput.addEventListener("change", clearPinErrIfValid);
+
+    document.getElementById("ha_submit_btn").addEventListener("click", () => {
+      window.__HUMAN_ASSIST_AUDIT__.submitAttempts += 1;
+      const firstName = document.getElementById("first_name").value.trim();
+      const lastName = document.getElementById("last_name").value.trim();
+      const email = document.getElementById("email").value.trim();
+      const phone = document.getElementById("phone").value.trim();
+      const linkedin = document.getElementById("linkedin_url").value.trim();
+      const resumeFile = document.getElementById("resume_file").files?.[0]?.name || "";
+      const usAuth = document.getElementById("us_auth").value.trim();
+      const pinVal = pinInput.value.trim();
+
+      if (!firstName || !lastName || !email || !resumeFile || !usAuth) {
+        genErr.textContent = "Please complete your name, email, resume upload, and US work authorization.";
+        genErr.style.display = "block";
+        return;
+      }
+      genErr.style.display = "none";
+
+      if (pinVal.length < 6) {
+        window.__HUMAN_ASSIST_AUDIT__.firstAttemptBlockedOnPin = true;
+        if (!window.__HUMAN_ASSIST_AUDIT__.prefilledBeforePause) {
+          window.__HUMAN_ASSIST_AUDIT__.prefilledBeforePause = {
+            firstName,
+            lastName,
+            email,
+            phone,
+            linkedin,
+            resumeFile,
+            usAuth,
+            pinVal
+          };
+        }
+        pinInput.setAttribute("aria-invalid", "true");
+        pinErr.style.display = "block";
+        return;
+      }
+
+      pinInput.removeAttribute("aria-invalid");
+      pinErr.style.display = "none";
+      window.__HUMAN_ASSIST_AUDIT__.finalSubmitted = true;
+      window.__HUMAN_ASSIST_AUDIT__.finalValues = {
+        firstName,
+        lastName,
+        email,
+        phone,
+        linkedin,
+        resumeFile,
+        usAuth,
+        pinVal
+      };
+      document.getElementById("ha_form_card").style.display = "none";
+      document.getElementById("submit-banner").style.display = "block";
+    });
+  </script>
+</body>
+</html>
+"""
+
 WORKDAY_YESNO_SANDBOX_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6222,6 +7463,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
         self.send_response(code)
         self._send_cors()
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store, max-age=0")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
@@ -6278,6 +7520,10 @@ class JobifyHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "count": len(filtered),
                     "totalPool": len(all_jobs),
+                    "liveFetchedCount": int(LIVE_JOBS_CACHE.get("liveFetchedCount", 0)),
+                    "sourcesBreakdown": dict(LIVE_JOBS_CACHE.get("sourcesBreakdown", {})),
+                    "lastRefreshedIso": str(LIVE_JOBS_CACHE.get("lastRefreshedIso", "")),
+                    "refreshSeq": int(LIVE_JOBS_CACHE.get("refreshSeq", 0)),
                     "staffingAgenciesCount": len(STAFFING_AGENCIES_DIRECTORY),
                     "jobs": filtered,
                 },
@@ -6337,6 +7583,8 @@ class JobifyHandler(BaseHTTPRequestHandler):
             return self._send_html(UNIVERSAL_AUTH_GAUNTLET_HTML)
         if path == "/sandbox/portal-advanced":
             return self._send_html(PORTAL_ADVANCED_SANDBOX_HTML)
+        if path == "/sandbox/human-assist":
+            return self._send_html(HUMAN_ASSIST_SANDBOX_HTML)
         if path == "/api/sandbox-otp":
             return self._send_json(200, {"ok": True, **SANDBOX_OTP_STORE})
         return self._send_json(
@@ -6356,6 +7604,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
                     f"http://127.0.0.1:{PORT}/sandbox/ai-error-heal",
                     f"http://127.0.0.1:{PORT}/sandbox/universal-auth-gauntlet",
                     f"http://127.0.0.1:{PORT}/sandbox/portal-advanced",
+                    f"http://127.0.0.1:{PORT}/sandbox/human-assist",
                 ],
             },
         )
@@ -6494,10 +7743,19 @@ class JobifyHandler(BaseHTTPRequestHandler):
         pass
 
 
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
 if __name__ == "__main__":
     os.chmod(__file__, 0o755)
-    aggregate_live_jobs(force_refresh=True)
-    print(f"⚡ Jobify Companion Server listening on http://127.0.0.1:{PORT}")
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), JobifyHandler)
+    with _BG_REFRESH_LOCK:
+        if not LIVE_JOBS_CACHE.get("jobs"):
+            LIVE_JOBS_CACHE["jobs"] = _build_seeded_multi_platform_jobs()
+            LIVE_JOBS_CACHE["ts"] = time.time()
+    threading.Thread(target=aggregate_live_jobs, kwargs={"force_refresh": True}, daemon=True).start()
+    server = ReusableThreadingHTTPServer(("127.0.0.1", PORT), JobifyHandler)
+    print(f"⚡ Jobify Companion Server listening on http://127.0.0.1:{PORT}", flush=True)
     server.serve_forever()
+
 

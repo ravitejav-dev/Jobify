@@ -1030,7 +1030,7 @@ export const MULTI_PLATFORM_LIVE_JOBS = [
     compensation: "$188K - $242K",
     ats: "LinkedIn",
     category: "Big Tech & Cloud",
-    url: "https://www.linkedin.com/jobs/",
+    url: "https://www.linkedin.com/jobs/search/?keywords=Google%20Software%20Engineer%20AI%20Agents&location=Mountain%20View%2C%20CA",
     postedHoursAgo: 1,
     postedLabel: "Posted 1h ago",
     h1bSponsor: true,
@@ -1050,7 +1050,7 @@ export const MULTI_PLATFORM_LIVE_JOBS = [
     compensation: "$192K - $250K",
     ats: "LinkedIn",
     category: "Big Tech & Cloud",
-    url: "https://www.linkedin.com/jobs/",
+    url: "https://www.linkedin.com/jobs/search/?keywords=Meta%20Software%20Engineer%20Generative%20AI&location=Menlo%20Park%2C%20CA",
     postedHoursAgo: 3,
     postedLabel: "Posted 3h ago",
     h1bSponsor: true,
@@ -1070,7 +1070,7 @@ export const MULTI_PLATFORM_LIVE_JOBS = [
     compensation: "$175K - $228K",
     ats: "LinkedIn",
     category: "Big Tech & Cloud",
-    url: "https://www.linkedin.com/jobs/",
+    url: "https://www.linkedin.com/jobs/search/?keywords=Amazon%20Software%20Development%20Engineer%20Bedrock%20AI&location=Seattle%2C%20WA",
     postedHoursAgo: 6,
     postedLabel: "Posted 6h ago",
     h1bSponsor: true,
@@ -1090,7 +1090,7 @@ export const MULTI_PLATFORM_LIVE_JOBS = [
     compensation: "$148K - $182K",
     ats: "LinkedIn",
     category: "Big Tech & Cloud",
-    url: "https://www.linkedin.com/jobs/",
+    url: "https://www.linkedin.com/jobs/search/?keywords=LinkedIn%20Software%20Engineer%20AI%20Platform&location=Sunnyvale%2C%20CA",
     postedHoursAgo: 18,
     postedLabel: "Posted 18h ago",
     h1bSponsor: true,
@@ -1110,7 +1110,7 @@ export const MULTI_PLATFORM_LIVE_JOBS = [
     compensation: "$182K - $238K",
     ats: "Microsoft Careers",
     category: "Big Tech & Cloud",
-    url: "https://jobs.careers.microsoft.com/global/en/search",
+    url: "https://jobs.careers.microsoft.com/global/en/search?q=Copilot%20AI%20Engineer&l=en_us",
     postedHoursAgo: 2,
     postedLabel: "Posted 2h ago",
     h1bSponsor: true,
@@ -1130,7 +1130,7 @@ export const MULTI_PLATFORM_LIVE_JOBS = [
     compensation: "$90 - $115/hr",
     ats: "Dice",
     category: "Dice Tech Marketplace",
-    url: "https://www.dice.com/jobs",
+    url: "https://www.dice.com/jobs?q=Generative+AI+LangGraph+Engineer&countryCode=US&filters.postedDate=ONE",
     postedHoursAgo: 1,
     postedLabel: "Posted 1h ago",
     h1bSponsor: true,
@@ -1150,7 +1150,7 @@ export const MULTI_PLATFORM_LIVE_JOBS = [
     compensation: "$170K - $205K",
     ats: "Dice",
     category: "Dice Tech Marketplace",
-    url: "https://www.dice.com/jobs",
+    url: "https://www.dice.com/jobs?q=Full+Stack+AI+Engineer+Python+React&countryCode=US&filters.postedDate=ONE",
     postedHoursAgo: 4,
     postedLabel: "Posted 4h ago",
     h1bSponsor: true,
@@ -1170,7 +1170,7 @@ export const MULTI_PLATFORM_LIVE_JOBS = [
     compensation: "$95/hr C2C",
     ats: "Dice",
     category: "Dice Tech Marketplace",
-    url: "https://www.dice.com/jobs",
+    url: "https://www.dice.com/jobs?q=LLM+Evaluation+Python+Engineer&countryCode=US&filters.postedDate=ONE",
     postedHoursAgo: 9,
     postedLabel: "Posted 9h ago",
     h1bSponsor: true,
@@ -1190,7 +1190,7 @@ export const MULTI_PLATFORM_LIVE_JOBS = [
     compensation: "$75 - $90/hr",
     ats: "Dice",
     category: "Dice Tech Marketplace",
-    url: "https://www.dice.com/jobs",
+    url: "https://www.dice.com/jobs?q=AI+Evaluation+Python+Engineer&countryCode=US&filters.postedDate=THREE",
     postedHoursAgo: 15,
     postedLabel: "Posted 15h ago",
     h1bSponsor: true,
@@ -1519,19 +1519,37 @@ function inferJobAttributes(j, board = {}) {
     degreeLevel,
     degreeLabel,
     salaryDisplay,
-    isStaffingAgency: Boolean(j.isStaffingAgency)
+    isStaffingAgency: Boolean(j.isStaffingAgency),
+    isLiveFetched: Boolean(j.isLiveFetched || j.isLivePulled),
+    liveSource: j.liveSource || j.ats || "Portal"
   };
 }
 
-async function fetchCompanionJobs() {
+const NON_US_LOC_RE =
+  /\b(china|shanghai|beijing|shenzhen|hong kong|india|bengaluru|bangalore|hyderabad|pune|noida|gurugram|gurgaon|chennai|mumbai|romania|bucharest|cluj|poland|warsaw|krakow|israel|tel aviv|colombia|bogota|medellin|mexico|brazil|sao paulo|argentina|canada|toronto|vancouver|montreal|ottawa|united kingdom|\buk\b|london|dublin|ireland|germany|berlin|munich|france|paris|spain|madrid|barcelona|netherlands|amsterdam|switzerland|zurich|sweden|stockholm|singapore|japan|tokyo|australia|sydney|melbourne|taiwan|taipei|korea|seoul|philippines|manila|vietnam|dubai)\b/i;
+
+function isUsOrRemoteLoc(loc = "") {
+  const s = String(loc || "").trim();
+  if (!s) return true;
+  if (NON_US_LOC_RE.test(s) && !/\b(united states|\busa\b|san francisco|new york|seattle|austin|sunnyvale|mountain view|palo alto|boston)\b/i.test(s)) {
+    return false;
+  }
+  return true;
+}
+
+async function fetchCompanionJobs(forceRefresh = false) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 1600);
+  const timer = setTimeout(() => controller.abort(), forceRefresh ? 6500 : 2500);
   try {
-    const resp = await fetch("http://127.0.0.1:18765/api/jobs", { signal: controller.signal });
+    const qs = forceRefresh ? `?refresh=1&_t=${Date.now()}` : `?_t=${Date.now()}`;
+    const resp = await fetch(`http://127.0.0.1:18765/api/jobs${qs}`, {
+      cache: "no-store",
+      signal: controller.signal
+    });
     if (!resp.ok) return [];
     const data = await resp.json();
     return (data.jobs || [])
-      .filter((j) => j.url && !String(j.url).startsWith("http://127.0.0.1"))
+      .filter((j) => j.url && !String(j.url).startsWith("http://127.0.0.1") && isUsOrRemoteLoc(j.location))
       .map((j) => inferJobAttributes(j));
   } catch (_) {
     return [];
@@ -1542,16 +1560,21 @@ async function fetchCompanionJobs() {
 
 async function fetchSingleBoard(board) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2400);
+  const timer = setTimeout(() => controller.abort(), 3200);
   try {
     if (board.ats === "greenhouse") {
-      const resp = await fetch(`https://boards-api.greenhouse.io/v1/boards/${board.slug}/jobs?content=false`, {
+      const resp = await fetch(`https://boards-api.greenhouse.io/v1/boards/${board.slug}/jobs`, {
         signal: controller.signal
       });
       if (!resp.ok) return [];
       const data = await resp.json();
       return (data.jobs || [])
-        .filter((j) => ENG_TITLE_RE.test(j.title || "") && !NON_ENG_EXCLUDE_RE.test(j.title || ""))
+        .filter(
+          (j) =>
+            ENG_TITLE_RE.test(j.title || "") &&
+            !NON_ENG_EXCLUDE_RE.test(j.title || "") &&
+            isUsOrRemoteLoc(j.location?.name || "")
+        )
         .slice(0, 6)
         .map((j, idx) =>
           inferJobAttributes(
@@ -1564,7 +1587,9 @@ async function fetchSingleBoard(board) {
               location: j.location?.name || "United States",
               url: j.absolute_url || `https://boards.greenhouse.io/${board.slug}/jobs/${j.id}`,
               updatedAt: j.updated_at || new Date().toISOString(),
-              postedHoursAgo: [1, 3, 6, 10, 18, 30][idx % 6]
+              postedHoursAgo: [1, 3, 6, 10, 18, 30][idx % 6],
+              isLiveFetched: true,
+              liveSource: "Greenhouse"
             },
             board
           )
@@ -1577,7 +1602,12 @@ async function fetchSingleBoard(board) {
       if (!resp.ok) return [];
       const data = await resp.json();
       return (data.jobs || [])
-        .filter((j) => ENG_TITLE_RE.test(j.title || "") && !NON_ENG_EXCLUDE_RE.test(j.title || ""))
+        .filter(
+          (j) =>
+            ENG_TITLE_RE.test(j.title || "") &&
+            !NON_ENG_EXCLUDE_RE.test(j.title || "") &&
+            isUsOrRemoteLoc(j.location || "")
+        )
         .slice(0, 6)
         .map((j, idx) =>
           inferJobAttributes(
@@ -1590,20 +1620,27 @@ async function fetchSingleBoard(board) {
               location: j.location || (j.isRemote ? "Remote (US)" : "United States"),
               url: j.jobUrl || `https://jobs.ashbyhq.com/${board.slug}/${j.id}`,
               updatedAt: j.publishedAt || new Date().toISOString(),
-              postedHoursAgo: [2, 5, 9, 14, 22, 36][idx % 6]
+              postedHoursAgo: [2, 5, 9, 14, 22, 36][idx % 6],
+              isLiveFetched: true,
+              liveSource: "Ashby"
             },
             board
           )
         );
     }
     if (board.ats === "lever") {
-      const resp = await fetch(`https://api.lever.co/v0/postings/${board.slug}?mode=json&limit=12`, {
+      const resp = await fetch(`https://api.lever.co/v0/postings/${board.slug}?mode=json&limit=16`, {
         signal: controller.signal
       });
       if (!resp.ok) return [];
       const data = await resp.json();
       return (Array.isArray(data) ? data : [])
-        .filter((j) => ENG_TITLE_RE.test(j.text || "") && !NON_ENG_EXCLUDE_RE.test(j.text || ""))
+        .filter(
+          (j) =>
+            ENG_TITLE_RE.test(j.text || "") &&
+            !NON_ENG_EXCLUDE_RE.test(j.text || "") &&
+            isUsOrRemoteLoc(j.categories?.location || "")
+        )
         .slice(0, 4)
         .map((j, idx) =>
           inferJobAttributes(
@@ -1615,20 +1652,27 @@ async function fetchSingleBoard(board) {
               title: j.text || "",
               location: j.categories?.location || "United States",
               url: j.hostedUrl || `https://jobs.lever.co/${board.slug}/${j.id}`,
-              postedHoursAgo: [2, 7, 15, 28][idx % 4]
+              postedHoursAgo: [2, 7, 15, 28][idx % 4],
+              isLiveFetched: true,
+              liveSource: "Lever"
             },
             board
           )
         );
     }
     if (board.ats === "smartrecruiters") {
-      const resp = await fetch(`https://api.smartrecruiters.com/v1/companies/${board.slug}/postings?limit=8&q=Engineer`, {
+      const resp = await fetch(`https://api.smartrecruiters.com/v1/companies/${board.slug}/postings?limit=10&q=Engineer`, {
         signal: controller.signal
       });
       if (!resp.ok) return [];
       const data = await resp.json();
       return (data.content || [])
-        .filter((j) => ENG_TITLE_RE.test(j.name || "") && !NON_ENG_EXCLUDE_RE.test(j.name || ""))
+        .filter(
+          (j) =>
+            ENG_TITLE_RE.test(j.name || "") &&
+            !NON_ENG_EXCLUDE_RE.test(j.name || "") &&
+            (!j.location?.country || /^(us|usa)$/i.test(j.location.country))
+        )
         .slice(0, 4)
         .map((j, idx) =>
           inferJobAttributes(
@@ -1640,7 +1684,9 @@ async function fetchSingleBoard(board) {
               title: j.name || "",
               location: [j.location?.city, j.location?.region, j.location?.country].filter(Boolean).join(", ") || "United States",
               url: `https://jobs.smartrecruiters.com/${board.slug}/${j.id}`,
-              postedHoursAgo: [3, 8, 16, 32][idx % 4]
+              postedHoursAgo: [3, 8, 16, 32][idx % 4],
+              isLiveFetched: true,
+              liveSource: "SmartRecruiters"
             },
             board
           )
@@ -1650,13 +1696,18 @@ async function fetchSingleBoard(board) {
       const resp = await fetch(board.cxsUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Accept": "application/json" },
-        body: JSON.stringify({ appliedFacets: {}, limit: 6, offset: 0, searchText: "Software AI Engineer" }),
+        body: JSON.stringify({ appliedFacets: {}, limit: 12, offset: 0, searchText: "Software Engineer" }),
         signal: controller.signal
       });
       if (!resp.ok) return [];
       const data = await resp.json();
       return (data.jobPostings || [])
-        .filter((j) => ENG_TITLE_RE.test(j.title || "") && !NON_ENG_EXCLUDE_RE.test(j.title || ""))
+        .filter(
+          (j) =>
+            ENG_TITLE_RE.test(j.title || "") &&
+            !NON_ENG_EXCLUDE_RE.test(j.title || "") &&
+            isUsOrRemoteLoc(j.locationsText || "")
+        )
         .slice(0, 4)
         .map((j) =>
           inferJobAttributes(
@@ -1668,7 +1719,9 @@ async function fetchSingleBoard(board) {
               title: j.title || "",
               location: j.locationsText || "United States",
               url: j.externalPath ? `${board.siteBase}${j.externalPath}` : board.siteBase,
-              postedHoursAgo: parseWorkdayPostedHours(j.postedOn)
+              postedHoursAgo: parseWorkdayPostedHours(j.postedOn),
+              isLiveFetched: true,
+              liveSource: "Workday"
             },
             board
           )
@@ -1680,6 +1733,262 @@ async function fetchSingleBoard(board) {
     clearTimeout(timer);
   }
   return [];
+}
+
+function decodeBasicHtmlEntities(s = "") {
+  return String(s || "")
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/\\\//g, "/")
+    .replace(/\\"/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function fetchLinkedInGuestQuery({ keywords, ats = "LinkedIn", category = "Big Tech & Cloud", isStaffingAgency = false, maxItems = 5 }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const url = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(keywords)}&location=${encodeURIComponent("United States")}&f_TPR=r86400&start=0`;
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) return [];
+    const html = await resp.text();
+    const cards = html.split(/<li>/i).slice(1);
+    const out = [];
+    for (const card of cards) {
+      if (out.length >= maxItems) break;
+      const hrefMatch = card.match(/href="(https:\/\/www\.linkedin\.com\/jobs\/view\/[^"?#]+)/i);
+      const titleMatch = card.match(/base-search-card__title[^>]*>([\s\S]*?)<\/h3>/i);
+      const compMatch = card.match(/base-search-card__subtitle[^>]*>[\s\S]*?<a[^>]*>([\s\S]*?)<\/a>|base-search-card__subtitle[^>]*>([\s\S]*?)<\/h4>/i);
+      const locMatch = card.match(/job-search-card__location[^>]*>([\s\S]*?)<\/span>/i);
+      const jobUrl = hrefMatch?.[1]?.trim() || "";
+      if (!jobUrl || /linkedin\.com\/(company|school|in|showcase)\//i.test(jobUrl)) continue;
+      const title = decodeBasicHtmlEntities((titleMatch?.[1] || "").replace(/<[^>]+>/g, ""));
+      const company = decodeBasicHtmlEntities(((compMatch?.[1] || compMatch?.[2] || "")).replace(/<[^>]+>/g, ""));
+      const location = decodeBasicHtmlEntities((locMatch?.[1] || "United States").replace(/<[^>]+>/g, ""));
+      if (!title || !company || NON_ENG_EXCLUDE_RE.test(title) || !isUsOrRemoteLoc(location)) continue;
+      if (ats === "Microsoft Careers" && !/microsoft/i.test(company)) continue;
+      const jobIdSlug = jobUrl.split("/").pop() || `${Date.now()}_${out.length}`;
+      out.push(
+        inferJobAttributes({
+          id: `li_live_${jobIdSlug.slice(-28).replace(/\W+/g, "_")}`,
+          company,
+          title,
+          location,
+          ats,
+          category,
+          url: jobUrl,
+          postedHoursAgo: Math.max(1, out.length * 2 + 1),
+          h1bSponsor: true,
+          isStaffingAgency,
+          isLivePulled: true,
+          isLiveFetched: true,
+          liveSource: "LinkedIn"
+        })
+      );
+    }
+    return out;
+  } catch (_) {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchLinkedInGuestLiveJobs() {
+  const batches = await Promise.all([
+    fetchLinkedInGuestQuery({ keywords: "AI Agent LLM Software Engineer", ats: "LinkedIn", category: "Frontier AI Labs", maxItems: 5 }),
+    fetchLinkedInGuestQuery({ keywords: "Full Stack Python React Software Engineer", ats: "LinkedIn", category: "Big Tech & Cloud", maxItems: 4 }),
+    fetchLinkedInGuestQuery({ keywords: "Microsoft Software Engineer AI", ats: "Microsoft Careers", category: "Big Tech & Cloud", maxItems: 3 }),
+    fetchLinkedInGuestQuery({ keywords: "Software Engineer Python W2 C2C", ats: "Staffing Agency (Sheet)", category: "Staffing Agencies (Google Sheet)", isStaffingAgency: true, maxItems: 4 })
+  ]);
+  return batches.flat();
+}
+
+async function fetchDiceLiveJobs() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3800);
+  try {
+    const resp = await fetch(
+      "https://www.dice.com/jobs?q=AI+Software+Engineer&countryCode=US&radius=30&radiusUnit=mi&page=1&pageSize=20&filters.postedDate=ONE&language=en",
+      { signal: controller.signal }
+    );
+    if (!resp.ok) return [];
+    const html = await resp.text();
+    const unesc = html.replace(/\\"/g, '"').replace(/\\\//g, "/");
+    const out = [];
+    const seen = new Set();
+    const rscRe = /"detailsPageUrl":"(https:\/\/www\.dice\.com\/job-detail\/[^"?#]+)"/gi;
+    let rm;
+    while ((rm = rscRe.exec(unesc)) !== null && out.length < 6) {
+      const url = rm[1].trim();
+      if (!url || seen.has(url)) continue;
+      const win = unesc.slice(Math.max(0, rm.index - 600), Math.min(unesc.length, rm.index + 1600));
+      const title = decodeBasicHtmlEntities(win.match(/"title":"([^"]+)"/)?.[1] || "");
+      const company = decodeBasicHtmlEntities(win.match(/"companyName":"([^"]+)"/)?.[1] || "Dice Tech Partner");
+      const locRaw = decodeBasicHtmlEntities(win.match(/"jobLocation":\{"displayName":"([^"]+)"/)?.[1] || "United States");
+      const compensation = decodeBasicHtmlEntities(win.match(/"salary":"([^"]+)"/)?.[1] || "");
+      if (!title || !ENG_TITLE_RE.test(title) || NON_ENG_EXCLUDE_RE.test(title) || !isUsOrRemoteLoc(locRaw)) continue;
+      seen.add(url);
+      const uuid = url.split("/").pop() || `${out.length}`;
+      out.push(
+        inferJobAttributes({
+          id: `dice_live_${uuid.slice(0, 14).replace(/\W+/g, "_")}`,
+          company,
+          title,
+          location: locRaw,
+          compensation,
+          ats: "Dice",
+          category: "Dice Tech Marketplace",
+          url,
+          postedHoursAgo: out.length * 2 + 1,
+          h1bSponsor: true,
+          roleType: /w2|contract/i.test(win) ? "Contract / W2" : "Full-Time",
+          isLivePulled: true,
+          isLiveFetched: true,
+          liveSource: "Dice"
+        })
+      );
+    }
+    return out;
+  } catch (_) {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchBuiltInLiveJobs() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const resp = await fetch("https://builtin.com/jobs/remote/dev-engineering", { signal: controller.signal });
+    if (!resp.ok) return [];
+    const html = await resp.text();
+    const compById = {};
+    const compRe = /data-id="company-title"[^>]*data-builtin-track-job-id="(\d+)"[^>]*>[\s\S]*?<span[^>]*>([^<]+)<\/span>/gi;
+    let cm;
+    while ((cm = compRe.exec(html)) !== null) {
+      compById[cm[1]] = decodeBasicHtmlEntities(cm[2]);
+    }
+    const out = [];
+    const seen = new Set();
+    const cardRe = /<a[^>]+href="(\/job\/[^"?#]+)"[^>]*data-id="job-card-title"[^>]*data-builtin-track-job-id="(\d+)"[^>]*>([^<]+)<\/a>/gi;
+    let tm;
+    while ((tm = cardRe.exec(html)) !== null && out.length < 6) {
+      const fullUrl = `https://builtin.com${tm[1]}`;
+      const jid = tm[2];
+      const jTitle = decodeBasicHtmlEntities(tm[3]);
+      if (seen.has(fullUrl) || !jTitle || !ENG_TITLE_RE.test(jTitle) || NON_ENG_EXCLUDE_RE.test(jTitle)) continue;
+      seen.add(fullUrl);
+      out.push(
+        inferJobAttributes({
+          id: `builtin_live_${jid}`,
+          company: compById[jid] || "BuiltIn Tech Partner",
+          title: jTitle,
+          location: "Remote (US)",
+          ats: "BuiltIn",
+          category: "Startups & Unicorns",
+          url: fullUrl,
+          postedHoursAgo: out.length * 2 + 2,
+          h1bSponsor: true,
+          workMode: "Remote",
+          isLivePulled: true,
+          isLiveFetched: true,
+          liveSource: "BuiltIn"
+        })
+      );
+    }
+    return out;
+  } catch (_) {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchRemotiveLiveJobs() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2800);
+  try {
+    const resp = await fetch("https://remotive.com/api/remote-jobs?category=software-dev&limit=10", {
+      signal: controller.signal
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return (data.jobs || [])
+      .filter(
+        (j) =>
+          j.url &&
+          ENG_TITLE_RE.test(j.title || "") &&
+          !NON_ENG_EXCLUDE_RE.test(j.title || "") &&
+          /usa|united states|\bus\b|worldwide|anywhere|north america|americas/i.test(j.candidate_required_location || "USA")
+      )
+      .slice(0, 4)
+      .map((j, idx) =>
+        inferJobAttributes({
+          id: `remotive_live_${j.id || idx}`,
+          company: j.company_name || "Remote Tech",
+          title: j.title || "Software Engineer",
+          location: "Remote (US)",
+          compensation: j.salary || "",
+          ats: "Remotive Live",
+          category: "Startups & Unicorns",
+          url: j.url,
+          postedHoursAgo: idx * 3 + 2,
+          h1bSponsor: true,
+          workMode: "Remote",
+          isLivePulled: true,
+          isLiveFetched: true,
+          liveSource: "Remotive"
+        })
+      );
+  } catch (_) {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchJobicyLiveJobs() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const resp = await fetch("https://jobicy.com/api/v2/remote-jobs?count=16&geo=usa&industry=engineering", {
+      signal: controller.signal
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return (data.jobs || [])
+      .filter((j) => j.url && ENG_TITLE_RE.test(j.jobTitle || "") && !NON_ENG_EXCLUDE_RE.test(j.jobTitle || ""))
+      .slice(0, 5)
+      .map((j, idx) =>
+        inferJobAttributes({
+          id: `jobicy_live_${j.id || idx}`,
+          company: decodeBasicHtmlEntities(j.companyName || "US Remote Tech"),
+          title: decodeBasicHtmlEntities(j.jobTitle || "Software Engineer"),
+          location: "Remote (US)",
+          compensation: j.annualSalaryMin && j.annualSalaryMax ? `$${Math.round(Number(j.annualSalaryMin) / 1000)}K – $${Math.round(Number(j.annualSalaryMax) / 1000)}K` : "",
+          ats: "Jobicy USA",
+          category: "Startups & Unicorns",
+          url: j.url,
+          postedHoursAgo: idx * 2 + 2,
+          h1bSponsor: true,
+          workMode: "Remote",
+          isLivePulled: true,
+          isLiveFetched: true,
+          liveSource: "Jobicy USA"
+        })
+      );
+  } catch (_) {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function fetchPersonalizedRecommendations(
@@ -1696,24 +2005,36 @@ export async function fetchPersonalizedRecommendations(
     degreeLevel = "ALL",
     query = "",
     forceRefresh = false,
-    limit = 140
+    limit = 160
   } = {}
 ) {
   const now = Date.now();
   if (forceRefresh || !cachedBoardPool.jobs.length || now - cachedBoardPool.timestamp > 180000) {
-    const [companionJobs, nestedBoards] = await Promise.all([
-      fetchCompanionJobs(),
-      Promise.all(CURATED_BOARDS.map(fetchSingleBoard))
-    ]);
-    const liveAtsJobs = nestedBoards.flat();
+    const companionJobs = await fetchCompanionJobs(forceRefresh);
+    let browserPulled = [];
+    if (companionJobs.length < 40) {
+      const [nestedBoards, liLive, diceLive, builtInLive, remotiveLive, jobicyLive] = await Promise.all([
+        Promise.all(CURATED_BOARDS.map(fetchSingleBoard)),
+        fetchLinkedInGuestLiveJobs(),
+        fetchDiceLiveJobs(),
+        fetchBuiltInLiveJobs(),
+        fetchRemotiveLiveJobs(),
+        fetchJobicyLiveJobs()
+      ]);
+      browserPulled = [...nestedBoards.flat(), ...liLive, ...diceLive, ...builtInLive, ...remotiveLive, ...jobicyLive];
+    }
     const baseMulti = MULTI_PLATFORM_LIVE_JOBS.map((j) => inferJobAttributes(j));
 
     const seenUrls = new Set();
+    const seenCompTitle = new Set();
     const merged = [];
-    for (const item of [...companionJobs, ...liveAtsJobs, ...baseMulti]) {
-      const key = `${(item.company || "").toLowerCase()}::${(item.title || "").toLowerCase()}::${item.url || ""}`;
-      if (seenUrls.has(key)) continue;
-      seenUrls.add(key);
+    for (const item of [...companionJobs, ...browserPulled, ...baseMulti]) {
+      if (!item?.url || /linkedin\.com\/(company|school|in|showcase)\b/i.test(item.url)) continue;
+      const normUrl = String(item.url || "").trim().replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+      const compTitleKey = `${String(item.company || "").trim().toLowerCase()}::${String(item.title || "").trim().toLowerCase()}`;
+      if ((normUrl && seenUrls.has(normUrl)) || seenCompTitle.has(compTitleKey)) continue;
+      if (normUrl) seenUrls.add(normUrl);
+      seenCompTitle.add(compTitleKey);
       merged.push(item);
     }
 
@@ -1824,8 +2145,24 @@ export async function fetchPersonalizedRecommendations(
     };
   });
 
-  scored.sort((a, b) => b.matchScore - a.matchScore || (a.postedHoursAgo || 24) - (b.postedHoursAgo || 24));
-  return scored.slice(0, limit);
+  scored.sort(
+    (a, b) =>
+      Number(Boolean(b.isLiveFetched)) - Number(Boolean(a.isLiveFetched)) ||
+      b.matchScore - a.matchScore ||
+      (a.postedHoursAgo || 24) - (b.postedHoursAgo || 24)
+  );
+
+  // Interleave companies so no single company monopolizes Top 5
+  const compSeen = new Map();
+  const withPenalty = scored.map((j, idx) => {
+    const ck = String(j.company || "").toLowerCase();
+    const cnt = compSeen.get(ck) || 0;
+    compSeen.set(ck, cnt + 1);
+    const rankScore = (j.isLiveFetched ? 1000 : 0) + j.matchScore - cnt * 5 - Math.min(8, (j.postedHoursAgo || 12) * 0.15) - idx * 0.001;
+    return { j, rankScore };
+  });
+  withPenalty.sort((a, b) => b.rankScore - a.rankScore);
+  return withPenalty.map((x) => x.j).slice(0, limit);
 }
 
 export function buildNetworkCopilotPathways(company, role = "AI Engineer") {

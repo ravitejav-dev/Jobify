@@ -1,12 +1,15 @@
 // Jobify Full-Page Career Hub Controller (White Edition + Full Autonomous Suite)
 import { scoreResumeATS } from "../shared/ats_analyzer.js";
 import { buildNetworkCopilotPathways, STAFFING_AGENCIES_DIRECTORY, fetchPersonalizedRecommendations } from "../shared/job_feeds.js";
+import { formatApplicationRelativeTime } from "../shared/storage.js";
 
 let STATE = null;
 let AUTO_APPLY_STATUS = null;
 let AUTO_APPLY_QUEUE_LEN = 0;
 let currentView = (location.hash || "#overview").replace("#", "") || "overview";
 let cachedLiveJobs = [];
+let hubHideAppliedJobs = true;
+let activeJobsGridRerender = null;
 let selectedJobIndexes = new Set();
 let expandedJobDetailUrls = new Set();
 
@@ -70,6 +73,50 @@ function toast(msg) {
   el.classList.add("show");
   clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+function renderAppRelativeTimeBadge(app) {
+  if (!app) return "";
+  const relText = formatApplicationRelativeTime(app);
+  const iso = app.appliedAt || app.updatedAt || app.createdAt || "";
+  const exactTitle = iso ? new Date(iso).toLocaleString() : "";
+  const toneCls =
+    app.status === "Needs You" || app.pipelineStage === "needs_you"
+      ? "is-urgent"
+      : app.status === "Applied" || app.pipelineStage === "submitted"
+      ? "is-applied"
+      : "";
+  return `<span class="rel-time-pill ${toneCls}" data-rel-time-app="${esc(app.id)}" title="${esc(exactTitle)}">🕒 ${esc(relText)}</span>`;
+}
+
+async function openSmartApplicationTab(app) {
+  if (!app) return;
+  const resp = await chrome.runtime
+    .sendMessage({
+      type: "OPEN_APPLICATION_TAB",
+      payload: {
+        applicationId: app.id,
+        url: app.currentTabUrl || app.url || "",
+        company: app.company || "",
+        role: app.role || "",
+        tabId: app.workerTabId || null
+      }
+    })
+    .catch(() => null);
+
+  if (resp?.reusedExistingTab) {
+    if (app.status === "Needs You" || (resp.errorFields || []).length > 0) {
+      toast("🎯 Focused already-filled tab & highlighted the missing field — auto-submits once you finish!");
+    } else {
+      toast("↗ Focused existing application tab!");
+    }
+  } else if (resp?.reopenedAndRefilled) {
+    toast("🔄 Re-opened & re-filled application up to the field needing your input!");
+  } else if (resp?.ok) {
+    toast("↗ Opened application tab!");
+  } else if (app.url) {
+    window.open(app.url, "_blank", "noopener");
+  }
 }
 
 function downloadBase64(base64, fileName, mime = "application/pdf") {
@@ -321,14 +368,23 @@ async function reloadState() {
   }
 }
 
-function switchView(view) {
+let switchViewSeq = 0;
+
+async function switchView(view) {
+  const mySeq = ++switchViewSeq;
   currentView = VIEW_HEADERS[view] ? view : "overview";
   location.hash = currentView;
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === currentView));
   const [t, s] = VIEW_HEADERS[currentView];
   document.getElementById("topbar-title").textContent = t;
   document.getElementById("topbar-sub").textContent = s;
-  renderCurrentView();
+  if (STATE) {
+    renderCurrentView();
+  }
+  await reloadState();
+  if (mySeq === switchViewSeq && (!STATE || ["overview", "tracker", "autopilot"].includes(currentView))) {
+    return renderCurrentView();
+  }
 }
 
 async function renderCurrentView() {
@@ -349,17 +405,17 @@ async function renderCurrentView() {
 async function fetchLiveJobsHelper(filterPayload) {
   let jobs = [];
   try {
-    const resp = await chrome.runtime.sendMessage({
-      type: "FETCH_RECOMMENDED_JOBS",
-      payload: filterPayload
-    });
-    if (Array.isArray(resp?.jobs) && resp.jobs.length > 0) {
-      jobs = resp.jobs;
-    }
+    jobs = await fetchPersonalizedRecommendations(STATE?.profile || {}, filterPayload);
   } catch (_) {}
   if (jobs.length === 0) {
     try {
-      jobs = await fetchPersonalizedRecommendations(STATE?.profile || {}, filterPayload);
+      const resp = await chrome.runtime.sendMessage({
+        type: "FETCH_RECOMMENDED_JOBS",
+        payload: filterPayload
+      });
+      if (Array.isArray(resp?.jobs) && resp.jobs.length > 0) {
+        jobs = resp.jobs;
+      }
     } catch (_) {}
   }
   return jobs;
@@ -392,17 +448,18 @@ async function renderOverview(c) {
       sponsorship: ovFilterSponsorship,
       maxHoursAgo: Number(ovFilterRecency) || 0,
       query: ovFilterQ,
-      limit: 25
+      limit: 80
     });
   }
 
-  const top5Jobs = ovTopJobsCache.filter((j) => !getJobTrackState(j, apps).isSkipped).slice(0, 5);
-  const allTop5Started =
-    top5Jobs.length > 0 &&
-    top5Jobs.every((j) => {
-      const ts = getJobTrackState(j, apps);
-      return ts.isStarted || ts.isSubmitted;
-    });
+  const eligibleTopMatches = ovTopJobsCache.filter((j) => {
+    const ts = getJobTrackState(j, apps);
+    return !ts.isStarted && !ts.isSubmitted && !ts.isSkipped;
+  });
+  const externalLiveFirst = eligibleTopMatches.filter((j) => !String(j.url || "").startsWith("http://127.0.0.1"));
+  const localFallbackMatches = eligibleTopMatches.filter((j) => String(j.url || "").startsWith("http://127.0.0.1"));
+  const top5Jobs = [...externalLiveFirst, ...localFallbackMatches].slice(0, 5);
+  const allTop5Started = top5Jobs.length === 0 && ovTopJobsCache.length > 0;
 
   const dashboardFilteredApps = apps.filter((a) => matchesTsentaTab(a, ovStatusTab));
 
@@ -471,18 +528,19 @@ async function renderOverview(c) {
       <div class="card-title" style="flex-wrap:wrap;gap:10px;">
         <div>
           <div style="font-size:16px;font-weight:800;color:#0f172a;">🎯 Top Job Matches (${top5Jobs.length})</div>
-          <div style="font-size:12px;color:#64748b;font-weight:500;">Ranked for ${esc(STATE.profile?.personal?.fullName || "Raviteja Velanati")} • Click Apply to immediately start background auto-apply &amp; track below</div>
+          <div style="font-size:12px;color:#64748b;font-weight:500;">Ranked fresh unapplied matches for ${esc(STATE.profile?.personal?.fullName || "Raviteja Velanati")} • Applied roles automatically clear to Tracker below</div>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="btn sm secondary" id="ov-refresh-live-matches">🔄 Refresh Fresh Jobs</button>
           <button type="button" class="btn ${allTop5Started ? "btn-started" : "emerald"}" id="btn-apply-top-5" ${top5Jobs.length === 0 || allTop5Started ? "disabled" : ""}>
-            ${allTop5Started ? "✓ All 5 Applications Started" : `⚡ Apply to All ${top5Jobs.length || 5}`}
+            ${allTop5Started ? "✓ All Filtered Matches Applied" : `⚡ Apply to All ${top5Jobs.length || 5}`}
           </button>
         </div>
       </div>
 
       ${
         top5Jobs.length === 0
-          ? `<div style="padding:18px;text-align:center;color:#64748b;font-size:13px;">No top matches for this filter. Click <strong>Reset</strong> to view all recommended roles.</div>`
+          ? `<div style="padding:18px;text-align:center;color:#64748b;font-size:13px;">All matching roles for this filter have been applied to or passed! Click <strong>🔄 Refresh Fresh Jobs</strong> or <strong>Reset</strong> for more live openings.</div>`
           : `<div style="display:flex;flex-direction:column;gap:10px;" id="ov-top-matches-list">
               ${top5Jobs
                 .map((j, idx) => {
@@ -501,6 +559,7 @@ async function renderOverview(c) {
                         <span class="tsenta-role-title">${esc(j.title)}</span>
                         <span class="chip green">${j.matchScore || 95}% Match</span>
                         <span class="chip indigo">${esc(j.ats || "Portal")}</span>
+                        ${j.isLiveFetched ? `<span class="chip green" style="font-size:10.5px;">🟢 Live ${esc(j.liveSource || j.ats)}</span>` : ""}
                       </div>
                       <div class="tsenta-company-row">
                         <span class="tsenta-company-name">${esc(j.company)}</span>
@@ -577,53 +636,66 @@ async function renderOverview(c) {
           ? `<div style="padding:20px;text-align:center;color:#64748b;font-size:13px;background:#f8fafc;border-radius:10px;border:1px dashed #cbd5e1;">
               No applications in <strong>${esc(ovStatusTab)}</strong> yet. Click <strong>⚡ Apply</strong> or <strong>⚡ Apply to All 5</strong> above to start auto-applying!
             </div>`
-          : `<table class="table">
+          : `<table class="table table-aligned">
               <thead>
                 <tr>
                   <th>Company &amp; Role</th>
                   <th>Location</th>
                   <th>ATS / Résumé</th>
                   <th>Live Status</th>
-                  <th>Actions</th>
+                  <th>Activity</th>
+                  <th style="text-align:right;">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 ${dashboardFilteredApps
                   .slice(0, 15)
                   .map((a) => {
+                    const isNeedsYou = matchesTsentaTab(a, "Needs You");
                     const tone = matchesTsentaTab(a, "Submitted")
                       ? "green"
                       : matchesTsentaTab(a, "In Flight")
                       ? "sky"
-                      : matchesTsentaTab(a, "Needs You")
+                      : isNeedsYou
                       ? "amber"
                       : matchesTsentaTab(a, "Failed")
                       ? "rose"
                       : "slate";
+                    const errSummary =
+                      isNeedsYou && Array.isArray(a.errorFields) && a.errorFields.length > 0
+                        ? `Needs your input: ${a.errorFields.slice(0, 2).join(", ")}`
+                        : "";
                     return `
-                  <tr>
+                  <tr class="${isNeedsYou ? "row-needs-you" : ""}">
                     <td>
                       <div style="font-weight:700;color:#0f172a;">${esc(a.company)}</div>
                       <div style="font-size:12px;color:#334155;">${esc(a.role)}</div>
                     </td>
-                    <td style="font-size:12px;color:#475569;">📍 ${esc(a.location || "United States")}</td>
+                    <td style="font-size:12px;color:#475569;white-space:nowrap;">📍 ${esc(a.location || "United States")}</td>
                     <td>
                       <span class="chip indigo">${esc(a.ats || "Portal")}</span>
                       <div style="font-size:11px;color:#047857;margin-top:3px;font-weight:600;">${esc(a.resumeUsed || "1-Page ATS PDF")}</div>
                     </td>
                     <td>
                       <span class="chip ${tone}">${esc(a.stepLabel || a.status || "In Flight")}</span>
-                      ${a.detail ? `<div style="font-size:11px;color:#64748b;margin-top:3px;">${esc(a.detail)}</div>` : ""}
+                      ${errSummary ? `<div style="font-size:11px;color:#b45309;margin-top:3px;font-weight:600;">⚠️ ${esc(errSummary)}</div>` : a.detail ? `<div style="font-size:11px;color:#64748b;margin-top:3px;">${esc(a.detail)}</div>` : ""}
+                    </td>
+                    <td style="white-space:nowrap;">
+                      ${renderAppRelativeTimeBadge(a)}
                     </td>
                     <td>
-                      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                      <div class="row-actions-right">
+                        ${
+                          a.url || a.workerTabId
+                            ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}" title="${isNeedsYou ? "Focus already-filled tab, highlight error field & auto-submit once fixed" : "Focus existing tab or open posting"}">${isNeedsYou ? "🎯 Open & Fix" : "Open ↗"}</button>`
+                            : ""
+                        }
                         <button type="button" class="btn sm secondary ov-trk-receipt" data-id="${esc(a.id)}">🧾 Receipt</button>
                         ${
-                          a.url && !matchesTsentaTab(a, "Submitted") && !matchesTsentaTab(a, "In Flight")
+                          a.url && !matchesTsentaTab(a, "Submitted") && !matchesTsentaTab(a, "In Flight") && !isNeedsYou
                             ? `<button type="button" class="btn sm emerald ov-trk-retry" data-id="${esc(a.id)}">⚡ Apply</button>`
                             : ""
                         }
-                        ${a.url ? `<a class="btn sm secondary" href="${esc(a.url)}" target="_blank">Open ↗</a>` : ""}
                       </div>
                     </td>
                   </tr>`;
@@ -743,7 +815,7 @@ async function renderOverview(c) {
     </div>
   `;
 
-  const refreshDashboardMatches = async () => {
+  const refreshDashboardMatches = async (forceRefresh = false) => {
     ovTopJobsCache = await fetchLiveJobsHelper({
       category: "ALL",
       location: ovFilterLocation,
@@ -751,7 +823,8 @@ async function renderOverview(c) {
       sponsorship: ovFilterSponsorship,
       maxHoursAgo: Number(ovFilterRecency) || 0,
       query: ovFilterQ,
-      limit: 25
+      forceRefresh: Boolean(forceRefresh),
+      limit: 80
     });
     renderOverview(c);
   };
@@ -760,23 +833,23 @@ async function renderOverview(c) {
   c.querySelector("#ov-filter-q")?.addEventListener("input", (e) => {
     ovFilterQ = e.target.value;
     clearTimeout(ovQTimer);
-    ovQTimer = setTimeout(refreshDashboardMatches, 180);
+    ovQTimer = setTimeout(() => refreshDashboardMatches(false), 180);
   });
   c.querySelector("#ov-filter-location")?.addEventListener("change", (e) => {
     ovFilterLocation = e.target.value;
-    refreshDashboardMatches();
+    refreshDashboardMatches(false);
   });
   c.querySelector("#ov-filter-degree")?.addEventListener("change", (e) => {
     ovFilterDegree = e.target.value;
-    refreshDashboardMatches();
+    refreshDashboardMatches(false);
   });
   c.querySelector("#ov-filter-sponsorship")?.addEventListener("change", (e) => {
     ovFilterSponsorship = e.target.value;
-    refreshDashboardMatches();
+    refreshDashboardMatches(false);
   });
   c.querySelector("#ov-filter-recency")?.addEventListener("change", (e) => {
     ovFilterRecency = e.target.value;
-    refreshDashboardMatches();
+    refreshDashboardMatches(false);
   });
   c.querySelector("#ov-filter-reset")?.addEventListener("click", () => {
     ovFilterQ = "";
@@ -784,7 +857,19 @@ async function renderOverview(c) {
     ovFilterDegree = "ALL";
     ovFilterSponsorship = "ALL";
     ovFilterRecency = "0";
-    refreshDashboardMatches();
+    refreshDashboardMatches(false);
+  });
+
+  c.querySelector("#ov-refresh-live-matches")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "⏳ Pulling Live Boards...";
+    try {
+      await refreshDashboardMatches(true);
+      toast("🔄 Pulled fresh live jobs across 9+ boards!");
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   c.querySelector("#ov-go-browse")?.addEventListener("click", () => switchView("jobs"));
@@ -879,6 +964,13 @@ async function renderOverview(c) {
     btn.addEventListener("click", () => {
       const app = (STATE.applications || []).find((x) => x.id === btn.dataset.id);
       if (app) openReceiptModal(app);
+    });
+  });
+
+  c.querySelectorAll(".btn-open-app-tab").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const app = (STATE.applications || []).find((x) => x.id === btn.dataset.id);
+      if (app) await openSmartApplicationTab(app);
     });
   });
 
@@ -1050,51 +1142,60 @@ function renderTracker(c) {
                       <span class="chip indigo">${colApps.length}</span>
                     </div>
                     ${colApps
-                      .map(
-                        (a) => `
-                      <div class="kanban-card" draggable="true" data-drag-id="${esc(a.id)}">
+                      .map((a) => {
+                        const isNeedsYou = matchesTsentaTab(a, "Needs You");
+                        return `
+                      <div class="kanban-card ${isNeedsYou ? "row-needs-you" : ""}" draggable="true" data-drag-id="${esc(a.id)}">
                         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:4px;">
                           <strong style="color:#0f172a;font-size:13px;">${esc(a.company)}</strong>
                           <span class="chip green" style="font-size:10.5px;">${a.matchScore || 92}%</span>
                         </div>
                         <div style="font-size:12px;color:#334155;font-weight:500;">${esc(a.role)}</div>
                         <div style="font-size:11px;color:#64748b;">${esc(a.ats || "Portal")} • ${esc(a.resumeUsed || "1-Page PDF")}</div>
+                        <div>${renderAppRelativeTimeBadge(a)}</div>
                         ${isFollowUpDue(a) ? `<span class="chip amber" style="font-size:10px;align-self:flex-start;">⏰ Follow-Up Due (5d+)</span>` : ""}
                         <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;">
+                          ${
+                            a.url || a.workerTabId
+                              ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}">${isNeedsYou ? "🎯 Open & Fix" : "Open ↗"}</button>`
+                              : ""
+                          }
                           <button type="button" class="btn sm secondary trk-open-receipt-modal" data-id="${esc(a.id)}">🧾 Receipt</button>
                           <button type="button" class="btn sm secondary trk-prep-btn" data-id="${esc(a.id)}">🎤 Prep</button>
                           ${
-                            a.url && a.status !== "Applied" && a.status !== "In Flight"
+                            a.url && a.status !== "Applied" && a.status !== "In Flight" && !isNeedsYou
                               ? `<button type="button" class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}">⚡ Apply</button>`
                               : ""
                           }
                         </div>
-                      </div>`
-                      )
+                      </div>`;
+                      })
                       .join("")}
                   </div>`;
                 })
                 .join("")}
             </div>`
-          : `<table class="table">
+          : `<table class="table table-aligned">
               <thead>
                 <tr>
                   <th>Company &amp; Role</th>
                   <th>ATS / Résumé PDF</th>
                   <th>Match</th>
                   <th>Live Pipeline Stage</th>
+                  <th>Activity</th>
                   <th>Telemetry / Notes</th>
-                  <th>Actions</th>
+                  <th style="text-align:right;">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 ${filteredApps
                   .map((a) => {
                     const isExpanded = expandedReceiptAppId === a.id;
+                    const isNeedsYou = matchesTsentaTab(a, "Needs You");
                     const badgeTone =
                       a.status === "In Flight"
                         ? "sky"
-                        : a.status === "Filled" || a.status === "Needs You"
+                        : a.status === "Filled" || isNeedsYou
                         ? "amber"
                         : a.status === "Applied"
                         ? "green"
@@ -1105,38 +1206,50 @@ function renderTracker(c) {
                         : "indigo";
                     const receiptFields = Array.isArray(a.fieldsReceipt) ? a.fieldsReceipt : [];
                     const diffList = Array.isArray(a.resumeDiff) ? a.resumeDiff : [];
+                    const errFieldsText =
+                      isNeedsYou && Array.isArray(a.errorFields) && a.errorFields.length > 0
+                        ? `⚠️ Missing: ${a.errorFields.slice(0, 2).join(", ")} (auto-submits once fixed)`
+                        : "";
                     return `
-                  <tr data-id="${esc(a.id)}">
+                  <tr data-id="${esc(a.id)}" class="${isNeedsYou ? "row-needs-you" : ""}">
                     <td>
                       <div style="font-weight:700;color:#0f172a;">${esc(a.company)}</div>
                       <div style="font-size:12px;color:#334155;">${esc(a.role)}</div>
                       <div style="font-size:11px;color:#64748b;">📍 ${esc(a.location || "United States")}</div>
                       ${isFollowUpDue(a) ? `<div style="margin-top:3px;"><span class="chip amber" style="font-size:10.5px;">⏰ Follow-Up Due</span></div>` : ""}
-                      ${a.url ? `<a href="${esc(a.url)}" target="_blank" style="font-size:11px;color:#4f46e5;font-weight:600;">Open Posting ↗</a>` : ""}
                     </td>
                     <td>
                       <span class="chip indigo">${esc(a.ats || "Portal")}</span>
                       <div style="font-size:11px;color:#047857;margin-top:4px;font-family:monospace;font-weight:600;">📄 ${esc(a.resumeUsed || "Tailored PDF")}</div>
                     </td>
-                    <td><span class="chip green">${a.matchScore || 92}%</span></td>
+                    <td style="white-space:nowrap;"><span class="chip green">${a.matchScore || 92}%</span></td>
                     <td>
                       <div style="margin-bottom:4px;">
                         <span class="chip ${badgeTone}">${esc(a.stepLabel || a.status || "Applied")}</span>
                       </div>
-                      <select class="select trk-stage-sel" data-id="${esc(a.id)}" style="width:165px;font-size:11.5px;padding:4px 8px;">
+                      <select class="select trk-stage-sel" data-id="${esc(a.id)}" style="width:162px;font-size:11.5px;padding:4px 8px;">
                         ${statuses
                           .map((s) => `<option value="${esc(s)}" ${a.status === s ? "selected" : ""}>${esc(s)}</option>`)
                           .join("")}
                       </select>
                     </td>
+                    <td style="white-space:nowrap;">
+                      ${renderAppRelativeTimeBadge(a)}
+                    </td>
                     <td>
+                      ${errFieldsText ? `<div style="font-size:11.5px;color:#b45309;font-weight:700;margin-bottom:4px;">${esc(errFieldsText)}</div>` : ""}
                       <div style="font-size:11.5px;color:#475569;margin-bottom:4px;">${esc(a.detail || "")}</div>
                       <input class="input trk-note-inp" data-id="${esc(a.id)}" value="${esc(a.notes || "")}" placeholder="Add interview note or referral contact..." style="font-size:11.5px;padding:5px 8px;" />
                     </td>
                     <td>
-                      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                      <div class="row-actions-right">
                         ${
-                          a.url && a.status !== "Applied" && a.status !== "In Flight"
+                          a.url || a.workerTabId
+                            ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}" title="${isNeedsYou ? "Focus already-filled tab, highlight error field & auto-submit once fixed" : "Focus existing tab or open posting"}">${isNeedsYou ? "🎯 Open & Fix" : "Open ↗"}</button>`
+                            : ""
+                        }
+                        ${
+                          a.url && a.status !== "Applied" && a.status !== "In Flight" && !isNeedsYou
                             ? `<button class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}" title="Run Autonomous Background Auto-Apply">${a.status === "Failed" ? "🔄 Retry" : "🚀 Auto-Apply"}</button>`
                             : ""
                         }
@@ -1149,7 +1262,7 @@ function renderTracker(c) {
                   ${
                     isExpanded
                       ? `<tr>
-                          <td colspan="6" style="background:#f8fafc;padding:16px;border-left:3px solid #10b981;">
+                          <td colspan="7" style="background:#f8fafc;padding:16px;border-left:3px solid #10b981;">
                             <div class="grid-2">
                               <div>
                                 <div style="font-weight:800;color:#047857;margin-bottom:8px;">
@@ -1212,6 +1325,13 @@ function renderTracker(c) {
     btn.addEventListener("click", () => {
       trackerStatusTab = btn.dataset.trkStatusTab || "All";
       renderTracker(c);
+    });
+  });
+
+  c.querySelectorAll(".btn-open-app-tab").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const app = (STATE.applications || []).find((x) => x.id === btn.dataset.id);
+      if (app) await openSmartApplicationTab(app);
     });
   });
 
@@ -2049,11 +2169,12 @@ async function renderLiveJobs(c) {
         <div class="filter-search-wrap">
           <input class="filter-search-input" id="jf-q" placeholder="Search by job role, company name, skill, or city..." value="" />
         </div>
+        <button class="btn sm ${hubHideAppliedJobs ? "emerald" : "secondary"}" id="jf-toggle-fresh" type="button">✨ Fresh Unapplied Only</button>
         <button class="btn sm secondary" id="jf-select-top5" type="button">☑️ Select Top 5 Unapplied</button>
         <button class="btn sm emerald" id="btn-jf-batch-apply" type="button" style="display:none;">🚀 Batch Auto-Apply Selected (0)</button>
         <button class="btn sm secondary" id="jf-toggle-staffing" type="button">🏢 128 Staffing Agencies</button>
         <button class="btn sm secondary" id="jf-reset" type="button" style="display:none;">↺ Reset Filters</button>
-        <button class="btn sm primary" id="jf-refresh" type="button">↻ Pull Live Jobs</button>
+        <button class="btn sm primary" id="jf-refresh" type="button">🔄 Pull Fresh Live Jobs</button>
       </div>
 
       <div class="filter-grid-8">
@@ -2283,23 +2404,41 @@ async function renderLiveJobs(c) {
   const renderJobCardsGrid = () => {
     const wrap = c.querySelector("#jf-grid-wrap");
     if (!wrap) return;
+    const apps = STATE?.applications || [];
+    const dupGuardOn = STATE?.settings?.duplicateApplyGuard !== false;
+    const indexedAll = cachedLiveJobs.map((j, idx) => ({ j, idx, ts: getJobTrackState(j, apps) }));
+    const indexedVisible = indexedAll.filter(({ ts }) => !hubHideAppliedJobs || (!ts.isSubmitted && !ts.isStarted));
+    const hiddenAppliedCount = Math.max(0, indexedAll.length - indexedVisible.length);
+    const liveRolesCount = cachedLiveJobs.filter((j) => j.isLiveFetched).length;
+    const liveBoardsCount = new Set(cachedLiveJobs.filter((j) => j.isLiveFetched).map((j) => j.liveSource || j.ats)).size;
+
+    const freshToggleBtn = c.querySelector("#jf-toggle-fresh");
+    if (freshToggleBtn) {
+      freshToggleBtn.classList.toggle("emerald", Boolean(hubHideAppliedJobs));
+      freshToggleBtn.classList.toggle("secondary", !hubHideAppliedJobs);
+      freshToggleBtn.textContent = hubHideAppliedJobs
+        ? `✨ Fresh Unapplied Only (${indexedVisible.length})`
+        : `📋 Showing All incl. Applied (${indexedAll.length})`;
+    }
+
     if (cachedLiveJobs.length === 0) {
       wrap.innerHTML = `<div class="card" style="text-align:center;color:#64748b;">No matching roles found for this filter combination. Click <strong>Reset Filters</strong> to show all live jobs.</div>`;
       return;
     }
 
-    const apps = STATE?.applications || [];
-    const dupGuardOn = STATE?.settings?.duplicateApplyGuard !== false;
+    if (indexedVisible.length === 0) {
+      wrap.innerHTML = `<div class="card" style="text-align:center;color:#64748b;">All matching roles in this view have been applied to! Click <strong>🔄 Pull Fresh Live Jobs</strong> or toggle <strong>📋 Showing All</strong> above.</div>`;
+      return;
+    }
 
     wrap.innerHTML = `
       <div style="margin-bottom:12px;font-size:13px;color:#475569;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <span>Showing <strong style="color:#0f172a;">${cachedLiveJobs.length}</strong> live roles • Click <strong>⚡ Apply</strong> to start auto-applying &amp; immediately track in <strong>Tracker</strong></span>
-        <span style="font-size:11.5px;color:#059669;font-weight:700;">● Multi-Platform Live Feed Synced</span>
+        <span>Showing <strong style="color:#0f172a;">${indexedVisible.length}</strong> ${hubHideAppliedJobs ? "fresh unapplied" : "total"} roles${hiddenAppliedCount > 0 ? ` <span style="color:#059669;font-weight:700;">(${hiddenAppliedCount} applied hidden — in Tracker)</span>` : ""} • Click <strong>⚡ Apply</strong> to start auto-applying</span>
+        <span style="font-size:11.5px;color:#059669;font-weight:700;">● Live Feed Synced (${liveRolesCount > 0 ? `${liveRolesCount} live across ${liveBoardsCount} boards` : "Multi-Platform Ready"})</span>
       </div>
       <div class="job-feed-grid">
-        ${cachedLiveJobs
-          .map((j, idx) => {
-            const ts = getJobTrackState(j, apps);
+        ${indexedVisible
+          .map(({ j, idx, ts }) => {
             const detailOpen = expandedJobDetailUrls.has(j.url);
             const isStartedOrDone = ts.isStarted || (ts.isSubmitted && dupGuardOn);
             const applyBtnClass = ts.isStarted
@@ -2322,6 +2461,7 @@ async function renderLiveJobs(c) {
                   <input type="checkbox" class="jf-batch-chk" data-idx="${idx}" ${selectedJobIndexes.has(idx) ? "checked" : ""} style="accent-color:#4f46e5;width:14px;height:14px;cursor:pointer;" />
                   <span style="font-weight:800;font-size:13.5px;color:#1e293b;">🏢 ${esc(j.company)}</span>
                   <span class="chip indigo" style="font-size:10.5px;">${esc(j.ats)}</span>
+                  ${j.isLiveFetched ? `<span class="chip green" style="font-size:10.5px;">🟢 Live</span>` : ""}
                 </label>
                 <div style="display:flex;gap:4px;align-items:center;">
                   ${ts.isSkipped ? `<span class="chip slate">Skipped</span>` : ""}
@@ -2411,6 +2551,7 @@ async function renderLiveJobs(c) {
         }
         await startJobApplicationInstant(j, b);
         toast(`✓ Application Started for ${j.company} — tracked live in Tracker!`);
+        renderJobCardsGrid();
       });
     });
 
@@ -2471,39 +2612,62 @@ async function renderLiveJobs(c) {
       });
     });
   };
+  activeJobsGridRerender = renderJobCardsGrid;
 
   const loadJobs = async (forceRefresh = false) => {
     selectedJobIndexes.clear();
     syncBatchButton();
     syncFilterVisualState();
-    const location = c.querySelector("#jf-location").value;
-    const degreeLevel = c.querySelector("#jf-degree").value;
-    const platform = c.querySelector("#jf-platform").value;
-    const maxHoursAgo = Number(c.querySelector("#jf-recency").value) || 0;
-    const sponsorship = c.querySelector("#jf-sponsorship").value;
-    const roleType = c.querySelector("#jf-role-type").value;
-    const experienceRange = c.querySelector("#jf-exp").value;
-    const workMode = c.querySelector("#jf-work-mode").value;
-    const query = c.querySelector("#jf-q").value.trim();
+    const refreshBtn = c.querySelector("#jf-refresh");
+    if (forceRefresh && refreshBtn) {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = "⏳ Pulling Live Boards...";
+    }
+    try {
+      const location = c.querySelector("#jf-location").value;
+      const degreeLevel = c.querySelector("#jf-degree").value;
+      const platform = c.querySelector("#jf-platform").value;
+      const maxHoursAgo = Number(c.querySelector("#jf-recency").value) || 0;
+      const sponsorship = c.querySelector("#jf-sponsorship").value;
+      const roleType = c.querySelector("#jf-role-type").value;
+      const experienceRange = c.querySelector("#jf-exp").value;
+      const workMode = c.querySelector("#jf-work-mode").value;
+      const query = c.querySelector("#jf-q").value.trim();
 
-    const filterPayload = {
-      category: "ALL",
-      location,
-      degreeLevel,
-      platform,
-      maxHoursAgo,
-      sponsorship,
-      roleType,
-      experienceRange,
-      workMode,
-      query,
-      forceRefresh,
-      limit: 140
-    };
+      const filterPayload = {
+        category: "ALL",
+        location,
+        degreeLevel,
+        platform,
+        maxHoursAgo,
+        sponsorship,
+        roleType,
+        experienceRange,
+        workMode,
+        query,
+        forceRefresh,
+        limit: 260
+      };
 
-    cachedLiveJobs = await fetchLiveJobsHelper(filterPayload);
-    renderJobCardsGrid();
+      cachedLiveJobs = await fetchLiveJobsHelper(filterPayload);
+      renderJobCardsGrid();
+      if (forceRefresh) {
+        toast("🔄 Pulled fresh live jobs across 9+ boards!");
+      }
+    } finally {
+      if (forceRefresh && refreshBtn) {
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = "🔄 Pull Fresh Live Jobs";
+      }
+    }
   };
+
+  c.querySelector("#jf-toggle-fresh")?.addEventListener("click", () => {
+    hubHideAppliedJobs = !hubHideAppliedJobs;
+    selectedJobIndexes.clear();
+    syncBatchButton();
+    renderJobCardsGrid();
+  });
 
   c.querySelector("#jf-select-top5")?.addEventListener("click", () => {
     const apps = STATE?.applications || [];
@@ -3477,9 +3641,22 @@ chrome.storage?.onChanged?.addListener((_changes, area) => {
       (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT");
     if (!isTypingInForm && ["overview", "tracker", "autopilot"].includes(currentView)) {
       renderCurrentView();
+    } else if (!isTypingInForm && currentView === "jobs") {
+      activeJobsGridRerender?.();
     }
   }, 280);
 });
+
+setInterval(() => {
+  if (!STATE?.applications?.length) return;
+  const byId = new Map(STATE.applications.map((a) => [a.id, a]));
+  document.querySelectorAll("[data-rel-time-app]").forEach((el) => {
+    const app = byId.get(el.getAttribute("data-rel-time-app"));
+    if (app) {
+      el.textContent = `🕒 ${formatApplicationRelativeTime(app)}`;
+    }
+  });
+}, 30000);
 
 (async () => {
   await reloadState();

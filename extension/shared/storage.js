@@ -176,6 +176,67 @@ export async function updateCredentials(partialCreds) {
   return merged;
 }
 
+export function formatRelativeTime(isoStr, { nowMs = Date.now() } = {}) {
+  if (!isoStr) return "just now";
+  const ts = new Date(isoStr).getTime();
+  if (!Number.isFinite(ts) || ts <= 0) return "just now";
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 45) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins === 1) return "1 minute ago";
+  if (mins < 60) return `${mins} minutes ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs === 1) return "1 hour ago";
+  if (hrs < 24) return `${hrs} hours ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return "yesterday";
+  if (days < 30) return `${days} days ago`;
+  const months = Math.floor(days / 30);
+  return months === 1 ? "1 month ago" : `${months} months ago`;
+}
+
+export function formatApplicationRelativeTime(app = {}, { nowMs = Date.now() } = {}) {
+  const status = String(app.status || "").trim();
+  const stage = String(app.pipelineStage || "").trim().toLowerCase();
+  const isApplied =
+    status === "Applied" ||
+    stage === "submitted" ||
+    ["Assessment", "Recruiter Screen", "Technical", "Final Loop", "Offer"].includes(status);
+  const isNeedsYou = status === "Needs You" || stage === "needs_you";
+  const isInFlight = status === "In Flight" || status === "Filled" || stage === "in_flight" || stage === "filled";
+  const isFailed = status === "Failed" || stage === "failed";
+  const isSkipped = status === "Skipped" || stage === "skipped";
+
+  const anchorIso = isApplied
+    ? app.appliedAt || app.updatedAt || app.createdAt
+    : app.updatedAt || app.createdAt || app.appliedAt;
+  const rel = formatRelativeTime(anchorIso, { nowMs });
+
+  if (status === "Applied" || stage === "submitted") return `Applied ${rel}`;
+  if (isNeedsYou) return `Needs help · ${rel}`;
+  if (isInFlight) return `Applying · ${rel}`;
+  if (isFailed) return `Failed ${rel}`;
+  if (isSkipped) return `Skipped ${rel}`;
+  if (status === "Bookmarked" || stage === "saved") return `Saved ${rel}`;
+  return `${status || "Updated"} · ${rel}`;
+}
+
+export async function clearWorkerTabReferences(closedTabId) {
+  if (!closedTabId) return;
+  const state = await getAllState();
+  let changed = false;
+  const nextApps = (state.applications || []).map((app) => {
+    if (Number(app.workerTabId) === Number(closedTabId)) {
+      changed = true;
+      return { ...app, workerTabId: null, workerTabOpen: false };
+    }
+    return app;
+  });
+  if (changed) {
+    await chrome.storage.local.set({ [KEYS.APPLICATIONS]: nextApps });
+  }
+}
+
 export async function upsertApplication(appEntry) {
   const state = await getAllState();
   const apps = [...state.applications];
@@ -187,21 +248,53 @@ export async function upsertApplication(appEntry) {
   );
 
   const now = new Date().toISOString();
+  const marksApplied =
+    appEntry.status === "Applied" || String(appEntry.pipelineStage || "").toLowerCase() === "submitted";
+
   if (idx >= 0) {
     const prev = apps[idx];
     const timeline = [...(prev.timeline || [])];
     if (appEntry.status && appEntry.status !== prev.status) {
       timeline.unshift({ date: now, event: `Status changed: ${prev.status} -> ${appEntry.status}` });
     }
+    const nextWorkerTabId =
+      appEntry.workerTabId !== undefined
+        ? appEntry.workerTabId
+        : marksApplied
+          ? null
+          : prev.workerTabId ?? null;
     apps[idx] = {
       ...prev,
       ...appEntry,
-      updatedAt: now,
+      workerTabId: nextWorkerTabId,
+      workerWindowId:
+        appEntry.workerWindowId !== undefined
+          ? appEntry.workerWindowId
+          : nextWorkerTabId
+            ? prev.workerWindowId ?? null
+            : null,
+      workerTabOpen: Boolean(nextWorkerTabId),
+      currentTabUrl: appEntry.currentTabUrl || prev.currentTabUrl || appEntry.url || prev.url || "",
+      errorFields: Array.isArray(appEntry.errorFields)
+        ? appEntry.errorFields
+        : marksApplied
+          ? []
+          : prev.errorFields || [],
+      validationErrors: Array.isArray(appEntry.validationErrors)
+        ? appEntry.validationErrors
+        : marksApplied
+          ? []
+          : prev.validationErrors || [],
+      appliedAt:
+        appEntry.appliedAt ||
+        (marksApplied ? prev.appliedAt || now : prev.appliedAt || null),
+      updatedAt: appEntry.updatedAt || now,
       timeline
     };
     await chrome.storage.local.set({ [KEYS.APPLICATIONS]: apps });
     return apps[idx];
   } else {
+    const nextWorkerTabId = appEntry.workerTabId ?? null;
     const created = {
       ...appEntry,
       id: appEntry.id || `app_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -211,6 +304,12 @@ export async function upsertApplication(appEntry) {
       salary: appEntry.salary || "",
       ats: appEntry.ats || "Career Portal",
       url: appEntry.url || "",
+      currentTabUrl: appEntry.currentTabUrl || appEntry.url || "",
+      workerTabId: nextWorkerTabId,
+      workerWindowId: appEntry.workerWindowId ?? null,
+      workerTabOpen: Boolean(nextWorkerTabId),
+      errorFields: Array.isArray(appEntry.errorFields) ? appEntry.errorFields : [],
+      validationErrors: Array.isArray(appEntry.validationErrors) ? appEntry.validationErrors : [],
       status: appEntry.status || "Bookmarked",
       pipelineStage: appEntry.pipelineStage || (appEntry.status === "Applied" ? "submitted" : "saved"),
       stepLabel: appEntry.stepLabel || (appEntry.status === "Applied" ? "Submitted" : appEntry.status || "Bookmarked"),
@@ -225,8 +324,9 @@ export async function upsertApplication(appEntry) {
       elapsedSeconds: Number(appEntry.elapsedSeconds || 0),
       notes: appEntry.notes || "",
       referrals: appEntry.referrals || [],
-      createdAt: now,
-      updatedAt: now,
+      appliedAt: appEntry.appliedAt || (marksApplied ? now : null),
+      createdAt: appEntry.createdAt || now,
+      updatedAt: appEntry.updatedAt || now,
       timeline: [{ date: now, event: `Added as ${appEntry.status || "Bookmarked"}` }]
     };
     apps.unshift(created);

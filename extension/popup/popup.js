@@ -38,21 +38,29 @@ function renderStats(state) {
 function renderLiveBanner(status) {
   const banner = document.getElementById("popup-live-banner");
   const stopBtn = document.getElementById("btn-stop-auto");
+  const openFixBtn = document.getElementById("btn-open-needs-you");
   if (!banner) return;
   if (status && (status.running || ["needs_review", "paused_captcha", "paused_otp"].includes(status.stage))) {
     banner.classList.add("active");
     document.getElementById("popup-live-step").textContent = status.stepLabel || "Auto-Apply Running...";
     document.getElementById("popup-live-detail").textContent = status.detail || "";
     if (stopBtn) stopBtn.style.display = status.running ? "inline-block" : "none";
+    if (openFixBtn) {
+      openFixBtn.style.display = ["needs_review", "paused_captcha", "paused_otp"].includes(status.stage)
+        ? "inline-block"
+        : "none";
+    }
   } else {
     banner.classList.remove("active");
+    if (openFixBtn) openFixBtn.style.display = "none";
   }
 }
 
 async function initPopup() {
   const stateResp = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).catch(() => null);
   const state = stateResp?.state || {};
-  renderLiveBanner(stateResp?.autoApplyStatus || null);
+  const liveStatus = stateResp?.autoApplyStatus || null;
+  renderLiveBanner(liveStatus);
 
   const candLine = document.getElementById("candidate-line");
   if (candLine) {
@@ -81,6 +89,21 @@ async function initPopup() {
       );
     });
   }
+
+  document.getElementById("btn-open-needs-you")?.addEventListener("click", async () => {
+    const needsApp = (state.applications || []).find((a) => a.status === "Needs You" || a.pipelineStage === "needs_you");
+    await chrome.runtime
+      .sendMessage({
+        type: "OPEN_APPLICATION_TAB",
+        payload: {
+          applicationId: needsApp?.id || "",
+          tabId: liveStatus?.tabId || needsApp?.workerTabId || null,
+          url: needsApp?.currentTabUrl || needsApp?.url || ""
+        }
+      })
+      .catch(() => null);
+    window.close();
+  });
 
   document.getElementById("btn-stop-auto")?.addEventListener("click", async () => {
     await chrome.runtime.sendMessage({ type: "STOP_FULL_AUTO_APPLY" }).catch(() => null);

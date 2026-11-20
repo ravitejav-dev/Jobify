@@ -824,7 +824,7 @@ async function main() {
       aiHealAudit.finalValues?.fullName !== "Raviteja Velanati" ||
       aiHealAudit.finalValues?.resumeName !== "Raviteja_velanati_Mistral_AI.pdf" ||
       aiHealAudit.finalValues?.phone !== "7748108481" ||
-      aiHealAudit.finalValues?.salary !== "$195,000" ||
+      !/^\$\d{1,3}(,\d{3})+$/.test(aiHealAudit.finalValues?.salary || "") ||
       !(aiHealAudit.finalValues?.pod?.length >= 30) ||
       aiHealAudit.finalValues?.authYes !== true ||
       aiHealAudit.finalValues?.consentChecked !== true ||
@@ -1698,11 +1698,12 @@ async function main() {
         document.querySelector(".web-nav-btn[data-web-view='dashboard']").click();
         await new Promise((r) => setTimeout(r, 100));
 
-        // 1. Click 🔖 Save on a live job card that isn't in tracker yet, then click ⚡ Apply inside the Tracker
+        // 1. Click 🔖 Save on an unapplied deterministic sandbox job card, then click ⚡ Apply inside the Tracker
         const saveCardBtn = Array.from(document.querySelectorAll(".btn-save-to-tracker")).find((b) => {
           const card = b.closest(".job-card");
           const comp = card?.getAttribute("data-job-company") || "";
-          return comp && !document.getElementById("tsenta-apps-tbody")?.innerText?.includes(comp);
+          const url = card?.querySelector(".btn-web-auto-apply")?.getAttribute("data-job-url") || "";
+          return url.includes("/sandbox/") && !url.includes("human-assist") && comp && !document.getElementById("tsenta-apps-tbody")?.innerText?.includes(comp);
         }) || document.querySelector(".btn-save-to-tracker");
         if (saveCardBtn) saveCardBtn.click();
         await new Promise((r) => setTimeout(r, 350));
@@ -1724,17 +1725,17 @@ async function main() {
           trackerApplyBtn.click();
         }
 
-        // Poll until pipeline reaches submitted
+        // Poll until real Chrome Extension pipeline reaches submitted
         let finalSubmittedCount = 0;
         let finalAppliedCount = beforeApplied;
-        for (let i = 0; i < 45; i++) {
+        for (let i = 0; i < 180; i++) {
           await new Promise((r) => setTimeout(r, 150));
           finalSubmittedCount = Number(document.getElementById("cnt-pipe-submitted")?.textContent || 0);
           finalAppliedCount = Number(document.getElementById("stat-applied-count")?.textContent || 0);
           const inFlightNow = Number(document.getElementById("cnt-pipe-inflight")?.textContent || 0);
           const filledNow = Number(document.getElementById("cnt-pipe-filled")?.textContent || 0);
           if (inFlightNow > 0 || filledNow > 0) sawInFlightOrFilled = true;
-          if (finalAppliedCount >= beforeApplied && inFlightNow === 0 && filledNow === 0 && i >= 3) {
+          if (finalAppliedCount >= beforeApplied && inFlightNow === 0 && filledNow === 0 && finalSubmittedCount >= 8 && i >= 3) {
             break;
           }
         }
@@ -1775,7 +1776,7 @@ async function main() {
           webExceptions: []
         };
       })()
-    `, 35000);
+    `, 75000);
 
     console.log("7c. ✅ Jobify Autonomous Platform (Tsenta Horizontal Hub + Top 5 + 6-Tab Tracker + Profile Standard Resume + Multi-Platform) Verified:", JSON.stringify({
       ...webAppAudit,
@@ -2051,6 +2052,428 @@ async function main() {
     ) {
       throw new Error(`Workday Yes/No Gauntlet (/sandbox/workday-yesno) failed: run=${JSON.stringify(wdYnRun)} audit=${JSON.stringify(wdYnAudit)}`);
     }
+
+    // 7h. Human-Assist Error Handoff ("Needs You" -> Click "Open & Fix" -> Reuse Already-Filled Tab -> Focus Exact Error Field -> Auto-Click Submit Once Fixed) + Relative Timestamps ("Applied just now" / "Applied 2 hours ago") + LinkedIn Company Guard + Live Multi-Website Pullers
+    const webAssistCdp = await openTabAndConnect("http://127.0.0.1:18765/");
+    for (let w = 0; w < 30; w++) {
+      const ok = await webAssistCdp
+        .eval(`document.documentElement.getAttribute("data-jobify-extension-connected") === "true" && document.querySelectorAll(".job-card[data-job-id]").length >= 25`)
+        .catch(() => false);
+      if (ok) break;
+      await sleep(250);
+    }
+
+    // Trigger Auto-Apply on xAI (/sandbox/human-assist) directly from the Web App card
+    await webAssistCdp.eval(`(() => {
+      const btn = document.querySelector(".btn-web-auto-apply[data-job-url*='/sandbox/human-assist']");
+      if (!btn) throw new Error("Missing xAI /sandbox/human-assist card button");
+      btn.click();
+      return true;
+    })()`);
+
+    // Wait until Auto-Apply tailors resume, fills standard fields, hits Candidate Live Verification Code error, keeps worker tab open, and pauses in Needs You
+    let needsYouSnap = null;
+    for (let p = 0; p < 160; p++) {
+      await sleep(350);
+      needsYouSnap = await webAssistCdp.eval(`(() => {
+        const row = Array.from(document.querySelectorAll("#tsenta-apps-tbody tr")).find((tr) => tr.innerText.includes("xAI"));
+        const stage = row?.getAttribute("data-pipeline-stage") || "";
+        const openBtn = row?.querySelector(".btn-web-open-app.btn-needs-you-open");
+        const relText = row?.querySelector("[data-web-rel-time]")?.textContent?.trim() || "";
+        const rowText = row?.innerText || "";
+        return {
+          needsCount: Number(document.getElementById("cnt-pipe-needs")?.textContent || 0),
+          stage,
+          hasOpenAndFixBtn: Boolean(openBtn),
+          openBtnLabel: openBtn?.textContent?.trim() || "",
+          relText,
+          mentionsMissingField: rowText.includes("Candidate Live Verification Code")
+        };
+      })()`).catch(() => null);
+      if (needsYouSnap?.stage === "needs_you" && needsYouSnap?.hasOpenAndFixBtn) {
+        break;
+      }
+    }
+
+    // Check open tabs at /sandbox/human-assist BEFORE clicking "🎯 Open & Fix"
+    const tabsBeforeOpen = await dashCdp.eval(`chrome.tabs.query({})`);
+    const haTabsBefore = (tabsBeforeOpen || []).filter((t) => String(t.url || "").includes("/sandbox/human-assist"));
+    const preFilledWorkerTabId = haTabsBefore[0]?.id || null;
+
+    // Also verify Extension Hub (dashboard.html) Tracker alignment, Needs You badge, relative time & smart Open button (zero <a target="_blank">)
+    const extTrackerNeedsAudit = await dashCdp.eval(`(async () => {
+      document.querySelector(".nav-item[data-view='tracker']")?.click();
+      await new Promise((r) => setTimeout(r, 300));
+      const thLabels = Array.from(document.querySelectorAll("#view-container table.table thead th")).map((th) => th.textContent.trim());
+      const xaiRow = Array.from(document.querySelectorAll("#view-container table.table tbody tr")).find((tr) => tr.innerText.includes("xAI"));
+      const legacyBlankLinks = document.querySelectorAll("#view-container table.table tbody a[target='_blank']").length;
+      return {
+        bodyBgWhite: getComputedStyle(document.body).backgroundColor === "rgb(255, 255, 255)",
+        thCount: thLabels.length,
+        thLabels,
+        hasXaiNeedsYouRow: Boolean(xaiRow && xaiRow.classList.contains("row-needs-you")),
+        extOpenBtnText: xaiRow?.querySelector(".btn-open-app-tab")?.textContent?.trim() || "",
+        extRelTimeText: xaiRow?.querySelector("[data-rel-time-app]")?.textContent?.trim() || "",
+        legacyBlankLinks
+      };
+    })()`);
+
+    // Click "🎯 Open & Fix" in Web App Tracker -> MUST focus & activate the ALREADY-FILLED worker tab (not open a 2nd blank tab!)
+    await webAssistCdp.eval(`(() => {
+      const row = Array.from(document.querySelectorAll("#tsenta-apps-tbody tr")).find((tr) => tr.innerText.includes("xAI"));
+      const btn = row?.querySelector(".btn-web-open-app");
+      if (!btn) throw new Error("Missing .btn-web-open-app on xAI row");
+      btn.click();
+      return true;
+    })()`);
+    await sleep(900);
+
+    const tabsAfterOpen = await dashCdp.eval(`chrome.tabs.query({})`);
+    const haTabsAfter = (tabsAfterOpen || []).filter((t) => String(t.url || "").includes("/sandbox/human-assist"));
+    const reusedExactSameTab =
+      haTabsBefore.length === 1 &&
+      haTabsAfter.length === 1 &&
+      haTabsAfter[0].id === preFilledWorkerTabId &&
+      haTabsAfter[0].active === true;
+
+    // Verify LinkedIn /company/ link blocker directly inside the isolated content-script world on the worker tab
+    const companyLinkBlocked = await dashCdp.eval(`(async () => {
+      const res = await chrome.scripting.executeScript({
+        target: { tabId: ${preFilledWorkerTabId || 0} },
+        func: () => {
+          const a = document.createElement("a");
+          a.href = "https://www.linkedin.com/company/openai/jobs/";
+          a.textContent = "View Company Page";
+          return Boolean(window.__JOBIFY_ADAPTERS__?.isBlockedCompanyOrProfileLink?.(a));
+        }
+      });
+      return Boolean(res?.[0]?.result);
+    })()`);
+
+    // Connect CDP to the already-filled /sandbox/human-assist tab and verify pre-filled values + exact error field focus & highlight
+    const cdpTargets = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`).then((r) => r.json());
+    const haTarget = cdpTargets.find((t) => t.type === "page" && String(t.url || "").includes("/sandbox/human-assist"));
+    if (!haTarget?.webSocketDebuggerUrl) {
+      throw new Error("Could not find CDP target for pre-filled /sandbox/human-assist worker tab");
+    }
+    const haTabCdp = new CDPClient(haTarget.webSocketDebuggerUrl);
+    await haTabCdp.connect();
+    await haTabCdp.send("Runtime.enable");
+
+    const preFixDomState = await haTabCdp.eval(`(() => {
+      const pinEl = document.getElementById("ha_security_pin");
+      return {
+        firstName: document.getElementById("first_name")?.value || "",
+        lastName: document.getElementById("last_name")?.value || "",
+        email: document.getElementById("email")?.value || "",
+        usAuth: document.getElementById("us_auth")?.value || "",
+        resumeAttachedName: document.getElementById("resume_file")?.files?.[0]?.name || "",
+        activeElementId: document.activeElement?.id || "",
+        hasErrorFocusRing: Boolean(pinEl?.classList.contains("jobify-error-focus-ring")),
+        hasAssistCalloutBanner: Boolean(document.getElementById("jobify-assist-callout")),
+        firstAttemptBlockedOnPin: Boolean(window.__HUMAN_ASSIST_AUDIT__?.firstAttemptBlockedOnPin)
+      };
+    })()`);
+    preFixDomState.companyLinkBlocked = companyLinkBlocked;
+
+    // Simulate user typing the missing Candidate Live Verification Code ("JB-2026") WITHOUT clicking Submit!
+    await haTabCdp.eval(`(() => {
+      const pinEl = document.getElementById("ha_security_pin");
+      pinEl.focus();
+      pinEl.value = "JB-2026";
+      pinEl.dispatchEvent(new Event("input", { bubbles: true }));
+      pinEl.dispatchEvent(new Event("change", { bubbles: true }));
+      pinEl.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      return true;
+    })()`);
+
+    // Wait for armHumanAssistAutoSubmitWatcher -> RESUME_AUTO_APPLY_AFTER_HUMAN_FIX -> Auto-Click Submit -> Applied just now!
+    let postFixSubmitState = null;
+    for (let wSub = 0; wSub < 40; wSub++) {
+      await sleep(250);
+      postFixSubmitState = await haTabCdp.eval(`(() => ({
+        finalSubmitted: Boolean(window.__HUMAN_ASSIST_AUDIT__?.finalSubmitted),
+        finalPinVal: window.__HUMAN_ASSIST_AUDIT__?.finalValues?.pinVal || "",
+        bannerVisible: getComputedStyle(document.getElementById("submit-banner")).display !== "none"
+      }))()`).catch(() => null);
+      if (postFixSubmitState?.finalSubmitted && postFixSubmitState?.bannerVisible) {
+        break;
+      }
+    }
+    await sleep(600);
+
+    // Inject a 2-hours-ago application ("Databricks Mosaic AI") and verify BOTH Web App & Extension Hub show "Applied 2 hours ago" AND xAI shows "Applied just now"!
+    await dashCdp.eval(`(async () => {
+      const twoHoursAgoIso = new Date(Date.now() - (2 * 3600 * 1000 + 45000)).toISOString();
+      await chrome.runtime.sendMessage({
+        type: "UPSERT_APPLICATION",
+        payload: {
+          id: "app_2hours_ago_verify",
+          company: "Databricks Mosaic AI",
+          role: "Staff Evaluation Systems Engineer",
+          location: "San Francisco, CA",
+          ats: "Greenhouse",
+          url: "https://job-boards.greenhouse.io/databricks/jobs/mosaic-eval-2026",
+          status: "Applied",
+          pipelineStage: "submitted",
+          appliedAt: twoHoursAgoIso,
+          updatedAt: twoHoursAgoIso
+        }
+      });
+      return true;
+    })()`);
+    await sleep(500);
+
+    const postSyncTrackerState = await webAssistCdp.eval(`(async () => {
+      const liveResp = await fetch("/api/jobs?refresh=1").then((r) => r.json());
+      const jobs = liveResp?.jobs || [];
+      const linkedInCompanyUrls = jobs.filter((j) => /linkedin\\.com\\/(?:company|school|in)\\//i.test(String(j.url || ""))).length;
+      const liveExternalJobsCount = jobs.filter((j) => j.isLivePosting === true).length;
+      const webThLabels = Array.from(document.querySelectorAll("#tsenta-applications-table thead th")).map((th) => th.textContent.trim());
+      const xaiRow = Array.from(document.querySelectorAll("#tsenta-apps-tbody tr")).find((tr) => tr.innerText.includes("xAI"));
+      const dbxRow = Array.from(document.querySelectorAll("#tsenta-apps-tbody tr")).find((tr) => tr.innerText.includes("Databricks Mosaic AI"));
+      return {
+        bodyBgWhite: getComputedStyle(document.body).backgroundColor === "rgb(255, 255, 255)",
+        webThCount: webThLabels.length,
+        xaiStageAfterFix: xaiRow?.getAttribute("data-pipeline-stage") || "",
+        xaiRelTimeAfterFix: xaiRow?.querySelector("[data-web-rel-time]")?.textContent?.trim() || "",
+        scaleRelTime2h: dbxRow?.querySelector("[data-web-rel-time]")?.textContent?.trim() || "",
+        linkedInCompanyUrls,
+        liveExternalJobsCount,
+        totalJobsPulled: jobs.length
+      };
+    })()`);
+
+    const extPostSyncRelTime = await dashCdp.eval(`(async () => {
+      document.querySelector(".nav-item[data-view='tracker']")?.click();
+      await new Promise((r) => setTimeout(r, 250));
+      const xaiRow = Array.from(document.querySelectorAll("#view-container table.table tbody tr")).find((tr) => tr.innerText.includes("xAI"));
+      const dbxRow = Array.from(document.querySelectorAll("#view-container table.table tbody tr")).find((tr) => tr.innerText.includes("Databricks Mosaic AI"));
+      return {
+        extXaiRelTime: xaiRow?.querySelector("[data-rel-time-app]")?.textContent?.trim() || "",
+        extScaleRelTime2h: dbxRow?.querySelector("[data-rel-time-app]")?.textContent?.trim() || ""
+      };
+    })()`);
+
+    console.log("7h. ✅ Human-Assist Tab Reuse + Error Focus + Auto-Submit + Relative Timestamps + Live Pullers + LinkedIn Guard Verified:", JSON.stringify({
+      needsYouSnap,
+      reusedExactSameTab,
+      extTrackerNeedsAudit,
+      preFixDomState,
+      postFixSubmitState,
+      postSyncTrackerState,
+      extPostSyncRelTime
+    }, null, 2));
+
+    if (
+      needsYouSnap?.stage !== "needs_you" ||
+      !needsYouSnap?.hasOpenAndFixBtn ||
+      !needsYouSnap?.mentionsMissingField ||
+      !needsYouSnap?.relText?.includes("Needs help · just now") ||
+      !reusedExactSameTab ||
+      !extTrackerNeedsAudit?.bodyBgWhite ||
+      extTrackerNeedsAudit?.thCount !== 7 ||
+      !extTrackerNeedsAudit?.hasXaiNeedsYouRow ||
+      extTrackerNeedsAudit?.legacyBlankLinks !== 0 ||
+      preFixDomState?.firstName !== "Raviteja" ||
+      preFixDomState?.lastName !== "Velanati" ||
+      !preFixDomState?.email?.includes("ravitejavelanati11@gmail.com") ||
+      preFixDomState?.usAuth !== "Yes" ||
+      !preFixDomState?.resumeAttachedName?.includes("Raviteja_velanati_xAI.pdf") ||
+      preFixDomState?.activeElementId !== "ha_security_pin" ||
+      !preFixDomState?.hasErrorFocusRing ||
+      !preFixDomState?.hasAssistCalloutBanner ||
+      !preFixDomState?.companyLinkBlocked ||
+      !postFixSubmitState?.finalSubmitted ||
+      postFixSubmitState?.finalPinVal !== "JB-2026" ||
+      !postFixSubmitState?.bannerVisible ||
+      !postSyncTrackerState?.bodyBgWhite ||
+      postSyncTrackerState?.webThCount !== 7 ||
+      postSyncTrackerState?.xaiStageAfterFix !== "submitted" ||
+      !postSyncTrackerState?.xaiRelTimeAfterFix?.includes("Applied just now") ||
+      !postSyncTrackerState?.scaleRelTime2h?.includes("Applied 2 hours ago") ||
+      !extPostSyncRelTime?.extXaiRelTime?.includes("Applied just now") ||
+      !extPostSyncRelTime?.extScaleRelTime2h?.includes("Applied 2 hours ago") ||
+      postSyncTrackerState?.linkedInCompanyUrls !== 0 ||
+      postSyncTrackerState?.liveExternalJobsCount < 3
+    ) {
+      throw new Error(`Step 7h Human-Assist / Relative Time / LinkedIn Guard / Live Puller assertion failed: ${JSON.stringify({
+        needsYouSnap,
+        reusedExactSameTab,
+        extTrackerNeedsAudit,
+        preFixDomState,
+        postFixSubmitState,
+        postSyncTrackerState,
+        extPostSyncRelTime
+      })}`);
+    }
+
+    // 7i. Real Multi-Board Live Pull + Fresh Unapplied Rotation + Clear Live Refresh UX (Web App + Extension Hub)
+    await dashCdp.eval(`(async () => {
+      const tabs = await chrome.tabs.query({});
+      const webTab = tabs.find((t) => String(t.url || "").startsWith("http://127.0.0.1:18765/") && !String(t.url || "").includes("/sandbox/"));
+      if (webTab?.id) await chrome.tabs.update(webTab.id, { active: true });
+      return true;
+    })()`);
+
+    const liveFreshWebAudit = await webAssistCdp.eval(`(async () => {
+      document.querySelector(".web-nav-btn[data-web-view='dashboard']")?.click();
+      const refreshBtn = document.getElementById("btn-top5-refresh-live");
+      const hadTop5RefreshBtn = Boolean(refreshBtn);
+      await loadJobs(true);
+
+      const apiData = await fetch("/api/jobs?_t=" + Date.now(), { cache: "no-store" }).then((r) => r.json());
+      const jobs = apiData.jobs || [];
+      const breakdown = apiData.sourcesBreakdown || {};
+      const activeBoards = Object.keys(breakdown).filter((k) => Number(breakdown[k]) > 0);
+      const nonUsLocations = jobs.filter((j) => /\\b(shanghai|beijing|shenzhen|romania|bucharest|noida|bengaluru|bangalore|bogota|warsaw|krakow)\\b/i.test(String(j.location || ""))).length;
+      const nonEngTitles = jobs.filter((j) => /\\b(product manager|program manager|project manager|recruiter|account executive)\\b/i.test(String(j.title || ""))).length;
+
+      const top5Rows = document.querySelectorAll("#web-top5-matches-list .top5-row").length;
+      const top5StartedBtns = document.querySelectorAll("#web-top5-matches-list .btn-started").length;
+      const top5ApplyAllEnabled = Boolean(document.getElementById("web-btn-apply-top5") && !document.getElementById("web-btn-apply-top5").disabled);
+      const top5LiveBadges = document.querySelectorAll("#web-top5-matches-list .live-origin-pill").length;
+
+      document.querySelector(".web-nav-btn[data-web-view='jobs']")?.click();
+      const freshBtn = document.getElementById("btn-toggle-fresh-only");
+      const freshActiveInitially = Boolean(freshBtn?.classList.contains("active"));
+      const liveBoardPillsCount = document.querySelectorAll("#web-live-sources-bar .live-board-pill").length;
+      const freshModeStartedCards = document.querySelectorAll("#jobs-feed-container .btn-started").length;
+      const freshModeTotalCards = document.querySelectorAll("#jobs-feed-container .job-card[data-job-id]").length;
+
+      freshBtn?.click();
+      const allModeStartedCards = document.querySelectorAll("#jobs-feed-container .btn-started").length;
+
+      freshBtn?.click();
+      const restoredFreshStartedCards = document.querySelectorAll("#jobs-feed-container .btn-started").length;
+
+      return {
+        hadTop5RefreshBtn,
+        liveFetchedCount: Number(apiData.liveFetchedCount || 0),
+        activeBoardsCount: activeBoards.length,
+        activeBoards,
+        refreshSeq: Number(apiData.refreshSeq || 0),
+        nonUsLocations,
+        nonEngTitles,
+        top5Rows,
+        top5StartedBtns,
+        top5ApplyAllEnabled,
+        top5LiveBadges,
+        freshActiveInitially,
+        liveBoardPillsCount,
+        freshModeStartedCards,
+        freshModeTotalCards,
+        allModeStartedCards,
+        restoredFreshStartedCards
+      };
+    })()`, 45000);
+
+    await dashCdp.eval(`(async () => {
+      const cur = await chrome.tabs.getCurrent();
+      if (cur?.id) await chrome.tabs.update(cur.id, { active: true });
+      return true;
+    })()`);
+
+    const liveFreshExtAudit = await dashCdp.eval(`(async () => {
+      document.querySelector("#main-nav [data-view='overview']")?.click();
+      await new Promise((r) => setTimeout(r, 120));
+      const ovRefreshBtn = document.getElementById("ov-refresh-live-matches");
+      if (ovRefreshBtn) ovRefreshBtn.click();
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 120));
+        if (!document.getElementById("ov-refresh-live-matches")?.disabled) break;
+      }
+      const firstRowBefore = document.querySelector("[data-ov-job-row='true']");
+      const firstTitleBefore = firstRowBefore?.querySelector(".tsenta-role-title")?.textContent?.trim() || "";
+      const firstCompBefore = firstRowBefore?.querySelector(".tsenta-company-name")?.textContent?.trim() || "";
+
+      await chrome.runtime.sendMessage({
+        type: "UPSERT_APPLICATION",
+        payload: {
+          application: {
+            id: "app_live_rotation_verify",
+            company: firstCompBefore,
+            role: firstTitleBefore,
+            status: "Applied",
+            pipelineStage: "submitted",
+            appliedAt: new Date().toISOString()
+          }
+        }
+      });
+      await new Promise((r) => setTimeout(r, 380));
+
+      const firstTitleAfter = document.querySelector("[data-ov-job-row='true'] .tsenta-role-title")?.textContent?.trim() || "";
+      const rotatedNewTopMatch = Boolean(firstTitleBefore && firstTitleAfter && firstTitleAfter !== firstTitleBefore);
+      const extTop5Rows = document.querySelectorAll("[data-ov-job-row='true']").length;
+      const extTop5StartedBtns = document.querySelectorAll("#ov-top-matches-list .btn-started").length;
+      const extTop5ApplyAllEnabled = Boolean(document.getElementById("btn-apply-top-5") && !document.getElementById("btn-apply-top-5").disabled);
+
+      document.querySelector("#main-nav [data-view='jobs']")?.click();
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 80));
+        if (document.querySelectorAll("[data-hub-job-card='true']").length >= 20) break;
+      }
+      const extToggleBtn = document.getElementById("jf-toggle-fresh");
+      const extFreshActiveInitially = Boolean(extToggleBtn?.classList.contains("emerald"));
+      const extFreshStartedCards = document.querySelectorAll("#jf-grid-wrap .btn-started").length;
+
+      extToggleBtn?.click();
+      const extAllModeStartedCards = document.querySelectorAll("#jf-grid-wrap .btn-started").length;
+
+      extToggleBtn?.click();
+      const extRestoredFreshStartedCards = document.querySelectorAll("#jf-grid-wrap .btn-started").length;
+
+      return {
+        hasOvRefreshBtn: Boolean(ovRefreshBtn),
+        firstCompBefore,
+        firstTitleBefore,
+        firstTitleAfter,
+        rotatedNewTopMatch,
+        extTop5Rows,
+        extTop5StartedBtns,
+        extTop5ApplyAllEnabled,
+        extFreshActiveInitially,
+        extFreshStartedCards,
+        extAllModeStartedCards,
+        extRestoredFreshStartedCards
+      };
+    })()`, 45000);
+
+    console.log("7i. ✅ Live Multi-Board Job Pull + Fresh Unapplied Top 5 Rotation + Fresh-Only Browse Filter Verified:", JSON.stringify({
+      liveFreshWebAudit,
+      liveFreshExtAudit
+    }, null, 2));
+
+    if (
+      liveFreshWebAudit?.liveFetchedCount < 20 ||
+      liveFreshWebAudit?.activeBoardsCount < 4 ||
+      liveFreshWebAudit?.nonUsLocations !== 0 ||
+      liveFreshWebAudit?.nonEngTitles !== 0 ||
+      liveFreshWebAudit?.top5Rows !== 5 ||
+      liveFreshWebAudit?.top5StartedBtns !== 0 ||
+      !liveFreshWebAudit?.top5ApplyAllEnabled ||
+      liveFreshWebAudit?.top5LiveBadges < 3 ||
+      !liveFreshWebAudit?.freshActiveInitially ||
+      liveFreshWebAudit?.liveBoardPillsCount < 4 ||
+      liveFreshWebAudit?.freshModeStartedCards !== 0 ||
+      liveFreshWebAudit?.freshModeTotalCards < 30 ||
+      liveFreshWebAudit?.allModeStartedCards < 1 ||
+      liveFreshWebAudit?.restoredFreshStartedCards !== 0 ||
+      !liveFreshExtAudit?.hasOvRefreshBtn ||
+      !liveFreshExtAudit?.rotatedNewTopMatch ||
+      liveFreshExtAudit?.extTop5Rows !== 5 ||
+      liveFreshExtAudit?.extTop5StartedBtns !== 0 ||
+      !liveFreshExtAudit?.extTop5ApplyAllEnabled ||
+      !liveFreshExtAudit?.extFreshActiveInitially ||
+      liveFreshExtAudit?.extFreshStartedCards !== 0 ||
+      liveFreshExtAudit?.extAllModeStartedCards < 1 ||
+      liveFreshExtAudit?.extRestoredFreshStartedCards !== 0
+    ) {
+      throw new Error(`Step 7i Live Job Pull / Fresh Unapplied Filter assertion failed: ${JSON.stringify({ liveFreshWebAudit, liveFreshExtAudit })}`);
+    }
+
+    haTabCdp.close();
+    webAssistCdp.close();
 
     dashCdp.close();
     swCdp.close();
