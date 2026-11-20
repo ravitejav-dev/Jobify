@@ -1,0 +1,128 @@
+// Where Jobify is allowed to type the saved portal password, and what a
+// content script is allowed to know about the credentials vault.
+//
+// The password is typed only on:
+//   1. hosts of well-known applicant tracking systems (suffix list below),
+//   2. real identity-provider hosts (Google / Microsoft / Okta ... sign-in),
+//   3. this machine (local sandboxes),
+//   4. hosts that already have their own saved per-site password,
+//   5. hosts the user approved by clicking "Login" in the Jobify drawer.
+// Everything else gets the email but never the password.
+
+export const TRUSTED_ATS_HOST_SUFFIXES = [
+  "myworkdayjobs.com",
+  "myworkdaysite.com",
+  "myworkday.com",
+  "workday.com",
+  "greenhouse.io",
+  "lever.co",
+  "ashbyhq.com",
+  "smartrecruiters.com",
+  "icims.com",
+  "rippling.com",
+  "bamboohr.com",
+  "taleo.net",
+  // oraclecloud.com is deliberately absent: Object Storage serves arbitrary
+  // customer HTML there, so Oracle HCM portals go through one-time approval.
+  "successfactors.com",
+  "successfactors.eu",
+  "jobvite.com",
+  "workable.com",
+  "ultipro.com",
+  "ukg.com",
+  "paylocity.com",
+  "dayforcehcm.com",
+  "eightfold.ai",
+  "avature.net",
+  "breezy.hr",
+  "recruitee.com",
+  "teamtailor.com",
+  "applytojob.com",
+  "pinpointhq.com",
+  "phenompeople.com"
+];
+
+// Only first-party sign-in hosts. Multi-tenant identity platforms (okta.com,
+// auth0.com, onelogin.com, b2clogin.com) are excluded on purpose: anyone can
+// create a free tenant subdomain there and host a look-alike login page.
+export const TRUSTED_IDP_HOST_SUFFIXES = [
+  "accounts.google.com",
+  "login.live.com",
+  "login.microsoftonline.com",
+  "appleid.apple.com"
+];
+
+export function hostFromUrl(url) {
+  try {
+    return new URL(url).hostname.toLowerCase();
+  } catch (_) {
+    return "";
+  }
+}
+
+function matchesSuffix(host, suffixes) {
+  return suffixes.some((s) => host === s || host.endsWith(`.${s}`));
+}
+
+export function normalizeApprovedHosts(list) {
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.map((h) => String(h || "").toLowerCase().trim()).filter((h) => /^[a-z0-9.-]+$/.test(h)))];
+}
+
+// The lists a content script needs to make the same decision for its own frame.
+export function buildPasswordTrust(credentials) {
+  return {
+    suffixes: [...TRUSTED_ATS_HOST_SUFFIXES, ...TRUSTED_IDP_HOST_SUFFIXES],
+    approvedHosts: normalizeApprovedHosts(credentials?.trustedPasswordHosts)
+  };
+}
+
+export function isPasswordTrustedHost(host, credentials) {
+  const h = String(host || "").toLowerCase().trim();
+  if (!h) return false;
+  if (h === "127.0.0.1" || h === "localhost" || h.endsWith(".localhost")) return true;
+  if (matchesSuffix(h, TRUSTED_ATS_HOST_SUFFIXES) || matchesSuffix(h, TRUSTED_IDP_HOST_SUFFIXES)) return true;
+  if (matchesSuffix(h, normalizeApprovedHosts(credentials?.trustedPasswordHosts))) return true;
+  const domainKeys = Object.keys(credentials?.domainPasswords || {}).map((k) => k.toLowerCase());
+  return matchesSuffix(h, domainKeys);
+}
+
+function nonSecretFields(credentials = {}) {
+  const { portalPassword, gmailAppPassword, domainPasswords, trustedPasswordHosts, ...rest } = credentials;
+  return rest;
+}
+
+// What a content script in a frame on `host` receives from GET_ALL_STATE.
+// Never the Gmail app password; the portal password only on trusted hosts,
+// and only the per-site passwords that belong to that host.
+export function scopeCredentialsForHost(credentials = {}, host = "") {
+  const h = String(host || "").toLowerCase();
+  const trusted = isPasswordTrustedHost(h, credentials);
+  const ownDomainPasswords = {};
+  if (trusted) {
+    for (const [k, v] of Object.entries(credentials.domainPasswords || {})) {
+      const key = k.toLowerCase();
+      if (h === key || h.endsWith(`.${key}`)) ownDomainPasswords[k] = v;
+    }
+  }
+  return {
+    ...nonSecretFields(credentials),
+    portalPassword: trusted ? String(credentials.portalPassword || "") : "",
+    domainPasswords: ownDomainPasswords,
+    hasPortalPassword: Boolean(String(credentials.portalPassword || "").trim()),
+    passwordHostTrusted: trusted,
+    passwordTrust: buildPasswordTrust(credentials)
+  };
+}
+
+// What the service worker passes when it injects the auth routine into every
+// frame of a tab: each frame decides for its own host using `passwordTrust`.
+export function credentialsForInjection(credentials = {}) {
+  return {
+    ...nonSecretFields(credentials),
+    portalPassword: String(credentials.portalPassword || ""),
+    domainPasswords: { ...(credentials.domainPasswords || {}) },
+    hasPortalPassword: Boolean(String(credentials.portalPassword || "").trim()),
+    passwordTrust: buildPasswordTrust(credentials)
+  };
+}

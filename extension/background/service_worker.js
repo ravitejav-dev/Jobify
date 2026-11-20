@@ -33,6 +33,21 @@ import {
   formatCompanyResumeFileName
 } from "../shared/pdf_generator.js";
 import { fetchPersonalizedRecommendations, buildNetworkCopilotPathways } from "../shared/job_feeds.js";
+import {
+  TRUSTED_ATS_HOST_SUFFIXES,
+  hostFromUrl,
+  isPasswordTrustedHost,
+  normalizeApprovedHosts,
+  scopeCredentialsForHost,
+  credentialsForInjection
+} from "../shared/trusted_hosts.js";
+
+// True for the popup, side panel, dashboard and other extension pages; false for
+// content scripts running inside web pages (which must never see the full vault).
+function isExtensionPageSender(sender) {
+  if (!sender?.tab) return true;
+  return String(sender.url || "").startsWith(chrome.runtime.getURL(""));
+}
 
 let autopilotRunning = false;
 let autoApplyRunning = false;
@@ -129,11 +144,33 @@ chrome.tabs.onRemoved.addListener((closedTabId) => {
   clearWorkerTabReferences(closedTabId).catch(() => {});
 });
 
-function allowCareerPortalPopups() {
+// Career portals open SSO / "Apply" windows as popups. Allow popups only on known
+// ATS hosts, user-approved career sites and the local sandboxes, never browser-wide.
+function popupPatternsForHost(host) {
+  const h = String(host || "").toLowerCase().replace(/^\*\./, "");
+  if (!/^[a-z0-9.-]+$/.test(h)) return [];
+  return [`https://*.${h}/*`, `http://*.${h}/*`];
+}
+
+async function allowCareerPortalPopups() {
+  const popups = chrome.contentSettings?.popups;
+  if (!popups) return;
   try {
-    chrome.contentSettings?.popups?.set({ primaryPattern: "<all_urls>", setting: "allow" }, () => {
-      void chrome.runtime.lastError;
-    });
+    let approved = [];
+    try {
+      const st = await getAllState();
+      approved = normalizeApprovedHosts(st?.credentials?.trustedPasswordHosts);
+    } catch (_) {}
+    // Drops every rule this extension set before, including the old browser-wide <all_urls> allow.
+    await new Promise((resolve) => popups.clear({}, () => { void chrome.runtime.lastError; resolve(); }));
+    const patterns = [
+      ...[...TRUSTED_ATS_HOST_SUFFIXES, ...approved].flatMap(popupPatternsForHost),
+      "http://127.0.0.1/*",
+      "http://localhost/*"
+    ];
+    for (const primaryPattern of new Set(patterns)) {
+      popups.set({ primaryPattern, setting: "allow" }, () => { void chrome.runtime.lastError; });
+    }
   } catch (_) {}
 }
 allowCareerPortalPopups();
@@ -1783,7 +1820,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           await executeAdapterAcrossTab(
             childTabId,
             "performAutonomousAuth",
-            [currentState.credentials, authHistory, currentState.profile],
+            [credentialsForInjection(currentState.credentials), authHistory, currentState.profile],
             { timeoutMs: 14000 }
           );
           await sleep(750);
@@ -2064,7 +2101,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         const authExec = await executeAdapterAcrossTab(
           tabId,
           "performAutonomousAuth",
-          [state.credentials, authHistory, state.profile],
+          [credentialsForInjection(state.credentials), authHistory, state.profile],
           { timeoutMs: 18000 }
         );
 
@@ -2072,9 +2109,11 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         let clickedSsoGate = false;
         let ssoPopupUrl = "";
         const domainPwUpdates = {};
+        let unapprovedPasswordHost = "";
         for (const entry of authExec || []) {
           const r = entry?.result;
           if (!r) continue;
+          if (r.needsPasswordHostApproval && !unapprovedPasswordHost) unapprovedPasswordHost = r.host || "this site";
           if (r.savedDomainPassword?.host && r.savedDomainPassword?.password) {
             domainPwUpdates[r.savedDomainPassword.host] = r.savedDomainPassword.password;
           }
@@ -2088,6 +2127,25 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               ssoPopupUrl = r.windowOpenUrl || r.href;
             }
           }
+        }
+
+        if (unapprovedPasswordHost && !(authExec || []).some((e) => e?.result?.handled)) {
+          await broadcastAutoApplyProgress(tabId, {
+            running: false,
+            completed: false,
+            stage: "needs_review",
+            stepLabel: "🔐 Approve this site for password entry",
+            detail: `Jobify does not recognise ${unapprovedPasswordHost} as a known careers portal, so it did not type your password. Open the Jobify drawer on that tab and click Login to approve it.`
+          });
+          return {
+            ok: true,
+            submitted: false,
+            pausedForCredentials: true,
+            pausedForPasswordHostApproval: unapprovedPasswordHost,
+            tabId,
+            totalFilledFields,
+            tailoredResumeFile: tailoredResume?.fileName || null
+          };
         }
 
         if (Object.keys(domainPwUpdates).length > 0) {
@@ -2169,6 +2227,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           }
         );
 
+        await executeAdapterAcrossTab(tabId, "clearUnresolvedYesNoQuestions", [], { timeoutMs: 3000 }).catch(() => null);
         const fillPass = await executeMultiFrameAutofill(tabId, {
           ...buildHealOptions(state),
           sequentialOneByOne: true,
@@ -2211,6 +2270,36 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         options.autoSubmit !== undefined
           ? Boolean(options.autoSubmit)
           : state.settings?.autoSubmitEnabled !== false;
+
+      // Yes/No questions neither the profile nor AI could answer are left blank on
+      // purpose. Pause here so the user answers them instead of guessing.
+      const unresolvedExec = await executeAdapterAcrossTab(tabId, "getUnresolvedYesNoQuestions", [], {
+        timeoutMs: 3000
+      }).catch(() => []);
+      const unresolvedQuestions = [
+        ...new Set((unresolvedExec || []).flatMap((e) => (Array.isArray(e?.result) ? e.result : [])))
+      ];
+      if (unresolvedQuestions.length) {
+        const qList = unresolvedQuestions.slice(0, 3).map((q) => `“${q}”`).join(", ");
+        const more = unresolvedQuestions.length > 3 ? ` +${unresolvedQuestions.length - 3} more` : "";
+        const detail = `Please answer: ${qList}${more}, then click Next/Submit.`;
+        const stepLabel = `Answer ${unresolvedQuestions.length} Yes/No question(s)`;
+        const reviewApp = await syncInFlightApplication(
+          { status: "Needs You", pipelineStage: "needs_you", stepLabel, detail, notes: detail },
+          { running: false, completed: false, stage: "needs_review", stepLabel: `❓ ${stepLabel}`, detail }
+        );
+        return {
+          ok: true,
+          submitted: false,
+          pausedForUnansweredQuestions: true,
+          unansweredQuestions: unresolvedQuestions,
+          tabId,
+          totalFilledFields,
+          tailoredResumeFile: tailoredResume?.fileName || null,
+          coverLetterFile: tailoredCoverLetter?.fileName || null,
+          application: reviewApp
+        };
+      }
 
       const navExec = await executeAdapterAcrossTab(tabId, "clickWizardNextOrSubmit", [
         { allowFinalSubmit }
@@ -2680,7 +2769,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sender?.tab?.id && currentAutoApplyStatus?.tabId && sender.tab.id !== currentAutoApplyStatus.tabId
             ? null
             : currentAutoApplyStatus;
-        return { ok: true, state, autoApplyStatus: scopedStatus, queueLength: pendingAutoApplyCount };
+        const visibleState = isExtensionPageSender(sender)
+          ? state
+          : {
+              ...state,
+              credentials: scopeCredentialsForHost(state.credentials, hostFromUrl(sender.url || sender.tab?.url || "")),
+              settings: { ...state.settings, geminiApiKey: state.settings?.geminiApiKey ? "(set)" : "" }
+            };
+        return { ok: true, state: visibleState, autoApplyStatus: scopedStatus, queueLength: pendingAutoApplyCount };
       }
 
       case "RESTORE_STATE_BACKUP": {
@@ -2694,13 +2790,45 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "UPDATE_SETTINGS": {
-        const settings = await updateSettings(payload.settings);
+        let nextSettings = payload.settings;
+        if (!isExtensionPageSender(sender)) {
+          // Web pages may toggle preferences, never secrets or where secrets are sent.
+          const { geminiApiKey: _k, companionServerUrl: _u, ...safeSettings } = nextSettings || {};
+          nextSettings = safeSettings;
+        }
+        const settings = await updateSettings(nextSettings);
         return { ok: true, settings };
       }
 
       case "UPDATE_CREDENTIALS": {
-        const credentials = await updateCredentials(payload?.credentials || payload || {});
+        const incoming = payload?.credentials || payload || {};
+        if (!isExtensionPageSender(sender)) {
+          // A content script may only remember the per-site password it just created for its own host.
+          const senderHost = hostFromUrl(sender.url || "");
+          const ownPw = incoming?.domainPasswords?.[senderHost];
+          if (!senderHost || !ownPw || !isPasswordTrustedHost(senderHost, state.credentials)) {
+            return { ok: false, error: "Not allowed from this page." };
+          }
+          await updateCredentials({
+            domainPasswords: { ...(state.credentials?.domainPasswords || {}), [senderHost]: String(ownPw) }
+          });
+          return { ok: true };
+        }
+        const credentials = await updateCredentials(incoming);
         return { ok: true, credentials };
+      }
+
+      case "TRUST_PASSWORD_HOST": {
+        // Sent by the drawer's Login button after the user confirms. A frame can only approve its own top-level host.
+        const senderHost = hostFromUrl(sender?.tab?.url || sender?.url || "");
+        if (!senderHost || sender?.frameId !== 0 || hostFromUrl(sender.url || "") !== senderHost) {
+          return { ok: false, error: "Only the page you are on can be approved." };
+        }
+        await updateCredentials({
+          trustedPasswordHosts: normalizeApprovedHosts([...(state.credentials?.trustedPasswordHosts || []), senderHost])
+        });
+        allowCareerPortalPopups();
+        return { ok: true, host: senderHost };
       }
 
       case "ANALYZE_JOB_PAGE": {
@@ -2960,7 +3088,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "RUN_AUTOPILOT_NOW": {
-        runAutopilotQueue();
+        runAutopilotQueue().catch((err) => appendAutopilotLog(`Autopilot error: ${err?.message || err}`, "error"));
         return { ok: true, message: "Autopilot started." };
       }
 
@@ -2991,7 +3119,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (payload.awaitCompletion) {
           return await runFullAutoApplyWorkflow(targetTabId, mergedOptions);
         }
-        runFullAutoApplyWorkflow(targetTabId, mergedOptions);
+        runFullAutoApplyWorkflow(targetTabId, mergedOptions).catch((err) =>
+          console.error("[Jobify] Auto-apply workflow failed:", err?.message || err)
+        );
         return {
           ok: true,
           started: true,

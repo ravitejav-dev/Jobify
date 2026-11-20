@@ -1039,10 +1039,23 @@
   }
 
   // Deterministic binary Yes/No polarity classifier when options are strictly ["Yes", "No"] and AI is offline or timed out
+  // Yes/No questions the deterministic fallback could not classify. They are left
+  // blank (never guessed "Yes") and auto-submit pauses so the user answers them.
+  const UNRESOLVED_YESNO_QUESTIONS = new Set();
+
+  function getUnresolvedYesNoQuestions() {
+    return [...UNRESOLVED_YESNO_QUESTIONS];
+  }
+
+  function clearUnresolvedYesNoQuestions() {
+    UNRESOLVED_YESNO_QUESTIONS.clear();
+    return true;
+  }
+
   function resolveBinaryYesNoFallback(labelRaw, profile = {}) {
     const q = String(labelRaw || "").toLowerCase();
     const eeo = profile?.workAuthAndEEO || {};
-    if (!q) return ["Yes"];
+    if (!q) return null;
     if (/sponsorship|require.*visa|need.*visa|future.*visa/i.test(q)) {
       return [eeo.requireSponsorship || "Yes"];
     }
@@ -1056,7 +1069,11 @@
     ) {
       return ["No"];
     }
-    return ["Yes"];
+    // Unknown question (e.g. "Do you have a PhD?", "Willing to relocate?"): guessing
+    // "Yes" could submit a false attestation. Leave it for the user instead.
+    const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+    if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+    return null;
   }
 
   function isBinaryYesNoOptionList(optionLabels = []) {
@@ -2090,7 +2107,7 @@
     )
       .toLowerCase()
       .trim();
-    const targetPassword = String(credentials?.portalPassword || "").trim();
+    const targetPassword = resolvePortalPasswordForHost(credentials).trim();
     let actionsTaken = 0;
 
     // 1. Account Chooser Tile Selection (Google [data-identifier] / [data-email], Microsoft #tilesHolder, or matching email tile)
@@ -2478,7 +2495,29 @@
     };
   }
 
+  // The saved password may only be typed on hosts the service worker lists as trusted
+  // (known ATS / identity-provider hosts, sites the user approved, per-site passwords)
+  // or on this machine. Fails closed when the trust lists are missing.
+  function isPasswordTrustedHere(credentials, host = location.hostname) {
+    const h = String(host || "").toLowerCase().trim();
+    if (location.protocol === "chrome-extension:") return true;
+    if (!h) return false;
+    if (h === "127.0.0.1" || h === "localhost" || h.endsWith(".localhost")) return true;
+    const matches = (list) =>
+      (Array.isArray(list) ? list : []).some((s) => {
+        const key = String(s || "").toLowerCase();
+        return key && (h === key || h.endsWith(`.${key}`));
+      });
+    const trust = credentials?.passwordTrust || {};
+    return (
+      matches(trust.suffixes) ||
+      matches(trust.approvedHosts) ||
+      matches(Object.keys(credentials?.domainPasswords || {}))
+    );
+  }
+
   function resolvePortalPasswordForHost(credentials, host = location.hostname) {
+    if (!isPasswordTrustedHere(credentials, host)) return "";
     const cleanHost = String(host || "").toLowerCase().trim();
     const map = credentials?.domainPasswords;
     if (cleanHost && map && typeof map === "object") {
@@ -2561,7 +2600,9 @@
   // Fills Email (+ Confirm Email), Password (+ Confirm/Verify Password), ALL Personal/Registration Fields (First/Last Name, Phone, Country, State, City, Zip, etc.),
   // expands/scrolls Terms boxes, accepts Privacy Modals, and checks all Consent/Terms checkboxes!
   async function autofillPortalAuth(credentials, profile = null, passwordOverride = null) {
-    const activePassword = String(passwordOverride || resolvePortalPasswordForHost(credentials)).trim();
+    const activePassword = isPasswordTrustedHere(credentials)
+      ? String(passwordOverride || resolvePortalPasswordForHost(credentials)).trim()
+      : "";
     if (!credentials?.portalEmail) {
       return { filled: 0, passwordFieldsFilled: 0, isCreateMode: false };
     }
@@ -3170,6 +3211,19 @@
     let createdAccount = Boolean(authHistory?.createdAccount);
     let triedSignIn = Boolean(authHistory?.triedSignIn);
     let savedDomainPassword = null;
+
+    // Unrecognised site showing a password box: stop and let the user approve it first.
+    if (
+      !isPasswordTrustedHere(credentials) &&
+      queryAllDeep(document, "input[type='password']").some(isVisibleAndEditable)
+    ) {
+      return {
+        handled: false,
+        totalFilled: 0,
+        needsPasswordHostApproval: true,
+        host: location.hostname
+      };
+    }
     const activeHostPassword = resolvePortalPasswordForHost(credentials);
 
     // Stage 0a: If already inside an OAuth Provider Screen (Google Accounts, Microsoft Live/Entra, or embedded OAuth Account Chooser)
@@ -7229,6 +7283,9 @@
     findEmailAuthChoiceButton,
     findSsoProviderChoiceButton,
     isOAuthProviderScreen,
+    isPasswordTrustedHere,
+    getUnresolvedYesNoQuestions,
+    clearUnresolvedYesNoQuestions,
     performOAuthProviderStep,
     detectEmailVerificationBanner,
     detectOtpChallenge,
