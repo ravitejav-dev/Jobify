@@ -6,6 +6,8 @@ Provides:
 3. /sandbox/greenhouse, /sandbox/workday, /sandbox/lever -> Realistic ATS test portals
 """
 
+from __future__ import annotations  # keeps `str | None` hints working on Python 3.9 (macOS system python3)
+
 import base64
 import email
 import email.utils
@@ -28,6 +30,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PORT = int(os.environ.get("JOBIFY_PORT", "18765"))
+MAX_POST_BYTES = 8 * 1024 * 1024  # resumes/profiles are a few hundred KB at most
+ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+# Test-only: extra hostnames (comma-separated) that the E2E suite maps to 127.0.0.1
+# to stand in for an unrecognised career site.
+ALLOWED_HOSTS |= {
+    f"{h.strip().lower()}:{PORT}" for h in os.environ.get("JOBIFY_EXTRA_HOSTS", "").split(",") if h.strip()
+}
+ALLOWED_WEB_ORIGINS = {f"http://{h}" for h in ALLOWED_HOSTS}
 GEMINI_MODEL_COOLDOWN = {}
 SANDBOX_OTP_STORE = {
     "otp": None,
@@ -7448,12 +7458,38 @@ WORKDAY_YESNO_SANDBOX_HTML = """<!DOCTYPE html>
 
 
 class JobifyHandler(BaseHTTPRequestHandler):
+    def _origin_allowed(self) -> bool:
+        """Only the Jobify extension and this server's own pages may call the API.
+
+        Without this, any website open in the browser could read the resume PDF,
+        spawn pdflatex, or use the IMAP/Gemini relays via http://127.0.0.1.
+        """
+        origin = self.headers.get("Origin")
+        if not origin or origin == "null":
+            return True  # same-origin navigation, curl, or the extension service worker
+        return origin.startswith("chrome-extension://") or origin in ALLOWED_WEB_ORIGINS
+
+    def _host_allowed(self) -> bool:
+        # Blocks DNS-rebinding: the Host header must be this loopback server.
+        return (self.headers.get("Host") or "").lower() in ALLOWED_HOSTS
+
+    def _reject_if_untrusted(self) -> bool:
+        if self._host_allowed() and self._origin_allowed():
+            return False
+        self._send_json(403, {"ok": False, "error": "Origin not allowed"})
+        return True
+
     def _send_cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        if origin and self._origin_allowed():
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def do_OPTIONS(self):
+        if self._reject_if_untrusted():
+            return
         self.send_response(204)
         self._send_cors()
         self.end_headers()
@@ -7478,6 +7514,8 @@ class JobifyHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
+        if self._reject_if_untrusted():
+            return
         path = self.path.split("?")[0]
         query = self.path.split("?")[1] if "?" in self.path else ""
         if path in ("/", "/app"):
@@ -7610,15 +7648,34 @@ class JobifyHandler(BaseHTTPRequestHandler):
         )
 
     def do_POST(self):
-        length = int(self.headers.get("Content-Length", "0"))
-        body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        if self._reject_if_untrusted():
+            return
+        try:
+            self._handle_post()
+        except Exception as exc:  # never drop the connection without a JSON answer
+            try:
+                self._send_json(500, {"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            except Exception:
+                pass
 
-        if self.path == "/api/autonomous-apply":
+    def _handle_post(self):
+        route = self.path.split("?")[0]
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length < 0 or length > MAX_POST_BYTES:
+                return self._send_json(413, {"ok": False, "error": "Request body too large"})
+            body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            if not isinstance(body, dict):
+                raise ValueError("JSON body must be an object")
+        except (ValueError, UnicodeDecodeError) as exc:
+            return self._send_json(400, {"ok": False, "error": f"Invalid JSON body: {exc}"})
+
+        if route == "/api/autonomous-apply":
             job = body.get("job") or {}
             receipt = build_backend_autonomous_receipt(job)
             return self._send_json(200, {"ok": True, "receipt": receipt})
 
-        if self.path == "/api/orion-chat":
+        if route == "/api/orion-chat":
             q = (body.get("question") or "").strip()
             top_job = body.get("topJob") or {}
             comp = top_job.get("company") or "Microsoft & Anthropic"
@@ -7631,7 +7688,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             )
             return self._send_json(200, {"ok": True, "reply": reply})
 
-        if self.path == "/api/compile-pdf":
+        if route == "/api/compile-pdf":
             try:
                 doc_type = body.get("type", "resume")
                 if doc_type == "cover_letter":
@@ -7647,7 +7704,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._send_json(500, {"ok": False, "error": str(exc)})
 
-        if self.path == "/api/sandbox-otp":
+        if route == "/api/sandbox-otp":
             if "otp" in body:
                 SANDBOX_OTP_STORE["otp"] = body.get("otp")
             if "verificationUrl" in body:
@@ -7659,7 +7716,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             SANDBOX_OTP_STORE["timestampMs"] = int(time.time() * 1000)
             return self._send_json(200, {"ok": True, **SANDBOX_OTP_STORE})
 
-        if self.path == "/api/imap-otp":
+        if route == "/api/imap-otp":
             try:
                 res = fetch_latest_imap_otp(
                     body.get("email", ""),
@@ -7671,7 +7728,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 return self._send_json(400, {"ok": False, "error": str(exc)})
 
-        if self.path == "/api/gemini-generate":
+        if route == "/api/gemini-generate":
             api_key = (body.get("apiKey") or "").strip()
             raw_models = body.get("models") or [
                 "gemini-3.5-flash",
@@ -7748,13 +7805,16 @@ class ReusableThreadingHTTPServer(ThreadingHTTPServer):
 
 
 if __name__ == "__main__":
-    os.chmod(__file__, 0o755)
     with _BG_REFRESH_LOCK:
         if not LIVE_JOBS_CACHE.get("jobs"):
             LIVE_JOBS_CACHE["jobs"] = _build_seeded_multi_platform_jobs()
             LIVE_JOBS_CACHE["ts"] = time.time()
+    try:
+        server = ReusableThreadingHTTPServer(("127.0.0.1", PORT), JobifyHandler)
+    except OSError as exc:
+        raise SystemExit(f"Jobify Companion Server could not bind 127.0.0.1:{PORT} ({exc}). Is another copy already running?")
+    # Bind first, then crawl: a port clash exits immediately instead of after a live pull.
     threading.Thread(target=aggregate_live_jobs, kwargs={"force_refresh": True}, daemon=True).start()
-    server = ReusableThreadingHTTPServer(("127.0.0.1", PORT), JobifyHandler)
     print(f"⚡ Jobify Companion Server listening on http://127.0.0.1:{PORT}", flush=True)
     server.serve_forever()
 
