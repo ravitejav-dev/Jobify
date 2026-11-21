@@ -8,6 +8,7 @@ import {
   DEFAULT_SAVED_ANSWERS
 } from "./default_profile.js";
 import { formatCompanyResumeFileName } from "./pdf_generator.js";
+import { isSubmittedApplication, AUTOMATION_STATUSES } from "./application_dedupe.js";
 
 export const STORAGE_KEYS = {
   PROFILE: "jobify_profile",
@@ -252,7 +253,14 @@ export async function clearWorkerTabReferences(closedTabId) {
   }
 }
 
-export async function upsertApplication(appEntry) {
+export async function upsertApplication(rawEntry) {
+  // allowReapply is a one-off instruction for this write, never stored on the record.
+  const { allowReapply = false, ...appEntry } = rawEntry || {};
+  // Pause details describe only the status they arrived with; a status update without them clears them.
+  if (appEntry.status) {
+    if (appEntry.needsYouReason === undefined) appEntry.needsYouReason = null;
+    if (appEntry.needsYouHost === undefined) appEntry.needsYouHost = null;
+  }
   const state = await getAllState();
   const apps = [...state.applications];
   const normalizedUrl = (appEntry.url || "").split("#")[0];
@@ -268,6 +276,11 @@ export async function upsertApplication(appEntry) {
 
   if (idx >= 0) {
     const prev = apps[idx];
+    // Automation never turns an application that already reached the employer back into a
+    // draft. Re-launching an applied job used to flip "Applied" to "In Flight" and re-apply.
+    if (!allowReapply && isSubmittedApplication(prev) && AUTOMATION_STATUSES.has(appEntry.status)) {
+      return prev;
+    }
     const timeline = [...(prev.timeline || [])];
     if (appEntry.status && appEntry.status !== prev.status) {
       timeline.unshift({ date: now, event: `Status changed: ${prev.status} -> ${appEntry.status}` });

@@ -41,6 +41,7 @@ import {
   scopeCredentialsForHost,
   credentialsForInjection
 } from "../shared/trusted_hosts.js";
+import { findSubmittedApplication, describeDuplicate } from "../shared/application_dedupe.js";
 
 // True for the popup, side panel, dashboard and other extension pages; false for
 // content scripts running inside web pages (which must never see the full vault).
@@ -1575,6 +1576,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
 
     const savedApp = await upsertApplication({
       ...(options.applicationId ? { id: options.applicationId } : {}),
+      ...(options.allowReapply ? { allowReapply: true } : {}),
       company: comp,
       role,
       location: loc,
@@ -2747,6 +2749,18 @@ async function runAutopilotQueue() {
       const idx = latestQueue.findIndex((q) => q.id === item.id);
       if (idx < 0) continue;
 
+      // Runs unattended, so re-check right before opening the portal: the job may have been
+      // applied to by hand, or through another listing, since it was queued.
+      const dupNow =
+        state.settings?.duplicateApplyGuard === false ? null : findSubmittedApplication(state.applications, item);
+      if (dupNow) {
+        latestQueue[idx].status = "Skipped (Already Applied)";
+        latestQueue[idx].error = describeDuplicate(dupNow);
+        await updateAutopilotQueue(latestQueue);
+        await appendAutopilotLog(`Skipped ${item.company} — ${item.title}: ${describeDuplicate(dupNow)}`, "info");
+        continue;
+      }
+
       latestQueue[idx].status = "Running";
       await updateAutopilotQueue(latestQueue);
       await appendAutopilotLog(`Running silent background Auto-Apply for ${item.company} — ${item.title}`, "info");
@@ -3134,8 +3148,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "ENQUEUE_AUTOPILOT": {
         const q = [...(state.autopilotQueue || [])];
         const items = Array.isArray(payload.jobs) ? payload.jobs : [payload.job];
+        const skippedAlreadyApplied = [];
         for (const jb of items) {
           if (!jb?.url) continue;
+          const dup =
+            payload.allowReapply || state.settings?.duplicateApplyGuard === false
+              ? null
+              : findSubmittedApplication(state.applications, jb);
+          if (dup) {
+            skippedAlreadyApplied.push({ company: jb.company, title: jb.title, url: jb.url, reason: describeDuplicate(dup) });
+            continue;
+          }
           if (!q.some((existing) => existing.url === jb.url && existing.status === "Queued")) {
             q.push({
               id: `ap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -3152,7 +3175,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
         }
         await updateAutopilotQueue(q);
-        return { ok: true, queue: q };
+        return { ok: true, queue: q, skippedAlreadyApplied };
       }
 
       case "UPDATE_AUTOPILOT_QUEUE": {
@@ -3212,10 +3235,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const silentBackground = !shouldFocusTab;
         const jbMeta = payload.options?.jobMeta || payload.jobMeta || {};
         const jobUrl = await resolveSafeLaunchJobUrl(rawJobUrl, jbMeta);
+        // Hub → Vault "Duplicate-Application Guard" (on by default) can turn this off.
+        const allowReapply = Boolean(payload.allowReapply) || state.settings?.duplicateApplyGuard === false;
+        if (!allowReapply) {
+          const dup = findSubmittedApplication(state.applications, {
+            url: jobUrl,
+            altUrls: [rawJobUrl, jbMeta.url],
+            company: jbMeta.company,
+            title: jbMeta.title
+          });
+          if (dup) {
+            return {
+              ok: false,
+              alreadyApplied: true,
+              matchType: dup.matchType,
+              application: dup.application,
+              error: describeDuplicate(dup)
+            };
+          }
+        }
         const isCurrentlyBusy = Boolean(autoApplyRunning || pendingAutoApplyCount > 0);
 
         const queuedApp = await upsertApplication({
           ...(payload.applicationId ? { id: payload.applicationId } : {}),
+          ...(allowReapply ? { allowReapply: true } : {}),
           company: jbMeta.company || "Target Company",
           role: jbMeta.title || "AI / Software Engineer",
           location: jbMeta.location || "United States",
@@ -3246,6 +3289,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             const out = await runFullAutoApplyWorkflow(createdTab.id, {
               _fromQueue: true,
               silentBackground,
+              allowReapply,
               applicationId: queuedApp?.id || null,
               autoSubmit:
                 payload.options?.autoSubmit !== undefined

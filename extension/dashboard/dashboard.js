@@ -2,6 +2,27 @@
 import { scoreResumeATS } from "../shared/ats_analyzer.js";
 import { buildNetworkCopilotPathways, STAFFING_AGENCIES_DIRECTORY, fetchPersonalizedRecommendations } from "../shared/job_feeds.js";
 import { formatApplicationRelativeTime } from "../shared/storage.js";
+import { isSubmittedApplication } from "../shared/application_dedupe.js";
+
+// Apply / Retry only makes sense before an application reaches the employer. Rows in
+// Applied, OA, interviews, Offer or Rejected used to show it and would re-apply.
+function canStartApplication(app) {
+  if (!app || isSubmittedApplication(app)) return false;
+  if (["In Flight", "Needs You", "Queued", "Filled"].includes(app.status)) return false;
+  return !["in_flight", "filled", "needs_you", "queued"].includes(String(app.pipelineStage || ""));
+}
+
+// The service worker refuses to re-apply to a job that's already applied. Say so plainly
+// instead of leaving the button on "Application Started".
+function reportLaunchOutcome(res, btnEl = null) {
+  if (!res?.alreadyApplied) return false;
+  toast(res.error || "Already applied to this job.");
+  if (btnEl) {
+    btnEl.textContent = "✓ Already Applied";
+    btnEl.disabled = true;
+  }
+  return true;
+}
 
 let STATE = null;
 let AUTO_APPLY_STATUS = null;
@@ -223,7 +244,7 @@ async function startJobApplicationInstant(job, btnEl = null) {
     btnEl.dataset.started = "1";
     btnEl.disabled = true;
   }
-  await chrome.runtime.sendMessage({
+  const launchRes = await chrome.runtime.sendMessage({
     type: "LAUNCH_TAB_AND_AUTO_APPLY",
     payload: {
       url: job.url,
@@ -242,6 +263,7 @@ async function startJobApplicationInstant(job, btnEl = null) {
       }
     }
   });
+  reportLaunchOutcome(launchRes, btnEl);
   await reloadState();
 }
 
@@ -991,8 +1013,7 @@ async function renderOverview(c) {
     if (!url) return toast("Paste a career portal or job posting URL first.");
     const company = c.querySelector("#ov-custom-company")?.value.trim() || "";
     const role = c.querySelector("#ov-custom-role")?.value.trim() || "";
-    toast("🚀 Application Started! Watch live progress in All Applications below.");
-    await chrome.runtime.sendMessage({
+    const launchRes = await chrome.runtime.sendMessage({
       type: "LAUNCH_TAB_AND_AUTO_APPLY",
       payload: {
         url,
@@ -1004,6 +1025,9 @@ async function renderOverview(c) {
         }
       }
     });
+    if (!reportLaunchOutcome(launchRes)) {
+      toast("🚀 Application Started! Watch live progress in All Applications below.");
+    }
     await reloadState();
     renderOverview(c);
   });
@@ -1163,7 +1187,7 @@ function renderTracker(c) {
                           <button type="button" class="btn sm secondary trk-open-receipt-modal" data-id="${esc(a.id)}">🧾 Receipt</button>
                           <button type="button" class="btn sm secondary trk-prep-btn" data-id="${esc(a.id)}">🎤 Prep</button>
                           ${
-                            a.url && a.status !== "Applied" && a.status !== "In Flight" && !isNeedsYou
+                            a.url && canStartApplication(a)
                               ? `<button type="button" class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}">⚡ Apply</button>`
                               : ""
                           }
@@ -1249,7 +1273,7 @@ function renderTracker(c) {
                             : ""
                         }
                         ${
-                          a.url && a.status !== "Applied" && a.status !== "In Flight" && !isNeedsYou
+                          a.url && canStartApplication(a)
                             ? `<button class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}" title="Run Autonomous Background Auto-Apply">${a.status === "Failed" ? "🔄 Retry" : "🚀 Auto-Apply"}</button>`
                             : ""
                         }
@@ -1423,8 +1447,7 @@ function renderTracker(c) {
       toast("Enter an Application URL to run Background Auto-Apply.");
       return;
     }
-    toast(`✓ Application Started for ${company}!`);
-    await chrome.runtime.sendMessage({
+    const launchRes = await chrome.runtime.sendMessage({
       type: "LAUNCH_TAB_AND_AUTO_APPLY",
       payload: {
         url,
@@ -1436,6 +1459,9 @@ function renderTracker(c) {
         }
       }
     });
+    if (!reportLaunchOutcome(launchRes)) {
+      toast(`✓ Application Started for ${company}!`);
+    }
     await reloadState();
     renderTracker(c);
   });
@@ -1448,12 +1474,12 @@ function renderTracker(c) {
       btn.classList.add("btn-started");
       btn.textContent = "✓ Application Started";
       btn.disabled = true;
-      toast(`✓ Application Started for ${app.company}!`);
-      await chrome.runtime.sendMessage({
+      const launchRes = await chrome.runtime.sendMessage({
         type: "LAUNCH_TAB_AND_AUTO_APPLY",
         payload: {
           url: app.url,
           active: false,
+          applicationId: app.id,
           options: {
             autoSubmit: true,
             tailorResume: true,
@@ -1461,6 +1487,9 @@ function renderTracker(c) {
           }
         }
       });
+      if (!reportLaunchOutcome(launchRes, btn)) {
+        toast(`✓ Application Started for ${app.company}!`);
+      }
       await reloadState();
       renderTracker(c);
     });
@@ -2606,9 +2635,9 @@ async function renderLiveJobs(c) {
       b.addEventListener("click", async () => {
         const j = cachedLiveJobs[Number(b.dataset.idx)];
         if (!j) return;
-        await chrome.runtime.sendMessage({ type: "ENQUEUE_AUTOPILOT", payload: { job: j } });
+        const enq = await chrome.runtime.sendMessage({ type: "ENQUEUE_AUTOPILOT", payload: { job: j } });
         await reloadState();
-        toast(`🤖 Added ${j.company} to Auto Apply queue`);
+        toast(enq?.skippedAlreadyApplied?.[0]?.reason || `🤖 Added ${j.company} to Auto Apply queue`);
       });
     });
   };
@@ -2850,7 +2879,7 @@ function renderAutopilot(c) {
   c.querySelector("#ap-add-url").addEventListener("click", async () => {
     const url = c.querySelector("#ap-url").value.trim();
     if (!url) return toast("Enter a valid job URL.");
-    await chrome.runtime.sendMessage({
+    const enq = await chrome.runtime.sendMessage({
       type: "ENQUEUE_AUTOPILOT",
       payload: {
         job: {
@@ -2862,7 +2891,7 @@ function renderAutopilot(c) {
     });
     await reloadState();
     renderAutopilot(c);
-    toast("🤖 Added to Autopilot queue!");
+    toast(enq?.skippedAlreadyApplied?.[0]?.reason || "🤖 Added to Autopilot queue!");
   });
 
   c.querySelector("#ap-add-bulk-btn")?.addEventListener("click", async () => {
@@ -2871,20 +2900,26 @@ function renderAutopilot(c) {
       .map((u) => u.trim())
       .filter((u) => /^https?:\/\//i.test(u));
     if (urls.length === 0) return toast("Paste one or more valid https:// job URLs first.");
+    let skipped = 0;
     for (const url of urls) {
       let hostComp = "Career Portal";
       try {
         hostComp = new URL(url).hostname.replace(/^www\./, "").split(".")[0];
         hostComp = hostComp.charAt(0).toUpperCase() + hostComp.slice(1);
       } catch (_) {}
-      await chrome.runtime.sendMessage({
+      const enq = await chrome.runtime.sendMessage({
         type: "ENQUEUE_AUTOPILOT",
         payload: { job: { company: hostComp, title: "AI / Software Engineer", url } }
       });
+      skipped += enq?.skippedAlreadyApplied?.length || 0;
     }
     await reloadState();
     renderAutopilot(c);
-    toast(`🚀 Enqueued ${urls.length} career portal URLs!`);
+    toast(
+      skipped
+        ? `🚀 Enqueued ${urls.length - skipped} URL(s). Skipped ${skipped} you already applied to.`
+        : `🚀 Enqueued ${urls.length} career portal URLs!`
+    );
   });
 
   c.querySelector("#ap-seed-sandbox").addEventListener("click", async () => {

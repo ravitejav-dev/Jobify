@@ -1100,26 +1100,30 @@
     return null;
   }
 
+  // Returns the live element for a question, re-finding it when it was re-rendered or
+  // recorded without one. A question that had an element and is gone left the page.
   function liveYesNoAnchor(label) {
-    let anchor = UNRESOLVED_YESNO_ANCHORS.get(label) || null;
-    if (anchor && !anchor.isConnected) {
-      anchor = findYesNoAnchorByLabel(label);
-      if (anchor) UNRESOLVED_YESNO_ANCHORS.set(label, anchor);
-      else {
-        UNRESOLVED_YESNO_QUESTIONS.delete(label);
-        UNRESOLVED_YESNO_ANCHORS.delete(label);
-      }
+    const stored = UNRESOLVED_YESNO_ANCHORS.get(label) || null;
+    if (stored && stored.isConnected) return stored;
+    const found = findYesNoAnchorByLabel(label);
+    if (found) {
+      UNRESOLVED_YESNO_ANCHORS.set(label, found);
+      return found;
     }
-    return anchor;
+    if (stored) {
+      UNRESOLVED_YESNO_QUESTIONS.delete(label);
+      UNRESOLVED_YESNO_ANCHORS.delete(label);
+    }
+    return null;
   }
 
   // Questions that are still blank right now. One the user has since answered drops
   // out, so callers can re-check before submitting without running another fill pass.
+  // A question never tied to an element stays listed: pausing is safer than guessing.
   function getUnresolvedYesNoQuestions() {
     return [...UNRESOLVED_YESNO_QUESTIONS].filter((label) => {
-      const hadAnchor = Boolean(UNRESOLVED_YESNO_ANCHORS.get(label));
       const anchor = liveYesNoAnchor(label);
-      if (!anchor) return !hadAnchor && UNRESOLVED_YESNO_QUESTIONS.has(label);
+      if (!anchor) return UNRESOLVED_YESNO_QUESTIONS.has(label);
       return !isYesNoQuestionAnswered(anchor);
     });
   }
@@ -6386,7 +6390,17 @@
           applied++;
         } else {
           const validOpts = Array.from(el.options || []).filter((o) => o.value !== "" && !o.disabled);
-          if (validOpts.length > 0 && setNativeValue(el, validOpts[0].value)) applied++;
+          if (isBinaryYesNoOptionList(validOpts.map((o) => o.text || o.value))) {
+            // The first option of a Yes/No dropdown is usually "Yes": never guess it. Record the
+            // question so auto-submit pauses and Open & Fix points the user at it.
+            const label = getFieldContext(el)?.primaryLabel || info.label || "";
+            if (cleanYesNoLabel(label)) {
+              UNRESOLVED_YESNO_QUESTIONS.add(cleanYesNoLabel(label));
+              UNRESOLVED_YESNO_ANCHORS.set(cleanYesNoLabel(label), el);
+            }
+          } else if (validOpts.length > 0 && setNativeValue(el, validOpts[0].value)) {
+            applied++;
+          }
         }
         continue;
       }
