@@ -5707,6 +5707,29 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           90000
         ).catch(() => null);
 
+        if (extRes?.alreadyApplied) {
+          // The extension refused a duplicate. Drop the placeholder row added above (unless it
+          // is the original application itself) and show the real record instead.
+          if (extRes.application?.id !== appId) {
+            await sendExtensionRpc("JOBIFY_WEB_DELETE_APPLICATION", { id: appId }, 3000).catch(() => null);
+          }
+          await syncExtensionState();
+          renderLiveProgress({
+            completed: true,
+            stage: "already_applied",
+            pipelineStage: "submitted",
+            application: extRes.application || null,
+            stepLabel: `✓ Already applied: ${job.company} (${job.title || job.role})`,
+            detail: extRes.error || "This job is already in your tracker as applied."
+          });
+          if (btnEl) {
+            btnEl.disabled = true;
+            btnEl.classList.add("btn-started");
+            btnEl.innerHTML = "✓ Already Applied";
+          }
+          return;
+        }
+
         const backendRes = await backendPromise;
         const receipt = backendRes?.receipt || {};
         await syncExtensionState();

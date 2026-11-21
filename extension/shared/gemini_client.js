@@ -1009,12 +1009,13 @@ Write ONLY the exact answer to fill into the form field.`;
     };
   } catch (err) {
     if (!settings?.geminiApiKey) throw err;
+    // Without the model, picking an option is a guess, and the first option is usually
+    // "Yes". Fail instead, so the form code leaves the question blank for the user.
+    if (questionCtx.options?.length) throw err;
     const lbl = String(questionCtx?.label || "").toLowerCase();
     const comp = jobMeta?.company || "your engineering team";
     let fallbackAns = `At GlobalLogic (Client: Google AI), I architected 13 full-stack sandboxed web applications for autonomous browser AI agents and built a 48-persona synthetic data pipeline across 9 cloud services with 100% QA accuracy, making me ready to contribute immediately to ${comp}.`;
-    if (questionCtx.options?.length) {
-      fallbackAns = questionCtx.options[0];
-    } else if (/pod|team|org|group/i.test(lbl)) {
+    if (/pod|team|org|group/i.test(lbl)) {
       fallbackAns = `Agentic AI & Evaluation Infrastructure Pod — I specialize in building autonomous browser-agent sandboxes, LLM evaluation pipelines, and distributed Kubernetes/Python services.`;
     } else if (/why|excited|interest|motivat/i.test(lbl)) {
       fallbackAns = `I spend every day building agentic AI evaluation infrastructure, sandboxed web environments, and synthetic data pipelines for Google AI workflows, and I am eager to scale ${comp}'s core AI platform and evaluation systems.`;
