@@ -2667,6 +2667,30 @@ async function main() {
     console.log("7m. ✅ Backup restore blocked from web pages; Hub restore keeps the companion URL on loopback");
     console.log("7n. ✅ Progress updates not relayed to a page faking the web-app marker");
 
+    // 7o. Gemini key health: the Hub's key test reports Google's verdict, stores it, and the
+    // Overview warns only when the key is rejected (AI features silently degrade otherwise).
+    const keyAudit = await dashCdp.eval(`(async () => {
+      const res = await chrome.runtime.sendMessage({ type: "TEST_GEMINI_KEY", payload: {} });
+      await new Promise((r) => setTimeout(r, 400));
+      const stored = (await chrome.storage.local.get("jobify_gemini_key_health")).jobify_gemini_key_health || null;
+      document.querySelector(".nav-item[data-view='overview']")?.click();
+      let bannerShown = false;
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        bannerShown = Boolean(document.getElementById("ov-key-warning"));
+        if (bannerShown === (res?.state === "rejected")) break;
+      }
+      return { testState: res?.state, storedState: stored?.state, bannerShown };
+    })()`, 30000);
+    console.log("7o. Gemini key health:", JSON.stringify(keyAudit));
+    if (
+      (keyAudit?.testState === "rejected" && (keyAudit.storedState !== "rejected" || !keyAudit.bannerShown)) ||
+      (keyAudit?.testState === "ok" && (keyAudit.storedState !== "ok" || keyAudit.bannerShown))
+    ) {
+      throw new Error(`Gemini key health assertion failed: ${JSON.stringify(keyAudit)}`);
+    }
+    console.log(`7o. ✅ Gemini key health verified (Google says: ${keyAudit?.testState}; Overview warning ${keyAudit?.bannerShown ? "shown" : "hidden"})`);
+
     dashCdp.close();
     // 7h. Web-app bridge security: only the companion origin may talk to the extension,
     // and even there page JS must never receive passwords or API keys.

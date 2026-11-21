@@ -50,6 +50,22 @@ Local test sandboxes served on port `18765`:
 - **Full Autonomous Auto-Apply Sandbox (5-Stage E2E)**: `http://127.0.0.1:18765/sandbox/auto-apply`
 - **Tricky SPA Auto-Submit & Self-Healing Sandbox**: `http://127.0.0.1:18765/sandbox/tricky-submit`
 
+### Running the End-to-End Suite
+```bash
+JOBIFY_SKIP_LIVE=1 node backend/verify_e2e.mjs
+```
+- `JOBIFY_SKIP_LIVE=1` skips the gates that drive real career sites (Anthropic Greenhouse, NVIDIA Workday, OpenAI Ashby), so nothing is typed into third-party forms.
+- `CHROME_PATH=/path/to/chrome` overrides the Chrome binary (macOS, Linux and Windows defaults are detected).
+- `GEMINI_API_KEY=...` (or `extension/shared/local_secrets.json`) enables the live Gemini gates. A key Google rejects is reported and those gates are skipped.
+
+---
+
+## 🛡️ Safety Rules Jobify Follows
+- **Passwords only on recognised portals**: the portal password is typed only on known ATS and sign-in hosts, local sandboxes, sites with their own saved password, or sites you approve. On an unknown site, auto-apply pauses as **Needs You → Approve site**; **Open & Fix** opens the drawer, where **🔐 Login** approves it.
+- **Never guesses a Yes/No answer**: a Yes/No question that neither your profile nor Gemini can answer is left blank. The application pauses as **Needs You**, the question is highlighted in the tab, and once you answer it Jobify clicks Submit for you (only if Auto-Submit is on).
+- **No duplicate applications**: launching, queueing or running Autopilot on a job you already applied to (same posting, or same company and title within 90 days) is skipped with an "Already applied" note, and an Applied record is never flipped back to In Flight. Turn this off in **Hub → Vault → Duplicate-Application Guard**.
+- **Gemini key health**: if Google rejects your API key, the Hub shows a warning and AI features fall back to offline templates. Use **Vault → 🧪 Test Key** after pasting a new one.
+
 ---
 
 ## ⭐ Implemented Features (Simplify Free + Simplify+ Premium + Full Auto-Apply)

@@ -25,7 +25,9 @@ import {
   generateInterviewPrepWithGemini,
   answerApplicationQuestionWithGemini,
   generateNetworkOutreachWithGemini,
-  diagnoseFormErrorsWithGemini
+  diagnoseFormErrorsWithGemini,
+  onGeminiKeyHealthChange,
+  testGeminiApiKey
 } from "../shared/gemini_client.js";
 import {
   generateTailoredResumePdf,
@@ -42,6 +44,24 @@ import {
   credentialsForInjection
 } from "../shared/trusted_hosts.js";
 import { findSubmittedApplication, describeDuplicate } from "../shared/application_dedupe.js";
+
+// Keep the last known Gemini key health in storage so the Hub can warn when Google
+// rejects the key (AI features otherwise fall back to templates without saying so).
+function saveGeminiKeyHealth(state, message = "") {
+  return chrome.storage.local
+    .set({ [STORAGE_KEYS.GEMINI_KEY_HEALTH]: { state, message, checkedAt: Date.now() } })
+    .catch(() => {});
+}
+onGeminiKeyHealthChange((health) => saveGeminiKeyHealth(health.state, health.message));
+
+// Explicit key checks always write their verdict; the listener above only fires on changes.
+async function checkAndSaveGeminiKey(apiKey, { recordHealth = true } = {}) {
+  const res = await testGeminiApiKey(apiKey, { recordHealth });
+  if (recordHealth && (res.state === "ok" || res.state === "rejected" || res.state === "missing")) {
+    await saveGeminiKeyHealth(res.state === "missing" ? "unknown" : res.state, res.state === "rejected" ? res.message : "");
+  }
+  return res;
+}
 
 // True for the popup, side panel, dashboard and other extension pages; false for
 // content scripts running inside web pages (which must never see the full vault).
@@ -2803,9 +2823,16 @@ async function runAutopilotQueue() {
         const q2 = [...updatedState.autopilotQueue];
         const i2 = q2.findIndex((q) => q.id === item.id);
         if (i2 >= 0) {
+          const waitsOnUser = Boolean(
+            execResp?.needsHumanInput ||
+              execResp?.pausedForUnansweredQuestions ||
+              execResp?.pausedForCredentials ||
+              execResp?.pausedForOtp ||
+              execResp?.blockedByCaptcha
+          );
           q2[i2].status = execResp?.submitted
             ? "Submitted"
-            : execResp?.needsHumanInput
+            : waitsOnUser
               ? "Needs Your Input"
               : execResp?.totalFilledFields > 0
                 ? "Autofilled (Ready)"
@@ -2883,8 +2910,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const { geminiApiKey: _k, companionServerUrl: _u, ...safeSettings } = nextSettings || {};
           nextSettings = safeSettings;
         }
+        const keyChanged =
+          typeof nextSettings?.geminiApiKey === "string" &&
+          nextSettings.geminiApiKey.trim() !== String(state.settings?.geminiApiKey || "").trim();
         const settings = await updateSettings(nextSettings);
+        if (keyChanged) {
+          // A new key gets checked right away so the Hub's warning clears (or appears) without
+          // waiting for the next AI call.
+          await saveGeminiKeyHealth("unknown");
+          checkAndSaveGeminiKey(settings.geminiApiKey).catch(() => {});
+        }
         return { ok: true, settings };
+      }
+
+      case "TEST_GEMINI_KEY": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed from this page." };
+        const savedKey = String(state.settings?.geminiApiKey || "").trim();
+        const keyToTest = typeof payload.apiKey === "string" ? payload.apiKey.trim() : savedKey;
+        return await checkAndSaveGeminiKey(keyToTest, { recordHealth: keyToTest === savedKey });
       }
 
       case "UPDATE_CREDENTIALS": {

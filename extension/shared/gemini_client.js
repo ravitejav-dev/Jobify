@@ -9,6 +9,59 @@ const modelCooldownUntil = new Map();
 const geminiResponseCache = new Map();
 let preferCompanionRelayUntil = 0;
 
+// Whether Google accepted the API key on the last call. A rejected key makes every AI
+// feature fall back to offline templates without telling anyone, so the Hub warns about it.
+let geminiKeyHealth = { state: "unknown", message: "", checkedAt: 0 };
+const keyHealthListeners = new Set();
+
+function reportKeyHealth(state, message = "") {
+  const changed = state !== geminiKeyHealth.state || message !== geminiKeyHealth.message;
+  geminiKeyHealth = { state, message, checkedAt: Date.now() };
+  if (!changed) return;
+  for (const fn of keyHealthListeners) {
+    try {
+      fn(geminiKeyHealth);
+    } catch (_) {}
+  }
+}
+
+export function onGeminiKeyHealthChange(fn) {
+  keyHealthListeners.add(fn);
+}
+
+export function getGeminiKeyHealth() {
+  return geminiKeyHealth;
+}
+
+// 401/403, or 400 "API key not valid": the key itself is bad, not the model.
+function isKeyRejection(status, message) {
+  return status === 401 || status === 403 || (status === 400 && /api[\s_-]*key/i.test(String(message || "")));
+}
+
+// Checks a key without spending generation quota by listing one model. Only a test of
+// the saved key updates the recorded health; a typed-but-unsaved key must not.
+export async function testGeminiApiKey(apiKey, { recordHealth = true } = {}) {
+  const key = String(apiKey || "").trim();
+  if (!key) return { ok: false, state: "missing", message: "No Gemini API key saved." };
+  try {
+    const resp = await fetch(`${GLA_BASE}?pageSize=1`, { headers: { "x-goog-api-key": key } });
+    if (resp.ok) {
+      if (recordHealth) reportKeyHealth("ok");
+      return { ok: true, state: "ok", message: "Google accepted the key." };
+    }
+    const body = await resp.json().catch(() => ({}));
+    const message = body?.error?.message || `HTTP ${resp.status}`;
+    if (isKeyRejection(resp.status, message)) {
+      if (recordHealth) reportKeyHealth("rejected", message);
+      return { ok: false, state: "rejected", message };
+    }
+    // Quota or server trouble says nothing about the key itself.
+    return { ok: false, state: "error", message };
+  } catch (err) {
+    return { ok: false, state: "offline", message: err?.message || "Network error" };
+  }
+}
+
 function makeCacheKey(prompt, systemInstruction, jsonMode) {
   const raw = `${jsonMode ? "J" : "T"}|${String(systemInstruction || "").slice(0, 120)}|${String(prompt || "")}`;
   let h1 = 0x811c9dc5;
@@ -154,6 +207,7 @@ export async function callGemini({
     preferCompanionRelayUntil = 0;
   }
 
+  let rejectedKeyStatus = 0;
   for (const model of chain) {
     const url = `${GLA_BASE}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const body = buildModelRequestBody({
@@ -180,6 +234,12 @@ export async function callGemini({
         const errPayload = await resp.json().catch(() => ({}));
         const msg = errPayload?.error?.message || `HTTP ${resp.status}`;
         errors.push(`${model}: [${resp.status}] ${msg.slice(0, 120)}`);
+        if (isKeyRejection(resp.status, msg)) {
+          // Every model, and the companion relay, would reject the same key. Stop here.
+          reportKeyHealth("rejected", msg);
+          rejectedKeyStatus = resp.status;
+          break;
+        }
         if (resp.status === 429 || resp.status === 404 || resp.status === 503) {
           modelCooldownUntil.set(model, Date.now() + (resp.status === 404 ? 300000 : 120000));
           continue;
@@ -217,6 +277,7 @@ export async function callGemini({
         fellBack: model !== rawRequested,
         fallbackTrace: errors
       };
+      reportKeyHealth("ok");
       geminiResponseCache.set(cacheKey, { ts: Date.now(), value: out });
       return out;
     } catch (err) {
@@ -246,6 +307,9 @@ export async function callGemini({
     }
   }
 
+  if (rejectedKeyStatus) {
+    throw new Error(`Google rejected the Gemini API key (HTTP ${rejectedKeyStatus}). Update it in Hub → Vault.`);
+  }
   throw new Error(`All Gemini models failed. Trace: ${errors.join(" | ")}`);
 }
 

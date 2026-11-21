@@ -24,6 +24,20 @@ function reportLaunchOutcome(res, btnEl = null) {
   return true;
 }
 
+// One line under the Vault's key field: what Google said about the key last time.
+function geminiKeyStatusHtml(health) {
+  const when = health?.checkedAt ? new Date(health.checkedAt).toLocaleString() : "";
+  if (health?.state === "ok") return `<span style="color:#047857;">✅ Google accepted this key${when ? ` · ${esc(when)}` : ""}</span>`;
+  if (health?.state === "rejected") {
+    return `<span style="color:#b45309;">⚠️ Google rejected this key${health.message ? `: ${esc(health.message)}` : ""}. AI features are using offline fallbacks.</span>`;
+  }
+  if (health?.state === "missing") return `<span style="color:#64748b;">No key entered.</span>`;
+  if (health?.state === "error" || health?.state === "offline") {
+    return `<span style="color:#64748b;">Couldn't check right now${health.message ? `: ${esc(health.message)}` : ""}.</span>`;
+  }
+  return `<span style="color:#64748b;">Not checked yet.</span>`;
+}
+
 let STATE = null;
 let AUTO_APPLY_STATUS = null;
 let AUTO_APPLY_QUEUE_LEN = 0;
@@ -461,6 +475,7 @@ async function renderOverview(c) {
   const interviewCount = apps.filter((a) => ["OA / Assessment", "Recruiter Screen", "Technical Interview", "Final Round"].includes(a.status)).length;
   const offerCount = apps.filter((a) => a.status === "Offer").length;
   const followUpDueCount = apps.filter(isFollowUpDue).length;
+  const geminiKeyRejected = STATE.geminiKeyHealth?.state === "rejected";
 
   if (ovTopJobsCache.length === 0) {
     ovTopJobsCache = await fetchLiveJobsHelper({
@@ -493,6 +508,14 @@ async function renderOverview(c) {
   const topAts = Object.entries(atsCounts).sort((a, b) => b[1] - a[1]).slice(0, 5);
 
   c.innerHTML = `
+    ${
+      geminiKeyRejected
+        ? `<div id="ov-key-warning" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px 14px;border:1px solid #fcd34d;background:#fffbeb;border-radius:12px;font-size:12.5px;color:#78350f;">
+            <span>⚠️ <strong>Google rejected your Gemini API key.</strong> Résumé tailoring, cover letters and AI answers are using offline fallbacks until you add a working key.</span>
+            <button type="button" class="btn sm primary" id="ov-fix-key">Update key in Vault</button>
+          </div>`
+        : ""
+    }
     <!-- 1. TSENTA DASHBOARD FILTER BAR -->
     <div class="filter-shell" id="ov-filter-bar" style="margin-bottom:16px;">
       <div class="filter-top-row" style="margin-bottom:10px;">
@@ -1007,6 +1030,8 @@ async function renderOverview(c) {
       renderOverview(c);
     });
   });
+
+  c.querySelector("#ov-fix-key")?.addEventListener("click", () => switchView("vault"));
 
   c.querySelector("#btn-ov-launch-url")?.addEventListener("click", async () => {
     const url = c.querySelector("#ov-custom-url")?.value.trim();
@@ -3315,6 +3340,10 @@ function renderVaultAndProfile(c) {
         <div class="form-row">
           <label class="field-lbl">Gemini API Key</label>
           <input class="input" type="password" id="vc-api-key" value="${esc(set.geminiApiKey)}" autocomplete="off" />
+          <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
+            <button type="button" class="btn sm secondary" id="vc-test-key">🧪 Test Key</button>
+            <span id="vc-key-status" style="font-size:11.5px;">${geminiKeyStatusHtml(STATE.geminiKeyHealth)}</span>
+          </div>
         </div>
         <div class="form-row" style="display:grid;gap:8px;">
           <label class="toggle-row">
@@ -3550,6 +3579,20 @@ function renderVaultAndProfile(c) {
     });
     await reloadState();
     toast("🔐 Vault & Zero-Touch settings saved!");
+  });
+
+  c.querySelector("#vc-test-key")?.addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    const statusEl = c.querySelector("#vc-key-status");
+    btn.disabled = true;
+    statusEl.textContent = "Checking with Google…";
+    const res = await chrome.runtime.sendMessage({
+      type: "TEST_GEMINI_KEY",
+      payload: { apiKey: c.querySelector("#vc-api-key").value.trim() }
+    });
+    btn.disabled = false;
+    statusEl.innerHTML = geminiKeyStatusHtml({ state: res?.state || "error", message: res?.message || res?.error || "", checkedAt: Date.now() });
+    toast(res?.ok ? "✅ Gemini key works" : `⚠️ ${res?.message || res?.error || "Key check failed"}`);
   });
 
   c.querySelectorAll(".vc-copy-dom-pw").forEach((btn) => {
