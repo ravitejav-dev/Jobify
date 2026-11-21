@@ -1673,14 +1673,16 @@
         return { ok: true, result };
       }
       if (msg.type === "AUTO_APPLY_PROGRESS") {
-        if (document.documentElement?.hasAttribute("data-jobify-webapp")) {
+        // Same origin-only rule as the web-app bridge: a career site could set a
+        // data-jobify-webapp attribute to receive application records and filled answers.
+        if (isJobifyWebAppPage()) {
           window.postMessage(
             {
               source: "jobify-extension",
               type: "JOBIFY_EXT_PROGRESS",
               payload: msg.payload
             },
-            "*"
+            location.origin
           );
         } else {
           applyAutoApplyProgressUpdate(msg.payload);
@@ -1751,15 +1753,24 @@
     return true;
   });
 
+  // Trust is decided by origin only. A page-controlled marker (e.g. a
+  // data-jobify-webapp attribute) must never count: any website could set it
+  // and then read saved state, launch auto-apply or receive progress updates.
+  function isJobifyWebAppPage() {
+    const onAppPath = location.pathname === "/" || location.pathname.startsWith("/app");
+    return (
+      IS_TOP_FRAME &&
+      (location.hostname === "127.0.0.1" || location.hostname === "localhost") &&
+      location.port === "18765" &&
+      location.protocol === "http:" &&
+      onAppPath
+    );
+  }
+
   // Jobify Web Platform <-> Chrome Extension Bridge
   function setupWebAppExtensionBridge() {
     if (!IS_TOP_FRAME) return false;
-    // Trust is decided by origin only. A page-controlled marker (e.g. a
-    // data-jobify-webapp attribute) must never enable this bridge: any website
-    // could set it and then read saved state or launch auto-apply.
-    const isWebApp =
-      (location.hostname === "127.0.0.1" && location.port === "18765" && (location.pathname === "/" || location.pathname.startsWith("/app"))) ||
-      (location.hostname === "localhost" && location.port === "18765" && (location.pathname === "/" || location.pathname.startsWith("/app")));
+    const isWebApp = isJobifyWebAppPage();
     if (!isWebApp) return false;
 
     document.documentElement.setAttribute("data-jobify-extension-connected", "true");

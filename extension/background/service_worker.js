@@ -56,6 +56,9 @@ let autoApplyAbortFlag = false;
 let autoApplyExecutionChain = Promise.resolve();
 let pendingAutoApplyCount = 0;
 let autoApplyQueueGeneration = 0;
+// Tabs where RESUME_AUTO_APPLY_AFTER_HUMAN_FIX is clicking Submit right now. A new
+// auto-apply run on the same tab waits for it, so the form is never submitted twice.
+const humanFixResumeTabs = new Set();
 let currentAutoApplyStatus = {
   running: false,
   stage: "idle",
@@ -1644,6 +1647,12 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       } catch (_) {}
     }
     await ensureTabScripts(tabId);
+    // The human-fix watcher may be clicking Submit on this tab right now. Let it finish
+    // (the loop below then sees the confirmation page), and disarm it so it can't fire mid-run.
+    for (let w = 0; w < 80 && humanFixResumeTabs.has(tabId); w++) {
+      await sleep(250);
+    }
+    await executeAdapterAcrossTab(tabId, "clearHumanAssistHighlights", [], { timeoutMs: 3000 }).catch(() => null);
 
     await syncInFlightApplication(
       {
@@ -2050,13 +2059,27 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             screen.hasEmailAuthGate
         );
         if (!hasPortalPassword && !canProceedWithoutPassword) {
-          await broadcastAutoApplyProgress(tabId, {
-            running: false,
-            completed: false,
-            stage: "needs_review",
-            stepLabel: "🔐 Set Portal Password in Vault",
-            detail: "Open Hub → Vault once to save your portal password for automatic login & signup."
-          });
+          const vaultDetail = "Open Hub → Vault once to save your portal password for automatic login & signup.";
+          await syncInFlightApplication(
+            {
+              status: "Needs You",
+              pipelineStage: "needs_you",
+              stepLabel: "Save your portal password in Hub → Vault",
+              detail: vaultDetail,
+              notes: vaultDetail,
+              workerTabId: tabId,
+              needsYouReason: "missing_portal_password",
+              errorFields: [],
+              validationErrors: []
+            },
+            {
+              running: false,
+              completed: false,
+              stage: "needs_review",
+              stepLabel: "🔐 Set Portal Password in Vault",
+              detail: vaultDetail
+            }
+          );
           return {
             ok: true,
             submitted: false,
@@ -2130,13 +2153,28 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         }
 
         if (unapprovedPasswordHost && !(authExec || []).some((e) => e?.result?.handled)) {
-          await broadcastAutoApplyProgress(tabId, {
-            running: false,
-            completed: false,
-            stage: "needs_review",
-            stepLabel: "🔐 Approve this site for password entry",
-            detail: `Jobify does not recognise ${unapprovedPasswordHost} as a known careers portal, so it did not type your password. Open the Jobify drawer on that tab and click Login to approve it.`
-          });
+          const approvalDetail = `Jobify does not recognise ${unapprovedPasswordHost} as a known careers portal, so it did not type your password. Open the Jobify drawer on that tab and click Login to approve it.`;
+          await syncInFlightApplication(
+            {
+              status: "Needs You",
+              pipelineStage: "needs_you",
+              stepLabel: `Approve ${unapprovedPasswordHost} for password entry`,
+              detail: approvalDetail,
+              notes: approvalDetail,
+              workerTabId: tabId,
+              needsYouReason: "password_host_approval",
+              needsYouHost: unapprovedPasswordHost,
+              errorFields: [],
+              validationErrors: []
+            },
+            {
+              running: false,
+              completed: false,
+              stage: "needs_review",
+              stepLabel: "🔐 Approve this site for password entry",
+              detail: approvalDetail
+            }
+          );
           return {
             ok: true,
             submitted: false,
@@ -2282,12 +2320,40 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       if (unresolvedQuestions.length) {
         const qList = unresolvedQuestions.slice(0, 3).map((q) => `“${q}”`).join(", ");
         const more = unresolvedQuestions.length > 3 ? ` +${unresolvedQuestions.length - 3} more` : "";
-        const detail = `Please answer: ${qList}${more}, then click Next/Submit.`;
+        const detail = allowFinalSubmit
+          ? `Please answer: ${qList}${more}. Jobify submits automatically once they're answered.`
+          : `Please answer: ${qList}${more}, then click Next/Submit.`;
         const stepLabel = `Answer ${unresolvedQuestions.length} Yes/No question(s)`;
+        // Highlight the questions now and arm the same watcher "Open & Fix" uses. It only
+        // auto-submits if this run was allowed to submit; otherwise it just points at them.
+        const armQuestions = (applicationId, focusNow) =>
+          executeAdapterAcrossTab(tabId, "armHumanAssistAutoSubmitWatcher", [
+            { applicationId, focusNow, autoSubmitOnResolve: allowFinalSubmit }
+          ]).catch(() => null);
+        await armQuestions(options.applicationId || "", !silentBackground);
         const reviewApp = await syncInFlightApplication(
-          { status: "Needs You", pipelineStage: "needs_you", stepLabel, detail, notes: detail },
+          {
+            status: "Needs You",
+            pipelineStage: "needs_you",
+            stepLabel,
+            detail,
+            notes: detail,
+            workerTabId: tabId,
+            needsYouReason: "unanswered_questions",
+            autoSubmitArmed: allowFinalSubmit,
+            errorFields: unresolvedQuestions.map((q) => ({
+              label: q,
+              errorMessage: "Jobify won't guess this answer",
+              kind: "yesno",
+              id: ""
+            })),
+            validationErrors: []
+          },
           { running: false, completed: false, stage: "needs_review", stepLabel: `❓ ${stepLabel}`, detail }
         );
+        if (reviewApp?.id && !options.applicationId) {
+          await armQuestions(reviewApp.id, false);
+        }
         return {
           ok: true,
           submitted: false,
@@ -2537,6 +2603,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             stepLabel: stepSummary,
             detail: blockerMsg,
             workerTabId: tabId,
+            needsYouReason: "validation_error",
+            autoSubmitArmed: allowFinalSubmit,
             errorFields: allErrorFields,
             validationErrors: postSubmit.validationErrors || (blockerMsg ? [blockerMsg] : [])
           },
@@ -2780,6 +2848,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "RESTORE_STATE_BACKUP": {
+        // Restoring overwrites the vault and settings, and the reply carries the full state
+        // (passwords, API key). Only the Hub may do this, never a content script in a web page.
+        if (!isExtensionPageSender(sender)) {
+          return { ok: false, error: "Not allowed from this page." };
+        }
         const nextState = await restoreStateBackup(payload.backup || payload);
         return { ok: true, state: nextState };
       }
@@ -3268,26 +3341,58 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           await chrome.tabs.update(existingTab.id, { active: true });
           await ensureTabScripts(existingTab.id);
 
-          const assistExec = await executeAdapterAcrossTab(existingTab.id, "armHumanAssistAutoSubmitWatcher", [
-            {
-              applicationId: app?.id || appId || "",
-              focusNow: true,
-              autoSubmitOnResolve: true
+          const needsYouReason = app?.status === "Needs You" ? app?.needsYouReason || "" : "";
+          let focusedFields = [];
+          if (needsYouReason === "password_host_approval" || needsYouReason === "missing_portal_password") {
+            // Nothing on the form to fix. Arming the field watcher here would treat the empty
+            // password box as a form field and click Sign In by itself.
+            if (needsYouReason === "password_host_approval") {
+              await chrome.tabs
+                .sendMessage(existingTab.id, { type: "TOGGLE_COPILOT_DRAWER", payload: { open: true, tab: "autofill" } })
+                .catch(() => null);
+            } else {
+              await chrome.tabs.create({ url: chrome.runtime.getURL("dashboard/dashboard.html#vault") }).catch(() => null);
             }
-          ]);
-          const assistResults = (assistExec || []).map((e) => e?.result).filter((r) => r?.count > 0);
-          const focusedFields = assistResults.flatMap((r) => r.fields || []);
-          const primaryField = assistResults[0]?.primaryLabel || app?.errorFields?.[0]?.label || "";
-
-          if (app?.status === "Needs You" || focusedFields.length > 0) {
             await broadcastAutoApplyProgress(existingTab.id, {
               running: false,
               completed: false,
               stage: "needs_review",
               applicationId: app?.id || null,
-              stepLabel: primaryField ? `🎯 Fill "${primaryField}"` : "🎯 Fill Highlighted Field",
-              detail: "Jobify focused the exact field — once you finish, Submit clicks automatically!"
+              stepLabel:
+                needsYouReason === "password_host_approval"
+                  ? `🔐 Click Login in the drawer to approve ${app?.needsYouHost || "this site"}`
+                  : "🔐 Save your portal password in Hub → Vault",
+              detail:
+                needsYouReason === "password_host_approval"
+                  ? "Jobify only types your password on sites you approve. Then click Tailor & Apply to continue."
+                  : "Once it's saved, come back to this tab and click Tailor & Apply."
             });
+          } else {
+            const assistExec = await executeAdapterAcrossTab(existingTab.id, "armHumanAssistAutoSubmitWatcher", [
+              {
+                applicationId: app?.id || appId || "",
+                focusNow: true,
+                // Keep the run's choice: a review-mode application is highlighted, never auto-submitted.
+                autoSubmitOnResolve: app?.autoSubmitArmed !== false
+              }
+            ]);
+            const assistResults = (assistExec || []).map((e) => e?.result).filter((r) => r?.count > 0);
+            focusedFields = assistResults.flatMap((r) => r.fields || []);
+            const primaryField = assistResults[0]?.primaryLabel || app?.errorFields?.[0]?.label || "";
+
+            if (app?.status === "Needs You" || focusedFields.length > 0) {
+              await broadcastAutoApplyProgress(existingTab.id, {
+                running: false,
+                completed: false,
+                stage: "needs_review",
+                applicationId: app?.id || null,
+                stepLabel: primaryField ? `🎯 Fill "${primaryField}"` : "🎯 Fill Highlighted Field",
+                detail:
+                  app?.autoSubmitArmed === false
+                    ? "Jobify focused the exact field. Auto-submit is off, so review and submit when ready."
+                    : "Jobify focused the exact field — once you finish, Submit clicks automatically!"
+              });
+            }
           }
 
           if (app?.id) {
@@ -3354,20 +3459,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "RESUME_AUTO_APPLY_AFTER_HUMAN_FIX": {
-        const targetTabId = payload.tabId || sender?.tab?.id;
+        const fromExtensionPage = isExtensionPageSender(sender);
+        // A content script can only resume (and so submit) the tab it is running in.
+        const targetTabId = fromExtensionPage ? payload.tabId || sender?.tab?.id : sender?.tab?.id;
         if (!targetTabId) return { ok: false, error: "No target tab found to submit." };
+        // A full auto-apply run (or another resume) already owns this tab and will submit it.
+        if ((autoApplyRunning && activeAutoApplyTabId === targetTabId) || humanFixResumeTabs.has(targetTabId)) {
+          return { ok: false, submitted: false, busy: true, error: "Auto-apply is already working on this tab." };
+        }
 
         const normUrl = (u) => String(u || "").split("#")[0].replace(/\/+$/, "");
         const liveTab = await chrome.tabs.get(targetTabId).catch(() => null);
-        const tabUrl = liveTab?.url || payload.url || sender?.tab?.url || "";
+        const tabUrl = liveTab?.url || (fromExtensionPage ? payload.url : "") || sender?.tab?.url || "";
+        const belongsToTab = (a) =>
+          Number(a.workerTabId) === Number(targetTabId) ||
+          Boolean(tabUrl && (normUrl(a.currentTabUrl) === normUrl(tabUrl) || normUrl(a.url) === normUrl(tabUrl)));
 
+        // From a web page the application id is only a hint: it must belong to this tab.
         const app =
           (state.applications || []).find(
-            (a) =>
-              (payload.applicationId && a.id === payload.applicationId) ||
-              Number(a.workerTabId) === Number(targetTabId) ||
-              (tabUrl && (normUrl(a.currentTabUrl) === normUrl(tabUrl) || normUrl(a.url) === normUrl(tabUrl)))
-          ) || null;
+            (a) => payload.applicationId && a.id === payload.applicationId && (fromExtensionPage || belongsToTab(a))
+          ) ||
+          (state.applications || []).find(belongsToTab) ||
+          null;
 
         const jobMeta = {
           company: app?.company || "Target Company",
@@ -3377,121 +3491,158 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           url: app?.url || tabUrl,
           matchScore: app?.matchScore || 94
         };
+        // "Submit Now" is an explicit click; otherwise submit only if this run was allowed to.
+        const allowFinalSubmit = Boolean(payload.manualOverride) || app?.autoSubmitArmed !== false;
 
-        await ensureTabScripts(targetTabId);
-        await broadcastAutoApplyProgress(targetTabId, {
-          running: true,
-          completed: false,
-          stage: "submitting",
-          applicationId: app?.id || null,
-          stepLabel: "🚀 Field Fixed — Auto-Clicking Submit...",
-          detail: "Submitting your completed application & verifying confirmation..."
-        });
+        humanFixResumeTabs.add(targetTabId);
+        try {
+          await ensureTabScripts(targetTabId);
 
-        const preScreen = await inspectTabFrames(targetTabId, jobMeta);
-        const navExec = await executeAdapterAcrossTab(targetTabId, "clickWizardNextOrSubmit", [
-          { allowFinalSubmit: true }
-        ]);
-        const actions = (navExec || []).map((e) => e?.result).filter(Boolean);
-        const submitAct = actions.find((a) => a.action === "submit");
-        const nextAct = actions.find((a) => a.action === "next");
-
-        if (submitAct) {
-          const postRes = await waitForPostSubmitOutcome(
-            targetTabId,
-            preScreen,
-            jobMeta,
-            Boolean(submitAct.hadHtml5Invalid)
-          );
-          const postSubmit = postRes.screen || (await inspectTabFrames(targetTabId, jobMeta));
-
-          if (postRes.outcome === "confirmed" || postSubmit.isSubmittedConfirmation) {
-            await executeAdapterAcrossTab(targetTabId, "clearHumanAssistHighlights", []).catch(() => {});
-            const nowIso = new Date().toISOString();
-            const submittedApp = await upsertApplication({
-              ...(app?.id ? { id: app.id } : {}),
-              company: jobMeta.company,
-              role: jobMeta.title,
-              location: jobMeta.location,
-              ats: jobMeta.ats,
-              url: app?.url || postSubmit.url || tabUrl,
-              currentTabUrl: postSubmit.url || tabUrl,
-              status: "Applied",
-              pipelineStage: "submitted",
-              stepLabel: "Submitted",
-              detail: `Submitted via ${jobMeta.ats} · Auto-submitted right after your quick field input`,
-              appliedAt: nowIso,
-              workerTabId: null,
-              errorFields: [],
-              validationErrors: []
-            });
-
+          // Never submit while a Yes/No question Jobify refused to guess is still blank.
+          const yesNoExec = await executeAdapterAcrossTab(targetTabId, "getUnresolvedYesNoQuestions", [], {
+            timeoutMs: 3000
+          }).catch(() => []);
+          const stillUnanswered = [
+            ...new Set((yesNoExec || []).flatMap((e) => (Array.isArray(e?.result) ? e.result : [])))
+          ];
+          if (stillUnanswered.length) {
+            const more = stillUnanswered.length > 3 ? ` +${stillUnanswered.length - 3} more` : "";
+            const detail = `Please answer: ${stillUnanswered.slice(0, 3).map((q) => `“${q}”`).join(", ")}${more}.`;
             await broadcastAutoApplyProgress(targetTabId, {
               running: false,
-              completed: true,
-              stage: "completed",
-              applicationId: submittedApp?.id || null,
-              application: submittedApp,
-              stepLabel: "✅ Application Submitted!",
-              detail: `Auto-clicked Submit for ${jobMeta.company} — logged as Applied just now.`
+              completed: false,
+              stage: "needs_review",
+              applicationId: app?.id || null,
+              stepLabel: `❓ Answer ${stillUnanswered.length} Yes/No question(s)`,
+              detail
             });
-
-            chrome.action.setBadgeText({ text: "✓", tabId: targetTabId }).catch(() => {});
-            chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId: targetTabId }).catch(() => {});
-
-            return { ok: true, submitted: true, application: submittedApp };
+            return {
+              ok: false,
+              submitted: false,
+              stillHasErrors: true,
+              unansweredQuestions: stillUnanswered,
+              validationErrors: [detail]
+            };
           }
 
-          if (postRes.outcome === "otp" || postSubmit.otpChallenge?.detected) {
+          await broadcastAutoApplyProgress(targetTabId, {
+            running: true,
+            completed: false,
+            stage: "submitting",
+            applicationId: app?.id || null,
+            stepLabel: allowFinalSubmit ? "🚀 Field Fixed — Auto-Clicking Submit..." : "➡️ Field Fixed — Continuing...",
+            detail: allowFinalSubmit
+              ? "Submitting your completed application & verifying confirmation..."
+              : "Moving to the next step. Auto-submit is off, so Jobify stops before the final Submit."
+          });
+
+          const preScreen = await inspectTabFrames(targetTabId, jobMeta);
+          const navExec = await executeAdapterAcrossTab(targetTabId, "clickWizardNextOrSubmit", [
+            { allowFinalSubmit }
+          ]);
+          const actions = (navExec || []).map((e) => e?.result).filter(Boolean);
+          const submitAct = actions.find((a) => a.action === "submit");
+          const nextAct = actions.find((a) => a.action === "next");
+
+          if (submitAct) {
+            const postRes = await waitForPostSubmitOutcome(
+              targetTabId,
+              preScreen,
+              jobMeta,
+              Boolean(submitAct.hadHtml5Invalid)
+            );
+            const postSubmit = postRes.screen || (await inspectTabFrames(targetTabId, jobMeta));
+
+            if (postRes.outcome === "confirmed" || postSubmit.isSubmittedConfirmation) {
+              await executeAdapterAcrossTab(targetTabId, "clearHumanAssistHighlights", []).catch(() => {});
+              const nowIso = new Date().toISOString();
+              const submittedApp = await upsertApplication({
+                ...(app?.id ? { id: app.id } : {}),
+                company: jobMeta.company,
+                role: jobMeta.title,
+                location: jobMeta.location,
+                ats: jobMeta.ats,
+                url: app?.url || postSubmit.url || tabUrl,
+                currentTabUrl: postSubmit.url || tabUrl,
+                status: "Applied",
+                pipelineStage: "submitted",
+                stepLabel: "Submitted",
+                detail: `Submitted via ${jobMeta.ats} · Auto-submitted right after your quick field input`,
+                appliedAt: nowIso,
+                workerTabId: null,
+                errorFields: [],
+                validationErrors: []
+              });
+
+              await broadcastAutoApplyProgress(targetTabId, {
+                running: false,
+                completed: true,
+                stage: "completed",
+                applicationId: submittedApp?.id || null,
+                application: submittedApp,
+                stepLabel: "✅ Application Submitted!",
+                detail: `Auto-clicked Submit for ${jobMeta.company} — logged as Applied just now.`
+              });
+
+              chrome.action.setBadgeText({ text: "✓", tabId: targetTabId }).catch(() => {});
+              chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId: targetTabId }).catch(() => {});
+
+              return { ok: true, submitted: true, application: submittedApp };
+            }
+
+            if (postRes.outcome === "otp" || postSubmit.otpChallenge?.detected) {
+              runFullAutoApplyWorkflow(targetTabId, {
+                silentBackground: false,
+                applicationId: app?.id || null,
+                autoSubmit: true,
+                tailorResume: false,
+                jobMeta
+              }).catch(() => {});
+              return { ok: true, submitted: false, resumedOtp: true };
+            }
+
+            const remErr = postSubmit.validationErrors?.[0] || "Portal still shows a validation message — check highlighted field.";
+            await broadcastAutoApplyProgress(targetTabId, {
+              running: false,
+              completed: false,
+              stage: "needs_review",
+              applicationId: app?.id || null,
+              stepLabel: "⚠️ Portal Requested Additional Check",
+              detail: remErr
+            });
+            return {
+              ok: false,
+              submitted: false,
+              stillHasErrors: true,
+              validationErrors: postSubmit.validationErrors || [remErr]
+            };
+          }
+
+          if (nextAct) {
+            await executeAdapterAcrossTab(targetTabId, "clearHumanAssistHighlights", []).catch(() => {});
+            await waitForTabSettle(targetTabId, 900, 5000);
             runFullAutoApplyWorkflow(targetTabId, {
               silentBackground: false,
               applicationId: app?.id || null,
-              autoSubmit: true,
+              autoSubmit: allowFinalSubmit,
               tailorResume: false,
               jobMeta
             }).catch(() => {});
-            return { ok: true, submitted: false, resumedOtp: true };
+            return { ok: true, submitted: false, advancedStep: true };
           }
 
-          const remErr = postSubmit.validationErrors?.[0] || "Portal still shows a validation message — check highlighted field.";
           await broadcastAutoApplyProgress(targetTabId, {
             running: false,
             completed: false,
             stage: "needs_review",
             applicationId: app?.id || null,
-            stepLabel: "⚠️ Portal Requested Additional Check",
-            detail: remErr
+            stepLabel: "⚠️ Ready to Submit",
+            detail: "Click the portal's Submit button if visible."
           });
-          return {
-            ok: false,
-            submitted: false,
-            stillHasErrors: true,
-            validationErrors: postSubmit.validationErrors || [remErr]
-          };
+          return { ok: false, submitted: false, error: "No active Submit button detected on page." };
+        } finally {
+          humanFixResumeTabs.delete(targetTabId);
         }
-
-        if (nextAct) {
-          await executeAdapterAcrossTab(targetTabId, "clearHumanAssistHighlights", []).catch(() => {});
-          await waitForTabSettle(targetTabId, 900, 5000);
-          runFullAutoApplyWorkflow(targetTabId, {
-            silentBackground: false,
-            applicationId: app?.id || null,
-            autoSubmit: true,
-            tailorResume: false,
-            jobMeta
-          }).catch(() => {});
-          return { ok: true, submitted: false, advancedStep: true };
-        }
-
-        await broadcastAutoApplyProgress(targetTabId, {
-          running: false,
-          completed: false,
-          stage: "needs_review",
-          applicationId: app?.id || null,
-          stepLabel: "⚠️ Ready to Submit",
-          detail: "Click the portal's Submit button if visible."
-        });
-        return { ok: false, submitted: false, error: "No active Submit button detected on page." };
       }
 
       case "STOP_FULL_AUTO_APPLY": {

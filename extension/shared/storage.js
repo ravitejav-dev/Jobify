@@ -141,11 +141,25 @@ export async function ensureInitialized() {
   return { ...existing, ...patch };
 }
 
+// The companion server receives the Gemini key and Gmail app password, so it
+// must stay on this machine. Any non-loopback URL falls back to the default.
+export function sanitizeCompanionServerUrl(url) {
+  const raw = String(url || "");
+  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?\/?$/.test(raw)) {
+    return DEFAULT_SETTINGS.companionServerUrl;
+  }
+  return raw.replace(/\/$/, "");
+}
+
 export async function getAllState() {
   const raw = await ensureInitialized();
+  const storedSettings = raw[KEYS.SETTINGS];
   return {
     profile: raw[KEYS.PROFILE],
-    settings: raw[KEYS.SETTINGS],
+    // Sanitized on read too, so a URL saved before this rule existed is never used.
+    settings: storedSettings
+      ? { ...storedSettings, companionServerUrl: sanitizeCompanionServerUrl(storedSettings.companionServerUrl) }
+      : storedSettings,
     credentials: raw[KEYS.CREDENTIALS],
     savedAnswers: raw[KEYS.SAVED_ANSWERS],
     applications: raw[KEYS.APPLICATIONS],
@@ -165,13 +179,7 @@ export async function updateProfile(nextProfile) {
 export async function updateSettings(partialSettings) {
   const state = await getAllState();
   const merged = { ...state.settings, ...partialSettings };
-  // The companion server receives the Gemini key and Gmail app password, so it
-  // must stay on this machine. Refuse any non-loopback URL.
-  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?\/?$/.test(String(merged.companionServerUrl || ""))) {
-    merged.companionServerUrl = DEFAULT_SETTINGS.companionServerUrl;
-  } else {
-    merged.companionServerUrl = merged.companionServerUrl.replace(/\/$/, "");
-  }
+  merged.companionServerUrl = sanitizeCompanionServerUrl(merged.companionServerUrl);
   await chrome.storage.local.set({ [KEYS.SETTINGS]: merged });
   return merged;
 }
@@ -459,7 +467,9 @@ export async function restoreStateBackup(backup = {}) {
     patch[KEYS.PROFILE] = { ...current.profile, ...backup.profile };
   }
   if (backup.settings && typeof backup.settings === "object") {
-    patch[KEYS.SETTINGS] = { ...current.settings, ...backup.settings };
+    const restored = { ...current.settings, ...backup.settings };
+    restored.companionServerUrl = sanitizeCompanionServerUrl(restored.companionServerUrl);
+    patch[KEYS.SETTINGS] = restored;
   }
   if (backup.credentials && typeof backup.credentials === "object") {
     patch[KEYS.CREDENTIALS] = { ...current.credentials, ...backup.credentials };

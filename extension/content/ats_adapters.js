@@ -1038,21 +1038,107 @@
     return false;
   }
 
-  // Deterministic binary Yes/No polarity classifier when options are strictly ["Yes", "No"] and AI is offline or timed out
   // Yes/No questions the deterministic fallback could not classify. They are left
   // blank (never guessed "Yes") and auto-submit pauses so the user answers them.
+  // Each label keeps the element it came from so "Open & Fix" can point straight at it.
   const UNRESOLVED_YESNO_QUESTIONS = new Set();
+  const UNRESOLVED_YESNO_ANCHORS = new Map();
+  const YESNO_QUESTION_WRAPPER_SELECTOR =
+    "fieldset, [role='radiogroup'], [role='group'], .field, .form-group, .application-question, [data-automation-id*='formField'], .ashby-application-form-field-entry, [class*='fieldEntry']";
 
+  function cleanYesNoLabel(labelRaw) {
+    return String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+  }
+
+  // True once the question the anchor belongs to has any option chosen.
+  function isYesNoQuestionAnswered(anchor) {
+    if (!anchor) return false;
+    if (anchor.tagName === "SELECT") return Boolean(anchor.value) && anchor.selectedIndex > 0;
+    if (anchor.tagName === "INPUT" && (anchor.type === "radio" || anchor.type === "checkbox")) {
+      const scope = anchor.getRootNode?.() || document;
+      const group = anchor.name
+        ? Array.from(scope.querySelectorAll(`input[type='${anchor.type}'][name="${CSS.escape(anchor.name)}"]`))
+        : Array.from(
+            (anchor.closest(YESNO_QUESTION_WRAPPER_SELECTOR) || anchor.parentElement || anchor).querySelectorAll(
+              `input[type='${anchor.type}']`
+            )
+          );
+      return group.some((r) => r.checked);
+    }
+    if (anchor.tagName === "INPUT" || anchor.tagName === "BUTTON" || anchor.getAttribute?.("role") === "combobox") {
+      if (hasComboboxSelection(anchor)) return true;
+      if (anchor.getAttribute?.("role") === "combobox" && anchor.tagName !== "INPUT") {
+        const shown = (anchor.innerText || "").replace(/\s+/g, " ").trim();
+        if (shown && !/^select\b|^please\s+select\b|^choose\b|^none$|^--/i.test(shown)) return true;
+      }
+      if (anchor.tagName === "INPUT" || anchor.tagName === "BUTTON") return false;
+    }
+    // ARIA radio groups and Yes/No pill buttons: any option marked as chosen.
+    const opts = anchor.querySelectorAll?.(
+      "[role='radio'], [role='option'], [role='checkbox'], button, [role='button'], input[type='radio'], input[type='checkbox']"
+    );
+    return Array.from(opts || []).some((o) => o.checked || isCustomOptionSelected(o));
+  }
+
+  // React and Workday re-render questions, which detaches the stored element. Find the
+  // live control with the same label again; null means the question left the page.
+  function findYesNoAnchorByLabel(label) {
+    const controls = queryAllDeep(
+      document,
+      "input[type='radio'], input[type='checkbox'], select, [role='radiogroup'], [role='combobox'], button[aria-haspopup='listbox']"
+    );
+    for (const el of controls) {
+      if (el.closest?.("#jobify-copilot-host, #jobify-assist-callout")) continue;
+      if (cleanYesNoLabel(getFieldContext(el)?.primaryLabel) === label) return el;
+    }
+    try {
+      const { ariaRadioGroups, buttonChoiceGroups } = scanCustomInteractiveGroups(document);
+      for (const grp of [...ariaRadioGroups, ...buttonChoiceGroups]) {
+        if (cleanYesNoLabel(grp.label) === label) return grp.container;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function liveYesNoAnchor(label) {
+    let anchor = UNRESOLVED_YESNO_ANCHORS.get(label) || null;
+    if (anchor && !anchor.isConnected) {
+      anchor = findYesNoAnchorByLabel(label);
+      if (anchor) UNRESOLVED_YESNO_ANCHORS.set(label, anchor);
+      else {
+        UNRESOLVED_YESNO_QUESTIONS.delete(label);
+        UNRESOLVED_YESNO_ANCHORS.delete(label);
+      }
+    }
+    return anchor;
+  }
+
+  // Questions that are still blank right now. One the user has since answered drops
+  // out, so callers can re-check before submitting without running another fill pass.
   function getUnresolvedYesNoQuestions() {
-    return [...UNRESOLVED_YESNO_QUESTIONS];
+    return [...UNRESOLVED_YESNO_QUESTIONS].filter((label) => {
+      const hadAnchor = Boolean(UNRESOLVED_YESNO_ANCHORS.get(label));
+      const anchor = liveYesNoAnchor(label);
+      if (!anchor) return !hadAnchor && UNRESOLVED_YESNO_QUESTIONS.has(label);
+      return !isYesNoQuestionAnswered(anchor);
+    });
+  }
+
+  // Still-blank questions with the element to highlight, for the human-assist watcher.
+  function getUnresolvedYesNoTargets() {
+    return getUnresolvedYesNoQuestions()
+      .map((label) => ({ label, anchor: UNRESOLVED_YESNO_ANCHORS.get(label) || null }))
+      .filter((t) => t.anchor && t.anchor.isConnected);
   }
 
   function clearUnresolvedYesNoQuestions() {
     UNRESOLVED_YESNO_QUESTIONS.clear();
+    UNRESOLVED_YESNO_ANCHORS.clear();
     return true;
   }
 
-  function resolveBinaryYesNoFallback(labelRaw, profile = {}) {
+  // Deterministic binary Yes/No polarity classifier when options are strictly ["Yes", "No"] and AI is offline or timed out
+  function resolveBinaryYesNoFallback(labelRaw, profile = {}, anchorEl = null) {
     const q = String(labelRaw || "").toLowerCase();
     const eeo = profile?.workAuthAndEEO || {};
     if (!q) return null;
@@ -1071,8 +1157,12 @@
     }
     // Unknown question (e.g. "Do you have a PhD?", "Willing to relocate?"): guessing
     // "Yes" could submit a false attestation. Leave it for the user instead.
-    const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
-    if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+    const cleanLabel = cleanYesNoLabel(labelRaw);
+    if (cleanLabel) {
+      UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      // askAiToPickOption reports the same label without an element; keep the anchored one.
+      if (anchorEl || !UNRESOLVED_YESNO_ANCHORS.has(cleanLabel)) UNRESOLVED_YESNO_ANCHORS.set(cleanLabel, anchorEl);
+    }
     return null;
   }
 
@@ -1700,7 +1790,7 @@
       }
 
       if (!candidates && isBinaryYesNoOptionList(optionLabels)) {
-        candidates = resolveBinaryYesNoFallback(ctx.primaryLabel || ctx.fullLabel, profile || {});
+        candidates = resolveBinaryYesNoFallback(ctx.primaryLabel || ctx.fullLabel, profile || {}, comboEl);
       }
 
       const chosen = findMatchingOptionElement(optionEls, candidates);
@@ -4265,7 +4355,7 @@
         desired = await askAiToPickOption(grp.label, optTexts, jobMeta, profile);
       }
       if (!desired && isBinYesNo) {
-        desired = resolveBinaryYesNoFallback(grp.label, profile);
+        desired = resolveBinaryYesNoFallback(grp.label, profile, grp.container);
       }
       if (!desired || desired.skip) continue;
       const wrappers = grp.options.map((o) => ({ el: o.el, innerText: o.text }));
@@ -5748,7 +5838,7 @@
             desired = await askAiToPickOption(ctx.primaryLabel, radioOptTexts, meta, profile);
           }
           if (!desired && isBinYesNo) {
-            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile);
+            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, el);
           }
           if (desired && !desired.skip) {
             const chosenWrap = findMatchingOptionElement(radioWrappers, desired);
@@ -5784,7 +5874,7 @@
               desired = await askAiToPickOption(cbGroup.groupCtx.primaryLabel, cbOptTexts, meta, profile);
             }
             if (!desired && isBinYesNo) {
-              desired = resolveBinaryYesNoFallback(cbGroup.groupCtx.primaryLabel, profile);
+              desired = resolveBinaryYesNoFallback(cbGroup.groupCtx.primaryLabel, profile, el);
             }
             if (desired && !desired.skip) {
               const chosen = findMatchingOptionElement(wrappers, desired);
@@ -5841,7 +5931,7 @@
             desired = await askAiToPickOption(ctx.primaryLabel, validOpts, meta, profile);
           }
           if (!desired && isBinYesNo) {
-            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile);
+            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, el);
           }
           if (!desired) continue;
           if (sequentialOneByOne) {
@@ -6708,6 +6798,21 @@
       });
     };
 
+    // Yes/No questions Jobify refused to guess come first: only the user can answer them.
+    for (const { label, anchor } of getUnresolvedYesNoTargets()) {
+      const wrap = anchor.closest?.(YESNO_QUESTION_WRAPPER_SELECTOR) || anchor;
+      addTarget(anchor, wrap, label, "Jobify won't guess this answer. Please choose it yourself", 0, "yesno");
+      // The same question's other options must not show up again as separate blockers.
+      if (anchor.tagName === "INPUT" && anchor.type === "radio" && anchor.name) seenRadioNames.add(anchor.name);
+      if (anchor.tagName === "INPUT" && anchor.type === "checkbox") {
+        const scope = anchor.getRootNode?.() || doc;
+        const siblings = anchor.name
+          ? Array.from(scope.querySelectorAll(`input[type='checkbox'][name="${CSS.escape(anchor.name)}"]`))
+          : Array.from(wrap.querySelectorAll?.("input[type='checkbox']") || []);
+        if (siblings.length <= 3) siblings.forEach((cb) => seenEls.add(cb));
+      }
+    }
+
     const controls = queryAllDeep(
       doc,
       "input, select, textarea, [role='combobox'], [role='radiogroup'], [role='checkbox']"
@@ -7024,6 +7129,7 @@
     const isSingleTargetResolved = (t) => {
       const el = t.el;
       if (!el || !el.isConnected) return true;
+      if (t.kind === "yesno") return isYesNoQuestionAnswered(el);
       if (t.kind === "file" || el.type === "file") {
         return Boolean(el.files && el.files.length > 0);
       }
@@ -7161,10 +7267,20 @@
       }
     };
 
+    // ARIA radios and Yes/No pill buttons change on click without input/change events.
+    // Re-check shortly after, once the page has updated aria-checked / selected state.
+    let clickTimer = null;
+    const onClick = (e) => {
+      if (e.target?.closest?.("#jobify-assist-callout, #jobify-copilot-host")) return;
+      if (clickTimer) clearTimeout(clickTimer);
+      clickTimer = setTimeout(() => evaluateProgress("change"), 150);
+    };
+
     document.addEventListener("input", onInput, true);
     document.addEventListener("change", onChange, true);
     document.addEventListener("focusout", onFocusOut, true);
     document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("click", onClick, true);
 
     renderHumanAssistCallout({
       primaryTarget: primary,
@@ -7176,10 +7292,12 @@
 
     const cleanup = () => {
       if (settleTimer) clearTimeout(settleTimer);
+      if (clickTimer) clearTimeout(clickTimer);
       document.removeEventListener("input", onInput, true);
       document.removeEventListener("change", onChange, true);
       document.removeEventListener("focusout", onFocusOut, true);
       document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("click", onClick, true);
     };
 
     window.__JOBIFY_HUMAN_ASSIST_WATCHER__ = {
