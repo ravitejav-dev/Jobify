@@ -21,7 +21,8 @@ export const STORAGE_KEYS = {
   AUTOPILOT_QUEUE: "jobify_autopilot_queue",
   AUTOPILOT_LOGS: "jobify_autopilot_logs",
   INTERVIEW_PREPS: "jobify_interview_preps",
-  AUTO_APPLY_SESSION: "jobify_auto_apply_session"
+  AUTO_APPLY_SESSION: "jobify_auto_apply_session",
+  GEMINI_KEY_HEALTH: "jobify_gemini_key_health"
 };
 const KEYS = STORAGE_KEYS;
 
@@ -168,7 +169,9 @@ export async function getAllState() {
     coverLetters: raw[KEYS.COVER_LETTERS],
     interviewPreps: raw[KEYS.INTERVIEW_PREPS] || [],
     autopilotQueue: raw[KEYS.AUTOPILOT_QUEUE],
-    autopilotLogs: raw[KEYS.AUTOPILOT_LOGS]
+    autopilotLogs: raw[KEYS.AUTOPILOT_LOGS],
+    // { state: "ok" | "rejected" | "unknown", message, checkedAt } from the last Gemini call.
+    geminiKeyHealth: raw[KEYS.GEMINI_KEY_HEALTH] || null
   };
 }
 
