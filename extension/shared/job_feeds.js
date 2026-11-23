@@ -1831,7 +1831,8 @@ async function fetchDiceLiveJobs() {
       const title = decodeBasicHtmlEntities(win.match(/"title":"([^"]+)"/)?.[1] || "");
       const company = decodeBasicHtmlEntities(win.match(/"companyName":"([^"]+)"/)?.[1] || "Dice Tech Partner");
       const locRaw = decodeBasicHtmlEntities(win.match(/"jobLocation":\{"displayName":"([^"]+)"/)?.[1] || "United States");
-      const compensation = decodeBasicHtmlEntities(win.match(/"salary":"([^"]+)"/)?.[1] || "");
+      // React Server Components escape a leading "$" as "$$" ("$$55 - $62 per hour").
+      const compensation = decodeBasicHtmlEntities(win.match(/"salary":"([^"]+)"/)?.[1] || "").replace(/^\$\$/, "$");
       if (!title || !ENG_TITLE_RE.test(title) || NON_ENG_EXCLUDE_RE.test(title) || !isUsOrRemoteLoc(locRaw)) continue;
       seen.add(url);
       const uuid = url.split("/").pop() || `${out.length}`;
