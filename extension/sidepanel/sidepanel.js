@@ -9,6 +9,39 @@ function notifyCopied(label) {
   }, 2000);
 }
 
+// navigator.clipboard rejects when the panel isn't focused, so fall back to execCommand
+// and only show "Copied" when one of them actually worked.
+function legacyCopy(value) {
+  const ta = document.createElement("textarea");
+  ta.value = value;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:-1000px;left:-1000px;opacity:0;";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch (_) {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
+
+async function copyText(text, label) {
+  const value = String(text ?? "");
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(value);
+    ok = true;
+  } catch (_) {
+    ok = legacyCopy(value);
+  }
+  if (ok) notifyCopied(label);
+  else setLiveStatus(`⚠️ Couldn't copy ${label}. Click inside the panel and try again.`);
+  return ok;
+}
+
 function esc(s) {
   return String(s ?? "")
     .replace(/&/g, "&amp;")
@@ -34,13 +67,16 @@ function renderVaultContent(state) {
   const creds = state.credentials || {};
   const hasPortalPw = Boolean(creds.portalPassword);
 
+  // Skip blank parts so an empty profile doesn't produce "undefined, undefined undefined".
+  const cityLine = [p.city, [p.stateCode, p.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+
   // Tuple format: [label, copyValue, displayValue]
   const fields = [
     ["First Name", p.firstName, p.firstName],
     ["Last Name", p.lastName, p.lastName],
     ["Email", p.email, p.email],
     ["Phone", p.phone, p.phone],
-    ["Location", `${p.city}, ${p.stateCode} ${p.postalCode}`, `${p.city}, ${p.stateCode} ${p.postalCode}`],
+    ["Location", cityLine, cityLine],
     ["LinkedIn", p.linkedin, p.linkedin],
     ["GitHub", p.github, p.github],
     ["Portfolio", p.portfolio, p.portfolio],
@@ -69,8 +105,7 @@ function renderVaultContent(state) {
         setLiveStatus(`⚠️ Set ${k} in Hub Vault first.`);
         return;
       }
-      navigator.clipboard.writeText(rawVal);
-      notifyCopied(k);
+      copyText(rawVal, k);
     });
   });
 
@@ -79,9 +114,13 @@ function renderVaultContent(state) {
     .map(
       (w, idx) => `
       <div class="exp-block">
-        <div style="font-size:12px;font-weight:800;color:#0f172a;">${esc(w.company)}</div>
-        <div style="font-size:10.5px;color:#64748b;margin-bottom:6px;">${esc(w.title)} (${esc(w.startDateDisplay)} – ${esc(w.endDateDisplay)})</div>
-        <button class="btn sec sp-exp-copy" data-idx="${idx}" style="width:100%;">📋 Copy Bullets</button>
+        <div class="blk-head">
+          <div class="blk-main">
+            <div class="blk-title">${esc(w.company)}</div>
+            <div class="blk-sub">${esc(w.title)} (${esc(w.startDateDisplay)} – ${esc(w.endDateDisplay)})</div>
+          </div>
+          <button class="btn sec sm sp-exp-copy" data-idx="${idx}">Copy Bullets</button>
+        </div>
       </div>
     `
     )
@@ -91,8 +130,7 @@ function renderVaultContent(state) {
     b.addEventListener("click", () => {
       const w = state.profile.workExperience[Number(b.dataset.idx)];
       const txt = (w.highlights || []).map((h) => `• ${h}`).join("\n");
-      navigator.clipboard.writeText(txt);
-      notifyCopied(`${w.company} bullets`);
+      copyText(txt, `${w.company} bullets`);
     });
   });
 
@@ -101,9 +139,11 @@ function renderVaultContent(state) {
     .map(
       (sa, idx) => `
       <div class="sa-block">
-        <div style="font-size:11px;font-weight:800;color:#0f766e;margin-bottom:3px;">${esc(sa.questionLabel)}</div>
-        <div style="font-size:11px;color:#334155;margin-bottom:6px;line-height:1.4;">${esc(sa.answer)}</div>
-        <button class="btn sec sp-sa-copy" data-idx="${idx}" style="width:100%;">📋 Copy Answer</button>
+        <div class="blk-head">
+          <div class="blk-main blk-title">${esc(sa.questionLabel)}</div>
+          <button class="btn sec sm sp-sa-copy" data-idx="${idx}">Copy Answer</button>
+        </div>
+        <div class="sa-answer">${esc(sa.answer)}</div>
       </div>
     `
     )
@@ -112,8 +152,7 @@ function renderVaultContent(state) {
   saList.querySelectorAll(".sp-sa-copy").forEach((b) => {
     b.addEventListener("click", () => {
       const sa = state.savedAnswers[Number(b.dataset.idx)];
-      navigator.clipboard.writeText(sa?.answer || "");
-      notifyCopied("Saved Answer");
+      copyText(sa?.answer || "", "Saved Answer");
     });
   });
 }
@@ -135,14 +174,14 @@ async function initSidePanel() {
     const tab = await getActiveTab();
     if (!tab?.id) return setLiveStatus("⚠️ Focus a job tab first.");
     const autoSub = currentState.settings?.autoSubmitEnabled !== false;
-    setLiveStatus(autoSub ? "🚀 Tailoring, filling & auto-submitting..." : "🚀 Tailoring & filling for review...");
+    setLiveStatus(autoSub ? "Tailoring, filling & auto-submitting..." : "Tailoring & filling for review...");
     const r = await chrome.runtime
       .sendMessage({
         type: "START_FULL_AUTO_APPLY",
         payload: { tabId: tab.id, options: { autoSubmit: autoSub, tailorResume: true } }
       })
       .catch(() => null);
-    setLiveStatus(r?.ok ? "🚀 Running on active tab!" : `⚠️ ${r?.error || "Failed"}`);
+    setLiveStatus(r?.ok ? "Running on active tab!" : `⚠️ ${r?.error || "Failed"}`);
   });
 
   document.getElementById("sp-fast-auto")?.addEventListener("click", async () => {
@@ -162,7 +201,7 @@ async function initSidePanel() {
   document.getElementById("sp-fill-only")?.addEventListener("click", async () => {
     const tab = await getActiveTab();
     if (!tab?.id) return setLiveStatus("⚠️ Focus a job tab first.");
-    setLiveStatus("⏳ Filling current screen...");
+    setLiveStatus("Filling current screen...");
     const r = await chrome.runtime
       .sendMessage({
         type: "RUN_TAB_AUTOFILL",

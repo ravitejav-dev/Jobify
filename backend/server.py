@@ -3520,683 +3520,1415 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jobify AI — Autonomous Job Discovery, ATS Resume Tailoring &amp; Background Auto-Apply</title>
+  <title>Jobify — Find, tailor &amp; apply on autopilot</title>
   <style>
+    /* Jobify Design System v2 ("Clean Pro") */
     :root {
-      --bg: #ffffff;
-      --sidebar: #f8fafc;
-      --card: #ffffff;
-      --card-hover: #f8faff;
-      --border: #e2e8f0;
-      --border-strong: #cbd5e1;
-      --text: #0f172a;
-      --muted: #64748b;
-      --accent: #4f46e5;
-      --accent-2: #06b6d4;
-      --green: #059669;
-      --amber: #d97706;
+      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", "Adwaita Sans", Roboto, "Helvetica Neue", Arial, "Noto Sans", system-ui, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #f9fafb;
+      --surface-3: #f3f4f6;
+      --border: #e5e7eb;
+      --border-strong: #d1d5db;
+      --text: #0b1220;
+      --text-2: #374151;
+      --muted: #6b7280;
+      --faint: #9ca3af;
+
+      --brand: #4f46e5; --brand-hover: #4338ca; --brand-soft: #eef2ff; --brand-border: #c7d2fe;
+      --brand-ring: rgba(79, 70, 229, 0.18);
+      --brand-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #06b6d4 100%);
+
+      --success: #047857; --success-solid: #059669; --success-soft: #ecfdf5; --success-border: #a7f3d0;
+      --warning: #b45309; --warning-solid: #d97706; --warning-soft: #fffbeb; --warning-border: #fde68a;
+      --danger: #b91c1c; --danger-solid: #dc2626; --danger-soft: #fef2f2; --danger-border: #fecaca;
+      --info: #0369a1; --info-solid: #0284c7; --info-soft: #f0f9ff; --info-border: #bae6fd;
+
+      --r-sm: 8px; --r-md: 10px; --r-lg: 14px; --r-xl: 18px; --r-full: 999px;
+      --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+      --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
+      --shadow-md: 0 8px 24px -6px rgba(16, 24, 40, 0.12), 0 2px 6px rgba(16, 24, 40, 0.05);
+      --shadow-lg: 0 24px 48px -12px rgba(16, 24, 40, 0.22);
+      --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+      --focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px rgba(79, 70, 229, 0.6);
+
+      --header-h: 60px;
+      --nav-h: 55px;
+      --page-max: 1280px;
+      --gutter: 32px;
+
+      /* Aliases used by inline styles inside the view templates */
+      --card: var(--surface);
+      --accent: var(--brand);
+      --green: var(--success-solid);
+      --amber: var(--warning-solid);
       --purple: #7c3aed;
-      --glow-indigo: 0 12px 32px -10px rgba(79, 70, 229, 0.16);
-      --glow-card: 0 8px 24px -12px rgba(15, 23, 42, 0.07);
+
+      /* Icon masks (Lucide, 24px grid) */
+      --i-refresh: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8'/%3E%3Cpath d='M21 3v5h-5'/%3E%3Cpath d='M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16'/%3E%3Cpath d='M8 16H3v5'/%3E%3C/svg%3E");
+      --i-sparkles: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z'/%3E%3Cpath d='M20 3v4'/%3E%3Cpath d='M22 5h-4'/%3E%3C/svg%3E");
+      --i-puzzle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19.44 7.85c-.05.32.06.65.29.88l1.57 1.57c.47.47.7 1.09.7 1.7s-.23 1.23-.7 1.7l-1.61 1.61a.98.98 0 0 1-.84.28c-.47-.07-.8-.48-.97-.93a2.5 2.5 0 1 0-3.21 3.21c.45.17.86.5.93.97a.98.98 0 0 1-.28.84l-1.61 1.61a2.4 2.4 0 0 1-1.7.7 2.4 2.4 0 0 1-1.7-.7l-1.57-1.57a1.03 1.03 0 0 0-.88-.29c-.49.07-.84.5-1.02.97a2.5 2.5 0 1 1-3.24-3.24c.46-.18.9-.53.97-1.02a1.03 1.03 0 0 0-.29-.88L2.7 13.7A2.4 2.4 0 0 1 2 12c0-.62.24-1.23.7-1.7l1.53-1.53c.24-.24.58-.35.92-.3.51.08.88.53 1.07 1.01a2.5 2.5 0 1 0 3.26-3.26c-.48-.2-.93-.56-1.01-1.07-.05-.34.06-.68.3-.92L10.3 2.7A2.4 2.4 0 0 1 12 2c.62 0 1.23.24 1.7.7l1.57 1.57c.23.23.56.34.88.29.49-.07.84-.5 1.02-.97a2.5 2.5 0 1 1 3.24 3.24c-.46.18-.9.53-.97 1.02Z'/%3E%3C/svg%3E");
+      --i-zap: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z'/%3E%3C/svg%3E");
+      --i-stop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6' y='6' width='12' height='12' rx='2'/%3E%3C/svg%3E");
+      --i-receipt: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z'/%3E%3Cpath d='M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8'/%3E%3Cpath d='M12 17.5v-11'/%3E%3C/svg%3E");
+      --i-pin: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 10c0 4.99-5.54 10.19-7.4 11.8a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0'/%3E%3Ccircle cx='12' cy='10' r='3'/%3E%3C/svg%3E");
+      --i-cap: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.42 10.92a1 1 0 0 0-.02-1.84L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z'/%3E%3Cpath d='M22 10v6'/%3E%3Cpath d='M6 12.5V16a6 3 0 0 0 12 0v-3.5'/%3E%3C/svg%3E");
+      --i-cash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='20' height='12' x='2' y='6' rx='2'/%3E%3Ccircle cx='12' cy='12' r='2'/%3E%3Cpath d='M6 12h.01M18 12h.01'/%3E%3C/svg%3E");
+      --i-clock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 6v6l4 2'/%3E%3C/svg%3E");
+      --i-briefcase: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16'/%3E%3Crect width='20' height='14' x='2' y='6' rx='2'/%3E%3C/svg%3E");
+      --i-chart: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20V10'/%3E%3Cpath d='M18 20V4'/%3E%3Cpath d='M6 20v-4'/%3E%3C/svg%3E");
+      --i-home: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8'/%3E%3Cpath d='M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E");
+      --i-shield: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E");
+      --i-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+      --i-alert: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E");
+      --i-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E");
+      --i-upload: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/%3E%3Cpath d='m17 8-5-5-5 5'/%3E%3Cpath d='M12 3v12'/%3E%3C/svg%3E");
+      --i-download: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3Cpath d='M12 15V3'/%3E%3C/svg%3E");
+      --i-eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+      --i-external: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10'/%3E%3Cpath d='M7 17 17 7'/%3E%3C/svg%3E");
+      --i-save: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z'/%3E%3Cpath d='M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7'/%3E%3Cpath d='M7 3v4a1 1 0 0 0 1 1h7'/%3E%3C/svg%3E");
+      --i-mail: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='20' height='16' x='2' y='4' rx='2'/%3E%3Cpath d='m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7'/%3E%3C/svg%3E");
+      --i-key: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4'/%3E%3Cpath d='m21 2-9.6 9.6'/%3E%3Ccircle cx='7.5' cy='15.5' r='5.5'/%3E%3C/svg%3E");
+      --i-user: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2'/%3E%3Ccircle cx='12' cy='7' r='4'/%3E%3C/svg%3E");
+      --i-link: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E");
+      --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+      --chevron-brand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f46e5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     }
-    * { box-sizing: border-box; }
+
+    /* ---------- Base ---------- */
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
     body {
       margin: 0;
-      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #ffffff;
-      color: var(--text);
       min-height: 100vh;
       display: flex;
       flex-direction: column;
-      font-variant-numeric: tabular-nums;
+      background: #ffffff; /* keep white: the app background (--bg) is painted on .app-shell */
+      color: var(--text-2);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
     }
-    header {
-      position: sticky;
-      top: 0;
-      z-index: 60;
-      background: rgba(255, 255, 255, 0.94);
-      backdrop-filter: blur(18px);
-      border-bottom: 1px solid #e2e8f0;
-      box-shadow: 0 4px 20px -12px rgba(79, 70, 229, 0.1);
-      padding: 12px 26px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 14px;
+    ::selection { background: #c7d2fe; color: var(--text); }
+    button, input, select, textarea { font-family: inherit; }
+    a { color: var(--brand); text-underline-offset: 2px; }
+    a:hover { color: var(--brand-hover); }
+    strong, b { font-weight: 600; }
+    code { font-family: var(--font-mono); font-size: 12.5px; }
+    h1, h2, h3 { color: var(--text); }
+    :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background-color: #d1d5db; border-radius: var(--r-full); border: 2px solid transparent; background-clip: content-box; }
+    ::-webkit-scrollbar-thumb:hover { background-color: var(--faint); }
+    .sr-only {
+      position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
     }
-    .brand { display: flex; align-items: center; gap: 13px; }
-    .brand-logo {
-      width: 38px; height: 38px; border-radius: 12px;
-      background: linear-gradient(135deg, #4f46e5 0%, #6366f1 55%, #06b6d4 100%);
-      display: flex; align-items: center; justify-content: center;
-      font-weight: 900; font-size: 18px; color: #ffffff;
-      box-shadow: 0 6px 16px -4px rgba(79, 70, 229, 0.42);
-      letter-spacing: -0.5px;
+    .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+    /* Icons: inline SVG (<use>) and CSS-mask icons (persist when JS rewrites a label) */
+    .nav-ic, .btn-ic, .ui-ic {
+      width: 16px; height: 16px; flex: none;
+      fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
     }
-    .brand-title { font-size: 17px; font-weight: 800; letter-spacing: -0.35px; color: #0f172a; display: flex; align-items: center; gap: 8px; }
-    .brand-futuristic-tag {
-      font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
-      padding: 2px 8px; border-radius: 999px;
-      background: linear-gradient(135deg, #eef2ff, #ecfeff);
-      color: #4338ca; border: 1px solid #c7d2fe;
+    .btn-ic { stroke-width: 2; }
+    .ic { display: inline-flex; align-items: center; gap: 6px; }
+    .ic::before {
+      content: ""; width: 15px; height: 15px; flex: none;
+      background-color: currentColor;
+      -webkit-mask: var(--ic) center / contain no-repeat;
+      mask: var(--ic) center / contain no-repeat;
     }
-    .brand-sub { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
-    .hdr-actions { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-    .ext-pill {
-      display: inline-flex; align-items: center; gap: 8px;
-      padding: 6px 13px; border-radius: 999px; font-size: 12px; font-weight: 700;
-      background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0;
-      box-shadow: 0 2px 8px -2px rgba(5, 150, 105, 0.15);
-    }
-    .ext-pill.warn {
-      background: #fffbeb; color: #b45309; border-color: #fde68a; box-shadow: none;
-    }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .btn-sm.ic::before { width: 14px; height: 14px; }
+    .ic-refresh { --ic: var(--i-refresh); }
+    .ic-sparkles { --ic: var(--i-sparkles); }
+    .ic-puzzle { --ic: var(--i-puzzle); }
+    .ic-zap { --ic: var(--i-zap); }
+    .ic-stop { --ic: var(--i-stop); }
+    .ic-receipt { --ic: var(--i-receipt); }
+    .ic-pin { --ic: var(--i-pin); }
+    .ic-cap { --ic: var(--i-cap); }
+    .ic-cash { --ic: var(--i-cash); }
+    .ic-clock { --ic: var(--i-clock); }
+    .ic-briefcase { --ic: var(--i-briefcase); }
+    .ic-chart { --ic: var(--i-chart); }
+    .ic-home { --ic: var(--i-home); }
+    .ic-shield { --ic: var(--i-shield); }
+    .ic-check { --ic: var(--i-check); }
+    .ic-alert { --ic: var(--i-alert); }
+    .ic-search { --ic: var(--i-search); }
+    .ic-upload { --ic: var(--i-upload); }
+    .ic-download { --ic: var(--i-download); }
+    .ic-eye { --ic: var(--i-eye); }
+    .ic-external { --ic: var(--i-external); }
+    .ic-save { --ic: var(--i-save); }
+    .ic-mail { --ic: var(--i-mail); }
+    .ic-key { --ic: var(--i-key); }
+    .ic-user { --ic: var(--i-user); }
+    .ic-link { --ic: var(--i-link); }
+
     @keyframes pulseDot {
       0%, 100% { opacity: 1; transform: scale(1); }
       50% { opacity: 0.45; transform: scale(1.25); }
     }
-    .dot-pulse { width: 8px; height: 8px; border-radius: 50%; background: #0284c7; display: inline-block; animation: pulseDot 1.2s infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes riseIn { from { opacity: 0; transform: translateY(8px) scale(0.985); } to { opacity: 1; transform: none; } }
 
-    /* Futuristic Pure-White Sticky Command Navigation */
+    /* ---------- Header ---------- */
+    header.app-header {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      height: var(--header-h);
+      flex: none;
+      background: rgba(255, 255, 255, 0.85);
+      -webkit-backdrop-filter: saturate(180%) blur(12px);
+      backdrop-filter: saturate(180%) blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .hdr-inner, .nav-inner {
+      width: 100%;
+      max-width: calc(var(--page-max) + 2 * var(--gutter));
+      margin: 0 auto;
+      padding-left: var(--gutter);
+      padding-right: var(--gutter);
+    }
+    .hdr-inner { height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 1 auto; }
+    .brand-logo {
+      width: 32px; height: 32px; border-radius: 10px; flex: none;
+      background: var(--brand-gradient);
+      display: grid; place-items: center;
+      color: #ffffff; font-weight: 800; font-size: 16px; letter-spacing: -0.02em;
+      box-shadow: 0 1px 2px rgba(16, 24, 40, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    }
+    .brand-text { min-width: 0; }
+    .brand-title { font-size: 15px; font-weight: 700; letter-spacing: -0.015em; color: var(--text); line-height: 1.2; }
+    .brand-sub { font-size: 12px; color: var(--muted); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hdr-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; flex: 1 1 auto; }
+    .hdr-actions .btn { flex: none; }
+
+    .ext-pill {
+      position: relative;
+      display: inline-flex; align-items: center; gap: 8px;
+      height: 30px; padding: 0 12px 0 10px;
+      min-width: 0; max-width: 260px; flex: 0 1 auto;
+      border-radius: var(--r-full);
+      font-size: 12.5px; font-weight: 560; line-height: 1;
+      background: var(--success-soft); color: var(--success); border: 1px solid var(--success-border);
+      cursor: default;
+      transition: background-color 0.2s var(--ease), color 0.2s var(--ease), border-color 0.2s var(--ease);
+    }
+    #ext-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ext-pill .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--success-solid); box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.16); }
+    .ext-pill.warn { background: var(--warning-soft); color: var(--warning); border-color: var(--warning-border); }
+    .ext-pill.warn .dot { background: var(--warning-solid); box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.16); animation: pulseDot 1.4s var(--ease) infinite; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .dot-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--info-solid); display: inline-block; flex: none; animation: pulseDot 1.2s infinite; }
+
+    /* ---------- App shell & navigation ---------- */
     .app-shell {
       display: flex;
       flex-direction: column;
       flex: 1;
-      min-height: calc(100vh - 63px);
-      background: #ffffff;
+      min-height: calc(100vh - var(--header-h));
+      background: var(--bg);
     }
     .tsenta-web-navbar {
       position: sticky;
-      top: 63px;
+      top: var(--header-h);
       z-index: 55;
-      background: rgba(255, 255, 255, 0.96);
-      backdrop-filter: blur(14px);
+      background: rgba(255, 255, 255, 0.85);
+      -webkit-backdrop-filter: saturate(180%) blur(12px);
+      backdrop-filter: saturate(180%) blur(12px);
       border-bottom: 1px solid var(--border);
-      padding: 9px 26px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      overflow-x: auto;
     }
+    .nav-inner {
+      padding-top: 8px;
+      padding-bottom: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    .nav-inner::-webkit-scrollbar { display: none; }
     .tsenta-nav-row {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 2px;
       flex-wrap: nowrap;
       white-space: nowrap;
-    }
-    .tsenta-nav-sep {
-      width: 1px;
-      height: 22px;
-      background: #cbd5e1;
-      margin: 0 6px;
-      flex-shrink: 0;
+      width: max-content;
+      min-width: 100%;
+      padding: 4px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
     }
     .web-nav-btn {
-      padding: 8px 14px; border-radius: 999px;
-      border: 1px solid transparent; background: transparent; color: #475569;
-      font-size: 13px; font-weight: 600; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 7px;
-      white-space: nowrap;
-      transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+      height: 34px; padding: 0 11px;
+      display: inline-flex; align-items: center; gap: 7px; flex: none;
+      border: 0; border-radius: 9px;
+      background: transparent; color: var(--text-2);
+      font-size: 13px; font-weight: 560; letter-spacing: -0.003em; line-height: 1;
+      white-space: nowrap; cursor: pointer;
+      transition: background-color 0.16s var(--ease), color 0.16s var(--ease), box-shadow 0.16s var(--ease);
     }
-    .web-nav-btn:hover { background: #f8fafc; border-color: #e2e8f0; color: #0f172a; }
-    .web-nav-btn.active {
-      background: linear-gradient(135deg, #eef2ff 0%, #f0f9ff 100%);
-      border-color: #a5b4fc;
-      color: #3730a3; font-weight: 800;
-      box-shadow: 0 4px 12px -4px rgba(79, 70, 229, 0.18);
+    .web-nav-btn .nav-ic { color: var(--muted); transition: color 0.16s var(--ease); }
+    .web-nav-btn:hover { background: var(--surface-3); color: var(--text); }
+    .web-nav-btn:hover .nav-ic { color: var(--text-2); }
+    .web-nav-btn.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+    .web-nav-btn.active .nav-ic { color: var(--brand); }
+    .web-nav-btn.studio-pill { color: var(--muted); }
+    .web-nav-btn.studio-pill:hover, .web-nav-btn.studio-pill.active { color: var(--text); }
+    .web-nav-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    /* 13px box with a centred 1px rule: keeps 6px either side even when the auto margin is 0 */
+    .tsenta-nav-sep {
+      width: 13px; height: 20px; flex: none; margin-left: auto;
+      background: linear-gradient(var(--border-strong), var(--border-strong)) center / 1px 100% no-repeat;
     }
-    .web-nav-btn.studio-pill {
-      font-size: 12px;
-      padding: 6.5px 12px;
-      background: #ffffff;
-      border-color: #e2e8f0;
-    }
-    .web-nav-btn.studio-pill:hover { border-color: #a5b4fc; background: #f8faff; }
     .nav-badge {
-      font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 999px;
-      background: #e0f2fe; color: #0369a1;
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 18px; height: 18px; padding: 0 6px;
+      border-radius: var(--r-full);
+      font-size: 11px; font-weight: 650; line-height: 1; letter-spacing: 0;
+      background: var(--surface-3); color: var(--text-2);
+      font-variant-numeric: tabular-nums; white-space: nowrap;
     }
-    .nav-badge.green { background: #ecfdf5; color: #047857; }
+    .nav-badge.green { background: var(--success-soft); color: var(--success); }
+    .web-nav-btn .nav-badge, .web-nav-btn .nav-badge.green { background: #e9ebef; color: var(--text-2); }
+    .web-nav-btn.active .nav-badge, .web-nav-btn.active .nav-badge.green { background: var(--brand-soft); color: var(--brand); }
 
     .main-workspace {
-      padding: 22px 26px 64px;
-      max-width: 1400px;
       width: 100%;
+      max-width: calc(var(--page-max) + 2 * var(--gutter));
       margin: 0 auto;
-      background: #ffffff;
+      padding: 24px var(--gutter) 64px;
     }
 
-    /* Futuristic Pure-White Command Launcher */
+    /* ---------- Buttons ---------- */
+    .btn {
+      height: 36px; padding: 0 14px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      border: 1px solid var(--border-strong); border-radius: var(--r-md);
+      background: var(--surface); color: var(--text-2);
+      font-family: var(--font-sans); font-size: 13px; font-weight: 600; line-height: 1; letter-spacing: -0.005em;
+      white-space: nowrap; text-decoration: none; cursor: pointer; user-select: none;
+      box-shadow: var(--shadow-xs);
+      transition: background-color 0.16s var(--ease), border-color 0.16s var(--ease), color 0.16s var(--ease), box-shadow 0.16s var(--ease), transform 0.16s var(--ease), opacity 0.16s var(--ease);
+    }
+    .btn:hover { background: var(--surface-2); border-color: #c4c9d1; color: var(--text); }
+    .btn:active { transform: translateY(0.5px); }
+    .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    .btn-sm { height: 30px; padding: 0 10px; font-size: 12.5px; border-radius: var(--r-sm); gap: 5px; }
+    .btn-lg { height: 42px; padding: 0 18px; font-size: 14px; }
+    .btn-block { width: 100%; }
+    .btn-secondary { background: var(--surface); border-color: var(--border-strong); color: var(--text-2); }
+    .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); box-shadow: none; }
+    .btn-ghost:hover { background: var(--surface-3); border-color: transparent; color: var(--text); }
+    .btn-primary, .btn-emerald {
+      background: var(--brand); border-color: var(--brand); color: #ffffff;
+      box-shadow: var(--shadow-xs), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+    .btn-primary:hover, .btn-emerald:hover { background: var(--brand-hover); border-color: var(--brand-hover); color: #ffffff; }
+    .btn-primary:not(:disabled):hover, .btn-emerald:not(:disabled):hover { transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+    .btn-primary:focus-visible, .btn-emerald:focus-visible { box-shadow: var(--focus-ring); }
+    .btn-success { background: var(--success-solid); border-color: var(--success-solid); color: #ffffff; }
+    .btn-success:hover { background: var(--success); border-color: var(--success); color: #ffffff; }
+    .btn-pass, .btn-danger-ghost { background: transparent; border-color: transparent; color: var(--muted); box-shadow: none; }
+    .btn-pass:hover, .btn-danger-ghost:hover { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
+    .btn-danger-soft { background: var(--surface); border-color: var(--danger-border); color: var(--danger); }
+    .btn-danger-soft:hover { background: var(--danger-soft); border-color: #fca5a5; color: var(--danger); }
+    .btn:disabled, .btn[disabled] { opacity: 0.55; cursor: not-allowed; box-shadow: none; transform: none; }
+    .btn.ic-refresh:disabled::before { animation: spin 0.9s linear infinite; }
+    .btn-started {
+      background: var(--success-soft) !important;
+      border-color: var(--success-border) !important;
+      color: var(--success) !important;
+      box-shadow: none !important;
+      transform: none !important;
+    }
+    .btn-started:disabled { opacity: 1; cursor: default; }
+    .btn-needs-you-open {
+      background: var(--warning) !important;
+      border-color: var(--warning) !important;
+      color: #ffffff !important;
+      box-shadow: var(--shadow-xs) !important;
+    }
+    .btn-needs-you-open:hover { background: #92400e !important; border-color: #92400e !important; color: #ffffff !important; }
+    .btn-needs-you-open:focus-visible { box-shadow: var(--focus-ring) !important; }
+    .btn-count {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-full);
+      background: rgba(255, 255, 255, 0.22); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
+    }
+    .btn-fresh-toggle { position: relative; padding-left: 46px; }
+    .btn-fresh-toggle::before {
+      content: ""; position: absolute; left: 10px; top: 50%;
+      width: 28px; height: 16px; margin-top: -8px; border-radius: var(--r-full);
+      background: var(--border-strong);
+      transition: background-color 0.16s var(--ease);
+    }
+    .btn-fresh-toggle::after {
+      content: ""; position: absolute; left: 12px; top: 50%;
+      width: 12px; height: 12px; margin-top: -6px; border-radius: 50%;
+      background: #ffffff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.25);
+      transition: transform 0.16s var(--ease);
+    }
+    .btn-fresh-toggle.active { color: var(--text); }
+    .btn-fresh-toggle.active::before { background: var(--brand); }
+    .btn-fresh-toggle.active::after { transform: translateX(12px); }
+
+    /* ---------- Inputs ---------- */
+    .url-input, .search-in, .select-in, .web-search-in, .web-select-clean {
+      height: 38px; padding: 0 12px; min-width: 0;
+      border: 1px solid var(--border-strong); border-radius: var(--r-md);
+      background-color: var(--surface); color: var(--text);
+      font-family: var(--font-sans); font-size: 13.5px; line-height: 1.3;
+      outline: none; box-shadow: var(--shadow-xs);
+      transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease), background-color 0.15s var(--ease);
+    }
+    .url-input:hover, .search-in:hover, .select-in:hover, .web-search-in:hover, .web-select-clean:hover { border-color: var(--faint); }
+    .url-input:focus, .search-in:focus, .select-in:focus, .web-search-in:focus, .web-select-clean:focus {
+      border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-ring);
+    }
+    .url-input::placeholder, .search-in::placeholder, .web-search-in::placeholder { color: var(--faint); }
+    select.select-in, select.web-select-clean, select.search-in {
+      -webkit-appearance: none; appearance: none;
+      padding-right: 34px;
+      background-image: var(--chevron);
+      background-repeat: no-repeat;
+      background-position: right 12px center;
+      background-size: 14px 14px;
+      cursor: pointer;
+      text-overflow: ellipsis;
+    }
+    textarea.url-input, textarea.search-in { height: auto; min-height: 112px; padding: 10px 12px; line-height: 1.6; resize: vertical; }
+    .mono-input { font-family: var(--font-mono); font-size: 12.5px; }
+    .web-select-clean { width: 100%; }
+    .web-select-clean.has-value {
+      border-color: var(--brand-border); background-color: var(--brand-soft); color: var(--brand-hover);
+      font-weight: 600; background-image: var(--chevron-brand);
+    }
+    .field-lbl, .web-filter-lbl {
+      display: block; margin: 0 0 6px;
+      font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+      color: var(--muted); line-height: 1.3;
+    }
+
+    /* ---------- Cards, panels & section headings ---------- */
+    .tsenta-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-lg);
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: var(--shadow-xs);
+    }
+    .tsenta-hdr, .panel-head {
+      display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 12px 16px; flex-wrap: wrap; margin-bottom: 16px;
+    }
+    .sec-head { min-width: 0; flex: 1 1 340px; }
+    .section-title {
+      margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      font-size: 15px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.35; color: var(--text);
+    }
+    .section-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; max-width: 760px; }
+    .section-sub strong { color: var(--text-2); }
+    .sec-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .sec-tools .select-in { height: 36px; font-size: 13px; max-width: 184px; }
+    .sec-status { font-size: 12.5px; font-weight: 500; color: var(--muted); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+    .sec-status-line { display: flex; align-items: center; gap: 8px; min-height: 19px; white-space: nowrap; overflow: hidden; }
+    .sec-status-line::before {
+      content: ""; width: 6px; height: 6px; margin-left: 3px; border-radius: 50%; flex: none;
+      background: var(--success-solid); box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.14);
+    }
+    .sec-status-line .sec-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .sub-title { margin: 22px 0 12px; padding-top: 18px; border-top: 1px solid var(--border); font-size: 13.5px; font-weight: 650; color: var(--text); display: flex; align-items: center; gap: 8px; }
+
+    .badge, .live-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      height: 22px; padding: 0 8px; border-radius: var(--r-full);
+      font-size: 11.5px; font-weight: 600; line-height: 1; letter-spacing: 0; white-space: nowrap;
+      background: var(--surface-3); color: var(--text-2); border: 1px solid transparent;
+    }
+    .badge-success { background: var(--success-soft); color: var(--success); border-color: var(--success-border); }
+    .badge-brand { background: var(--brand-soft); color: var(--brand-hover); border-color: var(--brand-border); }
+    .badge-info, .live-chip { background: var(--info-soft); color: var(--info); border-color: var(--info-border); }
+    .live-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--info-solid); animation: pulseDot 1.8s var(--ease) infinite; }
+
+    /* ---------- Hero launcher ---------- */
     .hero-launcher {
-      background: linear-gradient(135deg, #ffffff 0%, #f8faff 55%, #f0f9ff 100%);
-      border: 1px solid #c7d2fe;
-      border-radius: 18px;
-      padding: 18px 22px;
-      margin-bottom: 18px;
-      box-shadow: var(--glow-indigo);
       position: relative;
       overflow: hidden;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-xl);
+      padding: 24px 24px 20px;
+      margin-bottom: 20px;
+      box-shadow: var(--shadow-sm);
     }
     .hero-launcher::before {
-      content: "";
-      position: absolute;
-      top: 0; left: 0; right: 0; height: 3px;
-      background: linear-gradient(90deg, #4f46e5, #06b6d4, #10b981);
+      content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px;
+      background: var(--brand-gradient);
     }
-    .hero-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px; }
-    .hero-title { font-size: 16.5px; font-weight: 800; margin: 0; color: #0f172a; letter-spacing: -0.25px; }
-    .hero-sub { font-size: 12.5px; color: #475569; margin: 3px 0 0; }
-    .url-bar { display: flex; gap: 10px; flex-wrap: wrap; }
-    .url-input {
-      flex: 1; min-width: 260px; padding: 11px 15px; border-radius: 11px;
-      border: 1px solid #cbd5e1; background: #ffffff; color: #0f172a; font-size: 13.5px; outline: none;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    .hero-launcher::after {
+      content: ""; position: absolute; right: -140px; top: -180px; width: 460px; height: 460px;
+      background: radial-gradient(closest-side, rgba(99, 102, 241, 0.09), rgba(99, 102, 241, 0));
+      pointer-events: none;
     }
-    .url-input:focus { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14); }
-    .btn {
-      padding: 9px 15px; border-radius: 10px; font-weight: 700; font-size: 13px;
-      cursor: pointer; border: 1px solid #cbd5e1; background: #ffffff; color: #1e293b;
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      white-space: nowrap; transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+    .hero-top { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+    .hero-copy { min-width: 0; flex: 1 1 420px; }
+    .hero-eyebrow {
+      display: inline-flex; align-items: center; gap: 6px; margin-bottom: 8px;
+      font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--brand);
     }
-    .btn:hover { border-color: #6366f1; background: #f8faff; transform: translateY(-0.5px); }
-    .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
-    .btn-primary {
-      background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
-      border-color: transparent; color: #ffffff;
-      box-shadow: 0 4px 12px -2px rgba(79, 70, 229, 0.32);
-    }
-    .btn-primary:hover { background: linear-gradient(135deg, #4338ca 0%, #4f46e5 100%); color: #ffffff; }
-    .btn-emerald {
-      background: linear-gradient(135deg, #059669 0%, #10b981 100%);
-      border-color: transparent; color: #ffffff;
-      box-shadow: 0 4px 12px -2px rgba(5, 150, 105, 0.28);
-    }
-    .btn-emerald:hover { background: linear-gradient(135deg, #047857 0%, #059669 100%); color: #ffffff; }
-    .btn-started {
-      background: #059669 !important;
-      border-color: #047857 !important;
-      color: #ffffff !important;
-      box-shadow: 0 3px 10px rgba(5, 150, 105, 0.25);
-    }
-    .btn-needs-you-open {
-      background: linear-gradient(135deg, #ea580c 0%, #d97706 100%) !important;
-      border-color: transparent !important;
-      color: #ffffff !important;
-      box-shadow: 0 4px 14px -2px rgba(234, 88, 12, 0.35);
-    }
-    .btn-needs-you-open:hover {
-      background: linear-gradient(135deg, #c2410c 0%, #b45309 100%) !important;
-      color: #ffffff !important;
-    }
-    .btn-pass {
-      background: #fff1f2; border-color: #fecdd3; color: #be123c;
-    }
-    .btn-pass:hover {
-      background: #ffe4e6; border-color: #fda4af; color: #9f1239;
-    }
+    .hero-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; color: var(--text); }
+    .hero-sub { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+    .hero-side { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .url-bar { position: relative; z-index: 1; display: flex; gap: 10px; align-items: stretch; }
+    .url-field { position: relative; flex: 1; min-width: 0; }
+    .url-field-ic { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
+    .hero-launcher .url-input { width: 100%; height: 44px; padding-left: 40px; font-size: 14px; }
+    .hero-launcher #btn-launch-custom-url { height: 44px; padding: 0 18px; font-size: 14px; }
+    .hero-foot { position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 12px; font-size: 12px; color: var(--muted); }
+    .hero-foot .badge { height: 20px; font-weight: 560; background: var(--surface-2); border-color: var(--border); color: var(--text-2); }
 
-    /* Live Telemetry & Human-Assist Banner */
+    /* ---------- Live auto-apply HUD ---------- */
     .live-hud {
       display: none;
-      background: linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%);
-      border: 1px solid #7dd3fc;
-      border-radius: 15px;
-      padding: 14px 18px;
-      margin-bottom: 18px;
+      position: relative;
+      overflow: hidden;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      box-shadow: 0 8px 24px -10px rgba(2, 132, 199, 0.14);
+      padding: 12px 16px 12px 19px;
+      margin-bottom: 20px;
+      border-radius: var(--r-lg);
+      background: var(--surface);
+      border: 1px solid var(--info-border);
+      box-shadow: var(--shadow-sm);
     }
-    .live-hud.active { display: flex; }
-    .live-hud.needs-assist {
-      background: linear-gradient(135deg, #ffffff 0%, #fffbeb 100%);
-      border-color: #f59e0b;
-      box-shadow: 0 10px 26px -10px rgba(245, 158, 11, 0.24);
-    }
-    .hud-step { font-size: 14.5px; font-weight: 800; color: #0369a1; display: flex; align-items: center; gap: 8px; }
-    .live-hud.needs-assist .hud-step { color: #b45309; }
-    .hud-detail { font-size: 12.5px; color: #334155; margin-top: 3px; }
+    .live-hud::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--info-solid); }
+    .live-hud.active { display: flex; animation: fadeIn 0.2s var(--ease); }
+    .live-hud.needs-assist { background: var(--warning-soft); border-color: var(--warning-border); }
+    .live-hud.needs-assist::before { background: var(--warning-solid); }
+    .live-hud.needs-assist .dot-pulse { background: var(--warning-solid); }
+    .hud-main { min-width: 0; }
+    .hud-step { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; color: var(--text); }
+    .hud-detail { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+    .hud-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: none; }
 
-    /* Futuristic Pure-White Panels & Aligned Tracker Table */
-    .tsenta-panel {
-      background: #ffffff;
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px 20px;
-      margin-bottom: 18px;
-      box-shadow: var(--glow-card);
+    /* ---------- Status pills ---------- */
+    .stage-pill {
+      display: inline-block;
+      max-width: 220px;
+      height: 22px;
+      padding: 0 9px 0 8px;
+      border-radius: var(--r-full);
+      border: 1px solid transparent;
+      font-size: 11.5px; font-weight: 600; line-height: 20px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      vertical-align: middle;
     }
-    .tsenta-hdr {
-      display: flex; justify-content: space-between; align-items: center; gap: 12px;
-      flex-wrap: wrap; margin-bottom: 14px;
+    .stage-pill::before {
+      content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px;
+      border-radius: 50%; background: currentColor; vertical-align: 1px;
     }
-    .tsenta-tabs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-    .tsenta-tab {
-      padding: 6px 13px; border-radius: 999px; font-size: 12px; font-weight: 700;
-      border: 1px solid var(--border); background: #ffffff; color: #475569;
-      cursor: pointer; transition: all 0.14s ease; white-space: nowrap;
-      display: inline-flex; align-items: center; gap: 4px;
-    }
-    .tsenta-tab:hover { border-color: #a5b4fc; background: #f8faff; color: #1e293b; }
-    .tsenta-tab.active {
-      background: linear-gradient(135deg, #eef2ff 0%, #f0f9ff 100%);
-      color: #3730a3; border-color: #a5b4fc;
-      box-shadow: 0 2px 8px -2px rgba(79, 70, 229, 0.16);
-    }
-    .tsenta-table {
-      width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px;
-    }
-    .tsenta-table th {
-      text-align: left; padding: 10px 12px; color: #475569; background: #f8fafc; font-weight: 800;
-      border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
-      font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap;
-    }
-    .tsenta-table th:first-child { border-top-left-radius: 10px; border-left: 1px solid var(--border); }
-    .tsenta-table th:last-child { border-top-right-radius: 10px; border-right: 1px solid var(--border); text-align: right; }
-    .tsenta-table td {
-      padding: 12px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; color: #1e293b;
-    }
-    .tsenta-table td:last-child { text-align: right; }
-    .tsenta-table tr:hover td { background: #f8faff; }
-    .tsenta-table tr.row-needs-you td { background: #fffdf5; }
-    .tsenta-table tr.row-needs-you:hover td { background: #fef9e7; }
+    .stage-pill .dot-pulse { display: none; }
+    .stage-pill.in_flight { background: var(--info-soft); color: var(--info); border-color: var(--info-border); }
+    .stage-pill.in_flight::before { background: var(--info-solid); animation: pulseDot 1.2s infinite; }
+    .stage-pill.filled { background: var(--brand-soft); color: var(--brand-hover); border-color: var(--brand-border); }
+    .stage-pill.submitted { background: var(--success-soft); color: var(--success); border-color: var(--success-border); }
+    .stage-pill.submitted::before { background: var(--success-solid); }
+    .stage-pill.needs_you { background: var(--warning-soft); color: var(--warning); border-color: var(--warning-border); }
+    .stage-pill.needs_you::before { background: var(--warning-solid); }
+    .stage-pill.failed { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
+    .stage-pill.failed::before { background: var(--danger-solid); }
+    .stage-pill.skipped { background: var(--surface-3); color: var(--muted); border-color: var(--border); }
+    .stage-pill.skipped::before { background: var(--faint); }
+    .stage-pill.queued { background: var(--surface-3); color: var(--text-2); border-color: var(--border); }
+    .stage-pill.queued::before { background: var(--muted); }
 
     .rel-time-pill {
-      display: inline-flex; align-items: center; gap: 5px;
-      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
-      background: #f8fafc; color: #475569; border: 1px solid #e2e8f0;
+      display: inline-flex; align-items: baseline; gap: 6px;
+      font-size: 12px; font-weight: 500; line-height: 1.4; color: var(--muted);
       white-space: nowrap; font-variant-numeric: tabular-nums;
     }
-    .rel-time-pill.is-applied {
-      background: #ecfdf5; color: #047857; border-color: #a7f3d0;
-    }
-    .rel-time-pill.is-urgent {
-      background: #fff7ed; color: #c2410c; border-color: #fdba74;
-    }
-    .row-actions-right {
-      display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap;
-    }
+    .rel-time-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; transform: translateY(-1px); }
+    .rel-time-pill.is-applied { color: var(--success); }
+    .rel-time-pill.is-applied::before { background: var(--success-solid); }
+    .rel-time-pill.is-urgent { color: var(--warning); font-weight: 600; }
+    .rel-time-pill.is-urgent::before { background: var(--warning-solid); }
 
-    .stage-pill {
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap;
+    /* ---------- Pipeline tabs ---------- */
+    .tsenta-tabs {
+      display: inline-flex; align-items: center; gap: 2px;
+      padding: 3px; max-width: 100%;
+      border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border);
+      flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
     }
-    .stage-pill.in_flight { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
-    .stage-pill.filled { background: #f3e8ff; color: #6d28d9; border: 1px solid #ddd6fe; }
-    .stage-pill.submitted { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-    .stage-pill.needs_you { background: #fffbeb; color: #b45309; border: 1px solid #f59e0b; }
-    .stage-pill.failed { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
-    .stage-pill.skipped { background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; }
-    .stage-pill.queued { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
+    .tsenta-tabs::-webkit-scrollbar { display: none; }
+    .tsenta-tab {
+      height: 28px; padding: 0 10px;
+      display: inline-flex; align-items: center; gap: 6px; flex: none;
+      border: 0; border-radius: 7px; background: transparent; color: var(--muted);
+      font-size: 12.5px; font-weight: 560; line-height: 1; white-space: nowrap; cursor: pointer;
+      transition: background-color 0.16s var(--ease), color 0.16s var(--ease), box-shadow 0.16s var(--ease);
+    }
+    .tsenta-tab:hover { background: var(--surface-3); color: var(--text); }
+    .tsenta-tab.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+    .tsenta-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+    .tab-count {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-full);
+      background: #e9ebef; color: var(--text-2);
+      font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
+    }
+    .tsenta-tab.active .tab-count { background: var(--brand-soft); color: var(--brand); }
 
-    .top5-row {
-      display: flex; justify-content: space-between; align-items: center; gap: 14px;
-      padding: 14px 16px; border: 1px solid #e2e8f0; border-radius: 14px;
-      background: #ffffff; margin-bottom: 9px; flex-wrap: wrap;
-      transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+    /* ---------- Applications table ---------- */
+    #tsenta-pipeline-section { padding-bottom: 0; overflow: hidden; }
+    .table-wrap { margin: 0 -20px; overflow-x: auto; border-top: 1px solid var(--border); scrollbar-width: thin; }
+    /* min-width: on narrow viewports the table scrolls inside .table-wrap instead of squashing */
+    .tsenta-table { width: 100%; min-width: 1100px; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+    .tsenta-table th {
+      text-align: left; padding: 10px 10px;
+      background: var(--surface-2); color: var(--muted);
+      font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap;
+      border-bottom: 1px solid var(--border);
     }
-    .top5-row:hover { border-color: #818cf8; box-shadow: 0 8px 20px -10px rgba(79, 70, 229, 0.15); transform: translateY(-1px); }
-    .web-job-details-drawer {
-      display: none; margin-top: 12px; padding: 12px 14px; border-radius: 10px;
-      background: #f8fafc; border: 1px solid #e2e8f0; font-size: 12.5px; color: #334155; line-height: 1.55;
+    .tsenta-table td {
+      padding: 12px 10px; vertical-align: middle; color: var(--text-2);
+      border-bottom: 1px solid var(--border);
+      transition: background-color 0.12s var(--ease);
     }
-    .web-job-details-drawer.open { display: block; }
-    .job-card.passed-dim { opacity: 0.52; background: #f8fafc; }
+    .tsenta-table th:first-child, .tsenta-table td:first-child { padding-left: 20px; }
+    .tsenta-table th:last-child, .tsenta-table td:last-child { padding-right: 20px; text-align: right; }
+    .tsenta-table td:first-child { min-width: 190px; }
+    .tsenta-table td:nth-child(2) .cell-sub { max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tsenta-table td:nth-child(6) { white-space: nowrap; }
+    .tsenta-table .stage-pill { max-width: 184px; }
+    .tsenta-table .rel-time-pill::before { display: none; }
+    .tsenta-table tbody tr:last-child td { border-bottom: 0; }
+    .tsenta-table tbody tr:hover td { background: #fafbfc; }
+    .tsenta-table tr.row-needs-you td { background: var(--warning-soft); }
+    .tsenta-table tr.row-needs-you:hover td { background: #fef7e1; }
+    .tsenta-table tr.row-needs-you td:first-child { box-shadow: inset 3px 0 0 var(--warning-solid); }
+    .tsenta-table td.empty-cell, .tsenta-table td.empty-cell:last-child { text-align: center; padding: 8px 20px; }
+    .tsenta-table tbody tr:hover td.empty-cell { background: transparent; }
+    .cell-title { font-weight: 650; color: var(--text); line-height: 1.35; }
+    .cell-sub { margin-top: 2px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .cell-meta { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
+    .cell-note { margin-top: 5px; font-size: 12px; color: var(--muted); line-height: 1.4; max-width: 240px; }
+    .cell-note:empty { display: none; }
+    .cell-note.is-warning { color: var(--warning); font-weight: 560; }
+    .file-name {
+      display: block; max-width: 168px;
+      font-family: var(--font-mono); font-size: 12px; font-weight: 500; color: var(--text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .td-actions { white-space: nowrap; width: 1%; }
+    .row-actions-right { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
 
-    /* Kanban Columns */
+    /* ---------- Kanban ---------- */
     .kanban-grid {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 16px;
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
+      margin: 0 -20px; padding: 16px 20px 20px;
+      background: var(--surface-2); border-top: 1px solid var(--border);
     }
-    @media (max-width: 980px) { .kanban-grid { grid-template-columns: 1fr 1fr; } }
-    .kanban-col {
-      background: #f8fafc; border: 1px solid var(--border);
-      border-radius: 14px; padding: 13px; min-height: 180px;
-    }
+    .kanban-col { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px; min-height: 168px; }
     .kanban-col-hdr {
-      font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em;
-      margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; color: #0f172a;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px;
+      font-size: 12.5px; font-weight: 600; color: var(--text);
+    }
+    .kb-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+    .kb-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
+    .kb-applied .kb-dot { background: var(--success-solid); }
+    .kb-viewed .kb-dot { background: var(--info-solid); }
+    .kb-replied .kb-dot { background: #7c3aed; }
+    .kb-interview .kb-dot { background: var(--warning-solid); }
+    .kb-count {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-full);
+      background: var(--surface-3); color: var(--text-2); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
     }
     .kanban-card {
-      background: #ffffff; border: 1px solid var(--border); border-radius: 11px;
-      padding: 11px 13px; margin-bottom: 9px; cursor: pointer;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
+      padding: 10px 12px; margin-bottom: 8px; cursor: pointer; box-shadow: var(--shadow-xs);
+      transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease), transform 0.16s var(--ease);
     }
-    .kanban-card:hover { border-color: var(--accent); box-shadow: 0 6px 14px -6px rgba(79, 70, 229, 0.14); }
+    .kanban-card:hover { border-color: #d7dbe0; box-shadow: var(--shadow-md); transform: translateY(-1px); }
+    .kb-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .kb-company { font-weight: 650; font-size: 13px; color: var(--text); line-height: 1.35; }
+    .kb-role { margin-top: 2px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .kb-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
+    .kb-file { min-width: 0; font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .kb-time { font-size: 11.5px; font-weight: 560; color: var(--success); white-space: nowrap; }
+    .kb-time.is-urgent { color: var(--warning); }
+    .kb-time.is-muted { color: var(--muted); }
+    .kb-empty { padding: 18px 8px; text-align: center; font-size: 12px; color: var(--faint); border: 1px dashed var(--border); border-radius: var(--r-sm); }
 
-    /* Futuristic Pure-White Filter Matrix */
-    .toolbar {
-      display: flex; justify-content: space-between; align-items: center; gap: 12px;
-      margin-bottom: 16px; flex-wrap: wrap;
-    }
-    .filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-    .search-in, .select-in {
-      padding: 9px 13px; border-radius: 9px; border: 1px solid #cbd5e1;
-      background: #ffffff; color: #0f172a; font-size: 13px; outline: none;
-    }
-    .search-in:focus, .select-in:focus { border-color: var(--accent); }
+    /* ---------- Browse jobs: live feed bar & filters ---------- */
     .web-filter-shell {
-      background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
-      border: 1px solid var(--border); border-radius: 16px;
-      padding: 18px 20px; margin-bottom: 18px;
-      box-shadow: var(--glow-card);
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
+      padding: 16px 20px 20px; margin-bottom: 20px; box-shadow: var(--shadow-xs);
     }
-    .web-filter-top {
-      display: flex; justify-content: space-between; align-items: center;
-      gap: 12px; flex-wrap: wrap; margin-bottom: 14px;
+    .live-sync-banner {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap;
+      padding: 10px 12px; margin-bottom: 16px; border-radius: var(--r-md);
+      background: var(--surface-2); border: 1px solid var(--border);
+      font-size: 12.5px; color: var(--text-2);
     }
-    .web-search-wrap { flex: 1; min-width: 260px; position: relative; }
-    .web-search-in {
-      width: 100%; padding: 10.5px 14px 10.5px 38px; border-radius: 11px;
-      border: 1px solid #cbd5e1; background: #ffffff; color: #0f172a; font-size: 13px; outline: none;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    .live-sync-banner.is-loading { background: var(--brand-soft); border-color: var(--brand-border); }
+    .live-sources-text { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; flex: 1 1 520px; }
+    .live-sources-text > strong:first-child { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-weight: 650; margin-right: 2px; }
+    .live-sources-text > strong:first-child::before {
+      content: ""; width: 8px; height: 8px; border-radius: 50%; flex: none;
+      background: var(--info-solid); box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
     }
-    .web-search-in:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12); }
-    .web-filter-grid {
-      display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px;
+    .live-sync-banner.is-loading .live-sources-text > strong:first-child::before { background: var(--brand); animation: pulseDot 1.1s infinite; }
+    .live-sources-count { color: var(--text-2); font-weight: 560; margin-right: 4px; font-variant-numeric: tabular-nums; }
+    .live-sources-note { color: var(--muted); }
+    .live-sync-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .live-board-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      height: 22px; padding: 0 8px; border-radius: var(--r-full);
+      background: var(--surface); border: 1px solid var(--border); color: var(--text-2);
+      font-size: 11.5px; font-weight: 560; line-height: 1; white-space: nowrap;
     }
-    @media (max-width: 1320px) { .web-filter-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-    @media (max-width: 720px) { .web-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    .web-filter-group { display: flex; flex-direction: column; gap: 5px; }
-    .web-filter-lbl {
-      font-size: 10.5px; font-weight: 800; text-transform: uppercase;
-      letter-spacing: 0.06em; color: #475569;
+    .live-board-pill b { color: var(--muted); font-weight: 650; font-variant-numeric: tabular-nums; }
+    .live-origin-pill {
+      display: inline-flex; align-items: center; gap: 5px;
+      height: 22px; padding: 0 8px; border-radius: var(--r-full);
+      background: var(--info-soft); border: 1px solid var(--info-border); color: var(--info);
+      font-size: 11.5px; font-weight: 600; line-height: 1; white-space: nowrap;
     }
-    .web-select-clean {
-      width: 100%; padding: 8.5px 10px; border-radius: 9px;
-      border: 1px solid #cbd5e1; background: #ffffff; color: #0f172a;
-      font-size: 12.5px; font-weight: 500; outline: none; cursor: pointer;
-    }
-    .web-select-clean:hover { border-color: #94a3b8; }
-    .web-select-clean:focus { border-color: var(--accent); }
-    .web-select-clean.has-value {
-      border-color: #4f46e5; background: #eef2ff; color: #3730a3; font-weight: 700;
-    }
+    .live-origin-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--info-solid); flex: none; }
+    .web-filter-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .web-search-wrap { position: relative; flex: 1 1 340px; min-width: 0; }
+    .search-ic { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
+    .web-search-in { width: 100%; padding-left: 38px; }
+    .filter-top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .result-summary { font-size: 12.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .web-filter-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 12px; }
+    .web-filter-group { display: flex; flex-direction: column; min-width: 0; }
     .web-active-chips {
-      display: none; align-items: center; flex-wrap: wrap; gap: 7px;
-      margin-top: 12px; padding-top: 11px; border-top: 1px solid #e2e8f0;
+      display: none; align-items: center; flex-wrap: wrap; gap: 6px;
+      margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);
     }
+    .chips-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: 2px; }
     .active-filter-pill {
-      display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
-      border-radius: 999px; background: #eef2ff;
-      border: 1px solid #c7d2fe; color: #3730a3; font-size: 11.5px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 4px;
+      height: 26px; padding: 0 4px 0 10px; border-radius: var(--r-full);
+      background: var(--brand-soft); border: 1px solid var(--brand-border); color: var(--brand-hover);
+      font-size: 12px; font-weight: 560;
     }
     .active-filter-pill button {
-      background: none; border: none; color: #4f46e5; cursor: pointer;
-      padding: 0; font-size: 12px; line-height: 1; font-weight: 800;
+      width: 18px; height: 18px; padding: 0; display: inline-grid; place-items: center;
+      border: 0; border-radius: 50%; background: transparent; color: var(--brand);
+      font-size: 10.5px; font-weight: 700; line-height: 1; cursor: pointer;
+      transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
     }
-    .active-filter-pill button:hover { color: #dc2626; }
-    .live-sync-banner {
-      display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
-      padding: 10px 14px; margin-bottom: 13px; border-radius: 12px;
-      background: #f0fdf4; border: 1px solid #bbf7d0; color: #065f46; font-size: 12px;
-    }
-    .live-sync-banner.is-loading {
-      background: #eef2ff; border-color: #c7d2fe; color: #3730a3;
-    }
-    .live-board-pill {
-      display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
-      border-radius: 999px; background: #ffffff; border: 1px solid #a7f3d0;
-      color: #047857; font-size: 11px; font-weight: 700;
-    }
-    .btn-fresh-toggle {
-      border-color: #cbd5e1; background: #ffffff; color: #334155; font-weight: 700;
-    }
-    .btn-fresh-toggle.active {
-      border-color: #10b981; background: #ecfdf5; color: #047857;
-    }
-    .live-origin-pill {
-      display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
-      border-radius: 999px; background: #ecfdf5; border: 1px solid #a7f3d0;
-      color: #047857; font-size: 10.5px; font-weight: 800;
-    }
+    .active-filter-pill button:hover { background: rgba(79, 70, 229, 0.12); color: var(--danger); }
 
-    /* Main Grid & Job Cards */
-    .layout-grid { display: grid; grid-template-columns: 1fr 340px; gap: 20px; align-items: start; }
-    @media (max-width: 1120px) { .layout-grid { grid-template-columns: 1fr; } }
-
-    .jobs-list { display: flex; flex-direction: column; gap: 14px; }
-    .job-card {
-      background: #ffffff;
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px 22px;
-      box-shadow: var(--glow-card);
-      transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+    /* ---------- Job matches & job cards ---------- */
+    .layout-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
+    #web-top5-matches-list { display: flex; flex-direction: column; gap: 8px; }
+    @keyframes skelShimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    .top5-skeleton { display: flex; flex-direction: column; gap: 8px; }
+    .top5-skel {
+      display: flex; align-items: center; gap: 12px;
+      padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
     }
-    .job-card:hover { border-color: #6366f1; box-shadow: 0 12px 28px -12px rgba(79, 70, 229, 0.16); transform: translateY(-1px); }
-    .jc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-    .jc-title { font-size: 16px; font-weight: 800; color: #0f172a; margin: 0 0 4px; letter-spacing: -0.2px; }
-    .jc-meta { font-size: 12.5px; color: #475569; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .skel {
+      display: block; border-radius: 6px;
+      background: linear-gradient(90deg, #f1f2f5 0%, #f7f8fa 40%, #f1f2f5 80%) 0 0 / 200% 100%;
+      animation: skelShimmer 1.3s linear infinite;
+    }
+    .skel-avatar { width: 36px; height: 36px; border-radius: 9px; flex: none; }
+    .skel-lines { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+    .skel-line { height: 11px; width: min(420px, 70%); }
+    .skel-line.is-short { width: min(300px, 45%); }
+    .skel-btn { width: 84px; height: 30px; border-radius: var(--r-sm); flex: none; }
+    .top5-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 16px;
+      padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
+      transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease), transform 0.16s var(--ease), opacity 0.16s var(--ease);
+    }
+    .top5-row:hover { border-color: #d7dbe0; box-shadow: var(--shadow-md); transform: translateY(-1px); }
+    .top5-main, .jc-main { display: flex; gap: 12px; align-items: flex-start; min-width: 0; flex: 1; }
+    .top5-body, .jc-head { min-width: 0; flex: 1; }
+    .top5-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .top5-title { font-size: 14.5px; font-weight: 650; color: var(--text); letter-spacing: -0.01em; line-height: 1.35; }
+    .top5-actions, .jc-btns { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; flex: none; }
+    .jc-btns { margin-left: auto; }
+    .co-avatar {
+      width: 40px; height: 40px; flex: none; border-radius: 10px;
+      display: grid; place-items: center;
+      font-size: 15px; font-weight: 700; color: var(--text-2); letter-spacing: -0.01em;
+      background: linear-gradient(180deg, #ffffff 0%, #f3f4f6 100%);
+      border: 1px solid var(--border); box-shadow: var(--shadow-xs);
+    }
+    .top5-row .co-avatar { width: 36px; height: 36px; font-size: 14px; border-radius: 9px; }
+    .job-meta {
+      display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 2px;
+      margin-top: 4px; font-size: 12.5px; color: var(--muted); line-height: 1.5;
+    }
+    .jm-company { color: var(--text-2); font-weight: 600; }
+    .jm-sep { width: 3px; height: 3px; border-radius: 50%; background: var(--faint); flex: none; }
+    .jm-item.ic { gap: 5px; }
+    .jm-item.ic::before { width: 13px; height: 13px; opacity: 0.75; }
+    .jm-pay { color: var(--success); font-weight: 600; }
     .match-badge {
-      padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 800;
-      background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0;
-      white-space: nowrap;
+      display: inline-flex; align-items: center; gap: 4px;
+      height: 22px; padding: 0 8px; border-radius: var(--r-full);
+      background: var(--success-soft); color: var(--success); border: 1px solid var(--success-border);
+      font-size: 11.5px; font-weight: 600; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums;
     }
-    .kw-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 11px 0; }
-    .kw-chip {
-      font-size: 11.5px; padding: 3.5px 9.5px; border-radius: 7px; font-weight: 600;
-      background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe;
-    }
-    .kw-chip.portal {
-      background: #f0f9ff; color: #0369a1; border-color: #bae6fd;
-    }
-    .kw-chip.h1b {
-      background: #ecfdf5; color: #047857; border-color: #a7f3d0;
-    }
-    .jc-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid #f1f5f9; flex-wrap: wrap; }
+    .match-badge.is-started { background: var(--surface-3); color: var(--text-2); border-color: var(--border); }
 
-    .side-panel {
-      background: #ffffff;
+    .jobs-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+    .job-card {
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px;
-      position: sticky;
-      top: 122px;
-      box-shadow: var(--glow-card);
+      border-radius: var(--r-lg);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-xs);
+      transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease), transform 0.16s var(--ease), opacity 0.16s var(--ease);
     }
-    .side-h { font-size: 14px; font-weight: 800; color: #0f172a; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; }
-    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-bottom: 14px; }
-    .stat-box { background: #f8fafc; border: 1px solid var(--border); border-radius: 12px; padding: 11px 12px; }
-    .stat-num { font-size: 20px; font-weight: 800; color: #4f46e5; letter-spacing: -0.3px; }
-    .stat-lbl { font-size: 11px; color: var(--muted); font-weight: 600; margin-top: 2px; }
-    .app-item {
-      padding: 10px 12px; border-radius: 11px; background: #ffffff;
-      border: 1px solid var(--border); margin-bottom: 8px; font-size: 12px; cursor: pointer;
-      transition: border-color 0.14s ease, background 0.14s ease;
+    .job-card:hover { border-color: #d7dbe0; box-shadow: var(--shadow-md); transform: translateY(-1px); }
+    .job-card.job-card-note { color: var(--muted); font-size: 13px; text-align: center; padding: 28px 20px; }
+    .job-card.job-card-note:hover { transform: none; box-shadow: var(--shadow-xs); border-color: var(--border); }
+    .job-card-note .empty-state { padding: 4px 0; }
+    .job-card.passed-dim, .top5-row.passed-dim { opacity: 0.55; }
+    .jc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+    .job-select-cb { margin: 12px 0 0; width: 16px; height: 16px; flex: none; cursor: pointer; accent-color: var(--brand); }
+    .jc-title { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; letter-spacing: -0.01em; color: var(--text); }
+    .jc-meta { font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .jc-score { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; }
+    .jc-score-badges { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .jc-score-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .jc-body { margin-left: 80px; }
+    .kw-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 10px; }
+    .kw-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      height: 22px; padding: 0 8px; border-radius: var(--r-full);
+      background: var(--surface-3); color: var(--text-2); border: 1px solid transparent;
+      font-size: 11.5px; font-weight: 560; line-height: 1; white-space: nowrap;
     }
-    .app-item:hover { border-color: var(--accent); background: #f8faff; }
+    .kw-chip.ic::before { width: 12px; height: 12px; opacity: 0.7; }
+    .kw-chip.portal, .kw-chip.h1b { background: var(--surface-3); color: var(--text-2); border-color: transparent; }
+    .kw-chip.kw-skill { background: var(--surface); border-color: var(--border); color: var(--text-2); }
+    .jc-desc { font-size: 13px; line-height: 1.55; color: var(--muted); }
+    .jc-actions {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap;
+      margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
+    }
+    .jc-foot-note { min-width: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+    .file-chip {
+      display: inline-block; max-width: 210px; vertical-align: middle;
+      padding: 2px 7px; border-radius: 6px;
+      background: var(--surface-3); border: 1px solid var(--border); color: var(--text-2);
+      font-family: var(--font-mono); font-size: 11.5px; line-height: 1.4;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .web-job-details-drawer {
+      display: none; margin-top: 12px; padding: 12px 14px; border-radius: var(--r-md);
+      background: var(--surface-2); border: 1px solid var(--border);
+      font-size: 12.5px; color: var(--text-2); line-height: 1.6;
+    }
+    .web-job-details-drawer.open { display: block; animation: fadeIn 0.18s var(--ease); }
+    .web-job-details-drawer a { font-weight: 600; text-decoration: none; }
+    .web-job-details-drawer a:hover { text-decoration: underline; }
+    .drawer-title { margin-bottom: 4px; font-weight: 650; color: var(--text); }
+    .drawer-meta { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; }
+    .drawer-meta strong { color: var(--text); }
 
-    /* Submission Receipt & Resume Diff Modal */
+    /* ---------- Side panel & KPI tiles ---------- */
+    .side-panel {
+      position: sticky;
+      top: calc(var(--header-h) + var(--nav-h) + 20px);
+      max-height: calc(100vh - var(--header-h) - var(--nav-h) - 40px);
+      overflow-y: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--r-lg);
+      padding: 18px;
+      box-shadow: var(--shadow-xs);
+      scrollbar-width: thin;
+    }
+    .side-h { margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
+    .side-h + .side-sub { margin: -8px 0 12px; font-size: 12px; color: var(--muted); }
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+    .stat-box { min-width: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px; }
+    .stat-num { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: var(--text); font-variant-numeric: tabular-nums; }
+    .stat-num.stat-email { font-size: 12px; font-weight: 600; letter-spacing: 0; line-height: 1.6; padding-top: 3px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat-lbl { margin-top: 4px; font-size: 12px; color: var(--muted); }
+    .promo-card {
+      position: relative; overflow: hidden;
+      padding: 14px; margin-bottom: 18px; border-radius: var(--r-md);
+      background: linear-gradient(180deg, #f5f7ff 0%, var(--brand-soft) 100%);
+      border: 1px solid var(--brand-border);
+    }
+    .promo-title { font-size: 13px; font-weight: 650; color: #312e81; display: flex; align-items: center; gap: 6px; }
+    .promo-text { margin: 4px 0 10px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+    .app-item {
+      padding: 10px 12px; margin-bottom: 8px;
+      border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
+      font-size: 12.5px; cursor: pointer;
+      transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+    }
+    .app-item:hover { border-color: #d7dbe0; background: var(--surface-2); }
+    .app-item.app-item-empty { cursor: default; color: var(--muted); text-align: center; padding: 18px 12px; border-style: dashed; }
+    .app-item.app-item-empty:hover { background: var(--surface); border-color: var(--border); }
+    .app-item-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .app-item-company { font-weight: 650; color: var(--text); line-height: 1.35; }
+    .app-item-stage {
+      display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 55%;
+      font-size: 11.5px; font-weight: 600; color: var(--stage, var(--success-solid));
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .app-item-stage::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+    .app-item-role { margin-top: 2px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .app-item-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 6px; }
+    .app-item-time { font-size: 11.5px; font-weight: 560; color: var(--success); }
+    .app-item-link { font-size: 11.5px; font-weight: 560; color: var(--muted); }
+    .app-item:hover .app-item-link { color: var(--brand); }
+    .btn.btn-xs { height: 26px; padding: 0 8px; font-size: 11.5px; border-radius: 7px; }
+
+    /* ---------- Views: autopilot, profile, staffing, resume, interview, referrals, inbox ---------- */
+    .check-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .check-item {
+      display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+      border-radius: var(--r-full); background: var(--surface-2); border: 1px solid var(--border);
+      font-size: 12.5px; color: var(--text-2);
+    }
+    .check-item::before {
+      content: ""; width: 14px; height: 14px; flex: none; background-color: var(--success-solid);
+      -webkit-mask: var(--i-check) center / contain no-repeat; mask: var(--i-check) center / contain no-repeat;
+    }
+    .check-item b { color: var(--success); font-weight: 600; }
+    .ap-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin-top: 12px; }
+    .ap-foot .check-row { margin-top: 0; }
+    .ap-hint { font-size: 12px; color: var(--muted); }
+
+    .resume-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+    .resume-card {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+      padding: 14px 16px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
+      transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
+    }
+    .resume-card:hover { border-color: #d7dbe0; box-shadow: var(--shadow-sm); }
+    .resume-card.is-active { border-color: var(--success-border); box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.08); }
+    .resume-card-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 220px; }
+    .file-ic {
+      width: 36px; height: 40px; flex: none; border-radius: 8px;
+      display: grid; place-items: end center; padding-bottom: 6px;
+      background: var(--danger-soft); border: 1px solid var(--danger-border); color: var(--danger);
+      font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em;
+    }
+    .resume-name { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
+    .resume-desc { margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .resume-actions { display: flex; gap: 6px; }
+    .status-line { margin-top: 12px; font-size: 12.5px; font-weight: 600; color: var(--success); }
+    .status-line:empty { display: none; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px 14px; align-items: end; }
+    .form-grid .search-in, .form-grid .web-select-clean, .form-grid .select-in { width: 100%; }
+    /* Form fields read better with sentence-case labels; filter toolbars keep the small uppercase style */
+    .form-grid .web-filter-lbl, .prep-form .web-filter-lbl {
+      margin-bottom: 6px; font-size: 12.5px; font-weight: 560; letter-spacing: 0; text-transform: none; color: var(--text-2);
+    }
+
+    #staffing-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(264px, 1fr)); gap: 12px; }
+    .staffing-tools .search-in { width: 300px; max-width: 100%; }
+    .job-card.staffing-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
+    .sc-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .co-avatar.sc-avatar { width: 36px; height: 36px; font-size: 14px; border-radius: 9px; }
+    .sc-head-text { min-width: 0; flex: 1; }
+    .sc-name { font-size: 14px; font-weight: 650; color: var(--text); line-height: 1.3; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sc-portal { margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sc-tags { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); line-height: 1.4; }
+    .sc-tags::before {
+      content: ""; width: 14px; height: 14px; flex: none; background-color: var(--success-solid);
+      -webkit-mask: var(--i-shield) center / contain no-repeat; mask: var(--i-shield) center / contain no-repeat;
+    }
+    .sc-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 2px; }
+    .sc-actions .btn-staffing-auto-apply { flex: 1.2; }
+    .sc-actions .btn-staffing-pull-jobs { flex: 1; }
+
+    .diff-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .diff-pane { padding: 14px 16px; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface); }
+    .diff-pane-label { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12.5px; font-weight: 650; color: var(--muted); }
+    .diff-pane-text { font-size: 13px; line-height: 1.6; color: var(--text); }
+    .diff-pane.is-before { background: var(--danger-soft); border-color: var(--danger-border); }
+    .diff-pane.is-before .diff-pane-label { color: var(--danger); }
+    .diff-pane.is-after { background: var(--success-soft); border-color: var(--success-border); }
+    .diff-pane.is-after .diff-pane-label { color: var(--success); }
+    .file-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; }
+    .file-row {
+      display: flex; align-items: center; gap: 12px; min-width: 0;
+      padding: 12px 14px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
+      transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
+    }
+    .file-row:hover { border-color: #d7dbe0; box-shadow: var(--shadow-sm); }
+    .file-row .file-ic { width: 30px; height: 34px; padding-bottom: 5px; border-radius: 7px; font-size: 8.5px; }
+    .file-row-main { min-width: 0; flex: 1; }
+    .file-row-name { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-row-sub { margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+    .prep-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 12px; align-items: end; margin-bottom: 14px; }
+    .prep-form .btn { height: 38px; }
+    .output-box { padding: 14px 16px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; line-height: 1.6; color: var(--text-2); }
+    .output-box:has(> .empty-state) { background: var(--surface); border-style: dashed; border-color: var(--border-strong); }
+    .output-box > .empty-state { padding: 22px 12px; }
+    .output-box ul { margin: 6px 0 0; padding-left: 18px; }
+    .output-box li { margin-bottom: 6px; }
+    .output-label { font-weight: 650; color: var(--text); }
+
+    .insider-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .insider-card {
+      display: flex; flex-direction: column; gap: 10px; min-width: 0;
+      padding: 16px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-xs);
+    }
+    .insider-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .insider-card-head .co-avatar { width: 36px; height: 36px; font-size: 14px; border-radius: 9px; }
+    .insider-card-text { min-width: 0; flex: 1; }
+    .insider-card-title { font-size: 14px; font-weight: 650; color: var(--text); line-height: 1.3; letter-spacing: -0.01em; }
+    .insider-card-sub { margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .insider-conn {
+      display: flex; align-items: flex-start; gap: 10px;
+      padding: 10px 12px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border); font-size: 12.5px;
+    }
+    .insider-person {
+      width: 28px; height: 28px; flex: none; border-radius: 50%;
+      display: grid; place-items: center; background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    }
+    .insider-person.ic::before { width: 14px; height: 14px; }
+    .insider-conn-main { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+    .insider-role { font-weight: 600; color: var(--text); line-height: 1.4; }
+    .insider-hook { font-size: 12px; color: var(--muted); line-height: 1.45; }
+
+    .notice-list { display: flex; flex-direction: column; gap: 10px; }
+    .notice {
+      display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px;
+      border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
+      font-size: 13px; line-height: 1.55; color: var(--text-2);
+    }
+    .notice-ic { width: 32px; height: 32px; flex: none; border-radius: 9px; display: grid; place-items: center; background: var(--surface-3); color: var(--text-2); }
+    .notice-ic.ic::before { width: 16px; height: 16px; }
+    .notice-title { font-weight: 650; color: var(--text); margin-bottom: 1px; }
+    .notice.is-success .notice-ic { background: var(--success-soft); color: var(--success); }
+    .notice.is-info .notice-ic { background: var(--info-soft); color: var(--info); }
+    .notice code { font-size: 12px; padding: 1px 5px; border-radius: 5px; background: var(--surface-3); color: var(--text); }
+    .inbox-account {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 14px 16px; margin-bottom: 12px;
+      border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border);
+    }
+    .inbox-account .notice-ic { background: var(--success-soft); color: var(--success); }
+    .inbox-account-main { min-width: 0; flex: 1 1 200px; }
+    .inbox-account-email { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+    .inbox-account-sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
+    .cap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+    .cap-card {
+      display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; align-items: start; align-content: start;
+      padding: 14px 16px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
+    }
+    .cap-ic { grid-row: span 2; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); }
+    .cap-ic.ic::before { width: 16px; height: 16px; }
+    .cap-title { font-size: 13.5px; font-weight: 650; color: var(--text); line-height: 1.4; }
+    .cap-text { margin-top: 2px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+
+    /* ---------- Empty states ---------- */
+    .empty-state { padding: 28px 16px; text-align: center; color: var(--muted); }
+    .empty-state-ic { font-size: 28px; line-height: 1; margin-bottom: 10px; }
+    .empty-state-title { font-size: 14px; font-weight: 600; color: var(--text); }
+    .empty-state-hint { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+    .empty-state-chips { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+    /* ---------- Receipt & résumé diff modal ---------- */
     .receipt-modal-backdrop {
       display: none; position: fixed; inset: 0; z-index: 100;
-      background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(5px);
       align-items: center; justify-content: center; padding: 24px;
+      background: rgba(15, 23, 42, 0.45);
+      -webkit-backdrop-filter: blur(2px);
+      backdrop-filter: blur(2px);
     }
-    .receipt-modal-backdrop.open { display: flex; }
+    .receipt-modal-backdrop.open { display: flex; animation: fadeIn 0.16s var(--ease); }
     .receipt-modal {
-      background: #ffffff; border: 1px solid #cbd5e1; border-radius: 18px;
-      max-width: 920px; width: 100%; max-height: 86vh; overflow-y: auto;
-      padding: 22px 24px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+      width: 100%; max-width: 920px; max-height: 86vh; overflow-y: auto;
+      padding: 24px; border-radius: var(--r-xl);
+      background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lg);
+      animation: riseIn 0.2s var(--ease);
     }
+    .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1px solid var(--border); }
+    .modal-title { font-size: 18px; font-weight: 700; letter-spacing: -0.015em; color: var(--text); line-height: 1.3; }
+    .modal-sub { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+    .modal-sub b { color: var(--success); font-weight: 600; }
+    .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .modal-col-title { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; font-weight: 650; color: var(--text); }
+    .modal-list { display: flex; flex-direction: column; gap: 6px; }
+    .receipt-field { display: flex; gap: 8px; align-items: baseline; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); font-size: 12.5px; }
+    .receipt-field-label { flex: none; color: var(--muted); font-weight: 560; }
+    .receipt-field-label::before { content: "✓"; color: var(--success-solid); font-weight: 700; margin-right: 6px; }
+    .receipt-field-value { color: var(--text); min-width: 0; word-break: break-word; }
+    .diff-card { padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); font-size: 12.5px; line-height: 1.5; }
+    .diff-card-title { margin-bottom: 6px; font-weight: 650; color: var(--text); }
+    .diff-line { padding: 6px 8px; border-radius: 6px; margin-top: 4px; }
+    .diff-line.is-before { color: var(--danger); background: var(--danger-soft); border: 1px solid var(--danger-border); }
+    .diff-line.is-after { color: #065f46; background: var(--success-soft); border: 1px solid var(--success-border); }
 
-    /* Orion AI Copilot Drawer */
+    /* ---------- Orion AI copilot drawer ---------- */
     .orion-drawer {
       display: none; position: fixed; right: 20px; bottom: 20px; z-index: 95;
-      width: 390px; max-width: calc(100vw - 32px); background: #ffffff;
-      border: 1px solid #c7d2fe; border-radius: 18px;
-      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.2); overflow: hidden;
-      flex-direction: column;
+      width: 384px; max-width: calc(100vw - 32px);
+      flex-direction: column; overflow: hidden;
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-xl);
+      box-shadow: var(--shadow-lg);
     }
-    .orion-drawer.open { display: flex; }
+    .orion-drawer.open { display: flex; animation: riseIn 0.2s var(--ease); }
+    .orion-head { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 12px 12px 16px; border-bottom: 1px solid var(--border); }
+    .orion-head::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--brand-gradient); }
+    .orion-head-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .orion-avatar { width: 32px; height: 32px; flex: none; border-radius: 10px; display: grid; place-items: center; background: var(--brand-gradient); color: #ffffff; }
+    .orion-title { font-size: 14px; font-weight: 650; color: var(--text); line-height: 1.3; }
+    .orion-sub { font-size: 12px; color: var(--muted); line-height: 1.35; }
+    .orion-messages { height: 300px; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--surface-2); font-size: 13px; line-height: 1.5; }
+    .orion-msg { max-width: 88%; padding: 9px 12px; border-radius: 12px; }
+    .orion-msg-bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); color: var(--text); border-top-left-radius: 4px; }
+    .orion-msg-user { align-self: flex-end; background: var(--brand); color: #ffffff; border-top-right-radius: 4px; }
+    .orion-compose { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--surface); }
+    .orion-compose .search-in { flex: 1; height: 34px; }
+    .orion-compose .btn { height: 34px; }
+
+    /* ---------- Responsive ---------- */
+    @media (max-width: 1100px) {
+      .layout-grid { grid-template-columns: minmax(0, 1fr); }
+      .side-panel { position: static; max-height: none; overflow: visible; }
+      .stat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .insider-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 1024px) {
+      :root { --gutter: 24px; }
+      .kanban-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .brand-sub { max-width: 220px; }
+    }
+    @media (max-width: 900px) {
+      .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .web-filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .brand-sub { display: none; }
+    }
+    @media (max-width: 720px) {
+      :root { --gutter: 16px; --header-h: 56px; --nav-h: 51px; }
+      .hdr-inner { gap: 10px; }
+      .hdr-actions { gap: 6px; }
+      .ext-pill { width: 30px; max-width: 30px; padding: 0; gap: 0; justify-content: center; flex: none; }
+      .ext-pill #ext-status-text {
+        position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+        overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+      }
+      .hdr-btn { width: 34px; padding: 0; gap: 0; font-size: 0; }
+      .hdr-btn.ic::before { width: 16px; height: 16px; }
+      .nav-inner { padding-top: 6px; padding-bottom: 6px; }
+      /* Right-edge fade: hints that the nav scrolls sideways */
+      .tsenta-web-navbar::after {
+        content: ""; position: absolute; top: 0; right: 0; bottom: 1px; width: 36px; pointer-events: none;
+        background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.94) 75%);
+      }
+      .web-nav-btn { height: 32px; padding: 0 10px; font-size: 13px; }
+      .main-workspace { padding-top: 16px; padding-bottom: 40px; }
+      .tsenta-panel, .web-filter-shell, .hero-launcher { padding: 16px; border-radius: 12px; margin-bottom: 16px; }
+      .table-wrap, .kanban-grid { margin-left: -16px; margin-right: -16px; }
+      .kanban-grid { padding: 14px 16px 16px; grid-template-columns: minmax(0, 1fr); }
+      .tsenta-table th:first-child, .tsenta-table td:first-child { padding-left: 16px; }
+      .tsenta-table th:last-child, .tsenta-table td:last-child { padding-right: 16px; }
+      /* Hero: copy, URL field + CTA, then the secondary bulk button pinned to the bottom.
+         (The page script sets an inline display on the hero, so this avoids flex order.) */
+      .hero-launcher { padding-bottom: 62px; }
+      .hero-top { position: static; flex-direction: column; margin-bottom: 14px; }
+      .hero-copy { flex: none; position: relative; z-index: 1; }
+      .hero-side { position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 1; }
+      .hero-side .btn { width: 100%; }
+      .url-bar { flex-direction: column; }
+      .hero-title { font-size: 19px; }
+      .hero-sub { font-size: 13px; }
+      .hero-launcher #btn-launch-custom-url { width: 100%; }
+      .hero-foot { display: none; }
+      .sec-head { flex-basis: 100%; }
+      .sec-status-line { white-space: normal; align-items: flex-start; }
+      .sec-status-line::before { margin-top: 6px; }
+      .sec-status-line .sec-status { overflow: visible; }
+      .sec-tools { width: 100%; }
+      .sec-tools .select-in { flex: 1 1 140px; max-width: none; }
+      .sec-tools .btn { flex: 1 1 auto; }
+      .tsenta-tabs { width: 100%; }
+      .web-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }
+      .filter-top-right { width: 100%; justify-content: space-between; }
+      .top5-row { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px; }
+      .top5-actions, .jc-btns { justify-content: flex-start; width: 100%; }
+      .top5-actions .btn-top5-apply, .jc-btns .btn-web-auto-apply { flex: 1 1 auto; }
+      .top5-skel .skel-btn { display: none; }
+      .job-card { padding: 16px; }
+      .jc-top { flex-direction: column; gap: 10px; }
+      .jc-score { flex-direction: row; align-items: center; flex-wrap: wrap; text-align: left; }
+      .jc-body { margin-left: 0; }
+      .co-avatar { width: 36px; height: 36px; font-size: 14px; }
+      .job-select-cb { margin-top: 10px; }
+      .jc-actions { flex-direction: column; align-items: stretch; }
+      .live-sync-banner { align-items: flex-start; }
+      .diff-grid, .two-col, .modal-grid { grid-template-columns: minmax(0, 1fr); }
+      .insider-grid, .cap-grid, .file-list { grid-template-columns: minmax(0, 1fr); }
+      .prep-form { grid-template-columns: minmax(0, 1fr); }
+      .prep-form .btn { width: 100%; }
+      .ap-foot { align-items: flex-start; }
+      .panel-head > .btn { width: 100%; }
+      .inbox-account .badge { margin-left: 44px; }
+      /* Keep Company & Role visible while the table scrolls sideways */
+      .tsenta-table td:first-child, .tsenta-table th:first-child {
+        position: sticky; left: 0; z-index: 1; min-width: 156px;
+        background: var(--surface); box-shadow: 1px 0 0 var(--border);
+      }
+      .tsenta-table th:first-child { background: var(--surface-2); }
+      .tsenta-table tbody tr:hover td:first-child { background: #fafbfc; }
+      .tsenta-table tr.row-needs-you td:first-child { background: var(--warning-soft); box-shadow: inset 3px 0 0 var(--warning-solid), 1px 0 0 var(--border); }
+      .tsenta-table td.empty-cell { position: static; box-shadow: none; }
+      .resume-card { align-items: flex-start; }
+      .resume-actions { width: 100%; }
+      .resume-actions .btn { flex: 1 1 0; }
+      .receipt-modal { padding: 18px; }
+      .receipt-modal-backdrop { padding: 12px; }
+      .orion-drawer { left: 8px; right: 8px; bottom: 8px; width: auto; max-width: none; }
+      .staffing-tools { width: 100%; }
+      .staffing-tools .search-in, .staffing-tools .select-in { flex: 1 1 100%; width: 100%; }
+    }
+    @media (max-width: 420px) {
+      .brand-title { font-size: 14.5px; }
+      .hdr-actions .btn-ghost.hdr-btn { width: 32px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+      .btn:hover, .job-card:hover, .top5-row:hover, .kanban-card:hover { transform: none !important; }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <div class="brand-logo">J</div>
-      <div>
-        <div class="brand-title">
-          <span>Jobify AI</span>
-          <span class="brand-futuristic-tag">Autonomous Career OS</span>
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
+      <symbol id="i-briefcase" viewBox="0 0 24 24"><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/></symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
+      <symbol id="i-tracker" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+      <symbol id="i-building" viewBox="0 0 24 24"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/></symbol>
+      <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+      <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+      <symbol id="i-building-sm" viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/><path d="M9 18v.01"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="app-header">
+    <div class="hdr-inner">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">J</div>
+        <div class="brand-text">
+          <div class="brand-title"><span>Jobify</span></div>
+          <div class="brand-sub">Find, tailor and apply — on autopilot</div>
         </div>
-        <div class="brand-sub">Live Multi-Portal Discovery • Human-Assist Smart Handoff • 6-Tab Live Tracker • 1-Page LaTeX Resume</div>
       </div>
-    </div>
-    <div class="hdr-actions">
-      <div id="ext-status-pill" class="ext-pill warn">
-        <span class="dot"></span>
-        <span id="ext-status-text">Connecting to Jobify Chrome Extension...</span>
+      <div class="hdr-actions">
+        <div id="ext-status-pill" class="ext-pill warn" role="status" aria-live="polite" title="Waiting for the Jobify Chrome extension to connect. Background auto-apply starts once it does.">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="ext-status-text">Connecting to extension…</span>
+        </div>
+        <button type="button" class="btn btn-sm btn-secondary ic ic-sparkles hdr-btn" id="btn-toggle-orion" title="Ask Orion AI">Ask Orion</button>
+        <button type="button" class="btn btn-sm btn-ghost ic ic-refresh hdr-btn" id="btn-refresh-jobs" title="Refresh live jobs from every board">Refresh</button>
+        <button type="button" class="btn btn-sm btn-ghost ic ic-puzzle hdr-btn" id="btn-open-ext-hub" title="Open the Jobify Extension Hub">Extension Hub</button>
       </div>
-      <button type="button" class="btn btn-sm" id="btn-toggle-orion" style="border-color:#c7d2fe;background:#eef2ff;color:#3730a3;">✨ Ask Orion AI</button>
-      <button type="button" class="btn btn-sm" id="btn-refresh-jobs">🔄 Refresh Live Jobs</button>
-      <button type="button" class="btn btn-sm" id="btn-open-ext-hub">⚙️ Extension Hub</button>
     </div>
   </header>
 
   <div class="app-shell">
-    <!-- Tsenta-Style Horizontal Top Navigation Bar (Dashboard · Browse Jobs · Auto Apply · Tracker · Profile) -->
+    <!-- Primary navigation: 5 primary views, then the studio views -->
     <nav class="tsenta-web-navbar" id="web-sidebar-nav" aria-label="Primary Sections">
-      <div class="tsenta-nav-row">
-        <button type="button" class="web-nav-btn active" data-web-view="dashboard">
-          <span>🏠 Dashboard</span>
-        </button>
-        <button type="button" class="web-nav-btn" data-web-view="jobs">
-          <span>🔥 Browse Jobs</span>
-          <span class="nav-badge" id="nav-badge-jobs">0</span>
-        </button>
-        <button type="button" class="web-nav-btn" data-web-view="autopilot">
-          <span>🤖 Auto Apply</span>
-        </button>
-        <button type="button" class="web-nav-btn" data-web-view="tracker">
-          <span>📋 Tracker</span>
-          <span class="nav-badge green" id="nav-badge-apps">0</span>
-        </button>
-        <button type="button" class="web-nav-btn" data-web-view="profile">
-          <span>👤 Profile</span>
-        </button>
+      <div class="nav-inner">
+        <div class="tsenta-nav-row">
+          <button type="button" class="web-nav-btn active" data-web-view="dashboard">
+            <svg class="nav-ic" aria-hidden="true"><use href="#i-dashboard"/></svg>
+            <span>Dashboard</span>
+          </button>
+          <button type="button" class="web-nav-btn" data-web-view="jobs">
+            <svg class="nav-ic" aria-hidden="true"><use href="#i-briefcase"/></svg>
+            <span>Browse Jobs</span>
+            <span class="nav-badge" id="nav-badge-jobs">0</span>
+          </button>
+          <button type="button" class="web-nav-btn" data-web-view="autopilot">
+            <svg class="nav-ic" aria-hidden="true"><use href="#i-zap"/></svg>
+            <span>Auto Apply</span>
+          </button>
+          <button type="button" class="web-nav-btn" data-web-view="tracker">
+            <svg class="nav-ic" aria-hidden="true"><use href="#i-tracker"/></svg>
+            <span>Tracker</span>
+            <span class="nav-badge green" id="nav-badge-apps">0</span>
+          </button>
+          <button type="button" class="web-nav-btn" data-web-view="profile">
+            <svg class="nav-ic" aria-hidden="true"><use href="#i-user"/></svg>
+            <span>Profile</span>
+          </button>
 
-        <div class="tsenta-nav-sep" role="separator"></div>
+          <div class="tsenta-nav-sep" role="separator"></div>
 
-        <button type="button" class="web-nav-btn studio-pill" data-web-view="resume">
-          <span>📄 Resume AI</span>
-          <span class="nav-badge" id="nav-badge-resumes">1-Page</span>
-        </button>
-        <button type="button" class="web-nav-btn studio-pill" data-web-view="interview">
-          <span>🎤 Interview</span>
-        </button>
-        <button type="button" class="web-nav-btn studio-pill" data-web-view="insider">
-          <span>🤝 Referrals</span>
-        </button>
-        <button type="button" class="web-nav-btn studio-pill" data-web-view="staffing">
-          <span>🏢 128 Staffing</span>
-          <span class="nav-badge green" id="nav-badge-staffing">128</span>
-        </button>
-        <button type="button" class="web-nav-btn studio-pill" data-web-view="inbox">
-          <span>📨 OTP Inbox</span>
-        </button>
+          <button type="button" class="web-nav-btn studio-pill" data-web-view="resume">
+            <svg class="nav-ic" aria-hidden="true"><use href="#i-file"/></svg>
+            <span>Resume AI</span>
+            <span class="nav-badge" id="nav-badge-resumes">1-Page</span>
+          </button>
+          <button type="button" class="web-nav-btn studio-pill" data-web-view="interview">
+            <svg class="nav-ic" aria-hidden="true"><use href="#i-mic"/></svg>
+            <span>Interview</span>
+          </button>
+          <button type="button" class="web-nav-btn studio-pill" data-web-view="insider">
+            <svg class="nav-ic" aria-hidden="true"><use href="#i-users"/></svg>
+            <span>Referrals</span>
+          </button>
+          <button type="button" class="web-nav-btn studio-pill" data-web-view="staffing">
+            <svg class="nav-ic" aria-hidden="true"><use href="#i-building"/></svg>
+            <span>Staffing</span>
+            <span class="nav-badge green" id="nav-badge-staffing">128</span>
+          </button>
+          <button type="button" class="web-nav-btn studio-pill" data-web-view="inbox">
+            <svg class="nav-ic" aria-hidden="true"><use href="#i-inbox"/></svg>
+            <span>OTP Inbox</span>
+          </button>
+        </div>
       </div>
     </nav>
 
     <main class="main-workspace">
-      <!-- Top Custom URL Launcher -->
+      <!-- Custom URL launcher -->
       <div class="hero-launcher" id="web-hero-launcher">
         <div class="hero-top">
-          <div>
-            <h1 class="hero-title">Autonomous Background Auto-Apply — Live Multi-Platform Discovery &amp; Smart Human Handoff</h1>
-            <p class="hero-sub">Zero-touch Workday/Greenhouse/Ashby/Lever/LinkedIn/Dice execution • Instant focus on any field needing your input + auto-submit once fixed</p>
+          <div class="hero-copy">
+            <div class="hero-eyebrow">Background auto-apply</div>
+            <h1 class="hero-title">Apply to any job in one click</h1>
+            <p class="hero-sub">Paste a posting link. Jobify tailors a 1-page résumé, fills every field and submits in the background — and pings you only if a field needs you.</p>
           </div>
-          <div style="display:flex;gap:8px;">
-            <button type="button" class="btn btn-emerald btn-sm" id="btn-submit-all-matches">⚡ Submit All Top Matches</button>
+          <div class="hero-side">
+            <button type="button" class="btn btn-secondary ic ic-zap" id="btn-submit-all-matches">Submit All Top Matches</button>
           </div>
         </div>
         <div class="url-bar">
-          <input type="url" id="custom-job-url" class="url-input" placeholder="https://jobs.careers.microsoft.com/... or any Workday / LinkedIn / Dice / Staffing / Greenhouse / Ashby URL" />
-          <button type="button" class="btn btn-primary" id="btn-launch-custom-url">🚀 Background Tailor &amp; Auto-Apply URL</button>
+          <div class="url-field">
+            <svg class="ui-ic url-field-ic" aria-hidden="true"><use href="#i-link"/></svg>
+            <input type="url" id="custom-job-url" class="url-input" aria-label="Job posting URL" placeholder="Paste a job link — Workday, Greenhouse, Lever, Ashby, LinkedIn, Dice or a staffing portal" />
+          </div>
+          <button type="button" class="btn btn-primary btn-lg" id="btn-launch-custom-url">Tailor &amp; Auto-Apply <svg class="btn-ic" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
+        </div>
+        <div class="hero-foot">
+          <span>Works with</span>
+          <span class="badge">Workday</span>
+          <span class="badge">Greenhouse</span>
+          <span class="badge">Lever</span>
+          <span class="badge">Ashby</span>
+          <span class="badge">LinkedIn</span>
+          <span class="badge">Dice</span>
+          <span class="badge">128 staffing portals</span>
         </div>
       </div>
 
-      <!-- Live Auto-Apply Telemetry HUD -->
-      <div class="live-hud" id="web-live-hud">
-        <div>
-          <div class="hud-step" id="web-hud-step"><span class="dot-pulse"></span> <span>🤖 Jobify Autonomous Agent Active</span></div>
+      <!-- Live auto-apply status -->
+      <div class="live-hud" id="web-live-hud" role="status" aria-live="polite">
+        <div class="hud-main">
+          <div class="hud-step" id="web-hud-step"><span class="dot-pulse"></span> <span>Jobify agent active</span></div>
           <div class="hud-detail" id="web-hud-detail">Initializing silent background workflow...</div>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <div class="hud-actions">
           <span id="web-hud-stage-badge" class="stage-pill in_flight">In Flight</span>
           <button type="button" class="btn btn-sm btn-needs-you-open" id="btn-hud-open-needs-you" style="display:none;">🎯 Open &amp; Fix</button>
-          <button type="button" class="btn btn-sm" id="btn-stop-web-apply" style="border-color:#fecaca;background:#fef2f2;color:#dc2626;">⏹ Stop</button>
+          <button type="button" class="btn btn-sm btn-danger-soft ic ic-stop" id="btn-stop-web-apply">Stop</button>
         </div>
       </div>
 
-      <!-- Tsenta Dashboard Section 1: Filters + Top Job Matches (5) + Apply to All 5 -->
+      <!-- Auxiliary views (Auto Apply, Profile, Staffing, Resume AI, Interview, Referrals, Inbox).
+           Sits above the dashboard sections so Auto Apply shows its queue before the tracker. -->
+      <div id="web-aux-view-container" style="display:none;"></div>
+
+      <!-- Dashboard: top 5 fresh matches -->
       <section class="tsenta-panel" id="tsenta-top-matches-section">
-        <div class="tsenta-hdr" style="margin-bottom:10px;">
-          <div>
-            <div style="font-size:16px;font-weight:800;color:#0f172a;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span>🎯 Top Job Matches</span>
-              <span class="nav-badge green">Top 5 Fresh Unapplied</span>
-              <span id="top5-live-status" style="font-size:11.5px;font-weight:700;color:#047857;"></span>
-            </div>
-            <div style="font-size:12px;color:var(--muted);margin-top:2px;">
-              Shows <strong>fresh, unapplied live jobs</strong> across 9 boards — applied roles move automatically to Tracker &amp; new matches rotate in immediately
-            </div>
+        <div class="tsenta-hdr">
+          <div class="sec-head">
+            <h2 class="section-title">
+              <span>Top Job Matches</span>
+              <span class="badge badge-success" title="Live roles from 9 job boards. Anything you apply to moves to the Tracker and a new match rotates in.">Top 5 · fresh &amp; unapplied</span>
+            </h2>
+            <p class="section-sub sec-status-line"><span id="top5-live-status" class="sec-status">Live roles from 9 job boards</span></p>
           </div>
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <select id="dash-filter-location" class="select-in" style="padding:6px 10px;font-size:12px;">
-              <option value="ALL">📍 All Locations</option>
+          <div class="sec-tools">
+            <select id="dash-filter-location" class="select-in" aria-label="Location">
+              <option value="ALL">All locations</option>
               <option value="Remote">Remote</option>
               <option value="Bay Area">Bay Area / Silicon Valley</option>
               <option value="Seattle">Seattle / WA</option>
               <option value="New York">New York / NY</option>
               <option value="Austin">Austin / TX</option>
             </select>
-            <select id="dash-filter-degree" class="select-in" style="padding:6px 10px;font-size:12px;">
-              <option value="ALL">🎓 All Degrees</option>
+            <select id="dash-filter-degree" class="select-in" aria-label="Degree">
+              <option value="ALL">All degrees</option>
               <option value="Bachelor's">Bachelor's</option>
               <option value="Master's">Master's</option>
               <option value="PhD">PhD</option>
             </select>
-            <select id="dash-filter-visa" class="select-in" style="padding:6px 10px;font-size:12px;">
-              <option value="ALL">🛂 All Visa / Work Auth</option>
-              <option value="H-1B Sponsor">H-1B &amp; OPT Sponsors</option>
+            <select id="dash-filter-visa" class="select-in" aria-label="Visa and work authorization">
+              <option value="ALL">Any visa status</option>
+              <option value="H-1B Sponsor">H-1B &amp; OPT sponsors</option>
             </select>
-            <button type="button" class="btn btn-sm" id="btn-top5-refresh-live" title="Pull fresh openings live from 9 job boards">🔄 Refresh Fresh Matches</button>
+            <button type="button" class="btn btn-secondary ic ic-refresh" id="btn-top5-refresh-live" title="Pull fresh openings live from 9 job boards">Refresh matches</button>
             <button type="button" class="btn btn-emerald" id="web-btn-apply-top5">⚡ Apply to All 5</button>
           </div>
         </div>
         <div id="web-top5-matches-list"></div>
       </section>
 
-      <!-- Tsenta Dashboard Section 2 & Tracker: All Applications & Tracker with 6 Side-by-Side Status Tabs -->
+      <!-- Dashboard & Tracker: applications table with 6 status tabs -->
       <section class="tsenta-panel" id="tsenta-pipeline-section">
         <div class="tsenta-hdr">
-          <div>
-            <div style="font-size:15.5px;font-weight:800;color:#0f172a;display:flex;align-items:center;gap:8px;">
-              <span>📋 All Applications &amp; Tracker</span>
-              <span style="font-size:11.5px;font-weight:700;color:#059669;">(Instant Live Sync · Relative Time)</span>
-            </div>
-            <div style="font-size:12px;color:var(--muted);margin-top:2px;">
-              Click <strong>🎯 Open &amp; Fix</strong> on any Needs You item to jump straight to the pre-filled tab &amp; highlighted field — auto-submits once fixed!
-            </div>
+          <div class="sec-head">
+            <h2 class="section-title">
+              <span>Application Tracker</span>
+              <span class="live-chip">Live sync</span>
+            </h2>
+            <p class="section-sub"><strong>Open &amp; Fix</strong> jumps to the pre-filled tab and highlighted field, then auto-submits once fixed.</p>
           </div>
           <div class="tsenta-tabs" id="pipeline-filter-tabs">
-            <button type="button" class="tsenta-tab active" data-pipe-filter="ALL">All (<span id="cnt-pipe-all">0</span>)</button>
-            <button type="button" class="tsenta-tab" data-pipe-filter="SUBMITTED">Submitted (<span id="cnt-pipe-submitted">0</span>)</button>
-            <button type="button" class="tsenta-tab" data-pipe-filter="IN_FLIGHT">In Flight (<span id="cnt-pipe-inflight">0</span>)<span id="cnt-pipe-filled" style="display:none;">0</span></button>
-            <button type="button" class="tsenta-tab" data-pipe-filter="NEEDS_YOU">Needs You (<span id="cnt-pipe-needs">0</span>)</button>
-            <button type="button" class="tsenta-tab" data-pipe-filter="FAILED">Failed (<span id="cnt-pipe-failed">0</span>)</button>
-            <button type="button" class="tsenta-tab" data-pipe-filter="SKIPPED">Skipped (<span id="cnt-pipe-skipped">0</span>)</button>
+            <button type="button" class="tsenta-tab active" data-pipe-filter="ALL">All <span class="tab-count" id="cnt-pipe-all">0</span></button>
+            <button type="button" class="tsenta-tab" data-pipe-filter="SUBMITTED">Submitted <span class="tab-count" id="cnt-pipe-submitted">0</span></button>
+            <button type="button" class="tsenta-tab" data-pipe-filter="IN_FLIGHT">In Flight <span class="tab-count" id="cnt-pipe-inflight">0</span><span id="cnt-pipe-filled" style="display:none;">0</span></button>
+            <button type="button" class="tsenta-tab" data-pipe-filter="NEEDS_YOU">Needs You <span class="tab-count" id="cnt-pipe-needs">0</span></button>
+            <button type="button" class="tsenta-tab" data-pipe-filter="FAILED">Failed <span class="tab-count" id="cnt-pipe-failed">0</span></button>
+            <button type="button" class="tsenta-tab" data-pipe-filter="SKIPPED">Skipped <span class="tab-count" id="cnt-pipe-skipped">0</span></button>
           </div>
         </div>
 
-        <div style="overflow-x:auto;">
+        <div class="table-wrap">
           <table class="tsenta-table" id="tsenta-applications-table">
             <thead>
               <tr>
@@ -4204,63 +4936,67 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
                 <th>Portal / ATS</th>
                 <th>Tailored Résumé</th>
                 <th>Cover Letter</th>
-                <th>Live Tracker Status</th>
+                <th>Status</th>
                 <th>Activity</th>
-                <th style="text-align:right;">Actions</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody id="tsenta-apps-tbody">
               <tr>
-                <td colspan="7" style="color:var(--muted);text-align:center;padding:18px;">
-                  Click <strong>⚡ Apply</strong> or <strong>⚡ Apply to All 5</strong> to start applications in background and track them live here!
+                <td colspan="7" class="empty-cell">
+                  <div class="empty-state">
+                    <div class="empty-state-ic">📭</div>
+                    <div class="empty-state-title">No applications yet</div>
+                    <div class="empty-state-hint">Click ⚡ Apply on any match or ⚡ Apply to All 5 — every application is tracked here live.</div>
+                  </div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <!-- Tsenta 4-Column Kanban Tracker (Applied -> Viewed -> Replied -> Interview) -->
+        <!-- 4-column Kanban (Applied, Viewed, Replied, Interview) -->
         <div class="kanban-grid" id="tracker-kanban-board" style="display:none;">
-          <div class="kanban-col">
-            <div class="kanban-col-hdr"><span style="color:#059669;">● Applied / Submitted</span><span id="kb-cnt-applied">0</span></div>
+          <div class="kanban-col kb-applied">
+            <div class="kanban-col-hdr"><span class="kb-title"><span class="kb-dot"></span>Applied / Submitted</span><span class="kb-count" id="kb-cnt-applied">0</span></div>
             <div id="kb-col-applied"></div>
           </div>
-          <div class="kanban-col">
-            <div class="kanban-col-hdr"><span style="color:#0284c7;">● Application Viewed</span><span id="kb-cnt-viewed">0</span></div>
+          <div class="kanban-col kb-viewed">
+            <div class="kanban-col-hdr"><span class="kb-title"><span class="kb-dot"></span>Application Viewed</span><span class="kb-count" id="kb-cnt-viewed">0</span></div>
             <div id="kb-col-viewed"></div>
           </div>
-          <div class="kanban-col">
-            <div class="kanban-col-hdr"><span style="color:#7c3aed;">● Recruiter Replied</span><span id="kb-cnt-replied">0</span></div>
+          <div class="kanban-col kb-replied">
+            <div class="kanban-col-hdr"><span class="kb-title"><span class="kb-dot"></span>Recruiter Replied</span><span class="kb-count" id="kb-cnt-replied">0</span></div>
             <div id="kb-col-replied"></div>
           </div>
-          <div class="kanban-col">
-            <div class="kanban-col-hdr"><span style="color:#d97706;">● Technical Interview</span><span id="kb-cnt-interview">0</span></div>
+          <div class="kanban-col kb-interview">
+            <div class="kanban-col-hdr"><span class="kb-title"><span class="kb-dot"></span>Technical Interview</span><span class="kb-count" id="kb-cnt-interview">0</span></div>
             <div id="kb-col-interview"></div>
           </div>
         </div>
       </section>
 
-      <!-- Browse Jobs Section -->
+      <!-- Browse Jobs -->
       <div id="web-jobs-section">
         <div class="web-filter-shell">
           <div class="live-sync-banner" id="web-live-sources-bar">
-            <div id="web-live-sources-text" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <strong>🟢 Live Multi-Board Feed:</strong> <span>Connecting to Greenhouse, Ashby, Workday, Lever, SmartRecruiters, LinkedIn, Dice, BuiltIn &amp; Jobicy...</span>
+            <div id="web-live-sources-text" class="live-sources-text">
+              <strong>Live feed</strong> <span class="live-sources-note">Connecting to Greenhouse, Ashby, Workday, Lever, SmartRecruiters, LinkedIn, Dice, BuiltIn &amp; Jobicy…</span>
             </div>
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-              <button type="button" class="btn btn-sm btn-fresh-toggle active" id="btn-toggle-fresh-only" title="Hide jobs you have already started or applied to">✨ Fresh Unapplied Only</button>
-              <button type="button" class="btn btn-sm" id="btn-browse-refresh-live" title="Force live pull across all 9 job sources">🔄 Pull Fresh Live Jobs</button>
+            <div class="live-sync-actions">
+              <button type="button" class="btn btn-sm btn-fresh-toggle active" id="btn-toggle-fresh-only" title="Hide jobs you have already started or applied to">Fresh unapplied only</button>
+              <button type="button" class="btn btn-sm btn-secondary ic ic-refresh" id="btn-browse-refresh-live" title="Force a live pull across all 9 job sources">Pull fresh jobs</button>
             </div>
           </div>
           <div class="web-filter-top">
             <div class="web-search-wrap">
-              <span style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:#64748b;font-size:13px;pointer-events:none;">🔍</span>
-              <input type="text" id="filter-search" class="web-search-in" value="" placeholder="Search by role, company, location, degree, tech stack, or staffing agency..." />
+              <svg class="ui-ic search-ic" aria-hidden="true"><use href="#i-search"/></svg>
+              <input type="text" id="filter-search" class="web-search-in" value="" aria-label="Search jobs" placeholder="Search by role, company, location, degree, tech stack or staffing agency" />
             </div>
-            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-              <span id="web-jobs-result-summary" style="font-size:12px;color:#475569;font-weight:600;">Loading live multi-platform roles...</span>
-              <button type="button" class="btn btn-sm" id="btn-reset-filters" style="display:none;">Reset Filters</button>
-              <button type="button" class="btn btn-emerald btn-sm" id="btn-batch-apply">🚀 Batch Auto-Apply Selected (<span id="selected-count">0</span>)</button>
+            <div class="filter-top-right">
+              <span id="web-jobs-result-summary" class="result-summary">Loading live roles…</span>
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-reset-filters" style="display:none;">Reset Filters</button>
+              <button type="button" class="btn btn-sm btn-emerald" id="btn-batch-apply">Apply to selected <span class="btn-count" id="selected-count">0</span></button>
             </div>
           </div>
 
@@ -4371,74 +5107,70 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
 
         <div class="layout-grid">
           <div class="jobs-list" id="jobs-feed-container">
-            <div class="job-card">Loading live jobs across Workday, LinkedIn, Dice, 128 Staffing Agencies, Greenhouse, Ashby &amp; Microsoft Careers...</div>
+            <div class="job-card job-card-note">Loading live jobs across Workday, LinkedIn, Dice, 128 staffing agencies, Greenhouse, Ashby &amp; Microsoft Careers…</div>
           </div>
 
           <aside class="side-panel">
-            <h3 class="side-h">
-              <span>📊 Synced Autonomous Telemetry</span>
-            </h3>
+            <h3 class="side-h"><span>Overview</span></h3>
             <div class="stat-grid">
               <div class="stat-box">
                 <div class="stat-num" id="stat-live-jobs">0</div>
-                <div class="stat-lbl">Live Jobs Pulled</div>
+                <div class="stat-lbl">Live jobs pulled</div>
               </div>
               <div class="stat-box">
                 <div class="stat-num" id="stat-applied-count">0</div>
-                <div class="stat-lbl">Applications Logged</div>
+                <div class="stat-lbl">Applications</div>
               </div>
               <div class="stat-box">
                 <div class="stat-num" id="stat-resumes-count">0</div>
-                <div class="stat-lbl">Tailored 1-Page PDFs</div>
+                <div class="stat-lbl">Tailored PDFs</div>
               </div>
               <div class="stat-box">
-                <div class="stat-num" id="stat-candidate-email" style="font-size:11.5px; word-break:break-all;">ravitejavelanati11@gmail.com</div>
-                <div class="stat-lbl">Active SSO / Vault Email</div>
+                <div class="stat-num stat-email" id="stat-candidate-email" title="Active SSO / vault email">ravitejavelanati11@gmail.com</div>
+                <div class="stat-lbl">Vault email</div>
               </div>
             </div>
 
-            <div style="padding:10px 12px;border-radius:10px;background:#eef2ff;border:1px solid #c7d2fe;margin-bottom:14px;font-size:11.5px;">
-              <div style="font-weight:800;color:#3730a3;margin-bottom:4px;">🏢 128 Staffing Agencies Connected</div>
-              <div style="color:#475569;line-height:1.45;">
-                Synced with your Google Sheet of 128 IT/Engineering staffing agencies supporting W2, C2C, OPT &amp; H-1B sponsorship.
-              </div>
-              <button type="button" class="btn btn-sm btn-primary" id="btn-open-staffing-view" style="margin-top:8px;width:100%;justify-content:center;">Browse All 128 Agencies →</button>
+            <div class="promo-card">
+              <div class="promo-title"><svg class="ui-ic" aria-hidden="true"><use href="#i-building-sm"/></svg>128 staffing agencies connected</div>
+              <div class="promo-text">Synced from your Google Sheet of IT &amp; engineering agencies that support W2, C2C, OPT and H-1B.</div>
+              <button type="button" class="btn btn-sm btn-secondary btn-block" id="btn-open-staffing-view">Browse all 128 agencies →</button>
             </div>
 
-            <h3 class="side-h" style="margin-top:16px;">✅ Recent Auto-Applications</h3>
+            <h3 class="side-h">Recent applications</h3>
             <div id="recent-apps-list">
-              <div class="app-item" style="color:var(--muted);">No applications yet — click <strong>⚡ Auto-Apply</strong> on any job card.</div>
+              <div class="app-item app-item-empty">No applications yet — click <strong>⚡ Apply</strong> on any job.</div>
             </div>
           </aside>
         </div>
       </div>
-
-      <!-- Auxiliary Views Container (Staffing Agencies / Resume Diff Studio / Interview Prep / Insider Referrals / Recruiter Inbox) -->
-      <div id="web-aux-view-container" style="display:none;"></div>
     </main>
   </div>
 
-  <!-- Tsenta Submission Receipt & Résumé Diff Modal -->
+  <!-- Submission receipt & résumé diff modal -->
   <div class="receipt-modal-backdrop" id="receipt-modal-backdrop">
-    <div class="receipt-modal" id="receipt-modal-content"></div>
+    <div class="receipt-modal" id="receipt-modal-content" role="dialog" aria-modal="true" aria-label="Submission receipt"></div>
   </div>
 
-  <!-- Jobright "Orion AI" Career Copilot Drawer -->
-  <div class="orion-drawer" id="orion-copilot-drawer">
-    <div style="padding:13px 16px;background:linear-gradient(135deg,#4f46e5,#7c3aed);display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #c7d2fe;">
-      <div>
-        <div style="font-weight:800;font-size:14px;color:#ffffff;">✨ Orion AI Career Copilot</div>
-        <div style="font-size:11px;color:#e0e7ff;">24/7 Match Explainer, Bullet Tailor &amp; Interview Coach</div>
+  <!-- Orion AI career copilot -->
+  <div class="orion-drawer" id="orion-copilot-drawer" role="dialog" aria-label="Orion AI career copilot">
+    <div class="orion-head">
+      <div class="orion-head-main">
+        <div class="orion-avatar" aria-hidden="true"><svg class="ui-ic"><use href="#i-sparkles"/></svg></div>
+        <div>
+          <div class="orion-title">Orion AI</div>
+          <div class="orion-sub">Match explainer, bullet tailor &amp; interview coach</div>
+        </div>
       </div>
-      <button type="button" class="btn btn-sm" id="btn-close-orion">✕</button>
+      <button type="button" class="btn btn-sm btn-ghost" id="btn-close-orion" aria-label="Close Orion">✕</button>
     </div>
-    <div id="orion-chat-messages" style="padding:14px;height:290px;overflow-y:auto;font-size:12.5px;line-height:1.5;display:flex;flex-direction:column;gap:10px;background:#ffffff;">
-      <div style="background:#f8fafc;border:1px solid #e2e8f0;padding:10px 12px;border-radius:10px;color:#0f172a;">
-        Hi Raviteja! I'm <strong>Orion AI</strong>. Ask me why you match any role, how to tailor your Google AI agent evaluation bullets, or request interview prep:
+    <div id="orion-chat-messages" class="orion-messages">
+      <div class="orion-msg orion-msg-bot">
+        Hi Raviteja! I'm <strong>Orion AI</strong>. Ask me why you match any role, how to tailor your Google AI agent evaluation bullets, or request interview prep.
       </div>
     </div>
-    <div style="padding:10px 14px;border-top:1px solid var(--border);display:flex;gap:8px;background:#f8fafc;">
-      <input type="text" id="orion-chat-input" class="search-in" style="flex:1;" placeholder="Ask Orion about a role, resume bullet, or interview..." />
+    <div class="orion-compose">
+      <input type="text" id="orion-chat-input" class="search-in" aria-label="Message Orion" placeholder="Ask about a role, bullet or interview…" />
       <button type="button" class="btn btn-primary btn-sm" id="btn-send-orion">Send</button>
     </div>
   </div>
@@ -4509,7 +5241,8 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       const pill = document.getElementById("ext-status-pill");
       const txt = document.getElementById("ext-status-text");
       pill.classList.remove("warn");
-      txt.textContent = "Chrome Extension Connected (Headless Background Auto-Apply Ready)";
+      txt.textContent = "Extension connected";
+      pill.title = "Chrome Extension Connected (Headless Background Auto-Apply Ready)";
     }
 
     function classifyPipelineStage(app) {
@@ -4670,7 +5403,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         const appId = el.getAttribute("data-web-rel-time");
         const app = allApplications.find((x) => x.id === appId);
         if (!app) return;
-        el.textContent = `🕒 ${formatWebRelativeTime(app, nowMs)}`;
+        el.textContent = formatWebRelativeTime(app, nowMs);
       });
       updateLiveFeedTelemetryBar();
     }
@@ -4817,17 +5550,17 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
             pStage === "skipped" ? "#64748b" : "#059669";
           return `
             <div class="app-item" data-open-receipt-id="${escapeHtml(a.id)}">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                <div style="font-weight:700;color:#0f172a;">${escapeHtml(a.company)}</div>
-                <span style="font-size:10.5px;font-weight:800;color:${color};">${escapeHtml(a.stepLabel || a.status || "Applied")}</span>
+              <div class="app-item-top">
+                <div class="app-item-company">${escapeHtml(a.company)}</div>
+                <span class="app-item-stage" style="--stage:${color};">${escapeHtml(a.stepLabel || a.status || "Applied")}</span>
               </div>
-              <div style="color:#475569;font-size:11.5px;margin-top:2px;">${escapeHtml(a.role)}</div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:5px;">
-                <span style="color:#047857;font-size:11px;font-weight:700;" data-web-rel-time="${escapeHtml(a.id)}" title="${escapeHtml(getExactWebTimeTitle(a))}">🕒 ${escapeHtml(relLabel)}</span>
+              <div class="app-item-role">${escapeHtml(a.role)}</div>
+              <div class="app-item-foot">
+                <span class="app-item-time" style="color:${pStage === "needs_you" ? "var(--warning)" : pStage === "submitted" ? "var(--success)" : "var(--muted)"};" data-web-rel-time="${escapeHtml(a.id)}" title="${escapeHtml(getExactWebTimeTitle(a))}">${escapeHtml(relLabel)}</span>
                 ${
                   pStage === "needs_you"
-                    ? `<button type="button" class="btn btn-sm btn-needs-you-open btn-side-open-tab" data-app-id="${escapeHtml(a.id)}" style="padding:3px 8px;font-size:10.5px;">🎯 Open &amp; Fix</button>`
-                    : `<span style="font-size:10.5px;color:#64748b;">Receipt →</span>`
+                    ? `<button type="button" class="btn btn-xs btn-needs-you-open btn-side-open-tab" data-app-id="${escapeHtml(a.id)}">🎯 Open &amp; Fix</button>`
+                    : `<span class="app-item-link">Receipt →</span>`
                 }
               </div>
             </div>
@@ -4863,8 +5596,12 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       if (filtered.length === 0) {
         tbody.innerHTML = `
           <tr>
-            <td colspan="7" style="color:var(--muted);text-align:center;padding:18px;">
-              ${apps.length === 0 ? "No applications in Tracker yet — click ⚡ Apply or ⚡ Apply to All 5 above!" : "No applications in this Tracker status tab."}
+            <td colspan="7" class="empty-cell">
+              <div class="empty-state">
+                <div class="empty-state-ic">${apps.length === 0 ? "📭" : "🗂️"}</div>
+                <div class="empty-state-title">${apps.length === 0 ? "No applications yet" : "Nothing in this tab"}</div>
+                <div class="empty-state-hint">${apps.length === 0 ? "No applications in Tracker yet — click ⚡ Apply or ⚡ Apply to All 5 above!" : "No applications in this Tracker status tab."}</div>
+              </div>
             </td>
           </tr>
         `;
@@ -4878,53 +5615,53 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
             : "";
           const stageLabel =
             pStage === "in_flight"
-              ? `<span class="stage-pill in_flight"><span class="dot-pulse"></span> ${escapeHtml(a.stepLabel || "Application Started")}</span>`
+              ? `<span class="stage-pill in_flight" title="${escapeHtml(a.stepLabel || "Application Started")}">${escapeHtml(a.stepLabel || "Application Started")}</span>`
               : pStage === "filled"
-              ? `<span class="stage-pill filled">✍️ ${escapeHtml(a.stepLabel || "Filled")}</span>`
+              ? `<span class="stage-pill filled" title="${escapeHtml(a.stepLabel || "Filled")}">${escapeHtml(a.stepLabel || "Filled")}</span>`
               : pStage === "needs_you"
-              ? `<span class="stage-pill needs_you">🧩 ${escapeHtml(a.stepLabel || "Needs You")}</span>`
+              ? `<span class="stage-pill needs_you" title="${escapeHtml(a.stepLabel || "Needs You")}">${escapeHtml(a.stepLabel || "Needs You")}</span>`
               : pStage === "failed"
-              ? `<span class="stage-pill failed">❌ ${escapeHtml(a.stepLabel || "Failed")}</span>`
+              ? `<span class="stage-pill failed" title="${escapeHtml(a.stepLabel || "Failed")}">${escapeHtml(a.stepLabel || "Failed")}</span>`
               : pStage === "skipped"
-              ? `<span class="stage-pill skipped">⏭ ${escapeHtml(a.stepLabel || "Skipped")}</span>`
+              ? `<span class="stage-pill skipped" title="${escapeHtml(a.stepLabel || "Skipped")}">${escapeHtml(a.stepLabel || "Skipped")}</span>`
               : pStage === "queued"
-              ? `<span class="stage-pill queued">🔖 Saved / Queued</span>`
-              : `<span class="stage-pill submitted">✓ Submitted (${escapeHtml(a.status || "Applied")})</span>`;
+              ? `<span class="stage-pill queued">Saved / Queued</span>`
+              : `<span class="stage-pill ${a.status === "Rejected" ? "failed" : "submitted"}" title="Submitted (${escapeHtml(a.status || "Applied")})">Submitted${a.status && a.status !== "Applied" ? ` · ${escapeHtml(a.status)}` : ""}</span>`;
 
           const canTriggerAutoApply = pStage === "queued" || pStage === "failed" || pStage === "skipped";
           return `
             <tr class="${pStage === "needs_you" ? "row-needs-you" : ""}" data-pipeline-row-id="${escapeHtml(a.id)}" data-pipeline-stage="${escapeHtml(pStage)}">
               <td>
-                <div style="font-weight:800;color:#0f172a;">${escapeHtml(a.company)}</div>
-                <div style="font-size:12px;color:#475569;">${escapeHtml(a.role)}</div>
+                <div class="cell-title">${escapeHtml(a.company)}</div>
+                <div class="cell-sub">${escapeHtml(a.role)}</div>
               </td>
               <td>
                 <span class="kw-chip portal">${escapeHtml(a.ats || "Career Portal")}</span>
-                <div style="font-size:11px;color:#64748b;margin-top:3px;">${escapeHtml(a.location || "United States")}</div>
+                <div class="cell-sub" title="${escapeHtml(a.location || "United States")}">${escapeHtml(a.location || "United States")}</div>
               </td>
               <td>
-                <div style="font-family:monospace;font-size:11.5px;color:#047857;font-weight:600;">✓ ${escapeHtml(a.resumeUsed || "Raviteja_velanati_Resume.pdf")}</div>
-                <div style="font-size:10.5px;color:#64748b;">${escapeHtml(a.resumeStatus || "Attached · 1-Page PDF")}</div>
+                <span class="file-name" title="${escapeHtml(a.resumeUsed || "Raviteja_velanati_Resume.pdf")}">${escapeHtml(a.resumeUsed || "Raviteja_velanati_Resume.pdf")}</span>
+                <div class="cell-sub">${escapeHtml(a.resumeStatus || "Attached · 1-Page PDF")}</div>
               </td>
               <td>
-                <span style="font-size:11.5px;color:#4338ca;font-weight:600;">${escapeHtml(a.coverLetterStatus || "Ready")}</span>
+                <span class="cell-meta">${escapeHtml(a.coverLetterStatus || "Ready")}</span>
               </td>
               <td>
                 ${stageLabel}
                 ${
                   pStage === "needs_you" && missingList
-                    ? `<div style="font-size:11px;color:#c2410c;font-weight:700;margin-top:4px;">⚠️ Missing: ${escapeHtml(missingList)} · Auto-submits once fixed</div>`
-                    : `<div style="font-size:11px;color:#64748b;margin-top:3px;">${escapeHtml(a.detail || a.notes || "")}</div>`
+                    ? `<div class="cell-note is-warning">Missing: ${escapeHtml(missingList)} · Auto-submits once fixed</div>`
+                    : `<div class="cell-note">${escapeHtml(a.detail || a.notes || "")}</div>`
                 }
               </td>
               <td>
-                <span class="rel-time-pill ${relCls}" data-web-rel-time="${escapeHtml(a.id)}" title="${escapeHtml(getExactWebTimeTitle(a))}">🕒 ${escapeHtml(relLabel)}</span>
+                <span class="rel-time-pill ${relCls}" data-web-rel-time="${escapeHtml(a.id)}" title="${escapeHtml(getExactWebTimeTitle(a))}">${escapeHtml(relLabel)}</span>
               </td>
-              <td>
+              <td class="td-actions">
                 <div class="row-actions-right">
                   ${
                     a.url || a.currentTabUrl || a.workerTabId
-                      ? `<button type="button" class="btn btn-sm btn-web-open-app ${pStage === "needs_you" ? "btn-needs-you-open" : ""}" data-app-id="${escapeHtml(a.id)}">${pStage === "needs_you" ? "🎯 Open &amp; Fix" : "Open ↗"}</button>`
+                      ? `<button type="button" class="btn btn-sm btn-web-open-app ${pStage === "needs_you" ? "btn-needs-you-open" : "btn-secondary"}" data-app-id="${escapeHtml(a.id)}">${pStage === "needs_you" ? "🎯 Open &amp; Fix" : "Open ↗"}</button>`
                       : ""
                   }
                   ${
@@ -4932,7 +5669,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
                       ? `<button type="button" class="btn btn-sm btn-emerald btn-tracker-auto-apply" data-app-id="${escapeHtml(a.id)}">⚡ Apply</button>`
                       : ""
                   }
-                  <button type="button" class="btn btn-sm btn-view-receipt" data-app-id="${escapeHtml(a.id)}">🧾 Receipt &amp; Diff</button>
+                  <button type="button" class="btn btn-sm btn-ghost ic ic-receipt btn-view-receipt" data-app-id="${escapeHtml(a.id)}" title="Submission receipt &amp; tailored résumé diff">Receipt</button>
                 </div>
               </td>
             </tr>
@@ -4979,21 +5716,21 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
 
       const renderKbCards = (list) =>
         list.length === 0
-          ? `<div style="font-size:11.5px;color:#64748b;padding:8px;">No items in this stage</div>`
+          ? `<div class="kb-empty">No items in this stage</div>`
           : list
               .map((a) => {
                 const pStage = classifyPipelineStage(a);
                 const relLabel = formatWebRelativeTime(a, nowMs);
                 return `
                   <div class="kanban-card" data-kb-id="${escapeHtml(a.id)}">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                      <div style="font-weight:700;font-size:12.5px;color:#0f172a;">${escapeHtml(a.company)}</div>
-                      <span style="font-size:10.5px;font-weight:700;color:${pStage === "needs_you" ? "#c2410c" : "#047857"};" data-web-rel-time="${escapeHtml(a.id)}">🕒 ${escapeHtml(relLabel)}</span>
+                    <div class="kb-card-top">
+                      <div class="kb-company">${escapeHtml(a.company)}</div>
+                      <span class="kb-time ${pStage === "needs_you" ? "is-urgent" : pStage === "submitted" ? "" : "is-muted"}" data-web-rel-time="${escapeHtml(a.id)}">${escapeHtml(relLabel)}</span>
                     </div>
-                    <div style="font-size:11.5px;color:#475569;margin-top:2px;">${escapeHtml(a.role)}</div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
-                      <span style="font-size:10.5px;color:#059669;font-weight:600;">📄 ${escapeHtml(a.resumeUsed || "Tailored PDF")}</span>
-                      <button type="button" class="btn btn-sm btn-kb-open ${pStage === "needs_you" ? "btn-needs-you-open" : ""}" data-app-id="${escapeHtml(a.id)}" style="padding:3px 8px;font-size:10.5px;">${pStage === "needs_you" ? "🎯 Open &amp; Fix" : "Open ↗"}</button>
+                    <div class="kb-role">${escapeHtml(a.role)}</div>
+                    <div class="kb-card-foot">
+                      <span class="kb-file" title="${escapeHtml(a.resumeUsed || "Tailored PDF")}">${escapeHtml(a.resumeUsed || "Tailored PDF")}</span>
+                      <button type="button" class="btn btn-xs btn-kb-open ${pStage === "needs_you" ? "btn-needs-you-open" : "btn-secondary"}" data-app-id="${escapeHtml(a.id)}">${pStage === "needs_you" ? "🎯 Open &amp; Fix" : "Open ↗"}</button>
                     </div>
                   </div>
                 `;
@@ -5054,37 +5791,37 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           ];
 
       box.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:16px;border-bottom:1px solid var(--border);padding-bottom:12px;">
+        <div class="modal-head">
           <div>
-            <div style="font-size:18px;font-weight:800;color:#0f172a;">🧾 What Just Got Sent to ${escapeHtml(app.ats || app.company)}</div>
-            <div style="font-size:12.5px;color:#047857;font-weight:600;margin-top:3px;">
-              ${escapeHtml(app.company)} — ${escapeHtml(app.role)} • ${fields.length} of ${fields.length} fields filled · 0 skipped · 0 generic answers
+            <div class="modal-title">What Just Got Sent to ${escapeHtml(app.ats || app.company)}</div>
+            <div class="modal-sub">
+              ${escapeHtml(app.company)} — ${escapeHtml(app.role)} · <b>${fields.length} of ${fields.length} fields filled</b> · 0 skipped · 0 generic answers
             </div>
           </div>
-          <button type="button" class="btn btn-sm" id="btn-close-receipt-modal">✕ Close</button>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-close-receipt-modal">✕ Close</button>
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;">
+        <div class="modal-grid">
           <div>
-            <div style="font-size:13px;font-weight:800;color:#047857;margin-bottom:10px;">✓ Submitted Field Values</div>
-            <div style="display:flex;flex-direction:column;gap:7px;">
+            <div class="modal-col-title"><span class="badge badge-success">Sent</span> Submitted Field Values</div>
+            <div class="modal-list">
               ${fields.map((f) => `
-                <div style="padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;">
-                  <span style="color:#059669;font-weight:700;">✓ ${escapeHtml(f.label)}:</span>
-                  <span style="color:#0f172a;margin-left:6px;">${escapeHtml(f.value)}</span>
+                <div class="receipt-field">
+                  <span class="receipt-field-label">${escapeHtml(f.label)}</span>
+                  <span class="receipt-field-value">${escapeHtml(f.value)}</span>
                 </div>
               `).join("")}
             </div>
           </div>
 
           <div>
-            <div style="font-size:13px;font-weight:800;color:#4338ca;margin-bottom:10px;">✨ Tailored Résumé Diff (${escapeHtml(app.resumeUsed || "1-Page PDF")})</div>
-            <div style="display:flex;flex-direction:column;gap:10px;">
+            <div class="modal-col-title"><span class="badge badge-brand">Diff</span> Tailored Résumé Diff (${escapeHtml(app.resumeUsed || "1-Page PDF")})</div>
+            <div class="modal-list">
               ${diffs.map((d) => `
-                <div style="padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;line-height:1.45;">
-                  <div style="font-weight:700;color:#0f172a;margin-bottom:5px;">${escapeHtml(d.company)} — ${escapeHtml(d.role)}</div>
-                  <div style="color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;padding:5px 7px;border-radius:5px;margin-bottom:5px;">− ${escapeHtml(d.before)}</div>
-                  <div style="color:#065f46;background:#ecfdf5;border:1px solid #a7f3d0;padding:5px 7px;border-radius:5px;">+ ${escapeHtml(d.after)}</div>
+                <div class="diff-card">
+                  <div class="diff-card-title">${escapeHtml(d.company)} — ${escapeHtml(d.role)}</div>
+                  <div class="diff-line is-before">− ${escapeHtml(d.before)}</div>
+                  <div class="diff-line is-after">+ ${escapeHtml(d.after)}</div>
                 </div>
               `).join("")}
             </div>
@@ -5142,8 +5879,8 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       if (toggleBtn) {
         toggleBtn.classList.toggle("active", Boolean(showFreshUnappliedOnly));
         toggleBtn.textContent = showFreshUnappliedOnly
-          ? `✨ Fresh Unapplied Only (${freshUnappliedCount})`
-          : `📋 Showing All incl. Applied (${allJobs.length})`;
+          ? `Fresh unapplied only (${freshUnappliedCount})`
+          : `Showing all incl. applied (${allJobs.length})`;
       }
       const top5StatusEl = document.getElementById("top5-live-status");
       const breakdown = liveFeedMeta.sourcesBreakdown || {};
@@ -5152,12 +5889,12 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       const relRef = liveFeedMeta.lastRefreshedIso ? formatWebRelativeRaw(liveFeedMeta.lastRefreshedIso) : "just now";
       if (top5StatusEl) {
         if (isRefreshingLiveJobs) {
-          top5StatusEl.textContent = "⏳ Pulling fresh jobs across 9 live boards...";
+          top5StatusEl.textContent = "Pulling fresh jobs across 9 live boards…";
         } else if (allJobs.length > 0) {
           top5StatusEl.textContent =
             liveCount > 0
-              ? `• ${freshUnappliedCount} fresh unapplied (${liveCount} live across ${boardNames.length} boards · updated ${relRef})`
-              : `• ${freshUnappliedCount} fresh unapplied roles ready`;
+              ? `${freshUnappliedCount} fresh unapplied · ${liveCount} live across ${boardNames.length} boards · updated ${relRef}`
+              : `${freshUnappliedCount} fresh unapplied roles ready`;
         }
       }
       const barEl = document.getElementById("web-live-sources-bar");
@@ -5165,21 +5902,21 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       if (!barEl || !textEl) return;
       barEl.classList.toggle("is-loading", Boolean(isRefreshingLiveJobs));
       if (isRefreshingLiveJobs) {
-        textEl.innerHTML = `<strong>⏳ Refreshing Live Boards...</strong> <span>Pulling fresh openings from Greenhouse, Ashby, Workday, Lever, SmartRecruiters, LinkedIn, Dice, BuiltIn &amp; Jobicy...</span>`;
+        textEl.innerHTML = `<strong>Refreshing live boards…</strong> <span class="live-sources-note">Pulling fresh openings from Greenhouse, Ashby, Workday, Lever, SmartRecruiters, LinkedIn, Dice, BuiltIn &amp; Jobicy…</span>`;
         return;
       }
       const pillsHtml = boardNames
         .slice(0, 9)
-        .map((b) => `<span class="live-board-pill">${escapeHtml(b)} (${Number(breakdown[b])})</span>`)
+        .map((b) => `<span class="live-board-pill">${escapeHtml(b)} <b>${Number(breakdown[b])}</b></span>`)
         .join("");
       const hiddenNote =
         showFreshUnappliedOnly && appliedHiddenCount > 0
-          ? `<span style="color:#047857;font-weight:700;">· ${appliedHiddenCount} already-applied hidden (in Tracker)</span>`
+          ? `<span class="live-sources-note">· ${appliedHiddenCount} already-applied hidden (in Tracker)</span>`
           : "";
       textEl.innerHTML =
         liveCount > 0
-          ? `<strong>🟢 Live Feed (${liveCount} live · ${freshUnappliedCount} fresh unapplied):</strong> ${pillsHtml} <span style="color:#065f46;font-weight:600;">· Updated ${escapeHtml(relRef)}</span> ${hiddenNote}`
-          : `<strong>🟢 Multi-Platform Feed (${freshUnappliedCount} fresh unapplied):</strong> <span>Click <strong>🔄 Pull Fresh Live Jobs</strong> to refresh live boards</span> ${hiddenNote}`;
+          ? `<strong>Live feed</strong> <span class="live-sources-count">${liveCount} live · ${freshUnappliedCount} fresh unapplied</span> ${pillsHtml} <span class="live-sources-note">· Updated ${escapeHtml(relRef)}</span> ${hiddenNote}`
+          : `<strong>Multi-platform feed</strong> <span class="live-sources-count">${freshUnappliedCount} fresh unapplied</span> <span class="live-sources-note">Click <strong>Pull fresh jobs</strong> to refresh live boards</span> ${hiddenNote}`;
     }
 
     function renderTopMatchesDashboard() {
@@ -5195,12 +5932,17 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           applyTop5Btn.textContent = `⚡ Apply to All ${top5.length}`;
         } else {
           applyTop5Btn.disabled = true;
-          applyTop5Btn.textContent = "✓ All Filtered Matches Applied";
+          applyTop5Btn.textContent = allJobs.length === 0 ? "⚡ Apply to All 5" : "✓ All Filtered Matches Applied";
         }
       }
       updateLiveFeedTelemetryBar();
       if (top5.length === 0) {
-        box.innerHTML = `<div style="padding:14px;color:var(--muted);font-size:12.5px;">All matching roles for these filters have been applied to or passed! Click <strong>🔄 Refresh Fresh Matches</strong> or widen Location/Degree above.</div>`;
+        box.innerHTML =
+          allJobs.length === 0 && !liveFeedMeta.lastRefreshedIso
+            ? `<div class="top5-skeleton" aria-busy="true" aria-label="Loading live matches">${'<div class="top5-skel"><span class="skel skel-avatar"></span><span class="skel-lines"><span class="skel skel-line"></span><span class="skel skel-line is-short"></span></span><span class="skel skel-btn"></span></div>'.repeat(5)}</div>`
+            : allJobs.length === 0
+            ? `<div class="empty-state"><div class="empty-state-ic">📡</div><div class="empty-state-title">No live roles yet</div><div class="empty-state-hint">Click <strong>Refresh matches</strong> to pull fresh openings from 9 job boards.</div></div>`
+            : `<div class="empty-state"><div class="empty-state-ic">🎉</div><div class="empty-state-title">You're all caught up</div><div class="empty-state-hint">Every match for these filters has been applied to or passed. Click <strong>Refresh matches</strong> or widen Location / Degree above.</div></div>`;
         return;
       }
       box.innerHTML = top5
@@ -5210,37 +5952,40 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           const drawerOpen = expandedJobIds.has("top5_" + j.id);
           return `
           <div class="top5-row ${passed ? "passed-dim" : ""}" data-top5-job-id="${escapeHtml(j.id)}">
-            <div style="flex:1;min-width:260px;">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span style="font-weight:800;font-size:14.5px;color:#0f172a;">${escapeHtml(j.title)}</span>
-                <span class="match-badge" style="padding:3px 9px;font-size:11.5px;">${j.matchScore}% Match</span>
-                ${j.isLiveFetched ? `<span class="live-origin-pill">🟢 Live ${escapeHtml(j.liveSource || j.ats)}</span>` : ""}
-              </div>
-              <div style="font-size:12px;color:#475569;margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                <strong style="color:#0f172a;">🏢 ${escapeHtml(j.company)}</strong>
-                <span>•</span>
-                <span>📍 ${escapeHtml(j.location)}</span>
-                <span>•</span>
-                <span style="color:#4338ca;font-weight:700;">🎓 ${escapeHtml(j.degreeLevel || "Bachelor's")}</span>
-                ${j.compensation ? `<span>•</span><span style="color:#059669;font-weight:700;">💰 ${escapeHtml(j.compensation)}</span>` : ""}
-                <span>•</span>
-                <span style="color:#0284c7;font-weight:700;">${escapeHtml(j.ats)}</span>
-                <span>•</span>
-                <span style="color:#64748b;">⏱️ ${escapeHtml(j.postedLabel || "Recent")}</span>
-              </div>
-              <div class="web-job-details-drawer ${drawerOpen ? "open" : ""}" data-top5-drawer="${escapeHtml(j.id)}">
-                <strong>Role &amp; Qualifications:</strong> ${escapeHtml(j.description || "")}
-                <div style="margin-top:6px;">
-                  <strong>Degree:</strong> ${escapeHtml(j.degreeLevel || "Bachelor's")} •
-                  <strong>Work Mode:</strong> ${escapeHtml(j.workMode || "Hybrid")} •
-                  <strong>Key Stack:</strong> ${(j.matchedKeywords || []).map(escapeHtml).join(", ")} •
-                  <a href="${escapeHtml(j.url)}" target="_blank" style="color:#4f46e5;font-weight:700;">↗ Original Posting</a>
+            <div class="top5-main">
+              <div class="co-avatar" aria-hidden="true">${escapeHtml(String(j.company || "?").trim().charAt(0).toUpperCase())}</div>
+              <div class="top5-body">
+                <div class="top5-title-row">
+                  <span class="top5-title">${escapeHtml(j.title)}</span>
+                  <span class="match-badge">${j.matchScore}% Match</span>
+                  ${j.isLiveFetched ? `<span class="live-origin-pill">Live ${escapeHtml(j.liveSource || j.ats)}</span>` : ""}
+                </div>
+                <div class="job-meta">
+                  <span class="jm-company">${escapeHtml(j.company)}</span>
+                  <span class="jm-sep" aria-hidden="true"></span>
+                  <span class="jm-item ic ic-pin">${escapeHtml(j.location)}</span>
+                  <span class="jm-sep" aria-hidden="true"></span>
+                  <span class="jm-item ic ic-cap">${escapeHtml(j.degreeLevel || "Bachelor's")}</span>
+                  ${j.compensation ? `<span class="jm-sep" aria-hidden="true"></span> <span class="jm-item jm-pay ic ic-cash">${escapeHtml(j.compensation)}</span>` : ""}
+                  <span class="jm-sep" aria-hidden="true"></span>
+                  <span class="jm-item">${escapeHtml(j.ats)}</span>
+                  <span class="jm-sep" aria-hidden="true"></span>
+                  <span class="jm-item ic ic-clock">${escapeHtml(j.postedLabel || "Recent")}</span>
+                </div>
+                <div class="web-job-details-drawer ${drawerOpen ? "open" : ""}" data-top5-drawer="${escapeHtml(j.id)}">
+                  <strong>Role &amp; Qualifications:</strong> ${escapeHtml(j.description || "")}
+                  <div class="drawer-meta">
+                    <span><strong>Degree:</strong> ${escapeHtml(j.degreeLevel || "Bachelor's")}</span>
+                    <span><strong>Work Mode:</strong> ${escapeHtml(j.workMode || "Hybrid")}</span>
+                    <span><strong>Key Stack:</strong> ${(j.matchedKeywords || []).map(escapeHtml).join(", ")}</span>
+                    <a href="${escapeHtml(j.url)}" target="_blank">↗ Original Posting</a>
+                  </div>
                 </div>
               </div>
             </div>
-            <div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap;">
-              <button type="button" class="btn btn-sm btn-top5-save" data-job-id="${escapeHtml(j.id)}">🔖 Save</button>
-              <button type="button" class="btn btn-sm btn-top5-details" data-job-id="${escapeHtml(j.id)}">🔎 Details</button>
+            <div class="top5-actions">
+              <button type="button" class="btn btn-sm btn-ghost btn-top5-save" data-job-id="${escapeHtml(j.id)}">Save</button>
+              <button type="button" class="btn btn-sm btn-ghost btn-top5-details" data-job-id="${escapeHtml(j.id)}">Details</button>
               <button type="button" class="btn btn-sm btn-pass btn-top5-pass" data-job-id="${escapeHtml(j.id)}">${passed ? "⏭ Passed" : "✕ Pass"}</button>
               <button type="button" class="btn btn-sm ${started ? "btn-started" : "btn-primary"} btn-top5-apply" data-job-id="${escapeHtml(j.id)}">
                 ${started ? "✓ Application Started" : "⚡ Apply"}
@@ -5252,6 +5997,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
 
       box.querySelectorAll(".btn-top5-save").forEach((btn) => {
         btn.addEventListener("click", async (e) => {
+          const saveBtn = e.currentTarget;
           const job = allJobs.find((x) => x.id === e.currentTarget.getAttribute("data-job-id"));
           if (!job) return;
           const queuedEntry = {
@@ -5272,7 +6018,8 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           if (extensionConnected) {
             await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: queuedEntry }, 3000).catch(() => null);
           }
-          e.currentTarget.textContent = "✓ Saved";
+          saveBtn.textContent = "✓ Saved";
+          saveBtn.disabled = true;
         });
       });
 
@@ -5305,9 +6052,9 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     function setRefreshButtonsLoading(loading) {
       isRefreshingLiveJobs = Boolean(loading);
       const defs = [
-        ["btn-refresh-jobs", "🔄 Refresh Live Jobs", "⏳ Pulling Live Jobs..."],
-        ["btn-top5-refresh-live", "🔄 Refresh Fresh Matches", "⏳ Pulling Matches..."],
-        ["btn-browse-refresh-live", "🔄 Pull Fresh Live Jobs", "⏳ Pulling 9 Boards..."]
+        ["btn-refresh-jobs", "Refresh", "Refreshing…"],
+        ["btn-top5-refresh-live", "Refresh matches", "Pulling matches…"],
+        ["btn-browse-refresh-live", "Pull fresh jobs", "Pulling 9 boards…"]
       ];
       defs.forEach(([id, idleTxt, busyTxt]) => {
         const b = document.getElementById(id);
@@ -5408,7 +6155,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         } else {
           chipsBox.style.display = "flex";
           chipsBox.innerHTML =
-            `<span style="font-size:11px;font-weight:700;color:#475569;margin-right:2px;">Active filters:</span>` +
+            `<span class="chips-label">Active filters</span>` +
             activePills
               .map(
                 (p) =>
@@ -5477,7 +6224,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
 
       const container = document.getElementById("jobs-feed-container");
       if (filtered.length === 0) {
-        container.innerHTML = `<div class="job-card">No matching fresh jobs found for the selected filters. Click <strong>🔄 Pull Fresh Live Jobs</strong> or <strong>Reset Filters</strong> above to view more openings.</div>`;
+        container.innerHTML = `<div class="job-card job-card-note"><div class="empty-state"><div class="empty-state-ic">🔍</div><div class="empty-state-title">No matching jobs</div><div class="empty-state-hint">No fresh roles match these filters. Click <strong>Pull fresh jobs</strong> or <strong>Reset Filters</strong> above to see more openings.</div></div></div>`;
         return;
       }
 
@@ -5490,72 +6237,75 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         return `
           <div class="job-card ${passed ? "passed-dim" : ""}" data-job-id="${escapeHtml(j.id)}" data-job-company="${escapeHtml(j.company)}" data-job-ats="${escapeHtml(j.ats)}" data-degree-level="${escapeHtml(j.degreeLevel || "Bachelor's")}" data-posted-hours="${escapeHtml(j.postedHoursAgo)}" data-role-type="${escapeHtml(j.roleType || 'Full-Time')}" data-exp-range="${escapeHtml(j.experienceRange || '2-3')}">
             <div class="jc-top">
-              <div style="display:flex; gap:12px; align-items:flex-start;">
-                <input type="checkbox" class="job-select-cb" data-id="${escapeHtml(j.id)}" ${checked} style="margin-top:4px; width:16px; height:16px; cursor:pointer; accent-color:#4f46e5;" />
-                <div>
+              <div class="jc-main">
+                <input type="checkbox" class="job-select-cb" data-id="${escapeHtml(j.id)}" ${checked} aria-label="Select ${escapeHtml(j.title)} at ${escapeHtml(j.company)}" />
+                <div class="co-avatar" aria-hidden="true">${escapeHtml(String(j.company || "?").trim().charAt(0).toUpperCase())}</div>
+                <div class="jc-head">
                   <h2 class="jc-title">${escapeHtml(j.title)}</h2>
-                  <div class="jc-meta">
-                    <strong style="color:#0f172a;">🏢 ${escapeHtml(j.company)}</strong>
-                    <span>•</span>
-                    <span>📍 ${escapeHtml(j.location)}</span>
-                    <span>•</span>
-                    <span style="color:#4338ca;font-weight:700;">🎓 ${escapeHtml(j.degreeLevel || "Bachelor's")}</span>
-                    ${j.compensation ? `<span>•</span><span style="color:#059669;font-weight:700;">💰 ${escapeHtml(j.compensation)}</span>` : ""}
-                    <span>•</span>
-                    <span style="color:#0284c7;font-weight:700;">${escapeHtml(j.ats)}</span>
-                    ${j.isLiveFetched ? `<span class="live-origin-pill">🟢 Live ${escapeHtml(j.liveSource || j.ats)}</span>` : ""}
+                  <div class="job-meta">
+                    <span class="jm-company">${escapeHtml(j.company)}</span>
+                    <span class="jm-sep" aria-hidden="true"></span>
+                    <span class="jm-item ic ic-pin">${escapeHtml(j.location)}</span>
+                    ${j.compensation ? `<span class="jm-sep" aria-hidden="true"></span> <span class="jm-item jm-pay ic ic-cash">${escapeHtml(j.compensation)}</span>` : ""}
+                    <span class="jm-sep" aria-hidden="true"></span>
+                    <span class="jm-item">${escapeHtml(j.ats)}</span>
+                    <span class="jm-sep" aria-hidden="true"></span>
+                    <span class="jm-item ic ic-clock">${escapeHtml(j.postedLabel || "Recent")}</span>
+                    ${j.isLiveFetched ? `<span class="live-origin-pill">Live ${escapeHtml(j.liveSource || j.ats)}</span>` : ""}
                   </div>
                 </div>
               </div>
-              <div style="text-align:right;">
-                ${startedOrApplied ? `<span class="match-badge" style="margin-right:4px;">✓ Application Started</span>` : ""}
-                <span class="match-badge">${j.matchScore}% Match</span>
-                <div style="font-size:10.5px;color:#64748b;margin-top:4px;">
-                  Skills ${mb.skills}% · Exp ${mb.experience}% · Fit ${mb.industry}%
+              <div class="jc-score">
+                <div class="jc-score-badges">
+                  ${startedOrApplied ? `<span class="match-badge is-started">✓ Application Started</span>` : ""}
+                  <span class="match-badge">${j.matchScore}% Match</span>
+                </div>
+                <div class="jc-score-sub">Skills ${mb.skills}% · Exp ${mb.experience}% · Fit ${mb.industry}%</div>
+              </div>
+            </div>
+
+            <div class="jc-body">
+              <div class="kw-row">
+                <span class="kw-chip ic ic-cap">${escapeHtml(j.degreeLabel || (j.degreeLevel || "Bachelor's") + " Degree")}</span>
+                <span class="kw-chip ic ic-briefcase">${escapeHtml(j.roleType || "Full-Time")}</span>
+                <span class="kw-chip ic ic-chart">${escapeHtml(j.experienceLabel || (j.experienceRange || "2-3") + " Yrs")}</span>
+                <span class="kw-chip ic ic-home">${escapeHtml(j.workMode || "Hybrid")}</span>
+                ${
+                  j.h1bSponsor
+                    ? `<span class="kw-chip h1b ic ic-shield">${escapeHtml(j.sponsorshipType || "H-1B / STEM OPT Sponsor")}</span>`
+                    : ""
+                }
+                ${(j.matchedKeywords || []).slice(0, 5).map((k) => `<span class="kw-chip kw-skill">${escapeHtml(k)}</span>`).join("")}
+              </div>
+
+              <div class="jc-desc">
+                ${escapeHtml((j.description || "").length > 220 ? (j.description || "").slice(0, 220).replace(/[\s.,;:]+$/, "") + "…" : (j.description || ""))}
+              </div>
+
+              <div class="web-job-details-drawer ${drawerOpen ? "open" : ""}" data-jd-drawer="${escapeHtml(j.id)}">
+                <div class="drawer-title">Full job summary &amp; screening readiness — ${escapeHtml(j.company)}</div>
+                <div>${escapeHtml(j.description || "")}</div>
+                <div class="drawer-meta">
+                  <span><strong>Degree Requirement:</strong> ${escapeHtml(j.degreeLevel || "Bachelor's")}</span>
+                  <span><strong>Work Mode:</strong> ${escapeHtml(j.workMode || "Hybrid")}</span>
+                  <span><strong>Tailored PDF:</strong> <code>${escapeHtml(j.resumeFileName || "Raviteja_velanati.pdf")}</code></span>
+                  <a href="${escapeHtml(j.url)}" target="_blank">↗ Open Original Posting</a>
                 </div>
               </div>
-            </div>
 
-            <div class="kw-row">
-              <span class="kw-chip portal">⏱️ ${escapeHtml(j.postedLabel || "Recent")}</span>
-              <span class="kw-chip" style="background:#eef2ff;color:#3730a3;border-color:#c7d2fe;">🎓 ${escapeHtml(j.degreeLabel || (j.degreeLevel || "Bachelor's") + " Degree")}</span>
-              <span class="kw-chip" style="background:#f3e8ff;color:#6d28d9;border-color:#ddd6fe;">💼 ${escapeHtml(j.roleType || "Full-Time")}</span>
-              <span class="kw-chip" style="background:#fffbeb;color:#b45309;border-color:#fde68a;">📊 ${escapeHtml(j.experienceLabel || (j.experienceRange || "2-3") + " Yrs")}</span>
-              <span class="kw-chip portal">🏠 ${escapeHtml(j.workMode || "Hybrid")}</span>
-              ${
-                j.h1bSponsor
-                  ? `<span class="kw-chip h1b">🛂 ${escapeHtml(j.sponsorshipType || "H-1B / STEM OPT Sponsor")}</span>`
-                  : ""
-              }
-              ${(j.matchedKeywords || []).slice(0, 5).map((k) => `<span class="kw-chip">✓ ${escapeHtml(k)}</span>`).join("")}
-            </div>
-
-            <div style="font-size:13px; color:#475569; line-height:1.5;">
-              ${escapeHtml((j.description || "").slice(0, 220))}...
-            </div>
-
-            <div class="web-job-details-drawer ${drawerOpen ? "open" : ""}" data-jd-drawer="${escapeHtml(j.id)}">
-              <div style="font-weight:800;color:#0f172a;margin-bottom:4px;">📋 Full Job Summary &amp; Screening Readiness — ${escapeHtml(j.company)}</div>
-              <div>${escapeHtml(j.description || "")}</div>
-              <div style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;font-size:12px;">
-                <span><strong>Degree Requirement:</strong> ${escapeHtml(j.degreeLevel || "Bachelor's")}</span>
-                <span><strong>Work Mode:</strong> ${escapeHtml(j.workMode || "Hybrid")}</span>
-                <span><strong>Tailored PDF:</strong> <code>${escapeHtml(j.resumeFileName || "Raviteja_velanati.pdf")}</code></span>
-                <a href="${escapeHtml(j.url)}" target="_blank" style="color:#4f46e5;font-weight:700;">↗ Open Original Posting</a>
-              </div>
-            </div>
-
-            <div class="jc-actions">
-              <div style="font-size:12px; color:#64748b;">
-                <strong>${escapeHtml(j.company)}</strong> · Auto-fills Workday Yes/No + attaches <code style="color:#4338ca;font-weight:600;">${escapeHtml(j.resumeFileName || ("Raviteja_velanati_" + j.company.replace(/[^a-zA-Z0-9]+/g, "_") + ".pdf"))}</code>
-              </div>
-              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                <button type="button" class="btn btn-sm btn-save-to-tracker" data-job-id="${escapeHtml(j.id)}">🔖 Save</button>
-                <button type="button" class="btn btn-sm btn-web-details" data-job-id="${escapeHtml(j.id)}">🔎 Details</button>
-                <button type="button" class="btn btn-sm btn-pass btn-web-pass" data-job-id="${escapeHtml(j.id)}">${passed ? "⏭ Passed" : "✕ Pass"}</button>
-                <button type="button" class="btn ${startedOrApplied ? "btn-started" : "btn-primary"} btn-web-auto-apply" data-jobify-web-apply-btn="true" data-job-id="${escapeHtml(j.id)}" data-job-url="${escapeHtml(j.url)}">
-                  ${startedOrApplied ? "✓ Application Started" : "⚡ Apply"}
-                </button>
+              <div class="jc-actions">
+                <div class="jc-foot-note">
+                  <span>Auto-fills screening answers · attaches</span>
+                  <code class="file-chip" title="${escapeHtml(j.resumeFileName || ("Raviteja_velanati_" + j.company.replace(/[^a-zA-Z0-9]+/g, "_") + ".pdf"))}">${escapeHtml(j.resumeFileName || ("Raviteja_velanati_" + j.company.replace(/[^a-zA-Z0-9]+/g, "_") + ".pdf"))}</code>
+                </div>
+                <div class="jc-btns">
+                  <button type="button" class="btn btn-ghost btn-save-to-tracker" data-job-id="${escapeHtml(j.id)}">Save</button>
+                  <button type="button" class="btn btn-ghost btn-web-details" data-job-id="${escapeHtml(j.id)}">Details</button>
+                  <button type="button" class="btn btn-pass btn-web-pass" data-job-id="${escapeHtml(j.id)}">${passed ? "⏭ Passed" : "✕ Pass"}</button>
+                  <button type="button" class="btn ${startedOrApplied ? "btn-started" : "btn-primary"} btn-web-auto-apply" data-jobify-web-apply-btn="true" data-job-id="${escapeHtml(j.id)}" data-job-url="${escapeHtml(j.url)}">
+                    ${startedOrApplied ? "✓ Application Started" : "⚡ Apply"}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -5573,6 +6323,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
 
       container.querySelectorAll(".btn-save-to-tracker").forEach((btn) => {
         btn.addEventListener("click", async (e) => {
+          const saveBtn = e.currentTarget;
           const jobId = e.currentTarget.getAttribute("data-job-id");
           const job = allJobs.find((x) => x.id === jobId);
           if (!job) return;
@@ -5592,7 +6343,8 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
           };
           upsertLocalApplication(queuedEntry);
           await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: queuedEntry }, 3000);
-          e.currentTarget.textContent = "✓ Saved";
+          saveBtn.textContent = "✓ Saved";
+          saveBtn.disabled = true;
         });
       });
 
@@ -5868,6 +6620,17 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       document.querySelectorAll("#web-sidebar-nav .web-nav-btn").forEach((b) => {
         b.classList.toggle("active", b.getAttribute("data-web-view") === viewName);
       });
+      // On narrow screens the nav scrolls sideways: bring the active tab into view
+      // by scrolling only the nav strip, never the page.
+      const navScroller = document.querySelector("#web-sidebar-nav .nav-inner");
+      const activeBtn = navScroller?.querySelector(".web-nav-btn.active");
+      if (navScroller && activeBtn && navScroller.scrollWidth > navScroller.clientWidth) {
+        const sRect = navScroller.getBoundingClientRect();
+        const bRect = activeBtn.getBoundingClientRect();
+        const delta = bRect.left + bRect.width / 2 - (sRect.left + sRect.width / 2);
+        const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+        navScroller.scrollBy({ left: delta, behavior: reduceMotion ? "auto" : "smooth" });
+      }
       const heroSec = document.getElementById("web-hero-launcher");
       const top5Sec = document.getElementById("tsenta-top-matches-section");
       const pipeSec = document.getElementById("tsenta-pipeline-section");
@@ -5961,20 +6724,21 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     function renderAuxAutopilot(container) {
       container.innerHTML = `
         <div class="tsenta-panel" id="web-autopilot-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
-            <div>
-              <div style="font-size:16.5px;font-weight:800;color:#0f172a;">🤖 Sequential Background Auto Apply Queue</div>
-              <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">
-                Paste multiple Workday, Greenhouse, Lever, Ashby, LinkedIn, or Staffing URLs (one per line) to run hands-free in FIFO order
-              </div>
+          <div class="panel-head">
+            <div class="sec-head">
+              <h2 class="section-title">Bulk auto-apply queue <span class="badge">FIFO</span></h2>
+              <p class="section-sub">Paste Workday, Greenhouse, Lever, Ashby, LinkedIn or staffing URLs, one per line. They run hands-free, in order.</p>
             </div>
             <button type="button" class="btn btn-emerald" id="web-ap-run-bulk">⚡ Launch Bulk Auto Apply</button>
           </div>
-          <textarea id="web-ap-bulk-urls" class="url-input" rows="5" style="width:100%;font-family:monospace;font-size:12.5px;" placeholder="https://nvidia.wd5.myworkdayjobs.com/...\nhttps://boards.greenhouse.io/anthropic/jobs/...\nhttps://jobs.lever.co/..."></textarea>
-          <div style="display:flex;gap:14px;align-items:center;margin-top:10px;font-size:12.5px;color:#334155;flex-wrap:wrap;">
-            <span>✓ <strong>Zero-Touch Workday Yes/No Screening:</strong> Enabled</span>
-            <span>✓ <strong>1-Page LaTeX Tailoring:</strong> Enabled</span>
-            <span>✓ <strong>SSO &amp; Gmail OTP Verification:</strong> Enabled</span>
+          <textarea id="web-ap-bulk-urls" class="url-input mono-input" rows="5" style="width:100%;" aria-label="Job URLs, one per line" placeholder="https://nvidia.wd5.myworkdayjobs.com/...\nhttps://boards.greenhouse.io/anthropic/jobs/...\nhttps://jobs.lever.co/..."></textarea>
+          <div class="ap-foot">
+            <div class="check-row">
+              <span class="check-item">Workday yes/no screening <b>On</b></span>
+              <span class="check-item">1-page LaTeX tailoring <b>On</b></span>
+              <span class="check-item">SSO &amp; Gmail OTP verification <b>On</b></span>
+            </div>
+            <span class="ap-hint">Leave it empty to run your top 3 jobs.</span>
           </div>
         </div>
       `;
@@ -6010,84 +6774,86 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       const activeRes = webSettingsState?.defaultResumeVariant || savedLocal.defaultResumeVariant || "1page";
 
       container.innerHTML = `
-        <div class="tsenta-panel" id="web-profile-standard-resume-card" style="border-color:#c7d2fe;background:linear-gradient(135deg,#ffffff 0%,#eef2ff 100%);">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
-            <div>
-              <div style="font-size:16.5px;font-weight:800;color:#0f172a;">📄 My Standard Resume</div>
-              <div style="font-size:12.5px;color:#475569;margin-top:2px;">
-                Active baseline PDF attached automatically when portals request your Standard Resume or before role-specific LaTeX tailoring
-              </div>
+        <div class="tsenta-panel" id="web-profile-standard-resume-card">
+          <div class="panel-head">
+            <div class="sec-head">
+              <h2 class="section-title">My Standard Resume</h2>
+              <p class="section-sub">Attached automatically when a portal asks for your standard résumé, and used as the base for role-specific LaTeX tailoring.</p>
             </div>
-            <label class="btn btn-primary btn-sm" style="cursor:pointer;">
-              📤 Upload Standard Resume PDF
+            <label class="btn btn-primary ic ic-upload" style="cursor:pointer;">
+              Upload Standard Resume PDF
               <input type="file" id="web-pf-upload-pdf" accept=".pdf" style="display:none;" />
             </label>
           </div>
 
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;">
-            <div style="padding:12px 14px;background:#ffffff;border:1.5px solid ${activeRes === "1page" ? "#059669" : "#cbd5e1"};border-radius:11px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-              <div>
-                <div style="font-weight:800;font-size:13.5px;color:#0f172a;">Raviteja_Velanati_Resume_1Page.pdf ${activeRes === "1page" ? `<span class="nav-badge green">★ Active Standard</span>` : ""}</div>
-                <div style="font-size:11.5px;color:#64748b;margin-top:2px;">1-Page Publication ATS Standard Resume • GlobalLogic (Google AI) + Clark Univ. M.S. CS</div>
+          <div class="resume-grid">
+            <div class="resume-card ${activeRes === "1page" ? "is-active" : ""}">
+              <div class="resume-card-main">
+                <div class="file-ic" aria-hidden="true">PDF</div>
+                <div style="min-width:0;">
+                  <div class="resume-name">Raviteja_<wbr>Velanati_<wbr>Resume_<wbr>1Page.pdf ${activeRes === "1page" ? `<span class="nav-badge green">★ Active Standard</span>` : ""}</div>
+                  <div class="resume-desc">1-Page Publication ATS Standard Resume • GlobalLogic (Google AI) + Clark Univ. M.S. CS</div>
+                </div>
               </div>
-              <div style="display:flex;gap:6px;">
-                <a href="/api/resume/standard?variant=1page" target="_blank" class="btn btn-sm" style="text-decoration:none;">👁 Preview</a>
-                <a href="/api/resume/standard?variant=1page&amp;download=1" class="btn btn-sm" style="text-decoration:none;">⬇ Download</a>
+              <div class="resume-actions">
+                <a href="/api/resume/standard?variant=1page" target="_blank" class="btn btn-sm btn-secondary ic ic-eye">Preview</a>
+                <a href="/api/resume/standard?variant=1page&amp;download=1" class="btn btn-sm btn-secondary ic ic-download">Download</a>
               </div>
             </div>
 
-            <div style="padding:12px 14px;background:#ffffff;border:1.5px solid ${activeRes === "master" ? "#059669" : "#cbd5e1"};border-radius:11px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-              <div>
-                <div style="font-weight:800;font-size:13.5px;color:#0f172a;">Raviteja_Velanati_Master_Resume.pdf ${activeRes === "master" ? `<span class="nav-badge green">★ Active Standard</span>` : ""}</div>
-                <div style="font-size:11.5px;color:#64748b;margin-top:2px;">Comprehensive Detailed Engineering Resume • Full Project &amp; Stack Breakdown</div>
+            <div class="resume-card ${activeRes === "master" ? "is-active" : ""}">
+              <div class="resume-card-main">
+                <div class="file-ic" aria-hidden="true">PDF</div>
+                <div style="min-width:0;">
+                  <div class="resume-name">Raviteja_<wbr>Velanati_<wbr>Master_<wbr>Resume.pdf ${activeRes === "master" ? `<span class="nav-badge green">★ Active Standard</span>` : ""}</div>
+                  <div class="resume-desc">Comprehensive Detailed Engineering Resume • Full Project &amp; Stack Breakdown</div>
+                </div>
               </div>
-              <div style="display:flex;gap:6px;">
-                <a href="/api/resume/standard?variant=master" target="_blank" class="btn btn-sm" style="text-decoration:none;">👁 Preview</a>
-                <a href="/api/resume/standard?variant=master&amp;download=1" class="btn btn-sm" style="text-decoration:none;">⬇ Download</a>
+              <div class="resume-actions">
+                <a href="/api/resume/standard?variant=master" target="_blank" class="btn btn-sm btn-secondary ic ic-eye">Preview</a>
+                <a href="/api/resume/standard?variant=master&amp;download=1" class="btn btn-sm btn-secondary ic ic-download">Download</a>
               </div>
             </div>
           </div>
-          <div id="web-pf-upload-status" style="margin-top:8px;font-size:12px;color:#047857;font-weight:700;"></div>
+          <div id="web-pf-upload-status" class="status-line"></div>
         </div>
 
         <div class="tsenta-panel" id="web-profile-fields-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
-            <div>
-              <div style="font-size:16.5px;font-weight:800;color:#0f172a;">👤 Complete Candidate Profile &amp; Workday Automatic Yes/No Defaults</div>
-              <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">
-                Every field below powers zero-touch autofill across Workday, Greenhouse, Lever, Ashby, iCIMS &amp; 128 Staffing Portals
-              </div>
+          <div class="panel-head">
+            <div class="sec-head">
+              <h2 class="section-title">Candidate Profile &amp; Screening Defaults</h2>
+              <p class="section-sub">Every field below powers zero-touch autofill across Workday, Greenhouse, Lever, Ashby, iCIMS &amp; 128 staffing portals.</p>
             </div>
-            <button type="button" class="btn btn-emerald" id="web-pf-save-btn">💾 Save Complete Profile</button>
+            <button type="button" class="btn btn-emerald ic ic-save" id="web-pf-save-btn">Save Complete Profile</button>
           </div>
 
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:11px;margin-bottom:16px;">
-            <div><label class="web-filter-lbl">First Name</label><input id="wpf-fname" class="search-in" style="width:100%;" value="${escapeHtml(p.firstName || "Raviteja")}" /></div>
-            <div><label class="web-filter-lbl">Last Name</label><input id="wpf-lname" class="search-in" style="width:100%;" value="${escapeHtml(p.lastName || "Velanati")}" /></div>
-            <div><label class="web-filter-lbl">Email</label><input id="wpf-email" class="search-in" style="width:100%;" value="${escapeHtml(p.email || "ravitejavelanati11@gmail.com")}" /></div>
-            <div><label class="web-filter-lbl">Phone</label><input id="wpf-phone" class="search-in" style="width:100%;" value="${escapeHtml(p.phone || "(774) 418-6241")}" /></div>
-            <div><label class="web-filter-lbl">City</label><input id="wpf-city" class="search-in" style="width:100%;" value="${escapeHtml(p.city || "Sunnyvale")}" /></div>
-            <div><label class="web-filter-lbl">State</label><input id="wpf-state" class="search-in" style="width:100%;" value="${escapeHtml(p.state || "CA")}" /></div>
-            <div><label class="web-filter-lbl">Postal Code</label><input id="wpf-zip" class="search-in" style="width:100%;" value="${escapeHtml(p.postalCode || "94086")}" /></div>
-            <div><label class="web-filter-lbl">Highest Degree</label><input id="wpf-degree" class="search-in" style="width:100%;" value="${escapeHtml(p.highestDegree || "Master's Degree (M.S. CS)")}" /></div>
-            <div><label class="web-filter-lbl">LinkedIn URL</label><input id="wpf-linkedin" class="search-in" style="width:100%;" value="${escapeHtml(p.linkedin || "https://www.linkedin.com/in/ravitejavelanati")}" /></div>
-            <div><label class="web-filter-lbl">GitHub URL</label><input id="wpf-github" class="search-in" style="width:100%;" value="${escapeHtml(p.github || "https://github.com/ravitejav-dev")}" /></div>
-            <div><label class="web-filter-lbl">Current Title</label><input id="wpf-title" class="search-in" style="width:100%;" value="${escapeHtml(p.currentTitle || "AI Solutions Engineer")}" /></div>
-            <div><label class="web-filter-lbl">Current Company</label><input id="wpf-comp" class="search-in" style="width:100%;" value="${escapeHtml(p.currentCompany || "GlobalLogic (Client: Google)")}" /></div>
+          <div class="form-grid">
+            <div><label class="web-filter-lbl" for="wpf-fname">First Name</label><input id="wpf-fname" class="search-in" style="width:100%;" value="${escapeHtml(p.firstName || "Raviteja")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-lname">Last Name</label><input id="wpf-lname" class="search-in" style="width:100%;" value="${escapeHtml(p.lastName || "Velanati")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-email">Email</label><input id="wpf-email" class="search-in" style="width:100%;" value="${escapeHtml(p.email || "ravitejavelanati11@gmail.com")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-phone">Phone</label><input id="wpf-phone" class="search-in" style="width:100%;" value="${escapeHtml(p.phone || "(774) 418-6241")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-city">City</label><input id="wpf-city" class="search-in" style="width:100%;" value="${escapeHtml(p.city || "Sunnyvale")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-state">State</label><input id="wpf-state" class="search-in" style="width:100%;" value="${escapeHtml(p.state || "CA")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-zip">Postal Code</label><input id="wpf-zip" class="search-in" style="width:100%;" value="${escapeHtml(p.postalCode || "94086")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-degree">Highest Degree</label><input id="wpf-degree" class="search-in" style="width:100%;" value="${escapeHtml(p.highestDegree || "Master's Degree (M.S. CS)")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-linkedin">LinkedIn URL</label><input id="wpf-linkedin" class="search-in" style="width:100%;" value="${escapeHtml(p.linkedin || "https://www.linkedin.com/in/ravitejavelanati")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-github">GitHub URL</label><input id="wpf-github" class="search-in" style="width:100%;" value="${escapeHtml(p.github || "https://github.com/ravitejav-dev")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-title">Current Title</label><input id="wpf-title" class="search-in" style="width:100%;" value="${escapeHtml(p.currentTitle || "AI Solutions Engineer")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-comp">Current Company</label><input id="wpf-comp" class="search-in" style="width:100%;" value="${escapeHtml(p.currentCompany || "GlobalLogic (Client: Google)")}" /></div>
           </div>
 
-          <div style="font-size:13.5px;font-weight:800;color:#3730a3;margin-bottom:8px;">✅ Workday &amp; Universal Screening Yes/No Defaults (100% Automatic)</div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:11px;">
-            <div><label class="web-filter-lbl">Authorized to Work in US?</label><select id="wpf-auth" class="web-select-clean"><option value="Yes" ${(w.authorizedUS || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.authorizedUS === "No" ? "selected" : ""}>No</option></select></div>
-            <div><label class="web-filter-lbl">Require Visa Sponsorship?</label><select id="wpf-spons" class="web-select-clean"><option value="Yes" ${(w.requireSponsorship || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.requireSponsorship === "No" ? "selected" : ""}>No</option></select></div>
-            <div><label class="web-filter-lbl">Current Visa Status</label><input id="wpf-visa" class="search-in" style="width:100%;" value="${escapeHtml(w.visaStatus || "H-1B")}" /></div>
-            <div><label class="web-filter-lbl">At Least 18 Years Old?</label><select id="wpf-yn-18" class="web-select-clean"><option value="Yes" ${(w.over18 || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.over18 === "No" ? "selected" : ""}>No</option></select></div>
-            <div><label class="web-filter-lbl">Background / Drug Check Consent?</label><select id="wpf-yn-bg" class="web-select-clean"><option value="Yes" ${(w.backgroundCheckConsent || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.backgroundCheckConsent === "No" ? "selected" : ""}>No</option></select></div>
-            <div><label class="web-filter-lbl">Previously Employed at Target Co?</label><select id="wpf-yn-prev" class="web-select-clean"><option value="No" ${(w.previouslyEmployedAtCompany || "No") === "No" ? "selected" : ""}>No</option><option value="Yes" ${w.previouslyEmployedAtCompany === "Yes" ? "selected" : ""}>Yes</option></select></div>
-            <div><label class="web-filter-lbl">Relatives Employed at Target Co?</label><select id="wpf-yn-rel" class="web-select-clean"><option value="No" ${(w.relativesAtCompany || "No") === "No" ? "selected" : ""}>No</option><option value="Yes" ${w.relativesAtCompany === "Yes" ? "selected" : ""}>Yes</option></select></div>
-            <div><label class="web-filter-lbl">Bound by Non-Compete Agreement?</label><select id="wpf-yn-nc" class="web-select-clean"><option value="No" ${(w.nonCompeteRestriction || "No") === "No" ? "selected" : ""}>No</option><option value="Yes" ${w.nonCompeteRestriction === "Yes" ? "selected" : ""}>Yes</option></select></div>
+          <div class="sub-title">Workday &amp; universal screening — yes/no defaults (100% automatic)</div>
+          <div class="form-grid">
+            <div><label class="web-filter-lbl" for="wpf-auth">Authorized to Work in US?</label><select id="wpf-auth" class="web-select-clean"><option value="Yes" ${(w.authorizedUS || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.authorizedUS === "No" ? "selected" : ""}>No</option></select></div>
+            <div><label class="web-filter-lbl" for="wpf-spons">Require Visa Sponsorship?</label><select id="wpf-spons" class="web-select-clean"><option value="Yes" ${(w.requireSponsorship || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.requireSponsorship === "No" ? "selected" : ""}>No</option></select></div>
+            <div><label class="web-filter-lbl" for="wpf-visa">Current Visa Status</label><input id="wpf-visa" class="search-in" style="width:100%;" value="${escapeHtml(w.visaStatus || "H-1B")}" /></div>
+            <div><label class="web-filter-lbl" for="wpf-yn-18">At Least 18 Years Old?</label><select id="wpf-yn-18" class="web-select-clean"><option value="Yes" ${(w.over18 || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.over18 === "No" ? "selected" : ""}>No</option></select></div>
+            <div><label class="web-filter-lbl" for="wpf-yn-bg">Background / Drug Check Consent?</label><select id="wpf-yn-bg" class="web-select-clean"><option value="Yes" ${(w.backgroundCheckConsent || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.backgroundCheckConsent === "No" ? "selected" : ""}>No</option></select></div>
+            <div><label class="web-filter-lbl" for="wpf-yn-prev">Previously Employed at Target Co?</label><select id="wpf-yn-prev" class="web-select-clean"><option value="No" ${(w.previouslyEmployedAtCompany || "No") === "No" ? "selected" : ""}>No</option><option value="Yes" ${w.previouslyEmployedAtCompany === "Yes" ? "selected" : ""}>Yes</option></select></div>
+            <div><label class="web-filter-lbl" for="wpf-yn-rel">Relatives Employed at Target Co?</label><select id="wpf-yn-rel" class="web-select-clean"><option value="No" ${(w.relativesAtCompany || "No") === "No" ? "selected" : ""}>No</option><option value="Yes" ${w.relativesAtCompany === "Yes" ? "selected" : ""}>Yes</option></select></div>
+            <div><label class="web-filter-lbl" for="wpf-yn-nc">Bound by Non-Compete Agreement?</label><select id="wpf-yn-nc" class="web-select-clean"><option value="No" ${(w.nonCompeteRestriction || "No") === "No" ? "selected" : ""}>No</option><option value="Yes" ${w.nonCompeteRestriction === "Yes" ? "selected" : ""}>Yes</option></select></div>
           </div>
-          <div id="web-pf-save-banner" style="margin-top:10px;font-size:12.5px;color:#059669;font-weight:700;"></div>
+          <div id="web-pf-save-banner" class="status-line"></div>
         </div>
       `;
 
@@ -6156,16 +6922,14 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       const agencies = await loadStaffingAgencies();
       container.innerHTML = `
         <div class="tsenta-panel" id="staffing-agencies-directory-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:14px;">
-            <div>
-              <div style="font-size:16.5px;font-weight:800;color:#0f172a;">🏢 128 IT &amp; Engineering Staffing Agencies (Synced from Google Sheet)</div>
-              <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">
-                All <strong id="staffing-total-count">${agencies.length}</strong> staffing firms from your Google Sheet supporting <strong>H-1B Transfer, F-1 OPT / STEM OPT E-Verify, W2 &amp; C2C</strong> placements
-              </div>
+          <div class="panel-head">
+            <div class="sec-head">
+              <h2 class="section-title">IT &amp; Engineering Staffing Agencies <span class="badge">Synced from Google Sheet</span></h2>
+              <p class="section-sub">All <strong id="staffing-total-count">${agencies.length}</strong> staffing firms from your sheet supporting <strong>H-1B transfer, F-1 OPT / STEM OPT E-Verify, W2 &amp; C2C</strong> placements.</p>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <input type="text" id="staffing-search-in" class="search-in" placeholder="Search 128 agencies (e.g. TEKsystems, Insight Global, JobDiva)..." style="width:270px;" />
-              <select id="staffing-portal-filter" class="select-in">
+            <div class="sec-tools staffing-tools">
+              <input type="text" id="staffing-search-in" class="search-in" aria-label="Search staffing agencies" placeholder="Search agencies, e.g. TEKsystems" />
+              <select id="staffing-portal-filter" class="select-in" aria-label="Portal type">
                 <option value="ALL">All Portal Types (${agencies.length})</option>
                 <option value="JobDiva">JobDiva Staffing Portal</option>
                 <option value="iCIMS">iCIMS Portal</option>
@@ -6173,7 +6937,7 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
               </select>
             </div>
           </div>
-          <div id="staffing-cards-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(275px,1fr));gap:11px;"></div>
+          <div id="staffing-cards-grid"></div>
         </div>
       `;
 
@@ -6189,16 +6953,19 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         grid.innerHTML = list
           .map(
             (a, idx) => `
-          <div class="job-card" style="padding:13px 15px;" data-staffing-card="${escapeHtml(a.name)}">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px;">
-              <div style="font-weight:800;font-size:14px;color:#0f172a;">${escapeHtml(a.name)}</div>
-              <span class="kw-chip portal" style="font-size:10.5px;">${escapeHtml(a.portalType)}</span>
+          <div class="job-card staffing-card" data-staffing-card="${escapeHtml(a.name)}">
+            <div class="sc-head">
+              <div class="co-avatar sc-avatar" aria-hidden="true">${escapeHtml(String(a.name || "?").trim().charAt(0).toUpperCase())}</div>
+              <div class="sc-head-text">
+                <div class="sc-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
+                <div class="sc-portal">${escapeHtml(a.portalType)}</div>
+              </div>
             </div>
-            <div style="font-size:11.5px;color:#059669;font-weight:600;margin-bottom:10px;">🛂 H-1B Sponsor • STEM OPT E-Verify • W2 / C2C</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-sm btn-emerald btn-staffing-auto-apply" data-idx="${idx}" data-name="${escapeHtml(a.name)}" data-url="${escapeHtml(a.url)}" data-portal="${escapeHtml(a.portalType)}" style="flex:1.2;">⚡ Apply</button>
-              <button type="button" class="btn btn-sm btn-staffing-pull-jobs" data-name="${escapeHtml(a.name)}" style="flex:1;">🔍 Pull Jobs</button>
-              <a href="${escapeHtml(a.url)}" target="_blank" class="btn btn-sm" style="text-decoration:none;">↗ Portal</a>
+            <div class="sc-tags">H-1B sponsor · STEM OPT · W2 / C2C</div>
+            <div class="sc-actions">
+              <button type="button" class="btn btn-sm btn-emerald btn-staffing-auto-apply" data-idx="${idx}" data-name="${escapeHtml(a.name)}" data-url="${escapeHtml(a.url)}" data-portal="${escapeHtml(a.portalType)}">⚡ Apply</button>
+              <button type="button" class="btn btn-sm btn-secondary btn-staffing-pull-jobs" data-name="${escapeHtml(a.name)}">Pull Jobs</button>
+              <a href="${escapeHtml(a.url)}" target="_blank" class="btn btn-sm btn-ghost">↗ Portal</a>
             </div>
           </div>`
           )
@@ -6248,24 +7015,49 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       };
       container.innerHTML = `
         <div class="tsenta-panel">
-          <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:6px;">📄 Tsenta-Style Side-by-Side Résumé Diff Studio</div>
-          <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px;">
-            Every role gets a dedicated 1-page LaTeX PDF (<code style="color:#047857;font-weight:700;">Raviteja_velanati_&lt;Company&gt;.pdf</code>) with exact keyword injection &amp; bullet restructuring:
-          </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
-            <div style="padding:14px;background:#fef2f2;border:1px solid #fecaca;border-radius:10px;">
-              <div style="font-weight:800;color:#b91c1c;margin-bottom:8px;">− Baseline Master Bullet (Before)</div>
-              <div style="font-size:12.5px;color:#1e293b;line-height:1.5;">
-                Built sandboxed web applications and evaluation tools for testing AI agents at Google AI.
-              </div>
-            </div>
-            <div style="padding:14px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;">
-              <div style="font-weight:800;color:#047857;margin-bottom:8px;">+ Tailored Role-Specific Bullet (${escapeHtml(sampleApp.resumeUsed)})</div>
-              <div style="font-size:12.5px;color:#0f172a;line-height:1.5;">
-                Architected 13 full-stack React &amp; TypeScript sandboxed web applications for autonomous browser AI agent evaluation across 460+ workflows, cutting initialization latency by 70%.
-              </div>
+          <div class="panel-head">
+            <div class="sec-head">
+              <h2 class="section-title">Résumé Diff Studio <span class="badge badge-brand">1-page LaTeX</span></h2>
+              <p class="section-sub">Every role gets its own 1-page PDF (<code>Raviteja_velanati_&lt;Company&gt;.pdf</code>) with exact keyword injection &amp; bullet restructuring.</p>
             </div>
           </div>
+          <div class="diff-grid">
+            <div class="diff-pane is-before">
+              <div class="diff-pane-label">− Baseline master bullet (before)</div>
+              <div class="diff-pane-text">Built sandboxed web applications and evaluation tools for testing AI agents at Google AI.</div>
+            </div>
+            <div class="diff-pane is-after">
+              <div class="diff-pane-label">+ Tailored role-specific bullet (${escapeHtml(sampleApp.resumeUsed)})</div>
+              <div class="diff-pane-text">Architected 13 full-stack React &amp; TypeScript sandboxed web applications for autonomous browser AI agent evaluation across 460+ workflows, cutting initialization latency by 70%.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="tsenta-panel" id="web-tailored-resumes-panel">
+          <div class="panel-head">
+            <div class="sec-head">
+              <h2 class="section-title">Tailored résumés <span class="nav-badge">${allApplications.filter((a) => a.resumeUsed).length}</span></h2>
+              <p class="section-sub">The 1-page PDF attached to each application, same order as the Tracker.</p>
+            </div>
+          </div>
+          ${
+            allApplications.filter((a) => a.resumeUsed).length
+              ? `<div class="file-list">${allApplications
+                  .filter((a) => a.resumeUsed)
+                  .slice(0, 12)
+                  .map(
+                    (a) => `
+                <div class="file-row">
+                  <div class="file-ic" aria-hidden="true">PDF</div>
+                  <div class="file-row-main">
+                    <div class="file-row-name" title="${escapeHtml(a.resumeUsed)}">${escapeHtml(a.resumeUsed)}</div>
+                    <div class="file-row-sub">${escapeHtml(a.company || "")}${a.role ? ` — ${escapeHtml(a.role)}` : ""}</div>
+                  </div>
+                </div>`
+                  )
+                  .join("")}</div>`
+              : `<div class="empty-state"><div class="empty-state-ic">📄</div><div class="empty-state-title">No tailored résumés yet</div><div class="empty-state-hint">Each application gets its own 1-page PDF, and it will show up here.</div></div>`
+          }
         </div>
       `;
     }
@@ -6274,19 +7066,24 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       const topJob = allJobs[0] || { company: "Anthropic", title: "AI Platform & Evaluation Engineer", description: "" };
       container.innerHTML = `
         <div class="tsenta-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
-            <div>
-              <div style="font-size:16px;font-weight:800;color:#0f172a;">🎤 AI Interview Prep &amp; Role Cheat-Sheet Studio</div>
-              <div style="font-size:12.5px;color:var(--muted);">Generate a tailored 60-second elevator pitch, technical architecture Q&amp;As &amp; quantified STAR stories</div>
+          <div class="panel-head">
+            <div class="sec-head">
+              <h2 class="section-title">Interview Prep Studio</h2>
+              <p class="section-sub">Generate a tailored 60-second pitch, technical architecture Q&amp;As and quantified STAR stories for any role.</p>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" id="web-btn-gen-prep">🎤 Generate Cheat-Sheet</button>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
-            <input type="text" id="web-prep-comp" class="search-in" value="${escapeHtml(topJob.company)}" placeholder="Company Name" />
-            <input type="text" id="web-prep-role" class="search-in" value="${escapeHtml(topJob.title)}" placeholder="Role Title" />
+          <div class="prep-form">
+            <div><label class="web-filter-lbl" for="web-prep-comp">Company</label><input type="text" id="web-prep-comp" class="search-in" style="width:100%;" value="${escapeHtml(topJob.company)}" placeholder="Company Name" /></div>
+            <div><label class="web-filter-lbl" for="web-prep-role">Role</label><input type="text" id="web-prep-role" class="search-in" style="width:100%;" value="${escapeHtml(topJob.title)}" placeholder="Role Title" /></div>
+            <button type="button" class="btn btn-primary ic ic-sparkles" id="web-btn-gen-prep">Generate cheat-sheet</button>
           </div>
-          <div id="web-prep-out" style="padding:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;color:#334155;line-height:1.55;">
-            Click <strong>🎤 Generate Cheat-Sheet</strong> above to synthesize role-specific Q&amp;As grounded in your Google AI agent evaluation &amp; 48-persona synthetic pipeline metrics.
+          <div id="web-prep-out" class="output-box">
+            <div class="empty-state">
+              <div class="empty-state-ic">🎤</div>
+              <div class="empty-state-title">Your cheat-sheet will appear here</div>
+              <div class="empty-state-hint">Click <strong>Generate cheat-sheet</strong> for role-specific Q&amp;As grounded in your Google AI agent evaluation &amp; 48-persona synthetic pipeline metrics.</div>
+              <div class="empty-state-chips"><span class="kw-chip">60-second pitch</span><span class="kw-chip">Technical Q&amp;As</span><span class="kw-chip">STAR stories</span></div>
+            </div>
           </div>
         </div>
       `;
@@ -6295,20 +7092,20 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
         const comp = document.getElementById("web-prep-comp")?.value.trim() || "Anthropic";
         const role = document.getElementById("web-prep-role")?.value.trim() || "AI Platform Engineer";
         btn.disabled = true;
-        btn.textContent = "⏳ Synthesizing...";
+        btn.textContent = "Generating…";
         const res = extensionConnected
           ? await sendExtensionRpc("JOBIFY_WEB_GENERATE_INTERVIEW_PREP", { jobMeta: { company: comp, title: role } }, 15000)
           : null;
         btn.disabled = false;
-        btn.textContent = "🎤 Generate Cheat-Sheet";
+        btn.textContent = "Generate cheat-sheet";
         const p = res?.prep;
         const out = document.getElementById("web-prep-out");
         if (p && out) {
           out.innerHTML = `
-            <div style="margin-bottom:10px;"><strong style="color:#3730a3;">🎯 60-Second Elevator Pitch:</strong><div style="margin-top:4px;color:#0f172a;">${escapeHtml(p.elevatorPitch)}</div></div>
-            <div><strong style="color:#047857;">🧠 Key Technical Questions:</strong>
-              <ul style="padding-left:18px;margin-top:6px;">
-                ${(p.technicalQuestions || []).map((q) => `<li style="margin-bottom:6px;"><strong style="color:#0f172a;">${escapeHtml(q.question)}</strong> — ${escapeHtml(q.keyPoints)}</li>`).join("")}
+            <div style="margin-bottom:12px;"><div class="output-label">60-second elevator pitch</div><div style="margin-top:4px;color:var(--text);">${escapeHtml(p.elevatorPitch)}</div></div>
+            <div><div class="output-label">Key technical questions</div>
+              <ul>
+                ${(p.technicalQuestions || []).map((q) => `<li><strong style="color:var(--text);">${escapeHtml(q.question)}</strong> — ${escapeHtml(q.keyPoints)}</li>`).join("")}
               </ul>
             </div>
           `;
@@ -6319,18 +7116,30 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     function renderAuxInsiderConnections(container) {
       container.innerHTML = `
         <div class="tsenta-panel">
-          <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:6px;">🤝 Jobright Insider Connections &amp; Warm Referral Copilot</div>
-          <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px;">
-            Verified alumni (Clark University), hiring managers &amp; technical recruiters across your target companies:
+          <div class="panel-head">
+            <div class="sec-head">
+              <h2 class="section-title">Insider Connections &amp; Warm Referrals</h2>
+              <p class="section-sub">Verified alumni (Clark University), hiring managers and technical recruiters at your target companies.</p>
+            </div>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;">
+          <div class="insider-grid">
             ${allJobs.slice(0, 6).map((j) => `
-              <div style="padding:14px;background:#f8fafc;border:1px solid var(--border);border-radius:10px;">
-                <div style="font-weight:800;color:#0f172a;">${escapeHtml(j.company)} — ${escapeHtml(j.title)}</div>
+              <div class="insider-card">
+                <div class="insider-card-head">
+                  <div class="co-avatar" aria-hidden="true">${escapeHtml(String(j.company || "?").trim().charAt(0).toUpperCase())}</div>
+                  <div class="insider-card-text">
+                    <div class="insider-card-title">${escapeHtml(j.company)}</div>
+                    <div class="insider-card-sub" title="${escapeHtml(j.title)}">${escapeHtml(j.title)}</div>
+                  </div>
+                </div>
                 ${(j.insiderConnections || []).map((ic) => `
-                  <div style="margin-top:8px;padding:8px;background:#ffffff;border:1px solid #e2e8f0;border-radius:7px;font-size:12px;">
-                    <div style="color:#0284c7;font-weight:700;">${escapeHtml(ic.role)} <span style="color:#059669;">(${escapeHtml(ic.badge)})</span></div>
-                    <div style="color:#475569;font-size:11px;margin-top:2px;">${escapeHtml(ic.hook)}</div>
+                  <div class="insider-conn">
+                    <span class="insider-person ic ic-user" aria-hidden="true"></span>
+                    <div class="insider-conn-main">
+                      <div class="insider-role">${escapeHtml(ic.role)}</div>
+                      <span class="badge ${/alumni/i.test(ic.badge || "") ? "badge-info" : /recruit/i.test(ic.badge || "") ? "badge-success" : "badge-brand"}">${escapeHtml(ic.badge)}</span>
+                      <div class="insider-hook">${escapeHtml(ic.hook)}</div>
+                    </div>
                   </div>
                 `).join("")}
               </div>
@@ -6343,16 +7152,42 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
     function renderAuxRecruiterInbox(container) {
       container.innerHTML = `
         <div class="tsenta-panel">
-          <div style="font-size:16px;font-weight:800;color:#0f172a;margin-bottom:6px;">📨 Autonomous Recruiter &amp; OTP Email Router (ravitejavelanati11@gmail.com)</div>
-          <div style="font-size:12.5px;color:var(--muted);margin-bottom:14px;">
-            Dual-Engine Gmail IMAP + Chrome Session reader automatically intercepts Workday activation links, Greenhouse security codes, and recruiter replies:
-          </div>
-          <div style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;">
-            <div style="padding:11px 14px;background:#ecfdf5;border:1px solid #a7f3d0;border-left:3px solid #10b981;border-radius:8px;color:#065f46;">
-              <strong style="color:#047857;">✓ Auto-Verified:</strong> Workday Candidate Account Activation &amp; Greenhouse Security Code Reader active on <code>ravitejavelanati11@gmail.com</code>
+          <div class="panel-head">
+            <div class="sec-head">
+              <h2 class="section-title">Recruiter &amp; OTP Email Router <span class="live-chip">Active</span></h2>
+              <p class="section-sub">Gmail IMAP plus your Chrome session handle verification emails and recruiter replies automatically.</p>
             </div>
-            <div style="padding:11px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-left:3px solid #0284c7;border-radius:8px;color:#0c4a6e;">
-              <strong style="color:#0369a1;">✓ Google &amp; Microsoft OAuth SSO:</strong> Automatic Account Chooser &amp; Privacy Consent handler active for Microsoft Careers, Workday, Ashby &amp; Greenhouse
+          </div>
+          <div class="inbox-account">
+            <span class="notice-ic ic ic-mail" aria-hidden="true"></span>
+            <div class="inbox-account-main">
+              <div class="inbox-account-email">ravitejavelanati11@gmail.com</div>
+              <div class="inbox-account-sub">Gmail IMAP + Chrome session reader</div>
+            </div>
+            <span class="badge badge-success">Auto-verified</span>
+          </div>
+          <div class="cap-grid">
+            <div class="cap-card">
+              <span class="cap-ic ic ic-link" aria-hidden="true"></span>
+              <div class="cap-title">Workday activation links</div>
+              <div class="cap-text">Candidate account activation emails are picked up and opened for you.</div>
+            </div>
+            <div class="cap-card">
+              <span class="cap-ic ic ic-shield" aria-hidden="true"></span>
+              <div class="cap-title">Greenhouse security codes</div>
+              <div class="cap-text">Security codes are read straight from your inbox.</div>
+            </div>
+            <div class="cap-card">
+              <span class="cap-ic ic ic-mail" aria-hidden="true"></span>
+              <div class="cap-title">Recruiter replies</div>
+              <div class="cap-text">Replies from recruiters are picked up automatically.</div>
+            </div>
+          </div>
+          <div class="notice is-info">
+            <span class="notice-ic ic ic-key" aria-hidden="true"></span>
+            <div>
+              <div class="notice-title">Google &amp; Microsoft OAuth SSO</div>
+              Automatic account chooser &amp; privacy consent handler active for Microsoft Careers, Workday, Ashby &amp; Greenhouse
             </div>
           </div>
         </div>
@@ -6480,13 +7315,13 @@ JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
       if (!q) return;
       inp.value = "";
       const box = document.getElementById("orion-chat-messages");
-      box.innerHTML += `<div style="background:#4f46e5;padding:9px 12px;border-radius:10px;color:#ffffff;align-self:flex-end;">${escapeHtml(q)}</div>`;
+      box.innerHTML += `<div class="orion-msg orion-msg-user">${escapeHtml(q)}</div>`;
       const resp = await fetch("/api/orion-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: q, topJob: getTop5FilteredJobs()[0] || allJobs[0] || {} })
       }).then((r) => r.json()).catch(() => ({ reply: "You are a 96% match based on your 13 AI evaluation sandboxes and 48-persona synthetic pipelines at Google AI!" }));
-      box.innerHTML += `<div style="background:#f8fafc;border:1px solid #e2e8f0;padding:10px 12px;border-radius:10px;color:#0f172a;">${escapeHtml(resp.reply || "")}</div>`;
+      box.innerHTML += `<div class="orion-msg orion-msg-bot">${escapeHtml(resp.reply || "")}</div>`;
       box.scrollTop = box.scrollHeight;
     });
 
