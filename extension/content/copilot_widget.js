@@ -95,6 +95,30 @@
     }, 3200);
   }
 
+  // navigator.clipboard rejects when the page isn't focused or the click gesture has expired
+  // (for example after a slow Gemini call), so fall back to execCommand and report the result.
+  async function copyText(value) {
+    const text = String(value ?? "");
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {}
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:-1000px;left:-1000px;opacity:0;";
+    (document.body || document.documentElement).appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (_) {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+
   function downloadBase64Pdf(base64, fileName) {
     if (!base64) return;
     const bin = atob(base64);
@@ -109,7 +133,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
-  // Inline "✨ AI" chip strictly on genuine open-ended textareas / question fields
+  // Inline "AI" chip strictly on genuine open-ended textareas / question fields
   function injectInlineAiButtons() {
     if (!window.__JOBIFY_ADAPTERS__ || !appState) return;
     const openFields = window.__JOBIFY_ADAPTERS__.findOpenEndedFields(appState.profile, pageMeta);
@@ -121,7 +145,7 @@
       const badge = document.createElement("button");
       badge.type = "button";
       badge.className = "jb-inline-ai-wrap";
-      badge.textContent = "✨ AI Answer";
+      badge.textContent = "AI Answer";
       badge.title = "Draft tailored response with Jobify";
       Object.assign(badge.style, {
         display: "inline-flex",
@@ -132,10 +156,12 @@
         padding: "3px 9px",
         fontSize: "11.5px",
         fontWeight: "600",
-        fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
-        color: "#0f766e",
-        background: "#f0fdfa",
-        border: "1px solid #99f6e4",
+        fontFamily:
+          'ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", Roboto, "Helvetica Neue", Arial, sans-serif',
+        lineHeight: "1.4",
+        color: "#4338ca",
+        background: "#eef2ff",
+        border: "1px solid #c7d2fe",
         borderRadius: "999px",
         cursor: "pointer",
         boxShadow: "0 1px 2px rgba(15, 23, 42, 0.05)"
@@ -145,7 +171,7 @@
         e.preventDefault();
         e.stopPropagation();
         const orig = badge.textContent;
-        badge.textContent = "⏳ Drafting...";
+        badge.textContent = "Drafting...";
         badge.disabled = true;
         try {
           const resp = await safeSendMessage({
@@ -285,11 +311,11 @@
 
     const gateRes = await window.__JOBIFY_ADAPTERS__?.ensureApplicationFormOpen?.();
     if (gateRes?.clickedApplyGate) {
-      setStatusText("⏳ Opening form...");
+      setStatusText("Opening form...");
       await new Promise((r) => setTimeout(r, 450));
     }
 
-    setStatusText("⏳ Filling fields...");
+    setStatusText("Filling fields...");
     const selectedResume =
       resumeChoice || latestTailoredRecord?.id || appState.settings?.defaultResumeVariant || "one_page";
     const multiResp = await safeSendMessage({
@@ -305,7 +331,7 @@
     });
 
     if (multiResp?.contextInvalidated) {
-      showToast("🔄 Extension updated — refresh this tab once.", "warn");
+      showToast("Extension updated — refresh this tab once.", "warn");
       return { filledCount: 0 };
     }
 
@@ -343,26 +369,96 @@
     return `
       :host {
         all: initial;
-        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        color: #0f172a;
       }
-      * { box-sizing: border-box; }
 
-      /* Subtle Take-Control Viewport Glow During Active Auto-Apply */
+      /* Design System v2 tokens + page-style reset. The host element carries an inline
+         all:initial, so fonts and colors are re-established on every top-level surface. */
+      .jb-control-frame,
+      .jb-toast,
+      .jb-edge-pill,
+      .jb-hud,
+      .jb-drawer {
+        --jb-brand: #4f46e5;
+        --jb-brand-hover: #4338ca;
+        --jb-brand-soft: #eef2ff;
+        --jb-brand-border: #c7d2fe;
+        --jb-brand-ring: rgba(79, 70, 229, 0.18);
+        --jb-brand-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #06b6d4 100%);
+        --jb-surface: #ffffff;
+        --jb-surface-2: #f9fafb;
+        --jb-surface-3: #f3f4f6;
+        --jb-border: #e5e7eb;
+        --jb-border-strong: #d1d5db;
+        --jb-text: #0b1220;
+        --jb-text-2: #374151;
+        --jb-muted: #6b7280;
+        --jb-faint: #9ca3af;
+        --jb-success: #047857;
+        --jb-success-soft: #ecfdf5;
+        --jb-success-border: #a7f3d0;
+        --jb-warning: #b45309;
+        --jb-warning-soft: #fffbeb;
+        --jb-warning-border: #fde68a;
+        --jb-shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+        --jb-shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
+        --jb-shadow-md: 0 8px 24px -6px rgba(16, 24, 40, 0.12), 0 2px 6px rgba(16, 24, 40, 0.05);
+        --jb-shadow-lg: 0 24px 48px -12px rgba(16, 24, 40, 0.22);
+        --jb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+        color: #374151;
+        font-size: 13px;
+        font-weight: 400;
+        font-style: normal;
+        line-height: 1.5;
+        letter-spacing: normal;
+        word-spacing: normal;
+        text-align: left;
+        text-transform: none;
+        text-decoration: none;
+        text-shadow: none;
+        white-space: normal;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        text-rendering: optimizeLegibility;
+      }
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", "Adwaita Sans",
+          Roboto, "Helvetica Neue", Arial, "Noto Sans", system-ui, sans-serif;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        margin: 0;
+        font-size: inherit;
+        line-height: inherit;
+        letter-spacing: inherit;
+        color: inherit;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible {
+        outline: 2px solid rgba(79, 70, 229, 0.55);
+        outline-offset: 2px;
+      }
+
+      /* Subtle take-control viewport frame during active auto-apply */
       .jb-control-frame {
         position: fixed;
         inset: 0;
         pointer-events: none;
         z-index: 2147483644;
-        border: 3px solid rgba(13, 148, 136, 0.8);
-        box-shadow: inset 0 0 20px rgba(13, 148, 136, 0.16);
+        border: 3px solid rgba(79, 70, 229, 0.7);
+        box-shadow: inset 0 0 24px rgba(79, 70, 229, 0.16);
         display: none;
       }
       .jb-control-frame.active {
         display: block;
       }
 
-      /* Simplify-Style Right-Edge Docked Pill (Always Accessible, Never Blocks Page) */
+      /* Right-edge docked pill (small, always reachable, never blocks the page) */
       .jb-edge-pill {
         position: fixed;
         right: 0;
@@ -370,75 +466,90 @@
         z-index: 2147483645;
         display: flex;
         align-items: center;
-        gap: 7px;
-        background: #0f172a;
-        color: #f8fafc;
-        border: 1px solid rgba(20, 184, 166, 0.45);
+        gap: 8px;
+        height: 38px;
+        padding: 0 12px 0 7px;
+        background: rgba(255, 255, 255, 0.96);
+        -webkit-backdrop-filter: saturate(180%) blur(12px);
+        backdrop-filter: saturate(180%) blur(12px);
+        color: var(--jb-text);
+        border: 1px solid var(--jb-border);
         border-right: none;
         border-radius: 999px 0 0 999px;
-        padding: 7px 11px 7px 9px;
-        box-shadow: -4px 6px 20px rgba(15, 23, 42, 0.22);
+        box-shadow: var(--jb-shadow-md);
         cursor: pointer;
         user-select: none;
-        transition: transform 0.16s ease, background 0.16s ease, padding-right 0.16s ease;
+        transition: padding-right 0.18s var(--jb-ease), border-color 0.18s var(--jb-ease), box-shadow 0.18s var(--jb-ease);
       }
       .jb-edge-pill:hover {
-        background: #1e293b;
         padding-right: 14px;
+        border-color: var(--jb-brand-border);
+        box-shadow: 0 12px 28px -8px rgba(79, 70, 229, 0.3), 0 2px 6px rgba(16, 24, 40, 0.06);
       }
       .jb-edge-logo {
-        width: 22px;
-        height: 22px;
-        border-radius: 50%;
-        background: linear-gradient(135deg, #14b8a6, #0d9488);
+        width: 24px;
+        height: 24px;
+        flex-shrink: 0;
+        border-radius: 8px;
+        background: var(--jb-brand-gradient);
         color: #ffffff;
-        font-weight: 800;
-        font-size: 12px;
+        font-size: 12.5px;
+        font-weight: 750;
+        line-height: 1;
         display: flex;
         align-items: center;
         justify-content: center;
-        flex-shrink: 0;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(79, 70, 229, 0.3);
       }
       .jb-edge-score {
-        font-size: 12px;
-        font-weight: 700;
-        color: #5eead4;
+        font-size: 12.5px;
+        font-weight: 650;
+        color: var(--jb-text);
         letter-spacing: -0.01em;
         white-space: nowrap;
+        font-variant-numeric: tabular-nums;
       }
       .jb-edge-hide {
         display: none;
-        background: transparent;
+        width: 18px;
+        height: 18px;
+        margin-left: -2px;
+        padding: 0;
         border: none;
-        color: #94a3b8;
-        font-size: 12px;
-        padding: 0 2px;
-        margin-left: 2px;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--jb-faint);
+        font-size: 10.5px;
+        line-height: 18px;
+        text-align: center;
         cursor: pointer;
-        line-height: 1;
       }
       .jb-edge-pill:hover .jb-edge-hide {
         display: inline-block;
       }
       .jb-edge-hide:hover {
-        color: #f87171;
+        background: #fef2f2;
+        color: #dc2626;
       }
 
-      /* Floating Progress HUD During Autonomous Auto-Apply */
+      /* Floating progress HUD during autonomous auto-apply */
       .jb-hud {
         position: fixed;
-        top: 14px;
+        top: 16px;
         right: 16px;
         z-index: 2147483647;
-        width: 344px;
-        background: rgba(15, 23, 42, 0.97);
-        border: 1px solid rgba(20, 184, 166, 0.55);
-        border-radius: 12px;
-        padding: 11px 13px;
-        color: #f8fafc;
-        box-shadow: 0 16px 38px rgba(15, 23, 42, 0.35);
+        width: 360px;
+        max-width: calc(100vw - 24px);
+        padding: 12px 14px;
+        background: rgba(17, 24, 39, 0.96);
+        -webkit-backdrop-filter: blur(12px);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 14px;
+        color: #f9fafb;
+        box-shadow: 0 24px 48px -12px rgba(16, 24, 40, 0.45), 0 0 0 1px rgba(99, 102, 241, 0.22);
         display: none;
-        transition: opacity 0.22s ease, transform 0.22s ease;
+        transition: opacity 0.22s var(--jb-ease), transform 0.22s var(--jb-ease);
       }
       .jb-hud.returning {
         opacity: 0;
@@ -449,403 +560,770 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        margin-bottom: 4px;
+        margin-bottom: 6px;
       }
       .jb-hud-badge {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        font-size: 10.5px;
-        font-weight: 700;
-        color: #5eead4;
+        gap: 7px;
+        min-width: 0;
+        font-size: 11px;
+        font-weight: 650;
+        color: #a5b4fc;
         text-transform: uppercase;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.05em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .jb-pulse-dot {
         width: 7px;
         height: 7px;
+        flex-shrink: 0;
         border-radius: 50%;
-        background: #14b8a6;
-        box-shadow: 0 0 8px #14b8a6;
+        background: #818cf8;
+        box-shadow: 0 0 0 0 rgba(129, 140, 248, 0.55);
+        animation: jbPulse 1.6s var(--jb-ease) infinite;
+      }
+      @keyframes jbPulse {
+        0% { box-shadow: 0 0 0 0 rgba(129, 140, 248, 0.55); }
+        70% { box-shadow: 0 0 0 6px rgba(129, 140, 248, 0); }
+        100% { box-shadow: 0 0 0 0 rgba(129, 140, 248, 0); }
       }
       .jb-hud-step {
-        font-size: 12.5px;
-        font-weight: 700;
-        color: #ffffff;
         margin-bottom: 2px;
+        font-size: 13.5px;
+        font-weight: 650;
+        line-height: 1.35;
+        color: #ffffff;
       }
       .jb-hud-detail {
-        font-size: 11px;
-        color: #cbd5e1;
-        line-height: 1.35;
+        font-size: 12px;
+        line-height: 1.45;
+        color: #d1d5db;
       }
       .jb-hud-stop {
-        background: rgba(239, 68, 68, 0.16);
+        flex-shrink: 0;
+        height: 24px;
+        padding: 0 9px;
+        background: rgba(248, 113, 113, 0.12);
         color: #fca5a5;
-        border: 1px solid rgba(239, 68, 68, 0.4);
-        border-radius: 6px;
-        padding: 3px 8px;
-        font-size: 10.5px;
-        font-weight: 700;
+        border: 1px solid rgba(248, 113, 113, 0.35);
+        border-radius: 7px;
+        font-size: 11.5px;
+        font-weight: 600;
+        line-height: 22px;
         cursor: pointer;
+        transition: background-color 0.15s var(--jb-ease);
       }
-      .jb-hud-stop:hover { background: rgba(239, 68, 68, 0.3); }
+      .jb-hud-stop:hover {
+        background: rgba(248, 113, 113, 0.24);
+      }
+      .jb-hud-actions {
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .jb-hud-btn {
+        height: 32px;
+        padding: 0 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background-color 0.15s var(--jb-ease), border-color 0.15s var(--jb-ease);
+      }
+      .jb-hud-btn.warn {
+        flex: 1;
+        border: 1px solid rgba(251, 191, 36, 0.4);
+        background: rgba(251, 191, 36, 0.12);
+        color: #fde68a;
+      }
+      .jb-hud-btn.warn:hover {
+        background: rgba(251, 191, 36, 0.2);
+      }
+      .jb-hud-btn.primary {
+        border: 1px solid transparent;
+        background: #4f46e5;
+        color: #ffffff;
+      }
+      .jb-hud-btn.primary:hover {
+        background: #6366f1;
+      }
 
-      /* Clean Simplify-Inspired Compact Panel */
+      /* Compact copilot panel */
       .jb-drawer {
         position: fixed;
         top: 16px;
         right: 16px;
         z-index: 2147483646;
-        width: 344px;
-        max-height: min(560px, calc(100vh - 32px));
-        background: #ffffff;
-        color: #0f172a;
-        border: 1px solid #e2e8f0;
-        border-radius: 14px;
-        box-shadow: 0 20px 45px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.06);
+        width: 360px;
+        max-width: calc(100vw - 24px);
+        max-height: min(620px, calc(100vh - 32px));
+        background: var(--jb-surface);
+        color: var(--jb-text-2);
+        border: 1px solid var(--jb-border);
+        border-radius: 16px;
+        box-shadow: var(--jb-shadow-lg), 0 2px 6px rgba(16, 24, 40, 0.05);
         display: none;
         flex-direction: column;
         overflow: hidden;
+        animation: jbDrawerIn 0.2s var(--jb-ease);
       }
-      .jb-drawer.open { display: flex; }
+      .jb-drawer.open {
+        display: flex;
+      }
+      @keyframes jbDrawerIn {
+        from { opacity: 0; transform: translateY(-6px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
 
       .jb-header {
-        padding: 10px 12px;
-        background: #f8fafc;
-        border-bottom: 1px solid #e2e8f0;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 8px;
+        padding: 12px 14px 10px;
+        background: var(--jb-surface);
       }
       .jb-brand {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 9px;
+        min-width: 0;
       }
       .jb-brand-logo {
-        width: 24px;
-        height: 24px;
-        border-radius: 7px;
-        background: linear-gradient(135deg, #0d9488, #0f766e);
+        width: 26px;
+        height: 26px;
+        flex-shrink: 0;
+        border-radius: 8px;
+        background: var(--jb-brand-gradient);
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 750;
+        line-height: 1;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-weight: 800;
-        font-size: 13px;
-        color: #fff;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(79, 70, 229, 0.25);
       }
       .jb-brand-title {
-        font-size: 13.5px;
-        font-weight: 800;
-        color: #0f172a;
+        font-size: 14px;
+        font-weight: 700;
         letter-spacing: -0.01em;
+        color: var(--jb-text);
       }
       .jb-hdr-actions {
         display: flex;
         align-items: center;
-        gap: 4px;
+        gap: 6px;
       }
       .jb-icon-btn {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        color: #475569;
-        border-radius: 7px;
-        padding: 4px 7px;
-        font-size: 11.5px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        height: 28px;
+        min-width: 28px;
+        padding: 0 9px;
+        background: var(--jb-surface);
+        color: var(--jb-text-2);
+        border: 1px solid var(--jb-border);
+        border-radius: 8px;
+        font-size: 12px;
         font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
         cursor: pointer;
-        transition: background 0.12s, color 0.12s;
+        transition: background-color 0.15s var(--jb-ease), border-color 0.15s var(--jb-ease), color 0.15s var(--jb-ease);
       }
-      .jb-icon-btn:hover { background: #f1f5f9; color: #0f172a; }
+      .jb-icon-btn:hover {
+        background: var(--jb-surface-2);
+        border-color: var(--jb-border-strong);
+        color: var(--jb-text);
+      }
+      #jb-close {
+        width: 28px;
+        padding: 0;
+        color: var(--jb-muted);
+      }
 
       .jb-tabs {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        background: #f8fafc;
-        border-bottom: 1px solid #e2e8f0;
-        padding: 0 8px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 2px;
+        margin: 0 14px;
+        padding: 3px;
+        background: var(--jb-surface-3);
+        border-radius: 10px;
       }
       .jb-tab {
+        height: 30px;
+        padding: 0 6px;
         background: transparent;
         border: none;
-        border-bottom: 2px solid transparent;
-        color: #64748b;
-        padding: 8px 4px;
-        font-size: 12px;
+        border-radius: 8px;
+        color: var(--jb-muted);
+        font-size: 12.5px;
         font-weight: 600;
+        line-height: 1;
+        white-space: nowrap;
         cursor: pointer;
-        transition: color 0.12s;
+        transition: background-color 0.15s var(--jb-ease), color 0.15s var(--jb-ease), box-shadow 0.15s var(--jb-ease);
       }
-      .jb-tab:hover { color: #0f172a; }
+      .jb-tab:hover {
+        color: var(--jb-text);
+      }
       .jb-tab.active {
-        color: #0d9488;
-        border-bottom-color: #0d9488;
-        font-weight: 700;
+        background: var(--jb-surface);
+        color: var(--jb-text);
+        box-shadow: var(--jb-shadow-sm);
       }
 
       .jb-body {
-        padding: 12px;
-        overflow-y: auto;
         flex: 1;
-        font-size: 12.5px;
-        line-height: 1.45;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 12px 14px 14px;
+        font-size: 13px;
+        line-height: 1.5;
+        scrollbar-width: thin;
+        scrollbar-color: #d1d5db transparent;
       }
 
       .jb-job-box {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        padding: 10px 11px;
-        margin-bottom: 10px;
+        margin-bottom: 12px;
+        padding: 12px;
+        background: var(--jb-surface-2);
+        border: 1px solid var(--jb-border);
+        border-radius: 12px;
       }
       .jb-job-top {
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 8px;
+        gap: 10px;
+      }
+      .jb-job-main {
+        min-width: 0;
       }
       .jb-job-title {
-        font-weight: 700;
-        font-size: 13px;
-        color: #0f172a;
-        line-height: 1.3;
+        font-size: 14px;
+        font-weight: 650;
+        line-height: 1.35;
+        letter-spacing: -0.01em;
+        color: var(--jb-text);
       }
       .jb-job-sub {
-        font-size: 11.5px;
-        color: #64748b;
         margin-top: 2px;
+        font-size: 12px;
+        line-height: 1.4;
+        color: var(--jb-muted);
       }
       .jb-match-pill {
         flex-shrink: 0;
-        background: #ccfbf1;
-        color: #0f766e;
-        border: 1px solid #99f6e4;
-        font-size: 11px;
-        font-weight: 700;
-        padding: 2px 8px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 22px;
+        padding: 0 8px;
         border-radius: 999px;
+        background: var(--jb-success-soft);
+        color: var(--jb-success);
+        border: 1px solid var(--jb-success-border);
+        font-size: 11.5px;
+        font-weight: 650;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .jb-match-pill::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #10b981;
       }
       .jb-meta-chips {
         display: flex;
         flex-wrap: wrap;
-        gap: 5px;
-        margin-top: 7px;
+        gap: 6px;
+        margin-top: 10px;
       }
       .jb-mini-chip {
-        font-size: 10.5px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 22px;
+        padding: 0 8px;
+        border-radius: 999px;
+        background: var(--jb-surface);
+        border: 1px solid var(--jb-border);
+        color: var(--jb-text-2);
+        font-size: 11.5px;
         font-weight: 600;
-        padding: 2px 7px;
-        border-radius: 6px;
-        background: #f1f5f9;
-        color: #334155;
+        white-space: nowrap;
+      }
+      .jb-job-top > .jb-mini-chip {
+        flex-shrink: 0;
       }
       .jb-mini-chip.comp {
-        background: #ecfdf5;
-        color: #047857;
-        border: 1px solid #a7f3d0;
+        background: var(--jb-success-soft);
+        border-color: var(--jb-success-border);
+        color: var(--jb-success);
       }
       .jb-mini-chip.warn {
-        background: #fef3c7;
-        color: #b45309;
+        background: var(--jb-warning-soft);
+        border-color: var(--jb-warning-border);
+        color: var(--jb-warning);
+        cursor: pointer;
+      }
+      .jb-mini-chip.warn:hover {
+        border-color: #fcd34d;
       }
 
       .jb-btn {
         width: 100%;
-        padding: 9px 12px;
-        border-radius: 9px;
-        border: none;
-        font-weight: 700;
-        font-size: 12.5px;
-        cursor: pointer;
+        min-height: 36px;
+        padding: 0 12px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 6px;
-        transition: filter 0.14s, background 0.14s;
-      }
-      .jb-btn:disabled { opacity: 0.6; cursor: wait; }
-      .jb-btn.hero {
-        background: linear-gradient(135deg, #0d9488, #0f766e);
-        color: #ffffff;
-        padding: 10px 12px;
+        border: 1px solid transparent;
+        border-radius: 10px;
         font-size: 13px;
-        box-shadow: 0 3px 10px rgba(13, 148, 136, 0.25);
+        font-weight: 600;
+        line-height: 1.25;
+        text-align: center;
+        cursor: pointer;
+        transition: background-color 0.16s var(--jb-ease), border-color 0.16s var(--jb-ease), color 0.16s var(--jb-ease),
+          box-shadow 0.16s var(--jb-ease), transform 0.16s var(--jb-ease);
       }
-      .jb-btn.hero:hover { filter: brightness(1.06); }
+      .jb-btn:disabled {
+        opacity: 0.55;
+        cursor: wait;
+        transform: none;
+        box-shadow: none;
+      }
+      .jb-btn.hero {
+        min-height: 40px;
+        background: var(--jb-brand);
+        color: #ffffff;
+        font-size: 13.5px;
+        box-shadow: var(--jb-shadow-xs);
+      }
+      .jb-btn.hero:hover:not(:disabled) {
+        background: var(--jb-brand-hover);
+        transform: translateY(-1px);
+        box-shadow: 0 6px 16px -6px rgba(79, 70, 229, 0.55);
+      }
       .jb-btn.primary-soft {
-        background: #f0fdfa;
-        color: #0f766e;
-        border: 1px solid #99f6e4;
+        background: var(--jb-brand-soft);
+        color: var(--jb-brand-hover);
+        border-color: var(--jb-brand-border);
       }
-      .jb-btn.primary-soft:hover { background: #ccfbf1; }
+      .jb-btn.primary-soft:hover:not(:disabled) {
+        background: #e0e7ff;
+      }
       .jb-btn.secondary {
-        background: #ffffff;
-        color: #334155;
-        border: 1px solid #cbd5e1;
+        background: var(--jb-surface);
+        color: var(--jb-text-2);
+        border-color: var(--jb-border-strong);
       }
-      .jb-btn.secondary:hover { background: #f8fafc; color: #0f172a; }
+      .jb-btn.secondary:hover:not(:disabled) {
+        background: var(--jb-surface-2);
+        color: var(--jb-text);
+      }
+      .jb-btn.sm {
+        min-height: 32px;
+        padding: 0 10px;
+        border-radius: 9px;
+        font-size: 12px;
+      }
 
       .jb-row {
         display: flex;
-        gap: 7px;
-        margin-top: 7px;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .jb-row > .jb-btn {
+        flex: 1 1 0;
+        min-width: 0;
+      }
+      #jb-run-tailor {
+        margin-bottom: 8px;
+      }
+      #jb-open-vault {
+        margin-top: 12px;
       }
 
       .jb-resume-bar {
         display: flex;
         align-items: center;
         gap: 6px;
-        margin-top: 10px;
-        padding-top: 10px;
-        border-top: 1px solid #f1f5f9;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid var(--jb-border);
       }
       .jb-select {
         flex: 1;
         min-width: 0;
-        background: #f8fafc;
-        color: #0f172a;
-        border: 1px solid #cbd5e1;
-        border-radius: 8px;
-        padding: 6px 8px;
-        font-size: 11.5px;
+        height: 34px;
+        padding: 0 30px 0 10px;
+        background: var(--jb-surface)
+          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+          no-repeat right 10px center / 14px 14px;
+        color: var(--jb-text);
+        border: 1px solid var(--jb-border-strong);
+        border-radius: 9px;
+        font-size: 12.5px;
         font-weight: 500;
+        -webkit-appearance: none;
+        appearance: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+        transition: border-color 0.15s var(--jb-ease), box-shadow 0.15s var(--jb-ease);
+      }
+      .jb-select:hover {
+        border-color: var(--jb-faint);
+      }
+      .jb-select:focus {
+        outline: none;
+        border-color: var(--jb-brand);
+        box-shadow: 0 0 0 3px var(--jb-brand-ring);
       }
       .jb-sm-btn {
-        background: #f8fafc;
-        color: #0f766e;
-        border: 1px solid #99f6e4;
-        border-radius: 8px;
-        padding: 6px 9px;
-        font-size: 11.5px;
-        font-weight: 700;
-        cursor: pointer;
+        flex-shrink: 0;
+        height: 34px;
+        padding: 0 11px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: var(--jb-brand-soft);
+        color: var(--jb-brand-hover);
+        border: 1px solid var(--jb-brand-border);
+        border-radius: 9px;
+        font-size: 12.5px;
+        font-weight: 600;
         white-space: nowrap;
+        cursor: pointer;
+        transition: background-color 0.15s var(--jb-ease);
       }
-      .jb-sm-btn:hover { background: #ccfbf1; }
-      .jb-sm-btn:disabled { opacity: 0.6; cursor: wait; }
+      .jb-sm-btn:hover:not(:disabled) {
+        background: #e0e7ff;
+      }
+      .jb-sm-btn:disabled {
+        opacity: 0.55;
+        cursor: wait;
+      }
+      .jb-resume-bar .jb-icon-btn {
+        width: 34px;
+        height: 34px;
+        padding: 0;
+        flex-shrink: 0;
+      }
 
       .jb-footer-strip {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        margin-top: 10px;
-        padding-top: 9px;
-        border-top: 1px solid #f1f5f9;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid var(--jb-border);
+      }
+      .jb-footer-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
       }
       .jb-toggle-lbl {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        font-size: 11.5px;
-        font-weight: 600;
-        color: #475569;
+        gap: 8px;
+        font-size: 12.5px;
+        font-weight: 560;
+        color: var(--jb-text-2);
         cursor: pointer;
         user-select: none;
       }
-      .jb-save-chip {
-        background: #f8fafc;
-        color: #334155;
-        border: 1px solid #cbd5e1;
+      .jb-toggle-lbl input[type="checkbox"] {
+        -webkit-appearance: none;
+        appearance: none;
+        position: relative;
+        flex-shrink: 0;
+        width: 30px;
+        height: 18px;
         border-radius: 999px;
-        padding: 4px 10px;
-        font-size: 11px;
-        font-weight: 700;
+        background: var(--jb-border-strong);
         cursor: pointer;
+        transition: background-color 0.18s var(--jb-ease);
+      }
+      .jb-toggle-lbl input[type="checkbox"]::before {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: #ffffff;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.2);
+        transition: transform 0.18s var(--jb-ease);
+      }
+      .jb-toggle-lbl input[type="checkbox"]:checked {
+        background: var(--jb-brand);
+      }
+      .jb-toggle-lbl input[type="checkbox"]:checked::before {
+        transform: translateX(12px);
+      }
+      .jb-save-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 28px;
+        padding: 0 10px;
+        background: var(--jb-surface);
+        color: var(--jb-text-2);
+        border: 1px solid var(--jb-border);
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background-color 0.15s var(--jb-ease), border-color 0.15s var(--jb-ease), color 0.15s var(--jb-ease);
+      }
+      .jb-save-chip:hover {
+        background: var(--jb-surface-2);
+        border-color: var(--jb-border-strong);
+        color: var(--jb-text);
       }
       .jb-save-chip.saved {
-        background: #ecfdf5;
-        color: #047857;
-        border-color: #a7f3d0;
+        background: var(--jb-success-soft);
+        color: var(--jb-success);
+        border-color: var(--jb-success-border);
       }
 
-      /* Keywords Tab */
+      /* Keywords tab */
       .jb-score-box {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        padding: 10px 12px;
-        margin-bottom: 10px;
+        gap: 10px;
+        margin-bottom: 12px;
+        padding: 12px;
+        background: var(--jb-surface-2);
+        border: 1px solid var(--jb-border);
+        border-radius: 12px;
+      }
+      .jb-score-title {
+        font-size: 13px;
+        font-weight: 650;
+        color: var(--jb-text);
+      }
+      .jb-score-sub {
+        margin-top: 1px;
+        font-size: 12px;
+        color: var(--jb-muted);
       }
       .jb-score-big {
-        font-size: 20px;
-        font-weight: 800;
-        color: #0d9488;
+        flex-shrink: 0;
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--jb-brand);
+        font-variant-numeric: tabular-nums;
       }
       .jb-sec-lbl {
-        font-size: 11px;
-        font-weight: 700;
-        color: #64748b;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        margin: 10px 0 6px;
-      }
-      .jb-chip {
-        display: inline-block;
-        padding: 3px 8px;
-        border-radius: 999px;
+        margin: 16px 0 8px;
         font-size: 11px;
         font-weight: 600;
-        margin: 2px 3px 2px 0;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--jb-muted);
       }
-      .jb-chip.match { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
-      .jb-chip.miss { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; }
+      .jb-sec-lbl.first {
+        margin-top: 0;
+      }
+      .jb-chip {
+        display: inline-flex;
+        align-items: center;
+        height: 22px;
+        margin: 0 4px 6px 0;
+        padding: 0 8px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .jb-chip.match {
+        background: var(--jb-success-soft);
+        color: var(--jb-success);
+        border: 1px solid var(--jb-success-border);
+      }
+      .jb-chip.miss {
+        background: var(--jb-warning-soft);
+        color: var(--jb-warning);
+        border: 1px solid var(--jb-warning-border);
+      }
+      .jb-empty-note {
+        font-size: 12.5px;
+        color: var(--jb-muted);
+      }
 
-      /* Profile Quick-Copy Tab */
+      /* Profile quick-copy tab */
       .jb-copy-grid {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 6px;
       }
       .jb-copy-item {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-radius: 8px;
-        padding: 6px 8px;
-        cursor: pointer;
+        position: relative;
+        display: block;
+        width: 100%;
+        min-width: 0;
+        padding: 7px 10px;
+        background: var(--jb-surface);
+        border: 1px solid var(--jb-border);
+        border-radius: 10px;
         text-align: left;
         overflow: hidden;
-        transition: border-color 0.12s, background 0.12s;
-      }
-      .jb-copy-item:hover { border-color: #14b8a6; background: #f0fdfa; }
-      .jb-copy-k { font-size: 10px; color: #64748b; font-weight: 600; display: block; }
-      .jb-copy-v { font-size: 11.5px; color: #0f172a; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
-
-      .jb-sa-card {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-radius: 8px;
-        padding: 7px 9px;
-        margin-bottom: 6px;
         cursor: pointer;
+        transition: border-color 0.15s var(--jb-ease), background-color 0.15s var(--jb-ease);
       }
-      .jb-sa-card:hover { border-color: #14b8a6; background: #f0fdfa; }
+      .jb-copy-item::after {
+        content: "";
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        width: 12px;
+        height: 12px;
+        background: var(--jb-brand);
+        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'/%3E%3C/svg%3E") center / contain no-repeat;
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'/%3E%3C/svg%3E") center / contain no-repeat;
+        opacity: 0;
+        transition: opacity 0.15s var(--jb-ease);
+      }
+      .jb-copy-item:hover {
+        border-color: var(--jb-brand-border);
+        background: #f8f9ff;
+      }
+      .jb-copy-item:hover::after {
+        opacity: 1;
+      }
+      .jb-copy-item:active {
+        background: var(--jb-brand-soft);
+      }
+      .jb-copy-k {
+        display: block;
+        padding-right: 14px;
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--jb-muted);
+      }
+      .jb-copy-v {
+        display: block;
+        margin-top: 1px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--jb-text);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .jb-sa-card {
+        margin-bottom: 6px;
+        padding: 9px 11px;
+        background: var(--jb-surface);
+        border: 1px solid var(--jb-border);
+        border-radius: 10px;
+        cursor: pointer;
+        transition: border-color 0.15s var(--jb-ease), background-color 0.15s var(--jb-ease);
+      }
+      .jb-sa-card:hover {
+        border-color: var(--jb-brand-border);
+        background: #f8f9ff;
+      }
+      .jb-sa-q {
+        margin-bottom: 2px;
+        font-size: 12.5px;
+        font-weight: 650;
+        color: var(--jb-text);
+      }
+      .jb-sa-a {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+        font-size: 12px;
+        line-height: 1.45;
+        color: var(--jb-muted);
+      }
 
       .jb-toast {
         position: fixed;
         top: 16px;
-        right: 370px;
+        right: 388px;
         z-index: 2147483647;
-        background: #0f172a;
-        color: #f8fafc;
-        border: 1px solid #334155;
-        padding: 8px 12px;
-        border-radius: 9px;
-        font-size: 12px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        max-width: 340px;
+        padding: 9px 14px;
+        background: #111827;
+        color: #ffffff;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 12px;
+        font-size: 12.5px;
         font-weight: 600;
-        box-shadow: 0 8px 22px rgba(15, 23, 42, 0.25);
+        line-height: 1.4;
+        box-shadow: var(--jb-shadow-lg);
         opacity: 0;
         transform: translateY(-6px);
         pointer-events: none;
-        transition: all 0.18s ease;
+        transition: opacity 0.18s var(--jb-ease), transform 0.18s var(--jb-ease);
       }
-      .jb-toast.show { opacity: 1; transform: translateY(0); }
-      .jb-toast.success { border-color: #14b8a6; color: #5eead4; }
-      .jb-toast.warn { border-color: #f59e0b; color: #fde68a; }
+      .jb-toast::before {
+        content: "";
+        width: 7px;
+        height: 7px;
+        flex-shrink: 0;
+        border-radius: 50%;
+        background: #a5b4fc;
+      }
+      .jb-toast.show {
+        opacity: 1;
+        transform: translateY(0);
+      }
+      .jb-toast.success::before {
+        background: #34d399;
+      }
+      .jb-toast.warn::before {
+        background: #fbbf24;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .jb-drawer,
+        .jb-pulse-dot {
+          animation: none;
+        }
+        .jb-edge-pill,
+        .jb-hud,
+        .jb-btn,
+        .jb-tab,
+        .jb-toast {
+          transition: none;
+        }
+      }
     `;
   }
 
@@ -990,7 +1468,7 @@
       body.innerHTML = `
         <div class="jb-job-box">
           <div class="jb-job-top">
-            <div style="min-width:0;">
+            <div class="jb-job-main">
               <div class="jb-job-title">${escapeHtml(isBoard ? `${pageMeta?.company || "Career"} Job Board` : pageMeta?.title || "Active Job Page")}</div>
               <div class="jb-job-sub">${escapeHtml([pageMeta?.company, pageMeta?.location].filter(Boolean).join(" • ") || pageMeta?.ats || "Career Portal")}</div>
             </div>
@@ -998,20 +1476,20 @@
           </div>
           <div class="jb-meta-chips">
             <span class="jb-mini-chip">${escapeHtml(pageMeta?.ats || "Portal")}</span>
-            ${compRaw ? `<span class="jb-mini-chip comp">💰 ${escapeHtml(compRaw)}</span>` : ""}
-            ${!hasApiKey ? `<span class="jb-mini-chip warn" id="jb-warn-apikey" style="cursor:pointer;">🔑 Set Gemini Key in Hub ↗</span>` : ""}
+            ${compRaw ? `<span class="jb-mini-chip comp">${escapeHtml(compRaw)}</span>` : ""}
+            ${!hasApiKey ? `<span class="jb-mini-chip warn" id="jb-warn-apikey">🔑 Set Gemini Key in Hub ↗</span>` : ""}
           </div>
         </div>
 
         <button class="jb-btn hero" id="jb-btn-full-auto">
-          🚀 Tailor &amp; Auto-Apply
+          Tailor &amp; Auto-Apply
         </button>
 
         <div class="jb-row">
-          <button class="jb-btn primary-soft" id="jb-btn-autofill" style="flex:1.15;">
+          <button class="jb-btn primary-soft" id="jb-btn-autofill">
             ⚡ Autofill Page
           </button>
-          <button class="jb-btn secondary" id="jb-btn-fast-auto" style="flex:1;">
+          <button class="jb-btn secondary" id="jb-btn-fast-auto">
             ⚡ Fast Apply
           </button>
         </div>
@@ -1020,7 +1498,7 @@
           <select class="jb-select" id="jb-resume-select" title="Resume PDF to attach">
             ${
               latestTailoredRecord
-                ? `<option value="${escapeHtml(latestTailoredRecord.id)}" selected>✨ Tailored: ${escapeHtml(latestTailoredRecord.fileName)}</option>`
+                ? `<option value="${escapeHtml(latestTailoredRecord.id)}" selected>Tailored: ${escapeHtml(latestTailoredRecord.fileName)}</option>`
                 : ""
             }
             ${resumes
@@ -1028,12 +1506,12 @@
                 (r) =>
                   `<option value="${escapeHtml(r.id)}" ${
                     !latestTailoredRecord && r.id === appState.settings?.defaultResumeVariant ? "selected" : ""
-                  }>📄 ${escapeHtml(r.label)}</option>`
+                  }>${escapeHtml(r.label)}</option>`
               )
               .join("")}
           </select>
           <button class="jb-sm-btn" id="jb-btn-tailor-inline" title="Generate tailored 1-page PDF for this job">
-            ✨ Tailor
+            Tailor
           </button>
           ${
             latestTailoredRecord
@@ -1042,28 +1520,28 @@
           }
         </div>
 
-        <div class="jb-row" style="margin-top:8px;">
-          <button class="jb-btn secondary" id="jb-btn-cover-inline" style="flex:1;padding:6px 8px;font-size:11px;" title="Generate & copy/download tailored Cover Letter PDF">
-            📝 Cover Letter
+        <div class="jb-row">
+          <button class="jb-btn secondary sm" id="jb-btn-cover-inline" title="Generate & copy/download tailored Cover Letter PDF">
+            Cover Letter
           </button>
-          <button class="jb-btn secondary" id="jb-btn-prep-inline" style="flex:1;padding:6px 8px;font-size:11px;" title="Generate role-specific Interview Prep Cheat-Sheet in Hub">
-            🎤 Interview Prep
+          <button class="jb-btn secondary sm" id="jb-btn-prep-inline" title="Generate role-specific Interview Prep Cheat-Sheet in Hub">
+            Interview Prep
           </button>
         </div>
 
         <div class="jb-footer-strip">
           <label class="jb-toggle-lbl" title="Click final Submit automatically when all fields pass validation">
-            <input type="checkbox" id="jb-chk-autosubmit" ${autoSubOn ? "checked" : ""} style="accent-color:#0d9488;cursor:pointer;" />
+            <input type="checkbox" id="jb-chk-autosubmit" ${autoSubOn ? "checked" : ""} />
             <span>Auto-submit</span>
           </label>
-          <div style="display:flex;align-items:center;gap:5px;">
+          <div class="jb-footer-actions">
             ${
               pageMeta?.isAuthWall
-                ? `<button class="jb-save-chip" id="jb-btn-auth" title="Fill portal email & password">🔐 Login</button>`
+                ? `<button class="jb-save-chip" id="jb-btn-auth" title="Fill portal email & password">Login</button>`
                 : ""
             }
             <button class="jb-save-chip ${trackedStatus ? "saved" : ""}" id="jb-btn-bookmark">
-              ${trackedStatus === "Applied" ? "✓ Applied" : trackedStatus ? "✓ Saved" : "📌 Save"}
+              ${trackedStatus === "Applied" ? "✓ Applied" : trackedStatus ? "✓ Saved" : "Save"}
             </button>
           </div>
         </div>
@@ -1129,18 +1607,18 @@
       body.querySelector("#jb-btn-tailor-inline").addEventListener("click", async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
-        b.textContent = "⏳ Tailoring...";
+        b.textContent = "Tailoring...";
         const resp = await safeSendMessage({
           type: "TAILOR_RESUME",
           payload: { jobMeta: pageMeta }
         });
         b.disabled = false;
-        b.textContent = "✨ Tailor";
+        b.textContent = "Tailor";
         if (resp?.ok && resp.record) {
           latestTailoredRecord = resp.record;
           await refreshStateAndAnalyze();
           renderTabContent();
-          showToast(`✨ Tailored ${resp.record.fileName} (${resp.record.atsScore}/100)!`, "success");
+          showToast(`Tailored ${resp.record.fileName} (${resp.record.atsScore}/100)!`, "success");
         } else {
           showToast(`⚠️ ${resp?.error || "Tailoring failed"}`, "warn");
         }
@@ -1155,21 +1633,24 @@
       body.querySelector("#jb-btn-cover-inline")?.addEventListener("click", async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
-        b.textContent = "⏳ Drafting...";
+        b.textContent = "Drafting...";
         const resp = await safeSendMessage({
           type: "GENERATE_COVER_LETTER",
           payload: { jobMeta: pageMeta, tone: "Concise & Technical" }
         });
         b.disabled = false;
-        b.textContent = "📝 Cover Letter";
+        b.textContent = "Cover Letter";
         if (resp?.ok && resp.record) {
-          try {
-            await navigator.clipboard.writeText(resp.record.coverLetter || "");
-          } catch (_) {}
-          if (resp.record.pdfBase64) {
+          const copied = await copyText(resp.record.coverLetter || "");
+          const downloaded = Boolean(resp.record.pdfBase64);
+          if (downloaded) {
             downloadBase64Pdf(resp.record.pdfBase64, resp.record.fileName);
           }
-          showToast(`📝 Cover letter copied & downloaded!`, "success");
+          const done = [copied && "copied", downloaded && "downloaded"].filter(Boolean).join(" & ");
+          showToast(
+            done ? `Cover letter ${done}!` : "Cover letter saved. Copy it from Hub → Cover Letter.",
+            done ? "success" : "info"
+          );
         } else {
           showToast(`⚠️ ${resp?.error || "Cover letter failed"}`, "warn");
         }
@@ -1178,15 +1659,15 @@
       body.querySelector("#jb-btn-prep-inline")?.addEventListener("click", async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
-        b.textContent = "⏳ Preparing...";
+        b.textContent = "Preparing...";
         const resp = await safeSendMessage({
           type: "GENERATE_INTERVIEW_PREP",
           payload: { jobMeta: pageMeta }
         });
         b.disabled = false;
-        b.textContent = "🎤 Interview Prep";
+        b.textContent = "Interview Prep";
         if (resp?.ok && resp.record) {
-          showToast(`🎤 Interview Prep ready — opening Hub!`, "success");
+          showToast(`Interview Prep ready — opening Hub!`, "success");
           safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "interview" } });
         } else {
           showToast(`⚠️ ${resp?.error || "Interview prep failed"}`, "warn");
@@ -1229,7 +1710,7 @@
           }
           showToast(
             authRes?.handled
-              ? `🔐 Authenticating & continuing as ${creds.portalEmail}...`
+              ? `Authenticating & continuing as ${creds.portalEmail}...`
               : "No login fields detected",
             authRes?.handled ? "success" : "warn"
           );
@@ -1237,7 +1718,7 @@
         }
         const res = await window.__JOBIFY_ADAPTERS__.autofillPortalAuth(creds, appState.profile);
         showToast(
-          res.filled > 0 ? `🔐 Filled login for ${creds.portalEmail}` : "No login fields detected",
+          res.filled > 0 ? `Filled login for ${creds.portalEmail}` : "No login fields detected",
           res.filled > 0 ? "success" : "warn"
         );
       });
@@ -1261,7 +1742,7 @@
         await refreshStateAndAnalyze();
         renderTabContent();
         renderPill();
-        showToast(nextStatus === "Applied" ? "✅ Marked as Applied!" : "📌 Saved to Tracker!", "success");
+        showToast(nextStatus === "Applied" ? "✅ Marked as Applied!" : "Saved to Tracker!", "success");
       });
       return;
     }
@@ -1271,25 +1752,25 @@
       body.innerHTML = `
         <div class="jb-score-box">
           <div>
-            <div style="font-weight:700;color:#0f172a;font-size:12.5px;">ATS Keyword Match</div>
-            <div style="font-size:11px;color:#64748b;">Coverage: ${covPct}% (${matchedKw.length} matched, ${missingKw.length} missing)</div>
+            <div class="jb-score-title">ATS Keyword Match</div>
+            <div class="jb-score-sub">Coverage: ${covPct}% (${matchedKw.length} matched, ${missingKw.length} missing)</div>
           </div>
           <div class="jb-score-big">${atsTotal}/100</div>
         </div>
 
-        <button class="jb-btn hero" id="jb-run-tailor" style="margin-bottom:6px;">
-          🚀 Tailor &amp; Auto-Apply
+        <button class="jb-btn hero" id="jb-run-tailor">
+          Tailor &amp; Auto-Apply
         </button>
 
         <button class="jb-btn primary-soft" id="jb-kw-tailor">
-          ✨ Tailor 1-Page PDF Only
+          Tailor 1-Page PDF Only
         </button>
 
         ${
           latestTailoredRecord
             ? `<div class="jb-row">
                 <button class="jb-btn secondary" id="jb-kw-dl">⬇ Download ${escapeHtml(latestTailoredRecord.fileName)}</button>
-                <button class="jb-btn secondary" id="jb-kw-attach">📎 Attach</button>
+                <button class="jb-btn secondary" id="jb-kw-attach">Attach</button>
               </div>`
             : ""
         }
@@ -1307,7 +1788,7 @@
         <div>
           ${
             matchedKw.length === 0
-              ? `<span style="font-size:11.5px;color:#64748b;">Open a specific job description to scan keywords.</span>`
+              ? `<span class="jb-empty-note">Open a specific job description to scan keywords.</span>`
               : matchedKw.map((k) => `<span class="jb-chip match">✓ ${escapeHtml(k.keyword)}</span>`).join("")
           }
         </div>
@@ -1338,7 +1819,7 @@
       body.querySelector("#jb-kw-tailor").addEventListener("click", async (e) => {
         const b = e.currentTarget;
         b.disabled = true;
-        b.textContent = "⏳ Tailoring 1-Page PDF...";
+        b.textContent = "Tailoring 1-Page PDF...";
         const resp = await safeSendMessage({
           type: "TAILOR_RESUME",
           payload: { jobMeta: pageMeta }
@@ -1348,9 +1829,9 @@
           latestTailoredRecord = resp.record;
           await refreshStateAndAnalyze();
           renderTabContent();
-          showToast(`✨ Tailored ${resp.record.fileName} (${resp.record.atsScore}/100)!`, "success");
+          showToast(`Tailored ${resp.record.fileName} (${resp.record.atsScore}/100)!`, "success");
         } else {
-          b.textContent = "✨ Tailor 1-Page PDF Only";
+          b.textContent = "Tailor 1-Page PDF Only";
           showToast(`⚠️ ${resp?.error || "Tailoring failed"}`, "warn");
         }
       });
@@ -1369,7 +1850,7 @@
           }
         });
         showToast(
-          attached?.ok ? `📎 Attached ${latestTailoredRecord.fileName}!` : "Open the application form first to attach.",
+          attached?.ok ? `Attached ${latestTailoredRecord.fileName}!` : "Open the application form first to attach.",
           attached?.ok ? "success" : "warn"
         );
       });
@@ -1391,7 +1872,7 @@
       ];
 
       body.innerHTML = `
-        <div class="jb-sec-lbl" style="margin-top:0;">1-Click Copy Profile</div>
+        <div class="jb-sec-lbl first">1-Click Copy Profile</div>
         <div class="jb-copy-grid">
           ${copyPairs
             .map(
@@ -1411,15 +1892,15 @@
           .map(
             (sa, idx) => `
           <div class="jb-sa-card" data-sa-idx="${idx}" title="Click to copy answer">
-            <div style="font-weight:700;font-size:11px;color:#0f766e;margin-bottom:2px;">${escapeHtml(sa.questionLabel)}</div>
-            <div style="font-size:11px;color:#334155;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtml(sa.answer)}</div>
+            <div class="jb-sa-q">${escapeHtml(sa.questionLabel)}</div>
+            <div class="jb-sa-a">${escapeHtml(sa.answer)}</div>
           </div>
         `
           )
           .join("")}
 
-        <button class="jb-btn secondary" id="jb-open-vault" style="margin-top:6px;">
-          ⚙️ Edit Profile, Cover Letters &amp; Vault in Hub ↗
+        <button class="jb-btn secondary" id="jb-open-vault">
+          Edit Profile, Cover Letters &amp; Vault in Hub ↗
         </button>
       `;
 
@@ -1430,8 +1911,9 @@
             showToast(`Set ${k} in Hub → Vault`, "warn");
             return;
           }
-          navigator.clipboard.writeText(rawVal);
-          showToast(`📋 Copied ${k}!`, "success");
+          copyText(rawVal).then((ok) =>
+            showToast(ok ? `Copied ${k}!` : `⚠️ Couldn't copy ${k}. Click the page and try again.`, ok ? "success" : "warn")
+          );
         });
       });
 
@@ -1439,8 +1921,9 @@
         card.addEventListener("click", () => {
           const sa = appState.savedAnswers[Number(card.dataset.saIdx)];
           if (!sa?.answer) return;
-          navigator.clipboard.writeText(sa.answer);
-          showToast(`📋 Copied "${sa.questionLabel}"!`, "success");
+          copyText(sa.answer).then((ok) =>
+            showToast(ok ? `Copied "${sa.questionLabel}"!` : "⚠️ Couldn't copy. Click the page and try again.", ok ? "success" : "warn")
+          );
         });
       });
 
@@ -1498,9 +1981,9 @@
         </div>
         <div class="jb-hud-step" id="jb-hud-step">Preparing...</div>
         <div class="jb-hud-detail" id="jb-hud-detail"></div>
-        <div id="jb-hud-assist-actions" style="display:none;gap:8px;margin-top:10px;">
-          <button type="button" id="jb-hud-focus-err" style="flex:1;padding:6px 10px;border-radius:8px;border:1px solid rgba(251,191,36,0.45);background:rgba(251,191,36,0.16);color:#fde68a;font-size:11.5px;font-weight:700;cursor:pointer;">🎯 Focus Error Field</button>
-          <button type="button" id="jb-hud-resume-submit" style="padding:6px 12px;border-radius:8px;border:none;background:linear-gradient(135deg,#2563eb,#0ea5e9);color:#fff;font-size:11.5px;font-weight:700;cursor:pointer;">🚀 Submit Now</button>
+        <div class="jb-hud-actions" id="jb-hud-assist-actions" style="display:none;">
+          <button type="button" class="jb-hud-btn warn" id="jb-hud-focus-err">Focus Error Field</button>
+          <button type="button" class="jb-hud-btn primary" id="jb-hud-resume-submit">Submit Now</button>
         </div>
       </div>
 
@@ -1518,8 +2001,8 @@
         </div>
         <div class="jb-tabs">
           <button class="jb-tab active" data-tab="autofill">⚡ Autofill</button>
-          <button class="jb-tab" data-tab="keywords">🎯 Keywords</button>
-          <button class="jb-tab" data-tab="profile">📋 Profile</button>
+          <button class="jb-tab" data-tab="keywords">Keywords</button>
+          <button class="jb-tab" data-tab="profile">Profile</button>
         </div>
         <div class="jb-body" id="jb-body"></div>
       </div>

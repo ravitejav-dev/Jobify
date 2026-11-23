@@ -86,7 +86,7 @@ class Page {
   async viewport(width, height) {
     await this.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   }
-  async shot(file, { fullPage = false, maxHeight = 3200 } = {}) {
+  async shot(file, { fullPage = false, maxHeight = 2800 } = {}) {
     if (fullPage) {
       const m = await this.send("Page.getLayoutMetrics");
       const h = Math.min(Math.ceil(m.cssContentSize?.height || m.contentSize.height), maxHeight);
@@ -222,9 +222,10 @@ async function main() {
 
     if (ONLY.has("web")) {
       const page = await open(`http://127.0.0.1:${PORT}/`, "web");
-      for (let i = 0; i < 40; i++) {
-        if (await page.eval(`document.querySelectorAll(".job-card").length > 0`).catch(() => false)) break;
-        await sleep(400);
+      // The "Loading live jobs…" placeholder is also a .job-card; wait for real cards.
+      for (let i = 0; i < 60; i++) {
+        if (await page.eval(`document.querySelectorAll(".job-card[data-job-id]").length > 0`).catch(() => false)) break;
+        await sleep(500);
       }
       for (const v of WEB_VIEWS) {
         await page.eval(`(() => { document.querySelector(".web-nav-btn[data-web-view='${v}']")?.click(); window.scrollTo(0, 0); return true; })()`);

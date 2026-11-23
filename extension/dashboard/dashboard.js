@@ -67,30 +67,15 @@ let pendingInterviewDraft = null;
 const TSENTA_STATUS_TABS = ["All", "Submitted", "In Flight", "Needs You", "Failed", "Skipped"];
 
 const VIEW_HEADERS = {
-  overview: [
-    "Dashboard — Filters, Top Job Matches & Live Applications Tracker",
-    "Filter live matches, click Apply to All 5, and track All · Submitted · In Flight · Needs You · Failed · Skipped side by side"
-  ],
-  jobs: [
-    "Browse Jobs — Role, Location, Degree Level & Instant Apply",
-    "Filter by Location & Degree Level • Save, expand Details, Pass, or click Apply (turns green & tracks immediately)"
-  ],
-  autopilot: [
-    "Auto Apply — FIFO Portal Queue & Bulk URL Runner",
-    "Sequential FIFO multi-portal Auto-Apply runner, bulk URL enqueue & recurring schedule"
-  ],
-  tracker: [
-    "Application Tracker — All · Submitted · In Flight · Needs You · Failed · Skipped",
-    "Side-by-side status pipeline, submission receipts, tailored résumé diffs & Kanban stages"
-  ],
-  vault: [
-    "Profile & My Standard Resume — All Candidate Fields & Workday Defaults",
-    "Manage your Standard Resume PDF, edit all candidate & Workday Yes/No screening defaults, and configure zero-touch vault"
-  ],
-  resume: ["AI Resume Tailor, Live Editor & ATS Heatmap", "Tailor bullets with Gemini 3.5 Flash, interactively edit every section & re-compile 1-page ATS PDFs"],
-  cover: ["AI Cover Letter Studio", "Generate custom recruiter-ready cover letters, manage saved drafts & export ATS PDFs"],
-  interview: ["AI Interview Prep & Role Cheat-Sheet Studio", "Synthesize 60s elevator pitches, role-specific system design Q&As & quantified STAR stories"],
-  network: ["Network Copilot — Warm Referral Pathfinder", "Map alumni, ex-colleagues, hiring managers & AI-drafted outreach notes"]
+  overview: ["Dashboard", "Your top matches, application status and activity at a glance"],
+  jobs: ["Browse Jobs", "Filter live roles, save the ones you like, and apply in one click"],
+  autopilot: ["Auto Apply", "Queue job links and let Jobify apply in the background, one at a time"],
+  tracker: ["Tracker", "Every application with its stage, receipt and résumé changes"],
+  vault: ["Profile", "Your résumé, candidate details and application defaults"],
+  resume: ["Resume AI", "Tailor your résumé to a job description and export a one-page PDF"],
+  cover: ["Cover Letter", "Draft, edit and export tailored cover letters"],
+  interview: ["Interview Prep", "A role-specific cheat sheet: pitch, technical Q&A and STAR stories"],
+  network: ["Referrals", "Find warm intro paths and draft outreach messages"]
 };
 
 function esc(s) {
@@ -110,6 +95,32 @@ function toast(msg) {
   el._t = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
+// navigator.clipboard rejects when the tab isn't focused; fall back to execCommand and
+// only report success when one of them worked.
+async function copyToClipboard(text, successMsg) {
+  const value = String(text ?? "");
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(value);
+    ok = true;
+  } catch (_) {
+    const ta = document.createElement("textarea");
+    ta.value = value;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:-1000px;left:-1000px;opacity:0;";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      ok = document.execCommand("copy");
+    } catch (_) {
+      ok = false;
+    }
+    ta.remove();
+  }
+  toast(ok ? successMsg : "⚠️ Couldn't copy. Click the page and try again.");
+  return ok;
+}
+
 function renderAppRelativeTimeBadge(app) {
   if (!app) return "";
   const relText = formatApplicationRelativeTime(app);
@@ -121,7 +132,7 @@ function renderAppRelativeTimeBadge(app) {
       : app.status === "Applied" || app.pipelineStage === "submitted"
       ? "is-applied"
       : "";
-  return `<span class="rel-time-pill ${toneCls}" data-rel-time-app="${esc(app.id)}" title="${esc(exactTitle)}">🕒 ${esc(relText)}</span>`;
+  return `<span class="rel-time-pill ${toneCls}" data-rel-time-app="${esc(app.id)}" title="${esc(exactTitle)}">${esc(relText)}</span>`;
 }
 
 async function openSmartApplicationTab(app) {
@@ -141,12 +152,12 @@ async function openSmartApplicationTab(app) {
 
   if (resp?.reusedExistingTab) {
     if (app.status === "Needs You" || (resp.errorFields || []).length > 0) {
-      toast("🎯 Focused already-filled tab & highlighted the missing field — auto-submits once you finish!");
+      toast("Focused already-filled tab & highlighted the missing field — auto-submits once you finish!");
     } else {
       toast("↗ Focused existing application tab!");
     }
   } else if (resp?.reopenedAndRefilled) {
-    toast("🔄 Re-opened & re-filled application up to the field needing your input!");
+    toast("Re-opened & re-filled application up to the field needing your input!");
   } else if (resp?.ok) {
     toast("↗ Opened application tab!");
   } else if (app.url) {
@@ -214,6 +225,15 @@ function matchesTsentaTab(app, tab) {
     return st === "Skipped" || st === "Passed" || stage === "skipped";
   }
   return true;
+}
+
+// errorFields entries are {label, errorMessage, kind} objects (older records may hold plain strings).
+function errorFieldLabels(fields, limit = 2) {
+  return (Array.isArray(fields) ? fields : [])
+    .map((f) => (f && typeof f === "object" ? f.label || f.errorMessage || "" : f))
+    .map((s) => String(s ?? "").trim())
+    .filter(Boolean)
+    .slice(0, limit);
 }
 
 function getJobTrackState(job, applications = []) {
@@ -329,40 +349,40 @@ function openReceiptModal(app) {
       ];
   const diffList = Array.isArray(app.resumeDiff) ? app.resumeDiff : [];
 
-  titleEl.textContent = `🧾 Submission Receipt — ${app.company || "Company"} (${app.role || "Role"})`;
+  titleEl.textContent = `Submission Receipt — ${app.company || "Company"} (${app.role || "Role"})`;
   bodyEl.innerHTML = `
     <div class="grid-2">
       <div class="sub-box">
-        <div style="font-weight:800;color:#047857;margin-bottom:10px;font-size:13.5px;">
+        <div class="receipt-title ok">
           ✓ What Just Got Sent to ${esc(app.ats || app.company)} (${receiptFields.length} verified fields)
         </div>
-        <div style="display:grid;grid-template-columns:1fr;gap:6px;font-size:12.5px;">
+        <div class="receipt-fields one-col">
           ${receiptFields
             .map(
-              (f) => `<div style="padding:7px 10px;background:#ffffff;border-radius:8px;border:1px solid #e2e8f0;">
-                <span style="color:#059669;font-weight:700;">✓ ${esc(f.label)}:</span>
-                <span style="color:#0f172a;margin-left:5px;">${esc(f.value)}</span>
+              (f) => `<div class="receipt-field">
+                <span class="k">✓ ${esc(f.label)}:</span>
+                <span>${esc(f.value)}</span>
               </div>`
             )
             .join("")}
         </div>
       </div>
       <div class="sub-box">
-        <div style="font-weight:800;color:#4338ca;margin-bottom:10px;font-size:13.5px;">
-          ✨ Tailored Résumé Diff (${esc(app.resumeUsed || "1-Page ATS PDF")})
+        <div class="receipt-title brand">
+          Tailored Résumé Diff (${esc(app.resumeUsed || "1-Page ATS PDF")})
         </div>
         ${
           diffList.length === 0
-            ? `<div style="font-size:12.5px;color:#475569;line-height:1.55;">
+            ? `<div class="muted-text">
                 1-page ATS résumé compiled with target job title header, 4-sentence impact summary, 4 structured skill categories, and 14 quantified bullets with unique action verbs.
               </div>`
             : diffList
                 .slice(0, 4)
                 .map(
-                  (d) => `<div style="margin-bottom:8px;padding:9px;background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;">
-                    <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">${esc(d.company)} — ${esc(d.role)}</div>
-                    <div style="color:#dc2626;margin-bottom:3px;">− ${esc(d.before)}</div>
-                    <div style="color:#047857;">+ ${esc(d.after)}</div>
+                  (d) => `<div class="diff-item">
+                    <div class="diff-head">${esc(d.company)} — ${esc(d.role)}</div>
+                    <div class="diff-before">− ${esc(d.before)}</div>
+                    <div class="diff-after">+ ${esc(d.after)}</div>
                   </div>`
                 )
                 .join("")
@@ -389,9 +409,7 @@ async function reloadState() {
 
   document.getElementById("sb-user-name").textContent = STATE.profile?.personal?.fullName || "Raviteja Velanati";
   document.getElementById("sb-user-email").textContent = STATE.profile?.personal?.email || "";
-  document.getElementById("topbar-model-pill").textContent = `AI: ${STATE.settings?.primaryModel || "gemini-3.5-flash"}${
-    STATE.settings?.enableSmartFallback ? " • Smart Quota Ready" : ""
-  }`;
+  document.getElementById("topbar-model-pill").textContent = STATE.settings?.primaryModel || "gemini-3.5-flash";
 
   const qPill = document.getElementById("topbar-queue-pill");
   if (qPill) {
@@ -510,22 +528,47 @@ async function renderOverview(c) {
   c.innerHTML = `
     ${
       geminiKeyRejected
-        ? `<div id="ov-key-warning" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px 14px;border:1px solid #fcd34d;background:#fffbeb;border-radius:12px;font-size:12.5px;color:#78350f;">
+        ? `<div id="ov-key-warning" class="alert warning">
             <span>⚠️ <strong>Google rejected your Gemini API key.</strong> Résumé tailoring, cover letters and AI answers are using offline fallbacks until you add a working key.</span>
             <button type="button" class="btn sm primary" id="ov-fix-key">Update key in Vault</button>
           </div>`
         : ""
     }
-    <!-- 1. TSENTA DASHBOARD FILTER BAR -->
-    <div class="filter-shell" id="ov-filter-bar" style="margin-bottom:16px;">
-      <div class="filter-top-row" style="margin-bottom:10px;">
+
+    <!-- KPI SUMMARY -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-lbl">Tracked jobs</div>
+        <div class="kpi-val">${apps.length}</div>
+        <div class="kpi-hint">${appliedCount} submitted${needsYouCount ? ` · ${needsYouCount} need you` : ""}${followUpDueCount ? ` · ${followUpDueCount} follow-up due` : ""}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">Résumé ATS score</div>
+        <div class="kpi-val">${baseAudit.totalScore}<span class="unit">/100</span></div>
+        <div class="kpi-hint">Baseline résumé vs. AI platform roles</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">Tailored résumés</div>
+        <div class="kpi-val">${(STATE.tailoredResumes || []).length}</div>
+        <div class="kpi-hint">One-page PDFs generated</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-lbl">Interview prep</div>
+        <div class="kpi-val">${(STATE.interviewPreps || []).length}</div>
+        <div class="kpi-hint">Role cheat sheets saved</div>
+      </div>
+    </div>
+
+    <!-- FILTERS FOR TOP MATCHES -->
+    <div class="filter-shell" id="ov-filter-bar">
+      <div class="filter-top-row">
         <div class="filter-search-wrap">
           <input class="filter-search-input" id="ov-filter-q" placeholder="Filter top matches by role, company, skill, or city..." value="${esc(ovFilterQ)}" />
         </div>
         <button class="btn sm secondary" id="ov-filter-reset" type="button">↺ Reset</button>
-        <button class="btn sm secondary" id="ov-go-browse" type="button">🔍 Browse All Jobs →</button>
+        <button class="btn sm secondary" id="ov-go-browse" type="button">Browse all jobs →</button>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;">
+      <div class="filter-grid-4">
         <div class="filter-group">
           <label class="filter-lbl" for="ov-filter-location">Location</label>
           <select class="filter-select-clean" id="ov-filter-location">
@@ -568,15 +611,15 @@ async function renderOverview(c) {
       </div>
     </div>
 
-    <!-- 2. TOP JOB MATCHES (5) + APPLY TO ALL 5 -->
-    <div class="card" id="ov-top-matches-card" style="border-color:#c7d2fe;">
-      <div class="card-title" style="flex-wrap:wrap;gap:10px;">
-        <div>
-          <div style="font-size:16px;font-weight:800;color:#0f172a;">🎯 Top Job Matches (${top5Jobs.length})</div>
-          <div style="font-size:12px;color:#64748b;font-weight:500;">Ranked fresh unapplied matches for ${esc(STATE.profile?.personal?.fullName || "Raviteja Velanati")} • Applied roles automatically clear to Tracker below</div>
+    <!-- TOP JOB MATCHES (5) + APPLY TO ALL 5 -->
+    <div class="card" id="ov-top-matches-card">
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Top matches <span class="chip outline" style="margin-left:4px;">${top5Jobs.length}</span></div>
+          <div class="card-head-sub">Fresh, unapplied roles ranked for ${esc(STATE.profile?.personal?.fullName || "Raviteja Velanati")}. Applied roles move to the tracker.</div>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <button type="button" class="btn sm secondary" id="ov-refresh-live-matches">🔄 Refresh Fresh Jobs</button>
+        <div class="card-head-actions">
+          <button type="button" class="btn sm secondary" id="ov-refresh-live-matches">Refresh Fresh Jobs</button>
           <button type="button" class="btn ${allTop5Started ? "btn-started" : "emerald"}" id="btn-apply-top-5" ${top5Jobs.length === 0 || allTop5Started ? "disabled" : ""}>
             ${allTop5Started ? "✓ All Filtered Matches Applied" : `⚡ Apply to All ${top5Jobs.length || 5}`}
           </button>
@@ -585,8 +628,12 @@ async function renderOverview(c) {
 
       ${
         top5Jobs.length === 0
-          ? `<div style="padding:18px;text-align:center;color:#64748b;font-size:13px;">All matching roles for this filter have been applied to or passed! Click <strong>🔄 Refresh Fresh Jobs</strong> or <strong>Reset</strong> for more live openings.</div>`
-          : `<div style="display:flex;flex-direction:column;gap:10px;" id="ov-top-matches-list">
+          ? `<div class="empty-state">
+              <div class="es-icon">🎯</div>
+              <div class="es-title">You're all caught up</div>
+              <div class="es-hint">Every matching role for this filter has been applied to or passed. Click <strong>Refresh Fresh Jobs</strong> or <strong>Reset</strong> to see more live openings.</div>
+            </div>`
+          : `<div id="ov-top-matches-list">
               ${top5Jobs
                 .map((j, idx) => {
                   const ts = getJobTrackState(j, apps);
@@ -600,44 +647,41 @@ async function renderOverview(c) {
                   return `
                   <div class="tsenta-job-row" data-ov-job-row="true" data-idx="${idx}">
                     <div class="tsenta-job-main">
-                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                      <div class="job-title-line">
                         <span class="tsenta-role-title">${esc(j.title)}</span>
-                        <span class="chip green">${j.matchScore || 95}% Match</span>
-                        <span class="chip indigo">${esc(j.ats || "Portal")}</span>
-                        ${j.isLiveFetched ? `<span class="chip green" style="font-size:10.5px;">🟢 Live ${esc(j.liveSource || j.ats)}</span>` : ""}
+                        <span class="chip green">${j.matchScore || 95}% match</span>
+                        <span class="chip">${esc(j.ats || "Portal")}</span>
+                        ${j.isLiveFetched ? `<span class="chip sky chip-live" title="Live posting from ${esc(j.liveSource || j.ats)}">Live</span>` : ""}
                       </div>
                       <div class="tsenta-company-row">
                         <span class="tsenta-company-name">${esc(j.company)}</span>
-                        <span>•</span>
-                        <span>📍 ${esc(j.location || "United States")}</span>
-                        <span>•</span>
-                        <span>🎓 ${esc(j.degreeLevel || "Bachelor's")}+</span>
-                        ${j.compensation || j.salaryDisplay ? `<span>•</span><span style="color:#059669;font-weight:700;">${esc(j.compensation || j.salaryDisplay)}</span>` : ""}
-                        <span>•</span>
-                        <span>🕒 ${esc(j.postedLabel || "Recent")}</span>
+                        <span class="mi mi-loc">${esc(j.location || "United States")}</span>
+                        <span class="mi mi-edu">${esc(j.degreeLevel || "Bachelor's")}+</span>
+                        ${j.compensation || j.salaryDisplay ? `<span class="mi mi-pay salary">${esc(j.compensation || j.salaryDisplay)}</span>` : ""}
+                        <span class="mi mi-time">${esc(j.postedLabel || "Recent")}</span>
                       </div>
                       ${
                         detailOpen
                           ? `<div class="job-details-drawer">
-                              <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">Role Snapshot &amp; Requirements</div>
-                              <div style="margin-bottom:6px;">${esc(
+                              <div class="details-title">Role snapshot &amp; requirements</div>
+                              <div>${esc(
                                 j.description ||
                                   `${j.title} at ${j.company} (${j.location}). Seeking ${j.degreeLevel || "Bachelor's"}+ degree with hands-on Python, TypeScript, Cloud/K8s, and AI/ML production engineering.`
                               )}</div>
-                              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                                <span class="chip sky">${esc(j.workMode || "Hybrid")}</span>
-                                <span class="chip amber">${esc(j.experienceLabel || "2–4 Yrs")}</span>
-                                ${j.h1bSponsor ? `<span class="chip green">${esc(j.sponsorshipType || "H-1B Sponsor")}</span>` : ""}
-                                <a href="${esc(j.url)}" target="_blank" style="margin-left:auto;color:#4f46e5;font-weight:700;font-size:12px;">Open Original Posting ↗</a>
+                              <div class="details-actions">
+                                <span class="chip">${esc(j.workMode || "Hybrid")}</span>
+                                <span class="chip">${esc(j.experienceLabel || "2–4 Yrs")}</span>
+                                ${j.h1bSponsor ? `<span class="chip">${esc(j.sponsorshipType || "H-1B Sponsor")}</span>` : ""}
+                                <a class="link" href="${esc(j.url)}" target="_blank">Open original posting ↗</a>
                               </div>
                             </div>`
                           : ""
                       }
                     </div>
                     <div class="tsenta-job-actions">
-                      <button type="button" class="btn sm secondary ov-job-save" data-idx="${idx}">${ts.isSaved ? "✓ Saved" : "🔖 Save"}</button>
-                      <button type="button" class="btn sm secondary ov-job-details" data-idx="${idx}">${detailOpen ? "▴ Hide" : "🔎 Details"}</button>
-                      <button type="button" class="btn sm secondary ov-job-pass" data-idx="${idx}">✕ Pass</button>
+                      <button type="button" class="btn sm secondary ov-job-save" data-idx="${idx}">${ts.isSaved ? "✓ Saved" : "Save"}</button>
+                      <button type="button" class="btn sm secondary ov-job-details" data-idx="${idx}">${detailOpen ? "▴ Hide" : "Details"}</button>
+                      <button type="button" class="btn sm secondary pass-btn ov-job-pass" data-idx="${idx}">✕ Pass</button>
                       <button type="button" class="btn sm ${applyStartedOrDone ? "btn-started" : "emerald"} ov-job-apply" data-idx="${idx}" ${applyStartedOrDone ? "disabled" : ""}>${applyLabel}</button>
                     </div>
                   </div>`;
@@ -647,14 +691,16 @@ async function renderOverview(c) {
       }
     </div>
 
-    <!-- 3. ALL APPLICATIONS & TRACKER (SIDE-BY-SIDE TSENTA STATUS TABS) -->
+    <!-- ALL APPLICATIONS (SIDE-BY-SIDE STATUS TABS) -->
     <div class="card" id="ov-applications-tracker-card">
-      <div class="card-title" style="flex-wrap:wrap;gap:10px;margin-bottom:10px;">
-        <div>
-          <div style="font-size:16px;font-weight:800;color:#0f172a;">📋 All Applications &amp; Live Tracker</div>
-          <div style="font-size:12px;color:#64748b;font-weight:500;">Every job you Apply or Pass appears here immediately in real time</div>
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Applications</div>
+          <div class="card-head-sub">Every job you apply to or pass shows up here in real time</div>
         </div>
-        <button type="button" class="btn sm secondary" id="ov-open-full-tracker">Open Full Tracker &amp; Kanban →</button>
+        <div class="card-head-actions">
+          <button type="button" class="btn sm secondary" id="ov-open-full-tracker">Open tracker →</button>
+        </div>
       </div>
 
       <div class="tsenta-status-tabs" id="ov-tsenta-tabs">
@@ -678,10 +724,12 @@ async function renderOverview(c) {
 
       ${
         dashboardFilteredApps.length === 0
-          ? `<div style="padding:20px;text-align:center;color:#64748b;font-size:13px;background:#f8fafc;border-radius:10px;border:1px dashed #cbd5e1;">
-              No applications in <strong>${esc(ovStatusTab)}</strong> yet. Click <strong>⚡ Apply</strong> or <strong>⚡ Apply to All 5</strong> above to start auto-applying!
+          ? `<div class="empty-state">
+              <div class="es-icon">📭</div>
+              <div class="es-title">No applications in ${esc(ovStatusTab)} yet</div>
+              <div class="es-hint">Click <strong>⚡ Apply</strong> on a match above, or <strong>Apply to All</strong>, and it will show up here.</div>
             </div>`
-          : `<table class="table table-aligned">
+          : `<div class="table-wrap"><table class="table table-aligned table-overview">
               <thead>
                 <tr>
                   <th>Company &amp; Role</th>
@@ -689,7 +737,7 @@ async function renderOverview(c) {
                   <th>ATS / Résumé</th>
                   <th>Live Status</th>
                   <th>Activity</th>
-                  <th style="text-align:right;">Actions</th>
+                  <th class="th-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -697,7 +745,10 @@ async function renderOverview(c) {
                   .slice(0, 15)
                   .map((a) => {
                     const isNeedsYou = matchesTsentaTab(a, "Needs You");
-                    const tone = matchesTsentaTab(a, "Submitted")
+                    // Rejected rows keep pipelineStage "submitted", so check the status before the Submitted tab.
+                    const tone = a.status === "Rejected"
+                      ? "rose"
+                      : matchesTsentaTab(a, "Submitted")
                       ? "green"
                       : matchesTsentaTab(a, "In Flight")
                       ? "sky"
@@ -706,36 +757,34 @@ async function renderOverview(c) {
                       : matchesTsentaTab(a, "Failed")
                       ? "rose"
                       : "slate";
-                    const errSummary =
-                      isNeedsYou && Array.isArray(a.errorFields) && a.errorFields.length > 0
-                        ? `Needs your input: ${a.errorFields.slice(0, 2).join(", ")}`
-                        : "";
+                    const errLabels = isNeedsYou ? errorFieldLabels(a.errorFields) : [];
+                    const errSummary = errLabels.length > 0 ? `Needs your input: ${errLabels.join(", ")}` : "";
                     return `
                   <tr class="${isNeedsYou ? "row-needs-you" : ""}">
                     <td>
-                      <div style="font-weight:700;color:#0f172a;">${esc(a.company)}</div>
-                      <div style="font-size:12px;color:#334155;">${esc(a.role)}</div>
+                      <div class="cell-title">${esc(a.company)}</div>
+                      <div class="cell-sub">${esc(a.role)}</div>
                     </td>
-                    <td style="font-size:12px;color:#475569;white-space:nowrap;">📍 ${esc(a.location || "United States")}</td>
+                    <td class="nowrap cell-meta">${esc(a.location || "United States")}</td>
                     <td>
-                      <span class="chip indigo">${esc(a.ats || "Portal")}</span>
-                      <div style="font-size:11px;color:#047857;margin-top:3px;font-weight:600;">${esc(a.resumeUsed || "1-Page ATS PDF")}</div>
+                      <span class="chip">${esc(a.ats || "Portal")}</span>
+                      <span class="cell-file" title="${esc(a.resumeUsed || "1-Page ATS PDF")}">${esc(a.resumeUsed || "1-Page ATS PDF")}</span>
                     </td>
                     <td>
-                      <span class="chip ${tone}">${esc(a.stepLabel || a.status || "In Flight")}</span>
-                      ${errSummary ? `<div style="font-size:11px;color:#b45309;margin-top:3px;font-weight:600;">⚠️ ${esc(errSummary)}</div>` : a.detail ? `<div style="font-size:11px;color:#64748b;margin-top:3px;">${esc(a.detail)}</div>` : ""}
+                      <span class="chip status ${tone}">${esc(a.stepLabel || a.status || "In Flight")}</span>
+                      ${errSummary ? `<div class="cell-warn">⚠️ ${esc(errSummary)}</div>` : a.detail ? `<div class="cell-detail">${esc(a.detail)}</div>` : ""}
                     </td>
-                    <td style="white-space:nowrap;">
+                    <td class="nowrap">
                       ${renderAppRelativeTimeBadge(a)}
                     </td>
                     <td>
                       <div class="row-actions-right">
                         ${
                           a.url || a.workerTabId
-                            ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}" title="${isNeedsYou ? "Focus already-filled tab, highlight error field & auto-submit once fixed" : "Focus existing tab or open posting"}">${isNeedsYou ? "🎯 Open & Fix" : "Open ↗"}</button>`
+                            ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}" title="${isNeedsYou ? "Focus already-filled tab, highlight error field & auto-submit once fixed" : "Focus existing tab or open posting"}">${isNeedsYou ? "Open & Fix" : "Open ↗"}</button>`
                             : ""
                         }
-                        <button type="button" class="btn sm secondary ov-trk-receipt" data-id="${esc(a.id)}">🧾 Receipt</button>
+                        <button type="button" class="btn sm secondary ov-trk-receipt" data-id="${esc(a.id)}">Receipt</button>
                         ${
                           a.url && !matchesTsentaTab(a, "Submitted") && !matchesTsentaTab(a, "In Flight") && !isNeedsYou
                             ? `<button type="button" class="btn sm emerald ov-trk-retry" data-id="${esc(a.id)}">⚡ Apply</button>`
@@ -747,36 +796,20 @@ async function renderOverview(c) {
                   })
                   .join("")}
               </tbody>
-            </table>`
+            </table></div>`
       }
     </div>
 
-    <!-- 4. KPI SUMMARY & DIRECT URL LAUNCHER -->
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-val">${apps.length}</div>
-        <div class="kpi-lbl">Tracked Jobs (${appliedCount} Submitted${followUpDueCount ? ` • ${followUpDueCount} Follow-Up Due` : ""})</div>
+    <!-- DIRECT URL LAUNCHER -->
+    <div class="card">
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Auto-apply from any job link</div>
+          <div class="card-head-sub">Paste a posting from Workday, Greenhouse, Lever, Ashby and 30+ other portals. Company and role are detected for you.</div>
+        </div>
+        <span class="chip outline">35+ ATS portals</span>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-val" style="color:#059669;">${baseAudit.totalScore}/100</div>
-        <div class="kpi-lbl">Baseline ATS Resume Score</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-val">${(STATE.tailoredResumes || []).length}</div>
-        <div class="kpi-lbl">AI-Tailored 1-Page PDF Resumes</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-val" style="color:#7c3aed;">${(STATE.interviewPreps || []).length}</div>
-        <div class="kpi-lbl">AI Role Interview Cheat-Sheets</div>
-      </div>
-    </div>
-
-    <div class="card" style="border-color:#c7d2fe;background:linear-gradient(180deg,#ffffff 0%,#f8fafc 100%);">
-      <div class="card-title">
-        <span>🚀 Universal Career Portal Auto-Apply Launcher (Zero-Touch Any ATS URL)</span>
-        <span class="chip green">35+ ATS Portals + Workday Yes/No + FIFO Queue</span>
-      </div>
-      <div style="display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:center;">
+      <div class="launch-grid">
         <input class="input" id="ov-custom-url" placeholder="https://company.wd5.myworkdayjobs.com/... or https://job-boards.greenhouse.io/..." />
         <input class="input" id="ov-custom-company" placeholder="Company (optional — auto-detected)" />
         <input class="input" id="ov-custom-role" placeholder="Role Title (optional — auto-detected)" />
@@ -785,13 +818,16 @@ async function renderOverview(c) {
     </div>
 
     <div class="card">
-      <div class="card-title">
-        <span>📈 Application Conversion Funnel &amp; Portal Telemetry</span>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Pipeline</div>
+          <div class="card-head-sub">How your applications are moving, and where they were sent</div>
+        </div>
+        <div class="chip-wrap">
           ${
             topAts.length
-              ? topAts.map(([k, cnt]) => `<span class="chip slate">${esc(k)}: ${cnt}</span>`).join("")
-              : `<span class="chip slate">Ready for multi-portal tracking</span>`
+              ? topAts.map(([k, cnt]) => `<span class="chip">${esc(k)} · ${cnt}</span>`).join("")
+              : `<span class="chip">Ready for multi-portal tracking</span>`
           }
         </div>
       </div>
@@ -806,11 +842,11 @@ async function renderOverview(c) {
           .map(
             (st) => `
           <div class="funnel-step">
-            <div style="display:flex;justify-content:space-between;align-items:baseline;">
-              <span style="font-size:20px;font-weight:800;color:#0f172a;">${st.val}</span>
-              <span style="font-size:11px;font-weight:700;color:#4f46e5;">${apps.length ? st.pct : 0}%</span>
+            <div class="funnel-head">
+              <span class="funnel-val">${st.val}</span>
+              <span class="funnel-pct">${apps.length ? st.pct : 0}%</span>
             </div>
-            <div style="font-size:12px;color:#475569;font-weight:600;margin-top:2px;">${esc(st.label)}</div>
+            <div class="funnel-lbl">${esc(st.label)}</div>
             <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:${apps.length ? Math.max(6, st.pct) : 0}%;"></div></div>
           </div>`
           )
@@ -820,35 +856,47 @@ async function renderOverview(c) {
 
     <div class="grid-2">
       <div class="card">
-        <div class="card-title">🧪 Test 1-Click Autofill &amp; Workday Yes/No Sandboxes</div>
-        <div class="grid-2" style="gap:10px;">
-          <a class="btn primary" href="${esc(chrome.runtime.getURL("sandbox/greenhouse.html"))}" target="_blank">Greenhouse Sandbox ↗</a>
-          <a class="btn primary" href="${esc(chrome.runtime.getURL("sandbox/workday.html"))}" target="_blank">Workday + Signup ↗</a>
-          <a class="btn emerald" href="${esc(`${companionUrl}/sandbox/workday-yesno`)}" target="_blank">Workday Yes/No Stress ↗</a>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Test sandboxes</div>
+            <div class="card-head-sub">Practice forms for checking autofill and Workday yes/no answers</div>
+          </div>
+        </div>
+        <div class="grid-2" style="gap:8px;">
+          <a class="btn secondary" href="${esc(chrome.runtime.getURL("sandbox/greenhouse.html"))}" target="_blank">Greenhouse Sandbox ↗</a>
+          <a class="btn secondary" href="${esc(chrome.runtime.getURL("sandbox/workday.html"))}" target="_blank">Workday + Signup ↗</a>
+          <a class="btn secondary" href="${esc(`${companionUrl}/sandbox/workday-yesno`)}" target="_blank">Workday Yes/No Stress ↗</a>
           <a class="btn secondary" href="${esc(`${companionUrl}/sandbox/portal-advanced`)}" target="_blank">Shadow DOM + Repeater ↗</a>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-title">
-          <span>Recent AI-Tailored Resumes</span>
-          <div style="display:flex;gap:8px;">
-            <button class="btn sm secondary" id="ov-go-interview">🎤 Interview Prep</button>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Recent tailored résumés</div>
+            <div class="card-head-sub">One-page PDFs built for specific roles</div>
+          </div>
+          <div class="card-head-actions">
+            <button class="btn sm secondary" id="ov-go-interview">Interview Prep</button>
             <button class="btn sm primary" id="ov-go-resume">+ Tailor Resume</button>
           </div>
         </div>
         ${
           (STATE.tailoredResumes || []).length === 0
-            ? `<p style="font-size:13px;color:#64748b;">No tailored resumes generated yet. Click Apply on any match above or "+ Tailor Resume" to build a 1-page ATS PDF.</p>`
-            : `<div style="display:grid;gap:6px;">
+            ? `<div class="empty-state">
+                <div class="es-icon">📄</div>
+                <div class="es-title">No tailored résumés yet</div>
+                <div class="es-hint">Apply to a match above or click <strong>+ Tailor Resume</strong> to build a one-page ATS PDF.</div>
+              </div>`
+            : `<div style="display:grid;gap:8px;">
                 ${STATE.tailoredResumes
                   .slice(0, 3)
                   .map(
                     (r, i) => `
-                  <div class="sub-box" style="padding:8px 10px;display:flex;justify-content:space-between;align-items:center;">
-                    <div>
-                      <strong style="color:#0f172a;font-size:12.5px;">${esc(r.company)}</strong>
-                      <span style="font-size:12px;color:#475569;"> — ${esc(r.role)}</span>
+                  <div class="sub-box inline-split" style="padding:10px 12px;">
+                    <div style="min-width:0;">
+                      <span class="cell-title">${esc(r.company)}</span>
+                      <span class="cell-meta"> — ${esc(r.role)}</span>
                     </div>
                     <button class="btn sm secondary ov-dl-tr" data-idx="${i}">⬇ PDF</button>
                   </div>`
@@ -908,10 +956,10 @@ async function renderOverview(c) {
   c.querySelector("#ov-refresh-live-matches")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
-    btn.textContent = "⏳ Pulling Live Boards...";
+    btn.textContent = "Pulling Live Boards...";
     try {
       await refreshDashboardMatches(true);
-      toast("🔄 Pulled fresh live jobs across 9+ boards!");
+      toast("Pulled fresh live jobs across 9+ boards!");
     } finally {
       btn.disabled = false;
     }
@@ -939,7 +987,7 @@ async function renderOverview(c) {
       if (ts.isSubmitted || ts.isStarted) continue;
       await startJobApplicationInstant(j, null);
     }
-    toast(`🚀 Started all ${top5Jobs.length} top matches! Track live below.`);
+    toast(`Started all ${top5Jobs.length} top matches! Track live below.`);
     renderOverview(c);
   });
 
@@ -983,7 +1031,7 @@ async function renderOverview(c) {
         }
       });
       await reloadState();
-      toast(`🔖 Saved ${j.company} — ${j.title}`);
+      toast(`Saved ${j.company} — ${j.title}`);
       renderOverview(c);
     });
   });
@@ -1051,7 +1099,7 @@ async function renderOverview(c) {
       }
     });
     if (!reportLaunchOutcome(launchRes)) {
-      toast("🚀 Application Started! Watch live progress in All Applications below.");
+      toast("Application Started! Watch live progress in All Applications below.");
     }
     await reloadState();
     renderOverview(c);
@@ -1108,37 +1156,18 @@ function renderTracker(c) {
 
   c.innerHTML = `
     <div class="card">
-      <div class="card-title">
-        <span>+ Add or Auto-Apply Job in Background (Zero Tab Interruption)</span>
-        <button class="btn sm secondary" id="trk-export-csv">⬇ Export CSV</button>
-      </div>
-      <div class="grid-3">
-        <input class="input" id="trk-comp" placeholder="Company (e.g., Anthropic)" />
-        <input class="input" id="trk-role" placeholder="Role Title (e.g., AI Platform Engineer)" />
-        <input class="input" id="trk-url" placeholder="Application URL (https://...)" />
-      </div>
-      <div class="grid-3" style="margin-top:10px;">
-        <input class="input" id="trk-loc" placeholder="Location (e.g., San Francisco, CA)" />
-        <select class="select" id="trk-status">
-          ${statuses.map((s) => `<option value="${esc(s)}" ${s === "Bookmarked" ? "selected" : ""}>${esc(s)}</option>`).join("")}
-        </select>
-        <div style="display:flex;gap:8px;">
-          <button class="btn secondary" id="trk-add-btn" style="flex:1;">+ Save to Tracker</button>
-          <button class="btn emerald" id="trk-add-and-apply-btn" style="flex:1.2;">🚀 Auto-Apply in Background</button>
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Pipeline <span class="chip outline" style="margin-left:4px;">${filteredApps.length}${filteredApps.length !== apps.length ? ` of ${apps.length}` : ""}</span></div>
+          <div class="card-head-sub">Filter by status, open the live tab, or check what was sent</div>
         </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-title" style="flex-wrap:wrap;gap:10px;margin-bottom:10px;">
-        <span>Live Application Pipeline &amp; Tracker (${filteredApps.length}${filteredApps.length !== apps.length ? ` of ${apps.length}` : ""})</span>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <div style="display:inline-flex;gap:4px;background:#f1f5f9;padding:3px;border-radius:9px;border:1px solid #e2e8f0;">
-            <button type="button" class="btn sm secondary ${trackerViewMode === "table" ? "active-tab" : ""}" id="btn-trk-view-table">📋 Table</button>
-            <button type="button" class="btn sm secondary ${trackerViewMode === "kanban" ? "active-tab" : ""}" id="btn-trk-view-kanban">🗂️ Kanban</button>
+        <div class="card-head-actions">
+          <div class="seg" role="group" aria-label="Tracker view">
+            <button type="button" class="btn sm secondary ${trackerViewMode === "table" ? "active-tab" : ""}" id="btn-trk-view-table">Table</button>
+            <button type="button" class="btn sm secondary ${trackerViewMode === "kanban" ? "active-tab" : ""}" id="btn-trk-view-kanban">Kanban</button>
           </div>
-          <input class="input" id="trk-filter-q" value="${esc(trackerFilterQ)}" placeholder="Search company, role, notes..." style="width:210px;padding:6px 10px;font-size:12px;" />
-          <select class="select" id="trk-filter-stage" style="width:165px;padding:6px 10px;font-size:12px;">
+          <input class="input input-sm" id="trk-filter-q" value="${esc(trackerFilterQ)}" placeholder="Search company, role, notes..." style="width:220px;" />
+          <select class="select select-sm" id="trk-filter-stage" style="width:180px;">
             <option value="All" ${trackerFilterStage === "All" ? "selected" : ""}>All Sub-Stages (${apps.length})</option>
             ${statuses
               .map(
@@ -1149,6 +1178,7 @@ function renderTracker(c) {
               )
               .join("")}
           </select>
+          <button class="btn sm secondary" id="trk-export-csv">⬇ Export CSV</button>
         </div>
       </div>
 
@@ -1174,11 +1204,15 @@ function renderTracker(c) {
 
       ${
         filteredApps.length === 0
-          ? `<p style="font-size:13px;color:#64748b;">${
-              apps.length === 0
-                ? "No applications logged yet. Click Apply on any job in Dashboard or Browse Jobs to watch it transition live!"
-                : `No applications in "${trackerStatusTab}" match the current filter.`
-            }</p>`
+          ? `<div class="empty-state">
+              <div class="es-icon">🗂️</div>
+              <div class="es-title">${apps.length === 0 ? "No applications yet" : "Nothing matches this filter"}</div>
+              <div class="es-hint">${
+                apps.length === 0
+                  ? "No applications logged yet. Click Apply on any job in Dashboard or Browse Jobs to watch it transition live!"
+                  : `No applications in "${esc(trackerStatusTab)}" match the current filter.`
+              }</div>
+            </div>`
           : trackerViewMode === "kanban"
           ? `<div class="kanban-board" id="trk-kanban-board">
               ${kanbanColumns
@@ -1188,29 +1222,29 @@ function renderTracker(c) {
                   <div class="kanban-col" data-drop-status="${esc(col.targetStatus)}">
                     <div class="kanban-col-hdr">
                       <span>${esc(col.title)}</span>
-                      <span class="chip indigo">${colApps.length}</span>
+                      <span class="chip">${colApps.length}</span>
                     </div>
                     ${colApps
                       .map((a) => {
                         const isNeedsYou = matchesTsentaTab(a, "Needs You");
                         return `
                       <div class="kanban-card ${isNeedsYou ? "row-needs-you" : ""}" draggable="true" data-drag-id="${esc(a.id)}">
-                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:4px;">
-                          <strong style="color:#0f172a;font-size:13px;">${esc(a.company)}</strong>
-                          <span class="chip green" style="font-size:10.5px;">${a.matchScore || 92}%</span>
+                        <div class="kanban-card-top">
+                          <span class="kanban-card-company">${esc(a.company)}</span>
+                          <span class="chip green">${a.matchScore || 92}%</span>
                         </div>
-                        <div style="font-size:12px;color:#334155;font-weight:500;">${esc(a.role)}</div>
-                        <div style="font-size:11px;color:#64748b;">${esc(a.ats || "Portal")} • ${esc(a.resumeUsed || "1-Page PDF")}</div>
+                        <div class="kanban-card-role">${esc(a.role)}</div>
+                        <div class="kanban-card-meta">${esc(a.ats || "Portal")} · ${esc(a.resumeUsed || "1-Page PDF")}</div>
                         <div>${renderAppRelativeTimeBadge(a)}</div>
-                        ${isFollowUpDue(a) ? `<span class="chip amber" style="font-size:10px;align-self:flex-start;">⏰ Follow-Up Due (5d+)</span>` : ""}
-                        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;">
+                        ${isFollowUpDue(a) ? `<span class="chip amber" style="align-self:flex-start;">Follow-Up Due (5d+)</span>` : ""}
+                        <div class="kanban-card-actions">
                           ${
                             a.url || a.workerTabId
-                              ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}">${isNeedsYou ? "🎯 Open & Fix" : "Open ↗"}</button>`
+                              ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}">${isNeedsYou ? "Open & Fix" : "Open ↗"}</button>`
                               : ""
                           }
-                          <button type="button" class="btn sm secondary trk-open-receipt-modal" data-id="${esc(a.id)}">🧾 Receipt</button>
-                          <button type="button" class="btn sm secondary trk-prep-btn" data-id="${esc(a.id)}">🎤 Prep</button>
+                          <button type="button" class="btn sm secondary trk-open-receipt-modal" data-id="${esc(a.id)}">Receipt</button>
+                          <button type="button" class="btn sm secondary trk-prep-btn" data-id="${esc(a.id)}">Prep</button>
                           ${
                             a.url && canStartApplication(a)
                               ? `<button type="button" class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}">⚡ Apply</button>`
@@ -1224,16 +1258,16 @@ function renderTracker(c) {
                 })
                 .join("")}
             </div>`
-          : `<table class="table table-aligned">
+          : `<div class="table-wrap"><table class="table table-aligned table-tracker">
               <thead>
                 <tr>
                   <th>Company &amp; Role</th>
-                  <th>ATS / Résumé PDF</th>
+                  <th>ATS / Résumé</th>
                   <th>Match</th>
-                  <th>Live Pipeline Stage</th>
+                  <th>Stage</th>
                   <th>Activity</th>
-                  <th>Telemetry / Notes</th>
-                  <th style="text-align:right;">Actions</th>
+                  <th>Notes</th>
+                  <th class="th-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -1255,69 +1289,70 @@ function renderTracker(c) {
                         : "indigo";
                     const receiptFields = Array.isArray(a.fieldsReceipt) ? a.fieldsReceipt : [];
                     const diffList = Array.isArray(a.resumeDiff) ? a.resumeDiff : [];
+                    const errLabels = isNeedsYou ? errorFieldLabels(a.errorFields) : [];
                     const errFieldsText =
-                      isNeedsYou && Array.isArray(a.errorFields) && a.errorFields.length > 0
-                        ? `⚠️ Missing: ${a.errorFields.slice(0, 2).join(", ")} (auto-submits once fixed)`
-                        : "";
+                      errLabels.length > 0 ? `⚠️ Missing: ${errLabels.join(", ")} (auto-submits once fixed)` : "";
+                    // Yes/No pauses put the same question in detail ("Please answer: …"); show it once.
+                    const showDetail = Boolean(a.detail) && !errLabels.some((l) => String(a.detail).includes(l));
                     return `
                   <tr data-id="${esc(a.id)}" class="${isNeedsYou ? "row-needs-you" : ""}">
                     <td>
-                      <div style="font-weight:700;color:#0f172a;">${esc(a.company)}</div>
-                      <div style="font-size:12px;color:#334155;">${esc(a.role)}</div>
-                      <div style="font-size:11px;color:#64748b;">📍 ${esc(a.location || "United States")}</div>
-                      ${isFollowUpDue(a) ? `<div style="margin-top:3px;"><span class="chip amber" style="font-size:10.5px;">⏰ Follow-Up Due</span></div>` : ""}
+                      <div class="cell-title">${esc(a.company)}</div>
+                      <div class="cell-sub">${esc(a.role)}</div>
+                      <div class="cell-meta">${esc(a.location || "United States")}</div>
+                      ${isFollowUpDue(a) ? `<div style="margin-top:6px;"><span class="chip amber">Follow-Up Due</span></div>` : ""}
                     </td>
                     <td>
-                      <span class="chip indigo">${esc(a.ats || "Portal")}</span>
-                      <div style="font-size:11px;color:#047857;margin-top:4px;font-family:monospace;font-weight:600;">📄 ${esc(a.resumeUsed || "Tailored PDF")}</div>
+                      <span class="chip">${esc(a.ats || "Portal")}</span>
+                      <span class="cell-file" title="${esc(a.resumeUsed || "Tailored PDF")}">${esc(a.resumeUsed || "Tailored PDF")}</span>
                     </td>
-                    <td style="white-space:nowrap;"><span class="chip green">${a.matchScore || 92}%</span></td>
+                    <td class="nowrap"><span class="chip green">${a.matchScore || 92}%</span></td>
                     <td>
-                      <div style="margin-bottom:4px;">
-                        <span class="chip ${badgeTone}">${esc(a.stepLabel || a.status || "Applied")}</span>
+                      <div style="margin-bottom:6px;">
+                        <span class="chip status ${badgeTone}">${esc(a.stepLabel || a.status || "Applied")}</span>
                       </div>
-                      <select class="select trk-stage-sel" data-id="${esc(a.id)}" style="width:162px;font-size:11.5px;padding:4px 8px;">
+                      <select class="select select-sm trk-stage-sel" data-id="${esc(a.id)}">
                         ${statuses
                           .map((s) => `<option value="${esc(s)}" ${a.status === s ? "selected" : ""}>${esc(s)}</option>`)
                           .join("")}
                       </select>
                     </td>
-                    <td style="white-space:nowrap;">
+                    <td class="nowrap">
                       ${renderAppRelativeTimeBadge(a)}
                     </td>
-                    <td>
-                      ${errFieldsText ? `<div style="font-size:11.5px;color:#b45309;font-weight:700;margin-bottom:4px;">${esc(errFieldsText)}</div>` : ""}
-                      <div style="font-size:11.5px;color:#475569;margin-bottom:4px;">${esc(a.detail || "")}</div>
-                      <input class="input trk-note-inp" data-id="${esc(a.id)}" value="${esc(a.notes || "")}" placeholder="Add interview note or referral contact..." style="font-size:11.5px;padding:5px 8px;" />
+                    <td class="cell-notes">
+                      ${errFieldsText ? `<div class="cell-warn" style="margin:0 0 4px;">${esc(errFieldsText)}</div>` : ""}
+                      ${showDetail ? `<div class="cell-detail" style="margin:0 0 6px;">${esc(a.detail)}</div>` : ""}
+                      <input class="input input-sm trk-note-inp" data-id="${esc(a.id)}" value="${esc(a.notes || "")}" placeholder="Add interview note or referral contact..." />
                     </td>
-                    <td>
+                    <td class="cell-actions">
                       <div class="row-actions-right">
                         ${
                           a.url || a.workerTabId
-                            ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}" title="${isNeedsYou ? "Focus already-filled tab, highlight error field & auto-submit once fixed" : "Focus existing tab or open posting"}">${isNeedsYou ? "🎯 Open & Fix" : "Open ↗"}</button>`
+                            ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}" title="${isNeedsYou ? "Focus already-filled tab, highlight error field & auto-submit once fixed" : "Focus existing tab or open posting"}">${isNeedsYou ? "Open & Fix" : "Open ↗"}</button>`
                             : ""
                         }
                         ${
                           a.url && canStartApplication(a)
-                            ? `<button class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}" title="Run Autonomous Background Auto-Apply">${a.status === "Failed" ? "🔄 Retry" : "🚀 Auto-Apply"}</button>`
+                            ? `<button class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}" title="Run Autonomous Background Auto-Apply">${a.status === "Failed" ? "Retry" : "Auto-Apply"}</button>`
                             : ""
                         }
-                        <button class="btn sm secondary trk-view-receipt" data-id="${esc(a.id)}">🧾 ${isExpanded ? "Hide" : "Receipt & Diff"}</button>
-                        <button class="btn sm secondary trk-prep-btn" data-id="${esc(a.id)}" title="AI Interview Prep">🎤 Prep</button>
-                        <button class="btn sm danger trk-del" data-id="${esc(a.id)}">✕</button>
+                        <button class="btn sm secondary trk-view-receipt" data-id="${esc(a.id)}" title="Submission receipt &amp; tailored résumé diff">${isExpanded ? "Hide" : "Receipt"}</button>
+                        <button class="btn sm secondary trk-prep-btn" data-id="${esc(a.id)}" title="AI Interview Prep">Prep</button>
+                        <button class="btn sm danger trk-del" data-id="${esc(a.id)}" title="Remove from tracker" aria-label="Remove ${esc(a.company)} from tracker">✕</button>
                       </div>
                     </td>
                   </tr>
                   ${
                     isExpanded
-                      ? `<tr>
-                          <td colspan="7" style="background:#f8fafc;padding:16px;border-left:3px solid #10b981;">
+                      ? `<tr class="receipt-row">
+                          <td colspan="7">
                             <div class="grid-2">
                               <div>
-                                <div style="font-weight:800;color:#047857;margin-bottom:8px;">
+                                <div class="receipt-title ok">
                                   ✓ What Just Got Sent to ${esc(a.ats || a.company)} (${receiptFields.length || a.filledCount || 8} fields · 0 skipped)
                                 </div>
-                                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;">
+                                <div class="receipt-fields">
                                   ${(receiptFields.length
                                     ? receiptFields
                                     : [
@@ -1329,28 +1364,28 @@ function renderTracker(c) {
                                       ]
                                   )
                                     .map(
-                                      (f) => `<div style="padding:6px 8px;background:#ffffff;border-radius:6px;border:1px solid #e2e8f0;">
-                                        <span style="color:#059669;font-weight:700;">✓ ${esc(f.label)}:</span>
-                                        <span style="color:#0f172a;margin-left:4px;">${esc(f.value)}</span>
+                                      (f) => `<div class="receipt-field">
+                                        <span class="k">✓ ${esc(f.label)}:</span>
+                                        <span>${esc(f.value)}</span>
                                       </div>`
                                     )
                                     .join("")}
                                 </div>
                               </div>
                               <div>
-                                <div style="font-weight:800;color:#4338ca;margin-bottom:8px;">
-                                  ✨ Tailored Résumé Diff (${esc(a.resumeUsed || "1-Page ATS PDF")})
+                                <div class="receipt-title brand">
+                                  Tailored Résumé Diff (${esc(a.resumeUsed || "1-Page ATS PDF")})
                                 </div>
                                 ${
                                   diffList.length === 0
-                                    ? `<div style="font-size:12px;color:#475569;">Tailored 1-page ATS résumé attached with role-aligned summary, 4 skill categories, and 14 quantified bullets.</div>`
+                                    ? `<div class="muted-text">Tailored 1-page ATS résumé attached with role-aligned summary, 4 skill categories, and 14 quantified bullets.</div>`
                                     : diffList
                                         .slice(0, 3)
                                         .map(
-                                          (d) => `<div style="margin-bottom:8px;padding:8px;background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;">
-                                            <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">${esc(d.company)} — ${esc(d.role)}</div>
-                                            <div style="color:#dc2626;margin-bottom:3px;">− ${esc(d.before)}</div>
-                                            <div style="color:#047857;">+ ${esc(d.after)}</div>
+                                          (d) => `<div class="diff-item">
+                                            <div class="diff-head">${esc(d.company)} — ${esc(d.role)}</div>
+                                            <div class="diff-before">− ${esc(d.before)}</div>
+                                            <div class="diff-after">+ ${esc(d.after)}</div>
                                           </div>`
                                         )
                                         .join("")
@@ -1365,8 +1400,32 @@ function renderTracker(c) {
                   })
                   .join("")}
               </tbody>
-            </table>`
+            </table></div>`
       }
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Add a job</div>
+          <div class="card-head-sub">Save a role to your tracker, or auto-apply in a background tab without leaving this page</div>
+        </div>
+      </div>
+      <div class="add-grid">
+        <input class="input" id="trk-comp" placeholder="Company (e.g., Anthropic)" />
+        <input class="input" id="trk-role" placeholder="Role Title (e.g., AI Platform Engineer)" />
+        <input class="input" id="trk-url" placeholder="Application URL (https://...)" />
+      </div>
+      <div class="add-grid" style="margin-top:10px;">
+        <input class="input" id="trk-loc" placeholder="Location (e.g., San Francisco, CA)" />
+        <select class="select" id="trk-status">
+          ${statuses.map((s) => `<option value="${esc(s)}" ${s === "Bookmarked" ? "selected" : ""}>${esc(s)}</option>`).join("")}
+        </select>
+        <div class="btn-row" style="flex-wrap:nowrap;">
+          <button class="btn secondary" id="trk-add-btn" style="flex:1;">+ Save to Tracker</button>
+          <button class="btn emerald" id="trk-add-and-apply-btn" style="flex:1.3;">Auto-Apply in Background</button>
+        </div>
+      </div>
     </div>
   `;
 
@@ -1597,13 +1656,16 @@ function renderResumeStudio(c) {
   c.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
-          <div class="card-title" style="margin:0;">Target Job Description</div>
-          <div style="display:flex;gap:6px;align-items:center;">
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Target job</div>
+            <div class="card-head-sub">Paste the job description you want to tailor for</div>
+          </div>
+          <div class="card-head-actions">
             ${
               savedResumes.length
-                ? `<select class="select" id="rs-load-saved" style="width:210px;padding:4px 8px;font-size:11.5px;">
-                    <option value="">📂 Load Saved Tailored Resume...</option>
+                ? `<select class="select select-sm" id="rs-load-saved" style="width:220px;">
+                    <option value="">Load Saved Tailored Resume...</option>
                     ${savedResumes
                       .slice(0, 12)
                       .map((r, i) => `<option value="${i}">${esc(r.company)} — ${esc(r.role)} (${r.atsScore || 94}%)</option>`)
@@ -1611,40 +1673,49 @@ function renderResumeStudio(c) {
                   </select>`
                 : ""
             }
-            <button type="button" class="btn secondary" id="rs-sample-btn" style="padding:5px 10px;font-size:11.5px;">Load Sample JD</button>
+            <button type="button" class="btn sm secondary" id="rs-sample-btn">Load Sample JD</button>
           </div>
         </div>
         <div class="grid-2 form-row">
           <div>
-            <label class="field-lbl">Company Name</label>
+            <label class="field-lbl" for="rs-comp">Company Name</label>
             <input class="input" id="rs-comp" placeholder="e.g., Anthropic" value="" />
           </div>
           <div>
-            <label class="field-lbl">Role Title</label>
-            <input class="input" id="rs-role" placeholder="e.g., AI Platform & Evaluation Engineer" value="" />
+            <label class="field-lbl" for="rs-role">Role Title</label>
+            <input class="input" id="rs-role" placeholder="e.g., AI Platform &amp; Evaluation Engineer" value="" />
           </div>
         </div>
         <div class="form-row">
-          <label class="field-lbl">Gemini Tailoring Model (From-Scratch Builder)</label>
+          <label class="field-lbl" for="rs-model">Gemini Tailoring Model</label>
           <select class="select" id="rs-model">
             <option value="gemini-3.5-flash" ${STATE.settings.primaryModel === "gemini-3.5-flash" ? "selected" : ""}>Gemini 3.5 Flash (Fast From-Scratch ATS Builder)</option>
             <option value="gemini-3-flash-preview" ${STATE.settings.primaryModel === "gemini-3-flash-preview" ? "selected" : ""}>Gemini 3 Flash Preview (Deep Bullet Restructuring)</option>
           </select>
         </div>
         <div class="form-row">
-          <label class="field-lbl">Paste Full Job Description</label>
+          <label class="field-lbl" for="rs-jd">Paste Full Job Description</label>
           <textarea class="textarea" id="rs-jd" style="min-height:240px;" placeholder="Paste the target job description here..."></textarea>
         </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button class="btn secondary" id="rs-scan-btn">🔍 Scan Missing Keywords &amp; ATS Heatmap</button>
-          <button class="btn primary" id="rs-tailor-btn">✨ Build From-Scratch Resume &amp; PDF</button>
+        <div class="btn-row">
+          <button class="btn primary" id="rs-tailor-btn">Build From-Scratch Resume &amp; PDF</button>
+          <button class="btn secondary" id="rs-scan-btn">Scan Missing Keywords &amp; ATS Heatmap</button>
         </div>
       </div>
 
       <div class="card" id="rs-output-panel">
-        <div class="card-title">Interactive Resume Editor, ATS Heatmap &amp; 1-Page PDF Compiler</div>
-        <div id="rs-results-inner" style="font-size:13px;color:#64748b;">
-          Paste a target job description (or click <strong>Load Sample JD</strong>), then click <strong>Scan Missing Keywords</strong> or <strong>Build From-Scratch Resume &amp; PDF</strong>. Every generated section can be edited live and re-compiled into a 1-page PDF in 1 click.
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Résumé editor &amp; ATS check</div>
+            <div class="card-head-sub">Edit any section, then re-compile a one-page PDF</div>
+          </div>
+        </div>
+        <div id="rs-results-inner" class="muted-text">
+          <div class="empty-state">
+            <div class="es-icon">✨</div>
+            <div class="es-title">Nothing tailored yet</div>
+            <div class="es-hint">Paste a target job description (or click <strong>Load Sample JD</strong>), then click <strong>Scan Missing Keywords</strong> or <strong>Build From-Scratch Resume &amp; PDF</strong>. Every generated section can be edited live and re-compiled into a 1-page PDF in 1 click.</div>
+          </div>
         </div>
       </div>
     </div>
@@ -1658,29 +1729,31 @@ function renderResumeStudio(c) {
     const audit = scoreResumeATS(STATE.profile, jd);
     const out = c.querySelector("#rs-results-inner");
     out.innerHTML = `
-      <div class="sub-box" style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px;">
-        <div style="display:flex;align-items:center;gap:14px;">
-          <div style="font-size:32px;font-weight:900;color:#059669;">${audit.totalScore}/100</div>
+      <div class="sub-box score-banner">
+        <div style="display:flex;align-items:center;gap:16px;">
+          <div class="score-big">${audit.totalScore}<span class="unit">/100</span></div>
           <div>
-            <div style="font-weight:800;color:#0f172a;">Baseline ATS Readability &amp; Keyword Heatmap</div>
-            <div style="font-size:12px;color:#475569;">Keyword Coverage: <strong>${audit.keywords.keywordCoveragePct}%</strong> • Quantified Bullets: <strong>${audit.breakdown.quantifiedImpact.quantifiedBullets}/${audit.breakdown.quantifiedImpact.totalBullets}</strong></div>
+            <div class="cell-title">Baseline ATS readability &amp; keyword match</div>
+            <div class="cell-meta">Keyword coverage <strong>${audit.keywords.keywordCoveragePct}%</strong> · Quantified bullets <strong>${audit.breakdown.quantifiedImpact.quantifiedBullets}/${audit.breakdown.quantifiedImpact.totalBullets}</strong></div>
           </div>
         </div>
       </div>
-      <div class="funnel-bar-track" style="margin-bottom:14px;height:9px;">
+      <div class="funnel-bar-track" style="margin:0 0 18px;height:8px;">
         <div class="funnel-bar-fill" style="width:${Math.min(100, audit.keywords.keywordCoveragePct)}%;"></div>
       </div>
-      <div style="margin-bottom:12px;">
+      <div style="margin-bottom:14px;">
         <div class="field-lbl">Missing Keywords to Inject (${audit.keywords.missing.length})</div>
+        <div class="chip-wrap">
         ${
           audit.keywords.missing.length
             ? audit.keywords.missing.map((m) => `<span class="chip amber">+ ${esc(m.keyword)}</span>`).join("")
             : `<span class="chip green">Zero missing keywords!</span>`
         }
+        </div>
       </div>
       <div>
         <div class="field-lbl">Matched Keywords (${audit.keywords.matched.length})</div>
-        ${audit.keywords.matched.map((m) => `<span class="chip green">✓ ${esc(m.keyword)}</span>`).join("")}
+        <div class="chip-wrap">${audit.keywords.matched.map((m) => `<span class="chip green">✓ ${esc(m.keyword)}</span>`).join("")}</div>
       </div>
     `;
   };
@@ -1692,24 +1765,24 @@ function renderResumeStudio(c) {
     const catEntries = Object.entries(t.skillsCategories || {});
 
     out.innerHTML = `
-      <div class="sub-box" style="display:flex;justify-content:space-between;align-items:center;border-color:#a7f3d0;background:#ecfdf5;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
-        <div>
-          <div style="font-weight:800;color:#065f46;font-size:15px;" id="rs-live-score-lbl">✅ Tailored ATS Score: ${rec.atsScore || 95}/100</div>
-          <div style="font-size:11.5px;color:#047857;">Header: <strong>${esc(t.targetJobTitle || rec.role)}</strong> • Model: ${esc(rec.modelUsed)} • Engine: ${esc(rec.pdfEngine || "pdflatex")}</div>
+      <div class="sub-box inline-split" style="border-color:var(--success-border);background:var(--success-soft);margin-bottom:16px;">
+        <div style="min-width:0;">
+          <div class="cell-title" style="color:var(--success);font-size:14.5px;" id="rs-live-score-lbl">✅ Tailored ATS Score: ${rec.atsScore || 95}/100</div>
+          <div class="cell-meta" style="color:var(--success);">Header: <strong>${esc(t.targetJobTitle || rec.role)}</strong> · Model: ${esc(rec.modelUsed)} · Engine: ${esc(rec.pdfEngine || "pdflatex")}</div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn secondary sm" id="btn-rs-recompile" type="button">🔄 Re-Compile 1-Page PDF</button>
+        <div class="btn-row">
+          <button class="btn secondary sm" id="btn-rs-recompile" type="button">Re-Compile 1-Page PDF</button>
           <button class="btn emerald sm" id="rs-dl-pdf" type="button">⬇ Download ${esc(rec.fileName)}</button>
         </div>
       </div>
 
       <div class="form-row">
-        <label class="field-lbl">Editable Target Role Header</label>
+        <label class="field-lbl" for="ed-target-title">Editable Target Role Header</label>
         <input class="input" id="ed-target-title" value="${esc(t.targetJobTitle || rec.role || "")}" />
       </div>
 
       <div class="form-row">
-        <label class="field-lbl">Editable Summary (4-Sentence From-Scratch Framework)</label>
+        <label class="field-lbl" for="ed-summary">Editable Summary (4-Sentence From-Scratch Framework)</label>
         <textarea class="textarea" id="ed-summary" style="min-height:92px;">${esc(t.summary || "")}</textarea>
       </div>
 
@@ -1719,11 +1792,11 @@ function renderResumeStudio(c) {
           ${catEntries
             .map(
               ([cat, items], idx) => `
-            <div class="sub-box" style="padding:8px 10px;">
-              <div style="font-size:11.5px;font-weight:700;color:#4338ca;margin-bottom:4px;">${esc(cat)}</div>
-              <input class="input ed-skill-cat" data-cat-name="${esc(cat)}" data-cat-idx="${idx}" value="${esc(
+            <div class="sub-box" style="padding:10px 12px;">
+              <div class="cell-title" style="font-size:12.5px;margin-bottom:6px;">${esc(cat)}</div>
+              <input class="input input-sm ed-skill-cat" data-cat-name="${esc(cat)}" data-cat-idx="${idx}" value="${esc(
                 Array.isArray(items) ? items.join(", ") : String(items || "")
-              )}" style="padding:6px 9px;font-size:12px;" />
+              )}" />
             </div>`
             )
             .join("")}
@@ -1770,7 +1843,7 @@ function renderResumeStudio(c) {
     out.querySelector("#btn-rs-recompile")?.addEventListener("click", async (ev) => {
       const btn = ev.currentTarget;
       btn.disabled = true;
-      btn.textContent = "⏳ Re-Compiling PDF...";
+      btn.textContent = "Re-Compiling PDF...";
 
       const nextTailored = structuredClone(currentRec.tailored);
       nextTailored.targetJobTitle = out.querySelector("#ed-target-title")?.value.trim() || nextTailored.targetJobTitle;
@@ -1824,7 +1897,7 @@ function renderResumeStudio(c) {
       });
 
       btn.disabled = false;
-      btn.textContent = "🔄 Re-Compile 1-Page PDF";
+      btn.textContent = "Re-Compile 1-Page PDF";
 
       if (recomp?.ok && recomp.record) {
         await reloadState();
@@ -1857,13 +1930,13 @@ function renderResumeStudio(c) {
 
   c.querySelector("#rs-scan-btn").addEventListener("click", () => {
     renderScan(c.querySelector("#rs-jd").value);
-    if (c.querySelector("#rs-jd").value.trim()) toast("🔍 Updated ATS keyword heatmap!");
+    if (c.querySelector("#rs-jd").value.trim()) toast("Updated ATS keyword heatmap!");
   });
 
   c.querySelector("#rs-tailor-btn").addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
-    btn.textContent = "⏳ Building From-Scratch Resume & 1-Page PDF...";
+    btn.textContent = "Building From-Scratch Resume & 1-Page PDF...";
     const resp = await chrome.runtime.sendMessage({
       type: "TAILOR_RESUME",
       payload: {
@@ -1876,7 +1949,7 @@ function renderResumeStudio(c) {
       }
     });
     btn.disabled = false;
-    btn.textContent = "✨ Build From-Scratch Resume & PDF";
+    btn.textContent = "Build From-Scratch Resume & PDF";
 
     if (!resp?.ok) {
       toast(`Error: ${resp?.error || "Tailoring failed"}`);
@@ -1885,7 +1958,7 @@ function renderResumeStudio(c) {
 
     await reloadState();
     renderInteractiveEditor(resp.record);
-    toast(`✨ Tailored PDF compiled (${resp.record.fileName})!`);
+    toast(`Tailored PDF compiled (${resp.record.fileName})!`);
   });
 }
 
@@ -1894,22 +1967,25 @@ function renderCoverStudio(c) {
   c.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-          <div class="card-title" style="margin:0;">Generate Tailored Cover Letter</div>
-          <button type="button" class="btn secondary" id="cl-sample-btn" style="padding:4px 10px;font-size:11.5px;">Load Sample JD</button>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Generate a cover letter</div>
+            <div class="card-head-sub">Tailored to the role, exported as a clean PDF</div>
+          </div>
+          <button type="button" class="btn sm secondary" id="cl-sample-btn">Load Sample JD</button>
         </div>
         <div class="grid-2 form-row">
           <div>
-            <label class="field-lbl">Company</label>
+            <label class="field-lbl" for="cl-comp">Company</label>
             <input class="input" id="cl-comp" placeholder="e.g., OpenAI" value="" />
           </div>
           <div>
-            <label class="field-lbl">Role Title</label>
+            <label class="field-lbl" for="cl-role">Role Title</label>
             <input class="input" id="cl-role" placeholder="e.g., Software Engineer, Agentic Evaluation" value="" />
           </div>
         </div>
         <div class="form-row">
-          <label class="field-lbl">Tone</label>
+          <label class="field-lbl" for="cl-tone">Tone</label>
           <select class="select" id="cl-tone">
             <option value="Concise & Technical">Concise &amp; Technical (Recommended)</option>
             <option value="High-Impact Builder">High-Impact Builder</option>
@@ -1917,18 +1993,21 @@ function renderCoverStudio(c) {
           </select>
         </div>
         <div class="form-row">
-          <label class="field-lbl">Job Description</label>
+          <label class="field-lbl" for="cl-jd">Job Description</label>
           <textarea class="textarea" id="cl-jd" style="min-height:200px;" placeholder="Paste the target job description here..."></textarea>
         </div>
-        <button class="btn primary" id="cl-gen-btn">📝 Generate Cover Letter + PDF</button>
+        <button class="btn primary" id="cl-gen-btn">Generate Cover Letter + PDF</button>
       </div>
 
       <div class="card">
-        <div class="card-title">
-          <span>Cover Letter Editor &amp; Export</span>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Editor</div>
+            <div class="card-head-sub">Edit freely; the PDF is rebuilt from your text</div>
+          </div>
           ${
             savedLetters.length > 1
-              ? `<select class="select" id="cl-history-sel" style="width:210px;padding:4px 8px;font-size:11.5px;">
+              ? `<select class="select select-sm" id="cl-history-sel" style="width:220px;">
                   ${savedLetters.map((l, idx) => `<option value="${idx}">${esc(l.company)} — ${esc(l.role)}</option>`).join("")}
                 </select>`
               : ""
@@ -1937,12 +2016,12 @@ function renderCoverStudio(c) {
         <textarea class="textarea" id="cl-editor" style="min-height:310px;" placeholder="Your generated cover letter will appear here...">${esc(
           savedLetters[0]?.coverLetter || ""
         )}</textarea>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap;gap:8px;">
-          <div style="display:flex;gap:10px;">
-            <button class="btn secondary" id="cl-copy-btn">📋 Copy Text</button>
+        <div class="inline-split" style="margin-top:12px;">
+          <div class="btn-row">
+            <button class="btn secondary" id="cl-copy-btn">Copy Text</button>
             <button class="btn emerald" id="cl-dl-btn" ${savedLetters[0]?.pdfBase64 ? "" : "disabled"}>⬇ Download Latest PDF</button>
           </div>
-          <span style="font-size:11.5px;color:#64748b;" id="cl-word-count"></span>
+          <span class="cell-meta" style="margin:0;" id="cl-word-count"></span>
         </div>
       </div>
     </div>
@@ -1976,7 +2055,7 @@ function renderCoverStudio(c) {
   c.querySelector("#cl-gen-btn").addEventListener("click", async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
-    b.textContent = "⏳ Drafting Cover Letter...";
+    b.textContent = "Drafting Cover Letter...";
     const resp = await chrome.runtime.sendMessage({
       type: "GENERATE_COVER_LETTER",
       payload: {
@@ -1989,14 +2068,14 @@ function renderCoverStudio(c) {
       }
     });
     b.disabled = false;
-    b.textContent = "📝 Generate Cover Letter + PDF";
+    b.textContent = "Generate Cover Letter + PDF";
     if (resp?.ok) {
       activeRecord = resp.record;
       await reloadState();
       c.querySelector("#cl-editor").value = activeRecord.coverLetter;
       c.querySelector("#cl-dl-btn").disabled = false;
       updateWordCount();
-      toast(`📝 Generated with ${activeRecord.modelUsed}!`);
+      toast(`Generated with ${activeRecord.modelUsed}!`);
     } else {
       toast(`Error: ${resp?.error || "Failed"}`);
     }
@@ -2009,8 +2088,7 @@ function renderCoverStudio(c) {
   });
 
   c.querySelector("#cl-copy-btn").addEventListener("click", () => {
-    navigator.clipboard.writeText(c.querySelector("#cl-editor").value);
-    toast("📋 Copied cover letter!");
+    copyToClipboard(c.querySelector("#cl-editor").value, "Copied cover letter!");
   });
 
   c.querySelector("#cl-dl-btn").addEventListener("click", async () => {
@@ -2049,13 +2127,16 @@ function renderInterviewStudio(c) {
   c.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-          <div class="card-title" style="margin:0;">🎤 Target Role &amp; Interview Scope</div>
-          <div style="display:flex;gap:6px;align-items:center;">
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Role &amp; interview scope</div>
+            <div class="card-head-sub">Tell Jobify which interview you're preparing for</div>
+          </div>
+          <div class="card-head-actions">
             ${
               preps.length
-                ? `<select class="select" id="ip-history-sel" style="width:205px;padding:4px 8px;font-size:11.5px;">
-                    <option value="">📂 Saved Prep Cheat-Sheets...</option>
+                ? `<select class="select select-sm" id="ip-history-sel" style="width:210px;">
+                    <option value="">Saved Prep Cheat-Sheets...</option>
                     ${preps.map((p, i) => `<option value="${i}">${esc(p.company)} — ${esc(p.role)}</option>`).join("")}
                   </select>`
                 : ""
@@ -2065,32 +2146,39 @@ function renderInterviewStudio(c) {
         </div>
         <div class="grid-2 form-row">
           <div>
-            <label class="field-lbl">Company Name</label>
+            <label class="field-lbl" for="ip-comp">Company Name</label>
             <input class="input" id="ip-comp" placeholder="e.g., Anthropic" value="${esc(draft.company)}" />
           </div>
           <div>
-            <label class="field-lbl">Role Title</label>
+            <label class="field-lbl" for="ip-role">Role Title</label>
             <input class="input" id="ip-role" placeholder="e.g., Staff Agentic Evaluation Engineer" value="${esc(draft.role)}" />
           </div>
         </div>
         <div class="form-row">
-          <label class="field-lbl">Job URL (Optional)</label>
+          <label class="field-lbl" for="ip-url">Job URL (Optional)</label>
           <input class="input" id="ip-url" placeholder="https://..." value="${esc(draft.url)}" />
         </div>
         <div class="form-row">
-          <label class="field-lbl">Job Description / Interview Focus</label>
+          <label class="field-lbl" for="ip-jd">Job Description / Interview Focus</label>
           <textarea class="textarea" id="ip-jd" style="min-height:190px;" placeholder="Paste the job description or recruiter notes here...">${esc(draft.jd)}</textarea>
         </div>
-        <button class="btn primary" id="btn-ip-generate" type="button">🎤 Generate AI Interview Cheat-Sheet</button>
+        <button class="btn primary" id="btn-ip-generate" type="button">Generate AI Interview Cheat-Sheet</button>
       </div>
 
       <div class="card">
-        <div class="card-title">
-          <span>Role-Specific Interview Cheat-Sheet</span>
-          <div style="display:flex;gap:6px;" id="ip-export-actions"></div>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Cheat sheet</div>
+            <div class="card-head-sub">Pitch, technical Q&amp;A, STAR stories and questions to ask</div>
+          </div>
+          <div class="btn-row" id="ip-export-actions"></div>
         </div>
-        <div id="ip-output" style="font-size:13px;color:#64748b;">
-          Generate a tailored cheat-sheet to get a 60-second elevator pitch, role-specific technical &amp; architecture Q&amp;As, STAR behavioral stories backed by your real metrics, and high-signal questions to ask your interviewer.
+        <div id="ip-output" class="muted-text">
+          <div class="empty-state">
+            <div class="es-icon">🎤</div>
+            <div class="es-title">No cheat sheet yet</div>
+            <div class="es-hint">Generate a tailored cheat-sheet to get a 60-second elevator pitch, role-specific technical &amp; architecture Q&amp;As, STAR behavioral stories backed by your real metrics, and high-signal questions to ask your interviewer.</div>
+          </div>
         </div>
       </div>
     </div>
@@ -2114,12 +2202,11 @@ function renderInterviewStudio(c) {
     ].join("\n");
 
     act.innerHTML = `
-      <button type="button" class="btn sm secondary" id="ip-copy-all">📋 Copy All</button>
+      <button type="button" class="btn sm secondary" id="ip-copy-all">Copy All</button>
       <button type="button" class="btn sm emerald" id="ip-export-md">⬇ Export .md</button>
     `;
     act.querySelector("#ip-copy-all")?.addEventListener("click", () => {
-      navigator.clipboard.writeText(mdExport);
-      toast("📋 Copied full interview cheat-sheet!");
+      copyToClipboard(mdExport, "Copied full interview cheat-sheet!");
     });
     act.querySelector("#ip-export-md")?.addEventListener("click", () => {
       const safeComp = String(p.company || rec.company || "Company").replace(/[^A-Za-z0-9]+/g, "_");
@@ -2127,44 +2214,44 @@ function renderInterviewStudio(c) {
     });
 
     out.innerHTML = `
-      <div class="prep-item" style="border-color:#c7d2fe;background:#eef2ff;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <span class="field-lbl" style="margin:0;color:#3730a3;">🎯 60-Second Tailored Elevator Pitch</span>
-          <span class="chip indigo">${esc(rec.modelUsed || "gemini-3.5-flash")}</span>
+      <div class="prep-item highlight">
+        <div class="inline-split" style="margin-bottom:8px;">
+          <span class="field-lbl" style="margin:0;color:var(--brand-hover);">60-Second Tailored Elevator Pitch</span>
+          <span class="chip outline">${esc(rec.modelUsed || "gemini-3.5-flash")}</span>
         </div>
-        <div style="color:#0f172a;line-height:1.55;font-size:13px;">${esc(p.elevatorPitch)}</div>
+        <div class="prep-a" style="color:var(--text);">${esc(p.elevatorPitch)}</div>
       </div>
 
-      <div style="margin-top:14px;">
+      <div style="margin-top:18px;">
         <div class="field-lbl">🧠 Technical &amp; System Design Deep-Dives (${(p.technicalQuestions || []).length})</div>
         ${(p.technicalQuestions || [])
           .map(
             (q, i) => `
           <div class="prep-item">
-            <div style="font-weight:700;color:#0f172a;margin-bottom:5px;">Q${i + 1}. ${esc(q.question)}</div>
-            <div style="color:#334155;font-size:12.5px;line-height:1.5;">${esc(q.keyPoints)}</div>
+            <div class="prep-q">Q${i + 1}. ${esc(q.question)}</div>
+            <div class="prep-a">${esc(q.keyPoints)}</div>
           </div>`
           )
           .join("")}
       </div>
 
-      <div style="margin-top:14px;">
+      <div style="margin-top:18px;">
         <div class="field-lbl">🏆 Quantified STAR Behavioral Stories (${(p.behavioralStories || []).length})</div>
         ${(p.behavioralStories || [])
           .map(
             (s) => `
           <div class="prep-item">
-            <div style="font-weight:700;color:#047857;margin-bottom:4px;">${esc(s.competency)}</div>
-            <div style="color:#334155;font-size:12.5px;line-height:1.5;">${esc(s.starSummary)}</div>
+            <div class="prep-q">${esc(s.competency)}</div>
+            <div class="prep-a">${esc(s.starSummary)}</div>
           </div>`
           )
           .join("")}
       </div>
 
-      <div style="margin-top:14px;">
+      <div style="margin-top:18px;">
         <div class="field-lbl">💡 Questions to Ask the Interviewer</div>
         <div class="prep-item">
-          <ul style="padding-left:18px;color:#0f172a;line-height:1.6;font-size:12.5px;">
+          <ul class="prep-list">
             ${(p.questionsToAsk || []).map((q) => `<li>${esc(q)}</li>`).join("")}
           </ul>
         </div>
@@ -2197,18 +2284,18 @@ function renderInterviewStudio(c) {
     const description = c.querySelector("#ip-jd").value.trim();
 
     btn.disabled = true;
-    btn.textContent = "⏳ Synthesizing Interview Cheat-Sheet...";
+    btn.textContent = "Synthesizing Interview Cheat-Sheet...";
     const resp = await chrome.runtime.sendMessage({
       type: "GENERATE_INTERVIEW_PREP",
       payload: { jobMeta: { company, title, url, description } }
     });
     btn.disabled = false;
-    btn.textContent = "🎤 Generate AI Interview Cheat-Sheet";
+    btn.textContent = "Generate AI Interview Cheat-Sheet";
 
     if (resp?.ok && resp.record) {
       await reloadState();
       renderPrepRecord(resp.record);
-      toast(`🎤 Generated Interview Cheat-Sheet for ${company}!`);
+      toast(`Generated Interview Cheat-Sheet for ${company}!`);
     } else {
       toast(`Error: ${resp?.error || "Failed to generate prep"}`);
     }
@@ -2223,12 +2310,12 @@ async function renderLiveJobs(c) {
         <div class="filter-search-wrap">
           <input class="filter-search-input" id="jf-q" placeholder="Search by job role, company name, skill, or city..." value="" />
         </div>
-        <button class="btn sm ${hubHideAppliedJobs ? "emerald" : "secondary"}" id="jf-toggle-fresh" type="button">✨ Fresh Unapplied Only</button>
-        <button class="btn sm secondary" id="jf-select-top5" type="button">☑️ Select Top 5 Unapplied</button>
-        <button class="btn sm emerald" id="btn-jf-batch-apply" type="button" style="display:none;">🚀 Batch Auto-Apply Selected (0)</button>
-        <button class="btn sm secondary" id="jf-toggle-staffing" type="button">🏢 128 Staffing Agencies</button>
+        <button class="btn sm ${hubHideAppliedJobs ? "emerald" : "secondary"}" id="jf-toggle-fresh" type="button">Fresh Unapplied Only</button>
+        <button class="btn sm secondary" id="jf-select-top5" type="button">Select Top 5 Unapplied</button>
+        <button class="btn sm emerald" id="btn-jf-batch-apply" type="button" style="display:none;">Batch Auto-Apply Selected (0)</button>
+        <button class="btn sm secondary" id="jf-toggle-staffing" type="button">128 Staffing Agencies</button>
         <button class="btn sm secondary" id="jf-reset" type="button" style="display:none;">↺ Reset Filters</button>
-        <button class="btn sm primary" id="jf-refresh" type="button">🔄 Pull Fresh Live Jobs</button>
+        <button class="btn sm primary" id="jf-refresh" type="button">Pull Fresh Live Jobs</button>
       </div>
 
       <div class="filter-grid-8">
@@ -2338,19 +2425,25 @@ async function renderLiveJobs(c) {
       <div class="active-filters-bar" id="jf-active-chips"></div>
     </div>
 
-    <div id="jf-staffing-drawer" class="card" style="display:none;margin-bottom:16px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-        <div>
-          <div style="font-weight:700;font-size:15px;color:#0f172a;">🏢 128 Staffing Agencies Directory</div>
-          <div style="font-size:12px;color:#64748b;">Direct career portals across all ${STAFFING_AGENCIES_DIRECTORY.length} staffing agencies supporting H-1B, OPT/STEM OPT, W2 &amp; C2C</div>
+    <div id="jf-staffing-drawer" class="card" style="display:none;">
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Staffing agencies</div>
+          <div class="card-head-sub">Career portals for all ${STAFFING_AGENCIES_DIRECTORY.length} agencies that support H-1B, OPT/STEM OPT, W2 &amp; C2C</div>
         </div>
-        <input class="filter-search-input" id="jf-staffing-search" placeholder="Search 128 agencies (e.g., TEKsystems, Insight Global, Kforce)..." style="max-width:300px;" value="" />
+        <div style="flex:0 1 320px;min-width:220px;">
+          <input class="filter-search-input" id="jf-staffing-search" placeholder="Search 128 agencies (e.g., TEKsystems, Insight Global, Kforce)..." value="" />
+        </div>
       </div>
-      <div id="jf-staffing-grid" class="job-feed-grid" style="max-height:360px;overflow-y:auto;padding-right:4px;"></div>
+      <div id="jf-staffing-grid" class="job-feed-grid" style="max-height:380px;overflow-y:auto;padding:2px 4px 2px 2px;"></div>
     </div>
 
     <div id="jf-grid-wrap">
-      <div class="card">Pulling live roles across Workday, LinkedIn, Dice, Staffing Agencies, Greenhouse, Ashby &amp; Lever...</div>
+      <div class="empty-state">
+        <div class="es-icon">⏳</div>
+        <div class="es-title">Loading live roles…</div>
+        <div class="es-hint">Pulling live roles across Workday, LinkedIn, Dice, Staffing Agencies, Greenhouse, Ashby &amp; Lever...</div>
+      </div>
     </div>
   `;
 
@@ -2359,7 +2452,7 @@ async function renderLiveJobs(c) {
     if (!batchBtn) return;
     const count = selectedJobIndexes.size;
     batchBtn.style.display = count > 0 ? "inline-flex" : "none";
-    batchBtn.textContent = `🚀 Batch Auto-Apply Selected (${count})`;
+    batchBtn.textContent = `Batch Auto-Apply Selected (${count})`;
   };
 
   const renderStaffingDrawerList = (filterText = "") => {
@@ -2371,15 +2464,17 @@ async function renderLiveJobs(c) {
     grid.innerHTML = list
       .map(
         (a) => `
-        <div class="job-card" style="padding:11px 13px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <span style="font-weight:700;color:#0f172a;font-size:13.5px;">${esc(a.name)}</span>
-            <span class="chip indigo" style="font-size:10.5px;">${esc(a.portalType)}</span>
+        <div class="job-card" style="padding:14px;gap:10px;">
+          <div>
+            <div class="inline-split" style="margin-bottom:4px;flex-wrap:nowrap;">
+              <span class="cell-title" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.name)}</span>
+              <span class="chip">${esc(a.portalType)}</span>
+            </div>
+            <div class="cell-meta" style="margin:0;">H-1B · STEM OPT · W2 / C2C</div>
           </div>
-          <div style="font-size:11px;color:#059669;font-weight:600;margin-bottom:6px;">H-1B • STEM OPT • W2 / C2C</div>
-          <div style="display:flex;gap:6px;">
+          <div class="btn-row" style="flex-wrap:nowrap;">
             <button class="btn sm emerald jf-filter-agency" data-agency="${esc(a.name)}" style="flex:1;">Filter Jobs</button>
-            <a class="btn sm primary" href="${esc(a.url)}" target="_blank" style="flex:1;text-align:center;">Open Portal ↗</a>
+            <a class="btn sm secondary" href="${esc(a.url)}" target="_blank" style="flex:1;">Open Portal ↗</a>
           </div>
         </div>`
       )
@@ -2471,24 +2566,32 @@ async function renderLiveJobs(c) {
       freshToggleBtn.classList.toggle("emerald", Boolean(hubHideAppliedJobs));
       freshToggleBtn.classList.toggle("secondary", !hubHideAppliedJobs);
       freshToggleBtn.textContent = hubHideAppliedJobs
-        ? `✨ Fresh Unapplied Only (${indexedVisible.length})`
-        : `📋 Showing All incl. Applied (${indexedAll.length})`;
+        ? `Fresh Unapplied Only (${indexedVisible.length})`
+        : `Showing All incl. Applied (${indexedAll.length})`;
     }
 
     if (cachedLiveJobs.length === 0) {
-      wrap.innerHTML = `<div class="card" style="text-align:center;color:#64748b;">No matching roles found for this filter combination. Click <strong>Reset Filters</strong> to show all live jobs.</div>`;
+      wrap.innerHTML = `<div class="empty-state">
+        <div class="es-icon">🔍</div>
+        <div class="es-title">No roles match these filters</div>
+        <div class="es-hint">No matching roles found for this filter combination. Click <strong>Reset Filters</strong> to show all live jobs.</div>
+      </div>`;
       return;
     }
 
     if (indexedVisible.length === 0) {
-      wrap.innerHTML = `<div class="card" style="text-align:center;color:#64748b;">All matching roles in this view have been applied to! Click <strong>🔄 Pull Fresh Live Jobs</strong> or toggle <strong>📋 Showing All</strong> above.</div>`;
+      wrap.innerHTML = `<div class="empty-state">
+        <div class="es-icon">🎉</div>
+        <div class="es-title">You've applied to everything here</div>
+        <div class="es-hint">All matching roles in this view have been applied to! Click <strong>Pull Fresh Live Jobs</strong> or toggle <strong>Showing All</strong> above.</div>
+      </div>`;
       return;
     }
 
     wrap.innerHTML = `
-      <div style="margin-bottom:12px;font-size:13px;color:#475569;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <span>Showing <strong style="color:#0f172a;">${indexedVisible.length}</strong> ${hubHideAppliedJobs ? "fresh unapplied" : "total"} roles${hiddenAppliedCount > 0 ? ` <span style="color:#059669;font-weight:700;">(${hiddenAppliedCount} applied hidden — in Tracker)</span>` : ""} • Click <strong>⚡ Apply</strong> to start auto-applying</span>
-        <span style="font-size:11.5px;color:#059669;font-weight:700;">● Live Feed Synced (${liveRolesCount > 0 ? `${liveRolesCount} live across ${liveBoardsCount} boards` : "Multi-Platform Ready"})</span>
+      <div class="results-bar">
+        <span>Showing <strong>${indexedVisible.length}</strong> ${hubHideAppliedJobs ? "fresh unapplied" : "total"} roles${hiddenAppliedCount > 0 ? ` <span style="color:var(--success);font-weight:600;">(${hiddenAppliedCount} applied hidden — in Tracker)</span>` : ""} · Click <strong>⚡ Apply</strong> to start auto-applying</span>
+        <span class="live-sync">Live Feed Synced (${liveRolesCount > 0 ? `${liveRolesCount} live across ${liveBoardsCount} boards` : "Multi-Platform Ready"})</span>
       </div>
       <div class="job-feed-grid">
         ${indexedVisible
@@ -2509,70 +2612,68 @@ async function renderLiveJobs(c) {
             return `
           <div class="job-card ${ts.isSkipped ? "passed-card" : ""} ${selectedJobIndexes.has(idx) ? "selected-card" : ""}" data-hub-job-card="true" data-card-idx="${idx}">
             <div>
-              <!-- Top Header: Batch Checkbox + Company Name + ATS + Match Score -->
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;gap:6px;flex-wrap:wrap;">
-                <label style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;">
-                  <input type="checkbox" class="jf-batch-chk" data-idx="${idx}" ${selectedJobIndexes.has(idx) ? "checked" : ""} style="accent-color:#4f46e5;width:14px;height:14px;cursor:pointer;" />
-                  <span style="font-weight:800;font-size:13.5px;color:#1e293b;">🏢 ${esc(j.company)}</span>
-                  <span class="chip indigo" style="font-size:10.5px;">${esc(j.ats)}</span>
-                  ${j.isLiveFetched ? `<span class="chip green" style="font-size:10.5px;">🟢 Live</span>` : ""}
+              <!-- Header: batch checkbox, company, ATS, live, match score -->
+              <div class="job-card-top">
+                <label class="job-card-company">
+                  <input type="checkbox" class="jf-batch-chk" data-idx="${idx}" ${selectedJobIndexes.has(idx) ? "checked" : ""} aria-label="Select ${esc(j.company)} for batch apply" />
+                  <span class="job-card-company-name">${esc(j.company)}</span>
+                  <span class="chip">${esc(j.ats)}</span>
+                  ${j.isLiveFetched ? `<span class="chip sky chip-live">Live</span>` : ""}
                 </label>
-                <div style="display:flex;gap:4px;align-items:center;">
-                  ${ts.isSkipped ? `<span class="chip slate">Skipped</span>` : ""}
-                  <span class="chip green">${j.matchScore}% Match</span>
+                <div class="btn-row" style="gap:4px;">
+                  ${ts.isSkipped ? `<span class="chip">Skipped</span>` : ""}
+                  <span class="chip green">${j.matchScore}% match</span>
                 </div>
               </div>
 
-              <!-- Prominent Job Role Title -->
-              <div style="font-weight:800;font-size:15.5px;color:#0f172a;margin-bottom:6px;line-height:1.32;">${esc(j.title)}</div>
+              <div class="job-card-title">${esc(j.title)}</div>
 
-              <!-- Location + Degree Level + Compensation -->
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:#475569;margin-bottom:9px;font-weight:500;">
-                <span>📍 ${esc(j.location || "United States")}</span>
-                <span>•</span>
-                <span style="color:#4338ca;font-weight:700;">🎓 ${esc(j.degreeLevel || "Bachelor's")}+</span>
+              <!-- Location, degree level, compensation -->
+              <div class="job-card-meta">
+                <span class="mi mi-loc">${esc(j.location || "United States")}</span>
+                <span class="mi mi-edu">${esc(j.degreeLevel || "Bachelor's")}+</span>
                 ${
                   j.compensation || j.salaryDisplay
-                    ? `<span>•</span><span style="color:#059669;font-weight:700;">${esc(j.compensation || j.salaryDisplay)}</span>`
+                    ? `<span class="mi mi-pay salary">${esc(j.compensation || j.salaryDisplay)}</span>`
                     : ""
                 }
               </div>
 
-              <!-- Attribute Badges -->
-              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:4px;">
-                <span class="chip sky" style="font-size:10.5px;">🕒 ${esc(j.postedLabel || "Recent")}</span>
-                <span class="chip indigo" style="font-size:10.5px;">${esc(j.roleType || "Full-Time")}</span>
-                <span class="chip amber" style="font-size:10.5px;">${esc(j.experienceLabel || `${j.experienceRange || "2-3"} Yrs`)}</span>
-                <span class="chip slate" style="font-size:10.5px;">${esc(j.workMode || "Hybrid")}</span>
-                ${j.h1bSponsor ? `<span class="chip green" style="font-size:10.5px;">${esc(j.sponsorshipType || "H-1B Sponsor")}</span>` : ""}
+              <!-- Attributes (neutral) -->
+              <div class="chip-wrap">
+                <span class="chip outline mi mi-time">${esc(j.postedLabel || "Recent")}</span>
+                <span class="chip outline">${esc(j.roleType || "Full-Time")}</span>
+                <span class="chip outline">${esc(j.experienceLabel || `${j.experienceRange || "2-3"} Yrs`)}</span>
+                <span class="chip outline">${esc(j.workMode || "Hybrid")}</span>
+                ${j.h1bSponsor ? `<span class="chip outline">${esc(j.sponsorshipType || "H-1B Sponsor")}</span>` : ""}
               </div>
 
-              <!-- Expandable Details Drawer -->
+              <!-- Expandable details -->
               ${
                 detailOpen
                   ? `<div class="job-details-drawer">
-                      <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">Role Details &amp; Qualifications</div>
-                      <div style="margin-bottom:8px;">${esc(
+                      <div class="details-title">Role details &amp; qualifications</div>
+                      <div>${esc(
                         j.description ||
                           `${j.title} at ${j.company} (${j.location}). Degree level: ${j.degreeLevel || "Bachelor's"}+. Core stack: Python, TypeScript, Cloud Infrastructure, Distributed Systems & AI/LLM Engineering.`
                       )}</div>
-                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <div class="details-actions">
                         <a class="btn sm secondary" href="${esc(j.url)}" target="_blank">Open Posting ↗</a>
-                        <button type="button" class="btn sm secondary jf-ap" data-idx="${idx}">🤖 Add to Auto Apply Queue</button>
+                        <button type="button" class="btn sm secondary jf-ap" data-idx="${idx}">Add to Auto Apply Queue</button>
                       </div>
                     </div>`
                   : ""
               }
             </div>
 
-            <!-- Tsenta 4-Action Footer: Save | Details | Pass | Apply -->
-            <div style="display:grid;grid-template-columns:auto auto auto 1.35fr;gap:6px;margin-top:10px;align-items:center;">
-              <button type="button" class="btn sm secondary jf-save" data-idx="${idx}" title="Save to Tracker">${ts.isSaved ? "✓ Saved" : "🔖 Save"}</button>
-              <button type="button" class="btn sm secondary jf-details-btn" data-idx="${idx}" title="View Role Details">${detailOpen ? "▴ Hide" : "🔎 Details"}</button>
-              <button type="button" class="btn sm secondary jf-pass" data-idx="${idx}" title="Pass &amp; mark Skipped">✕ Pass</button>
+            <!-- Actions: Save | Details | Pass | Apply -->
+            <div class="job-card-actions">
+              <button type="button" class="btn sm secondary jf-save" data-idx="${idx}" title="Save to Tracker">${ts.isSaved ? "✓ Saved" : "Save"}</button>
+              <button type="button" class="btn sm secondary jf-details-btn" data-idx="${idx}" title="View Role Details">${detailOpen ? "▴ Hide" : "Details"}</button>
+              <button type="button" class="btn sm secondary pass-btn jf-pass" data-idx="${idx}" title="Pass &amp; mark Skipped">✕ Pass</button>
               <button type="button" class="btn sm ${applyBtnClass} jf-launch-auto" data-idx="${idx}" data-applied="${
               ts.isSubmitted ? "1" : "0"
-            }" ${isStartedOrDone ? "disabled" : ""} style="justify-content:center;">${applyBtnText}</button>
+            }" ${isStartedOrDone ? "disabled" : ""}>${applyBtnText}</button>
             </div>
           </div>`;
           })
@@ -2630,7 +2731,7 @@ async function renderLiveJobs(c) {
         });
         await reloadState();
         b.textContent = "✓ Saved";
-        toast(`🔖 Saved ${j.company} — ${j.title} to Tracker`);
+        toast(`Saved ${j.company} — ${j.title} to Tracker`);
       });
     });
 
@@ -2662,7 +2763,7 @@ async function renderLiveJobs(c) {
         if (!j) return;
         const enq = await chrome.runtime.sendMessage({ type: "ENQUEUE_AUTOPILOT", payload: { job: j } });
         await reloadState();
-        toast(enq?.skippedAlreadyApplied?.[0]?.reason || `🤖 Added ${j.company} to Auto Apply queue`);
+        toast(enq?.skippedAlreadyApplied?.[0]?.reason || `Added ${j.company} to Auto Apply queue`);
       });
     });
   };
@@ -2675,7 +2776,7 @@ async function renderLiveJobs(c) {
     const refreshBtn = c.querySelector("#jf-refresh");
     if (forceRefresh && refreshBtn) {
       refreshBtn.disabled = true;
-      refreshBtn.textContent = "⏳ Pulling Live Boards...";
+      refreshBtn.textContent = "Pulling Live Boards...";
     }
     try {
       const location = c.querySelector("#jf-location").value;
@@ -2706,12 +2807,12 @@ async function renderLiveJobs(c) {
       cachedLiveJobs = await fetchLiveJobsHelper(filterPayload);
       renderJobCardsGrid();
       if (forceRefresh) {
-        toast("🔄 Pulled fresh live jobs across 9+ boards!");
+        toast("Pulled fresh live jobs across 9+ boards!");
       }
     } finally {
       if (forceRefresh && refreshBtn) {
         refreshBtn.disabled = false;
-        refreshBtn.textContent = "🔄 Pull Fresh Live Jobs";
+        refreshBtn.textContent = "Pull Fresh Live Jobs";
       }
     }
   };
@@ -2791,12 +2892,15 @@ function renderAutopilot(c) {
   c.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-title">
-          <span>🤖 Autopilot Configuration &amp; Runner</span>
-          <span class="chip indigo">FIFO Queue: ${AUTO_APPLY_QUEUE_LEN} Pending</span>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Autopilot runner</div>
+            <div class="card-head-sub">Works through your queue one job at a time, in background tabs</div>
+          </div>
+          <span class="chip outline">Queue · ${AUTO_APPLY_QUEUE_LEN} pending</span>
         </div>
         <div class="form-row">
-          <label class="field-lbl">Execution Mode</label>
+          <label class="field-lbl" for="ap-mode">Execution Mode</label>
           <select class="select" id="ap-mode">
             <option value="full_auto" ${STATE.settings.autopilotMode !== "safe_review" ? "selected" : ""}>True Full Autopilot — Tailor PDF, Autofill &amp; Click Submit Automatically (Default)</option>
             <option value="safe_review" ${STATE.settings.autopilotMode === "safe_review" ? "selected" : ""}>Safe Review Mode — Tailor PDF, Autofill 100% &amp; Pause Before Final Submit</option>
@@ -2804,26 +2908,31 @@ function renderAutopilot(c) {
         </div>
         <div class="grid-2 form-row">
           <div>
-            <label class="field-lbl">Recurring Schedule</label>
+            <label class="field-lbl" for="ap-interval">Recurring Schedule</label>
             <select class="select" id="ap-interval">
               <option value="30">Every 30 Minutes</option>
               <option value="60" selected>Every 60 Minutes</option>
               <option value="240">Every 4 Hours</option>
             </select>
           </div>
-          <div style="display:flex;align-items:flex-end;gap:8px;">
-            <button class="btn secondary" id="ap-sched-btn" style="width:100%;">⏰ Enable Schedule</button>
+          <div style="display:flex;align-items:flex-end;">
+            <button class="btn secondary" id="ap-sched-btn" style="width:100%;">Enable Schedule</button>
           </div>
         </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <div class="btn-row divider-top">
           <button class="btn primary" id="ap-run-now">▶ Run Queued Jobs Now (${queue.filter((q) => q.status === "Queued").length})</button>
           <button class="btn secondary" id="ap-seed-sandbox">+ Queue Local Sandbox Test</button>
-          <button class="btn danger" id="ap-stop">■ Stop</button>
+          <button class="btn danger" id="ap-stop" style="margin-left:auto;">■ Stop</button>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-title">+ Enqueue Single or Bulk Career Portal URLs</div>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Add jobs to the queue</div>
+            <div class="card-head-sub">Paste one link, or many at once</div>
+          </div>
+        </div>
         <div class="grid-2 form-row">
           <input class="input" id="ap-comp" placeholder="Company Name" />
           <input class="input" id="ap-title" placeholder="Role Title" />
@@ -2832,44 +2941,56 @@ function renderAutopilot(c) {
           <input class="input" id="ap-url" placeholder="https://boards.greenhouse.io/..." />
           <button class="btn secondary" id="ap-add-url" style="white-space:nowrap;">+ Enqueue URL</button>
         </div>
-        <div class="form-row" style="margin-bottom:8px;">
-          <label class="field-lbl">Bulk Paste Multiple Job URLs (1 per line)</label>
-          <textarea class="textarea" id="ap-bulk-urls" style="min-height:76px;font-size:12px;" placeholder="https://nvidia.wd5.myworkdayjobs.com/...\nhttps://job-boards.greenhouse.io/anthropic/..."></textarea>
+        <div class="form-row" style="margin-bottom:10px;">
+          <label class="field-lbl" for="ap-bulk-urls">Bulk Paste Multiple Job URLs (1 per line)</label>
+          <textarea class="textarea mono" id="ap-bulk-urls" style="min-height:84px;font-size:12.5px;" placeholder="https://nvidia.wd5.myworkdayjobs.com/...\nhttps://job-boards.greenhouse.io/anthropic/..."></textarea>
         </div>
-        <button class="btn emerald sm" id="ap-add-bulk-btn" type="button">+ Enqueue All Pasted URLs</button>
+        <button class="btn emerald" id="ap-add-bulk-btn" type="button">+ Enqueue All Pasted URLs</button>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-title">
-        <span>Autopilot Queue (${queue.length})</span>
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Queue <span class="chip outline" style="margin-left:4px;">${queue.length}</span></div>
+          <div class="card-head-sub">Jobs waiting to run, and ones that already ran</div>
+        </div>
         <button class="btn sm secondary" id="ap-clear-done">Clear Completed</button>
       </div>
       ${
         queue.length === 0
-          ? `<p style="font-size:13px;color:#64748b;">Queue is empty. Add roles from "Live Jobs &amp; Batch Apply", paste URLs above, or click "+ Queue Local Sandbox Test".</p>`
-          : `<table class="table">
+          ? `<div class="empty-state">
+              <div class="es-icon">📥</div>
+              <div class="es-title">Your queue is empty</div>
+              <div class="es-hint">Add roles from Browse Jobs, paste URLs above, or click "+ Queue Local Sandbox Test".</div>
+            </div>`
+          : `<div class="table-wrap"><table class="table">
               <thead><tr><th>Company</th><th>Role</th><th>Status</th><th>URL</th></tr></thead>
               <tbody>
                 ${queue
                   .map(
                     (q) => `
                   <tr>
-                    <td><strong style="color:#0f172a;">${esc(q.company)}</strong></td>
+                    <td><span class="cell-title">${esc(q.company)}</span></td>
                     <td>${esc(q.title)}</td>
-                    <td><span class="chip ${q.status === "Queued" ? "amber" : "green"}">${esc(q.status)}</span></td>
-                    <td><a href="${esc(q.url)}" target="_blank" style="color:#4f46e5;font-size:12px;font-weight:600;">${esc((q.url || "").slice(0, 70))}</a></td>
+                    <td><span class="chip status ${q.status === "Queued" ? "amber" : "green"}">${esc(q.status)}</span></td>
+                    <td><a href="${esc(q.url)}" target="_blank" style="font-size:12.5px;font-weight:500;text-decoration:none;">${esc((q.url || "").slice(0, 70))}</a></td>
                   </tr>`
                   )
                   .join("")}
               </tbody>
-            </table>`
+            </table></div>`
       }
     </div>
 
     <div class="card">
-      <div class="card-title">Autopilot Execution Logs</div>
-      <div class="sub-box" style="max-height:200px;overflow-y:auto;font-family:monospace;font-size:12px;color:#334155;line-height:1.6;">
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Run log</div>
+          <div class="card-head-sub">What Autopilot did, most recent last</div>
+        </div>
+      </div>
+      <div class="log-box">
         ${
           logs.length === 0
             ? "No Autopilot runs recorded yet."
@@ -2888,7 +3009,7 @@ function renderAutopilot(c) {
     await reloadState();
     toast(
       mode === "full_auto"
-        ? "🎯 True Full Autopilot enabled — applications will auto-submit!"
+        ? "True Full Autopilot enabled — applications will auto-submit!"
         : "⏸️ Safe Review Mode enabled — will pause before final submit."
     );
   });
@@ -2898,7 +3019,7 @@ function renderAutopilot(c) {
     await chrome.runtime.sendMessage({ type: "SCHEDULE_AUTOPILOT", payload: { intervalMinutes: mins } });
     await reloadState();
     renderAutopilot(c);
-    toast(`⏰ Autopilot scheduled every ${mins} minutes!`);
+    toast(`Autopilot scheduled every ${mins} minutes!`);
   });
 
   c.querySelector("#ap-add-url").addEventListener("click", async () => {
@@ -2916,7 +3037,7 @@ function renderAutopilot(c) {
     });
     await reloadState();
     renderAutopilot(c);
-    toast(enq?.skippedAlreadyApplied?.[0]?.reason || "🤖 Added to Autopilot queue!");
+    toast(enq?.skippedAlreadyApplied?.[0]?.reason || "Added to Autopilot queue!");
   });
 
   c.querySelector("#ap-add-bulk-btn")?.addEventListener("click", async () => {
@@ -2942,8 +3063,8 @@ function renderAutopilot(c) {
     renderAutopilot(c);
     toast(
       skipped
-        ? `🚀 Enqueued ${urls.length - skipped} URL(s). Skipped ${skipped} you already applied to.`
-        : `🚀 Enqueued ${urls.length} career portal URLs!`
+        ? `Enqueued ${urls.length - skipped} URL(s). Skipped ${skipped} you already applied to.`
+        : `Enqueued ${urls.length} career portal URLs!`
     );
   });
 
@@ -2973,7 +3094,7 @@ function renderAutopilot(c) {
 
   c.querySelector("#ap-run-now").addEventListener("click", async () => {
     await chrome.runtime.sendMessage({ type: "RUN_AUTOPILOT_NOW" });
-    toast("🚀 Autopilot started! Processing queued job tabs sequentially...");
+    toast("Autopilot started! Processing queued job tabs sequentially...");
   });
 
   c.querySelector("#ap-stop").addEventListener("click", async () => {
@@ -2995,24 +3116,34 @@ function renderNetworkCopilot(c) {
   c.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-title">🤝 Find Referral Contacts &amp; Warm Intro Paths</div>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Find referral paths</div>
+            <div class="card-head-sub">Pick a company and role, then map warm intros or draft outreach</div>
+          </div>
+        </div>
         <div class="form-row">
-          <label class="field-lbl">Target Company</label>
+          <label class="field-lbl" for="nw-comp">Target Company</label>
           <input class="input" id="nw-comp" value="Anthropic" />
         </div>
         <div class="form-row">
-          <label class="field-lbl">Target Role</label>
+          <label class="field-lbl" for="nw-role">Target Role</label>
           <input class="input" id="nw-role" value="AI Platform Engineer" />
         </div>
-        <div style="display:flex;gap:10px;">
-          <button class="btn secondary" id="nw-map-btn">🔍 Map Referral Pathways</button>
-          <button class="btn primary" id="nw-ai-btn">✨ Draft Outreach Notes</button>
+        <div class="btn-row">
+          <button class="btn secondary" id="nw-map-btn">Map Referral Pathways</button>
+          <button class="btn primary" id="nw-ai-btn">Draft Outreach Notes</button>
         </div>
-        <div id="nw-ai-out" style="margin-top:14px;"></div>
+        <div id="nw-ai-out" style="margin-top:16px;"></div>
       </div>
 
       <div class="card">
-        <div class="card-title">Referral Search Pathways</div>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Search pathways</div>
+            <div class="card-head-sub">Ready-made searches that open in a new tab</div>
+          </div>
+        </div>
         <div id="nw-paths"></div>
       </div>
     </div>
@@ -3025,12 +3156,12 @@ function renderNetworkCopilot(c) {
     c.querySelector("#nw-paths").innerHTML = paths
       .map(
         (p) => `
-      <a href="${esc(p.url)}" target="_blank" style="display:block;text-decoration:none;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin-bottom:10px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <strong style="color:#0f172a;font-size:13.5px;">${esc(p.label)}</strong>
-          <span class="chip indigo">${esc(p.badge)}</span>
+      <a class="path-link" href="${esc(p.url)}" target="_blank">
+        <div class="path-link-head">
+          <span class="path-link-title">${esc(p.label)}</span>
+          <span class="chip">${esc(p.badge)}</span>
         </div>
-        <div style="color:#475569;font-size:12px;margin-top:4px;">${esc(p.description)}</div>
+        <div class="path-link-desc">${esc(p.description)}</div>
       </a>`
       )
       .join("");
@@ -3041,7 +3172,7 @@ function renderNetworkCopilot(c) {
   c.querySelector("#nw-ai-btn").addEventListener("click", async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
-    b.textContent = "⏳ Drafting...";
+    b.textContent = "Drafting...";
     const resp = await chrome.runtime.sendMessage({
       type: "GENERATE_NETWORK_OUTREACH",
       payload: {
@@ -3050,16 +3181,16 @@ function renderNetworkCopilot(c) {
       }
     });
     b.disabled = false;
-    b.textContent = "✨ Draft Outreach Notes";
+    b.textContent = "Draft Outreach Notes";
     if (resp?.ok && resp.outreach) {
       c.querySelector("#nw-ai-out").innerHTML = `
-        <div class="sub-box" style="font-size:12.5px;line-height:1.55;">
+        <div class="sub-box" style="font-size:13px;line-height:1.6;">
           <div class="field-lbl">LinkedIn Connection Note (&lt;300 chars)</div>
-          <p style="margin-bottom:10px;color:#0f172a;">${esc(resp.outreach.linkedinNote)}</p>
+          <p style="margin-bottom:12px;color:var(--text);">${esc(resp.outreach.linkedinNote)}</p>
           <div class="field-lbl">Warm Referral Follow-Up DM</div>
-          <p style="margin-bottom:10px;color:#0f172a;">${esc(resp.outreach.referralDm)}</p>
+          <p style="margin-bottom:12px;color:var(--text);">${esc(resp.outreach.referralDm)}</p>
           <div class="field-lbl">Direct Recruiter Note</div>
-          <p style="color:#0f172a;">${esc(resp.outreach.recruiterNote)}</p>
+          <p style="color:var(--text);">${esc(resp.outreach.recruiterNote)}</p>
         </div>
       `;
     }
@@ -3084,14 +3215,14 @@ function renderVaultAndProfile(c) {
 
   c.innerHTML = `
     <!-- 1. MY STANDARD RESUME CARD -->
-    <div class="card" id="profile-standard-resume-card" style="border-color:#a7f3d0;background:linear-gradient(180deg,#ffffff 0%,#f0fdf4 100%);">
-      <div class="card-title" style="flex-wrap:wrap;gap:10px;">
-        <div>
-          <div style="font-size:16px;font-weight:800;color:#0f172a;">📄 My Standard Resume &amp; Default PDF Attachment</div>
-          <div style="font-size:12px;color:#475569;font-weight:500;">Automatically attached (or used as the base for 1-page AI tailoring) whenever you click Apply on any job portal</div>
+    <div class="card" id="profile-standard-resume-card">
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Standard résumé</div>
+          <div class="card-head-sub">Attached (or used as the base for AI tailoring) whenever you click Apply on any job portal</div>
         </div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-          <select class="select" id="vc-def-res" style="width:240px;font-size:12.5px;padding:7px 10px;">
+        <div class="card-head-actions">
+          <select class="select select-sm" id="vc-def-res" style="width:250px;" aria-label="Default résumé">
             ${resumes
               .map(
                 (r) =>
@@ -3112,19 +3243,19 @@ function renderVaultAndProfile(c) {
             const isDef = activeResId === r.id;
             return `
             <div class="resume-file-card ${isDef ? "is-default" : ""}" data-resume-card-id="${esc(r.id)}">
-              <div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px;">
-                  <strong style="font-size:13.5px;color:#0f172a;">📄 ${esc(r.label || r.name)}</strong>
-                  ${isDef ? `<span class="chip green">★ Active Standard Resume</span>` : `<span class="chip slate">Available</span>`}
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:2px;">
+                  <span class="resume-file-name">${esc(r.label || r.name)}</span>
+                  ${isDef ? `<span class="chip green">★ Active Standard Resume</span>` : `<span class="chip">Available</span>`}
                 </div>
-                <div style="font-size:11.5px;color:#64748b;font-family:monospace;">${esc(r.name)}</div>
+                <div class="resume-file-path">${esc(r.name)}</div>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="btn sm secondary pf-preview-res" data-res-id="${esc(r.id)}">👁 Preview</button>
+                <button type="button" class="btn sm secondary pf-preview-res" data-res-id="${esc(r.id)}">Preview</button>
                 <button type="button" class="btn sm secondary pf-download-res" data-res-id="${esc(r.id)}">⬇ Download</button>
                 ${
                   !isDef
-                    ? `<button type="button" class="btn sm primary pf-set-default-res" data-res-id="${esc(r.id)}">⭐ Set Standard</button>`
+                    ? `<button type="button" class="btn sm primary pf-set-default-res" data-res-id="${esc(r.id)}">Set Standard</button>`
                     : ""
                 }
               </div>
@@ -3135,14 +3266,17 @@ function renderVaultAndProfile(c) {
     </div>
 
     <!-- 2. COMPLETE CANDIDATE PROFILE + PORTAL VAULT -->
-    <div class="grid-2">
+    <div class="grid-2 grid-top">
       <div class="card">
-        <div class="card-title">
-          <span>👤 Complete Candidate Profile, Work Auth &amp; Workday Yes/No Defaults</span>
-          <span class="chip indigo">Auto-Filled Everywhere</span>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Candidate profile</div>
+            <div class="card-head-sub">Contact details, work authorization and screening answers used to fill every form</div>
+          </div>
+          <span class="chip outline">Auto-filled everywhere</span>
         </div>
 
-        <div style="font-size:12px;font-weight:800;color:#4f46e5;text-transform:uppercase;letter-spacing:0.4px;margin-bottom:8px;">1. Identity, Contact &amp; Address</div>
+        <div class="section-label first"><span class="num">1</span>Identity, contact &amp; address</div>
         <div class="grid-3 form-row">
           <div><label class="field-lbl">First Name</label><input class="input" id="pf-fname" value="${esc(p.firstName)}" /></div>
           <div><label class="field-lbl">Middle Name</label><input class="input" id="pf-mname" value="${esc(p.middleName || "")}" placeholder="Optional" /></div>
@@ -3176,7 +3310,7 @@ function renderVaultAndProfile(c) {
           <div><label class="field-lbl">Portfolio Website</label><input class="input" id="pf-port" value="${esc(p.portfolio || "")}" /></div>
         </div>
 
-        <div style="font-size:12px;font-weight:800;color:#4f46e5;text-transform:uppercase;letter-spacing:0.4px;margin:14px 0 8px;">2. Role, Degree, Summary &amp; Skills</div>
+        <div class="section-label"><span class="num">2</span>Role, degree, summary &amp; skills</div>
         <div class="grid-2 form-row">
           <div><label class="field-lbl">Current Title</label><input class="input" id="pf-cur-title" value="${esc(p.currentTitle || "")}" /></div>
           <div><label class="field-lbl">Current Company</label><input class="input" id="pf-cur-comp" value="${esc(p.currentCompany || "")}" /></div>
@@ -3219,7 +3353,7 @@ function renderVaultAndProfile(c) {
             : ""
         }
 
-        <div style="font-size:12px;font-weight:800;color:#4f46e5;text-transform:uppercase;letter-spacing:0.4px;margin:14px 0 8px;">3. Work Authorization &amp; Compensation</div>
+        <div class="section-label"><span class="num">3</span>Work authorization &amp; compensation</div>
         <div class="grid-3 form-row">
           <div>
             <label class="field-lbl">Authorized to Work in US?</label>
@@ -3257,7 +3391,7 @@ function renderVaultAndProfile(c) {
           <div><label class="field-lbl">Target Hourly Rate ($/hr)</label><input class="input" type="number" id="pf-hourly" value="${esc(eeo.desiredHourlyTarget || 55)}" /></div>
         </div>
 
-        <div style="font-size:12px;font-weight:800;color:#059669;text-transform:uppercase;letter-spacing:0.4px;margin:14px 0 8px;">4. Workday &amp; ATS Automatic Yes/No Screening Answers</div>
+        <div class="section-label"><span class="num">4</span>Workday &amp; ATS yes/no screening answers</div>
         <div class="grid-3 form-row">
           <div>
             <label class="field-lbl">At Least 18 Years Old?</label>
@@ -3305,7 +3439,7 @@ function renderVaultAndProfile(c) {
           </div>
         </div>
 
-        <div style="font-size:12px;font-weight:800;color:#4f46e5;text-transform:uppercase;letter-spacing:0.4px;margin:14px 0 8px;">5. Voluntary EEO Self-Identification</div>
+        <div class="section-label"><span class="num">5</span>Voluntary EEO self-identification</div>
         <div class="grid-2 form-row">
           <div><label class="field-lbl">Gender</label><input class="input" id="pf-eeo-gender" value="${esc(eeo.gender || "Male")}" /></div>
           <div><label class="field-lbl">Race / Ethnicity</label><input class="input" id="pf-eeo-race" value="${esc(eeo.raceEthnicity || "Asian")}" /></div>
@@ -3315,78 +3449,81 @@ function renderVaultAndProfile(c) {
           <div><label class="field-lbl">Disability Status</label><input class="input" id="pf-eeo-dis" value="${esc(eeo.disabilityStatus || "No, I do not have a disability")}" /></div>
         </div>
 
-        <button class="btn emerald" id="pf-save-btn" style="width:100%;justify-content:center;">💾 Save All Candidate Profile &amp; Workday Defaults</button>
+        <button class="btn emerald" id="pf-save-btn" style="width:100%;margin-top:4px;">Save All Candidate Profile &amp; Workday Defaults</button>
       </div>
 
       <div class="card">
-        <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
-          <span>🔐 Portal Login Vault &amp; Zero-Touch Automation</span>
-          <button class="btn sm secondary" id="vc-toggle-secrets" type="button">👁 Show Secrets</button>
+        <div class="card-head">
+          <div class="card-head-main">
+            <div class="card-head-title">Portal logins &amp; automation</div>
+            <div class="card-head-sub">Credentials and switches Jobify uses while applying for you</div>
+          </div>
+          <button class="btn sm secondary" id="vc-toggle-secrets" type="button">Show Secrets</button>
         </div>
         <div class="form-row">
-          <label class="field-lbl">Portal Signup / Login Email (Workday, iCIMS, Oracle, SAP, SmartRecruiters)</label>
+          <label class="field-lbl" for="vc-email">Portal Signup / Login Email (Workday, iCIMS, Oracle, SAP, SmartRecruiters)</label>
           <input class="input" id="vc-email" value="${esc(creds.portalEmail)}" />
         </div>
         <div class="grid-2 form-row">
           <div>
-            <label class="field-lbl">Portal Account Password</label>
+            <label class="field-lbl" for="vc-pass">Portal Account Password</label>
             <input class="input" type="password" id="vc-pass" value="${esc(creds.portalPassword)}" autocomplete="off" />
           </div>
           <div>
-            <label class="field-lbl">Gmail App Password (Optional — Chrome Gmail OTP Also Active)</label>
+            <label class="field-lbl" for="vc-app-pass">Gmail App Password (Optional)</label>
             <input class="input" type="password" id="vc-app-pass" value="${esc(creds.gmailAppPassword)}" autocomplete="off" />
           </div>
         </div>
         <div class="form-row">
-          <label class="field-lbl">Gemini API Key</label>
+          <label class="field-lbl" for="vc-api-key">Gemini API Key</label>
           <input class="input" type="password" id="vc-api-key" value="${esc(set.geminiApiKey)}" autocomplete="off" />
-          <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
-            <button type="button" class="btn sm secondary" id="vc-test-key">🧪 Test Key</button>
-            <span id="vc-key-status" style="font-size:11.5px;">${geminiKeyStatusHtml(STATE.geminiKeyHealth)}</span>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap;">
+            <button type="button" class="btn sm secondary" id="vc-test-key">Test Key</button>
+            <span id="vc-key-status" style="font-size:12px;">${geminiKeyStatusHtml(STATE.geminiKeyHealth)}</span>
           </div>
         </div>
         <div class="form-row" style="display:grid;gap:8px;">
           <label class="toggle-row">
-            <span style="font-size:12.5px;color:#0f172a;">🎯 <strong>Auto-Submit Applications When Ready</strong> (click final Submit automatically)</span>
-            <input type="checkbox" id="vc-auto-sub" ${set.autoSubmitEnabled !== false ? "checked" : ""} style="accent-color:#059669;width:16px;height:16px;cursor:pointer;" />
+            <span>🎯 <strong>Auto-Submit Applications When Ready</strong> (click final Submit automatically)</span>
+            <input type="checkbox" id="vc-auto-sub" ${set.autoSubmitEnabled !== false ? "checked" : ""} />
           </label>
           <label class="toggle-row">
-            <span style="font-size:12.5px;color:#0f172a;">🤖 <strong>Hands-Free Career Portal Auto-Pilot</strong> (auto-run when opening ATS application forms)</span>
-            <input type="checkbox" id="vc-hands-free" ${set.handsFreePortalAutoApply === true ? "checked" : ""} style="accent-color:#4f46e5;width:16px;height:16px;cursor:pointer;" />
+            <span>🤖 <strong>Hands-Free Career Portal Auto-Pilot</strong> (auto-run when opening ATS application forms)</span>
+            <input type="checkbox" id="vc-hands-free" ${set.handsFreePortalAutoApply === true ? "checked" : ""} />
           </label>
           <label class="toggle-row">
-            <span style="font-size:12.5px;color:#0f172a;">🛡️ <strong>Duplicate-Application Guard</strong> (badge &amp; block accidental double-apply)</span>
-            <input type="checkbox" id="vc-dup-guard" ${set.duplicateApplyGuard !== false ? "checked" : ""} style="accent-color:#059669;width:16px;height:16px;cursor:pointer;" />
+            <span>🛡️ <strong>Duplicate-Application Guard</strong> (badge &amp; block accidental double-apply)</span>
+            <input type="checkbox" id="vc-dup-guard" ${set.duplicateApplyGuard !== false ? "checked" : ""} />
           </label>
         </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button class="btn primary" id="vc-save-btn">💾 Save Vault &amp; API Settings</button>
-          <button class="btn secondary" id="vc-test-imap">📨 Test Gmail OTP Reader</button>
+        <div class="btn-row">
+          <button class="btn primary" id="vc-save-btn">Save Vault &amp; API Settings</button>
+          <button class="btn secondary" id="vc-test-imap">Test Gmail OTP Reader</button>
         </div>
 
-        <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <div class="divider-top inline-split">
           <div>
-            <div style="font-size:13px;font-weight:700;color:#0f172a;">📦 Full Vault Backup &amp; Restore (.json)</div>
-            <div style="font-size:11.5px;color:#64748b;">Export or restore profile, applications, tailored resumes, interview preps &amp; saved answers</div>
+            <div class="cell-title">Backup &amp; restore</div>
+            <div class="cell-meta" style="margin:2px 0 0;">Export or restore profile, applications, tailored resumes, interview preps &amp; saved answers (.json)</div>
           </div>
-          <div style="display:flex;gap:8px;">
-            <button type="button" class="btn sm secondary" id="btn-export-backup">💾 Export Backup</button>
-            <button type="button" class="btn sm secondary" id="btn-import-backup">📂 Import Backup</button>
+          <div class="btn-row">
+            <button type="button" class="btn sm secondary" id="btn-export-backup">Export Backup</button>
+            <button type="button" class="btn sm secondary" id="btn-import-backup">Import Backup</button>
             <input type="file" id="file-import-backup" accept="application/json,.json" style="display:none;" />
           </div>
         </div>
 
         ${
           domainPasswords.length > 0
-            ? `<div style="margin-top:14px;padding-top:12px;border-top:1px solid #e2e8f0;">
+            ? `<div class="divider-top">
                 <div class="field-lbl">🔑 Auto-Upgraded Domain Passwords (${domainPasswords.length})</div>
                 <div style="display:grid;gap:6px;">
                   ${domainPasswords
                     .map(
                       ([dom, pw]) => `
-                    <div class="sub-box" style="padding:7px 10px;display:flex;justify-content:space-between;align-items:center;font-size:12px;">
-                      <strong style="color:#0f172a;">${esc(dom)}</strong>
-                      <button type="button" class="btn sm secondary vc-copy-dom-pw" data-pw="${esc(pw)}">📋 Copy Domain Password</button>
+                    <div class="sub-box inline-split" style="padding:8px 12px;font-size:12.5px;">
+                      <span class="cell-title">${esc(dom)}</span>
+                      <button type="button" class="btn sm secondary vc-copy-dom-pw" data-pw="${esc(pw)}">Copy Domain Password</button>
                     </div>`
                     )
                     .join("")}
@@ -3398,27 +3535,34 @@ function renderVaultAndProfile(c) {
     </div>
 
     <div class="card">
-      <div class="card-title">💬 Saved Common Answers Bank (${(STATE.savedAnswers || []).length})</div>
-      <div class="grid-3 form-row">
+      <div class="card-head">
+        <div class="card-head-main">
+          <div class="card-head-title">Saved answers <span class="chip outline" style="margin-left:4px;">${(STATE.savedAnswers || []).length}</span></div>
+          <div class="card-head-sub">Reusable answers for common application questions</div>
+        </div>
+      </div>
+      <div class="add-grid form-row">
         <input class="input" id="sa-new-q" placeholder="Question (e.g., Why do you want to join our team?)" />
         <input class="input" id="sa-new-a" placeholder="Reusable answer..." />
         <button class="btn secondary" id="sa-add-btn">+ Save Reusable Answer</button>
       </div>
-      <table class="table">
-        <thead><tr><th>Question</th><th>Saved Answer</th><th>Action</th></tr></thead>
-        <tbody>
-          ${(STATE.savedAnswers || [])
-            .map(
-              (sa) => `
-            <tr>
-              <td style="width:28%;"><strong style="color:#0f172a;">${esc(sa.questionLabel)}</strong></td>
-              <td>${esc(sa.answer)}</td>
-              <td style="width:90px;"><button class="btn sm danger sa-del-btn" data-id="${esc(sa.id)}">Delete</button></td>
-            </tr>`
-            )
-            .join("")}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>Question</th><th>Saved Answer</th><th class="th-right">Action</th></tr></thead>
+          <tbody>
+            ${(STATE.savedAnswers || [])
+              .map(
+                (sa) => `
+              <tr>
+                <td style="width:28%;"><span class="cell-title">${esc(sa.questionLabel)}</span></td>
+                <td style="line-height:1.55;">${esc(sa.answer)}</td>
+                <td style="width:96px;text-align:right;"><button class="btn sm danger sa-del-btn" data-id="${esc(sa.id)}">Delete</button></td>
+              </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
     </div>
   `;
 
@@ -3547,7 +3691,7 @@ function renderVaultAndProfile(c) {
     inputs.forEach((inp) => {
       inp.type = show ? "text" : "password";
     });
-    btn.textContent = show ? "🙈 Hide Secrets" : "👁 Show Secrets";
+    btn.textContent = show ? "🙈 Hide Secrets" : "Show Secrets";
   });
 
   c.querySelector("#vc-save-btn").addEventListener("click", async () => {
@@ -3578,7 +3722,7 @@ function renderVaultAndProfile(c) {
       }
     });
     await reloadState();
-    toast("🔐 Vault & Zero-Touch settings saved!");
+    toast("Vault & Zero-Touch settings saved!");
   });
 
   c.querySelector("#vc-test-key")?.addEventListener("click", async (ev) => {
@@ -3597,8 +3741,7 @@ function renderVaultAndProfile(c) {
 
   c.querySelectorAll(".vc-copy-dom-pw").forEach((btn) => {
     btn.addEventListener("click", () => {
-      navigator.clipboard.writeText(btn.dataset.pw || "");
-      toast("📋 Copied domain password!");
+      copyToClipboard(btn.dataset.pw || "", "Copied domain password!");
     });
   });
 
@@ -3613,7 +3756,7 @@ function renderVaultAndProfile(c) {
       2
     );
     downloadText(payload, `Jobify_Vault_Backup_${new Date().toISOString().slice(0, 10)}.json`, "application/json");
-    toast("💾 Exported full Jobify Vault backup!");
+    toast("Exported full Jobify Vault backup!");
   });
 
   c.querySelector("#btn-import-backup")?.addEventListener("click", () => {
@@ -3669,13 +3812,13 @@ function renderVaultAndProfile(c) {
     });
     await reloadState();
     renderVaultAndProfile(c);
-    toast(`📎 Uploaded & set ${file.name} as your active Standard Resume!`);
+    toast(`Uploaded & set ${file.name} as your active Standard Resume!`);
   });
 
   c.querySelector("#vc-test-imap").addEventListener("click", async () => {
     const resp = await chrome.runtime.sendMessage({ type: "FETCH_IMAP_OTP", payload: {} }).catch(() => null);
     if (resp?.ok) {
-      toast(`📨 IMAP connected! Latest OTP: ${resp.otp || "None in recent messages"}`);
+      toast(`IMAP connected! Latest OTP: ${resp.otp || "None in recent messages"}`);
     } else {
       toast(`⚠️ IMAP check: ${resp?.error || "Start backend/server.py or verify Gmail App Password"}`);
     }
@@ -3731,7 +3874,7 @@ setInterval(() => {
   document.querySelectorAll("[data-rel-time-app]").forEach((el) => {
     const app = byId.get(el.getAttribute("data-rel-time-app"));
     if (app) {
-      el.textContent = `🕒 ${formatApplicationRelativeTime(app)}`;
+      el.textContent = `${formatApplicationRelativeTime(app)}`;
     }
   });
 }, 30000);

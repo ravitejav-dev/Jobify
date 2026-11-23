@@ -6675,105 +6675,221 @@
     style.id = "jobify-human-assist-style";
     style.textContent = `
       @keyframes jobifyErrorPulse {
-        0%, 100% { box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.24), 0 8px 24px rgba(245, 158, 11, 0.14); }
-        50% { box-shadow: 0 0 0 7px rgba(245, 158, 11, 0.38), 0 10px 28px rgba(239, 68, 68, 0.2); }
+        0%, 100% { box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18), 0 4px 14px -4px rgba(245, 158, 11, 0.18); }
+        50% { box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.26), 0 6px 20px -4px rgba(245, 158, 11, 0.24); }
       }
       .jobify-error-focus-ring {
-        outline: 2.5px solid #f59e0b !important;
+        outline: 2px solid #f59e0b !important;
         outline-offset: 2px !important;
         border-color: #f59e0b !important;
-        background-color: rgba(254, 243, 199, 0.28) !important;
+        background-color: rgba(254, 243, 199, 0.3) !important;
         animation: jobifyErrorPulse 1.8s ease-in-out infinite !important;
-        transition: all 0.2s ease !important;
+        transition: outline-color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease !important;
+      }
+      .jobify-error-focus-ring:focus,
+      .jobify-error-focus-ring:focus-within {
+        outline-color: #4f46e5 !important;
+        border-color: #4f46e5 !important;
+        background-color: rgba(238, 242, 255, 0.45) !important;
+        box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.18), 0 8px 24px -6px rgba(79, 70, 229, 0.25) !important;
+        animation: none !important;
       }
       .jobify-error-resolved-ring {
-        outline: 2.5px solid #10b981 !important;
+        outline: 2px solid #10b981 !important;
         outline-offset: 2px !important;
         border-color: #10b981 !important;
-        background-color: rgba(209, 250, 229, 0.25) !important;
-        box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.2) !important;
+        background-color: rgba(236, 253, 245, 0.5) !important;
+        box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16) !important;
         animation: none !important;
-        transition: all 0.2s ease !important;
+        transition: outline-color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease !important;
       }
-      #jobify-assist-callout {
-        position: fixed;
-        top: 16px;
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 2147483646;
-        background: #ffffff;
-        color: #0f172a;
-        border: 1.5px solid #f59e0b;
-        border-radius: 16px;
-        padding: 12px 16px;
-        min-width: 340px;
-        max-width: min(620px, calc(100vw - 32px));
-        box-shadow: 0 18px 42px rgba(15, 23, 42, 0.16), 0 0 0 4px rgba(245, 158, 11, 0.12);
-        font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 14px;
+
+      @keyframes jobifyCalloutIn {
+        from { opacity: 0; translate: 0 -8px; }
+        to { opacity: 1; translate: 0 0; }
       }
-      #jobify-assist-callout.resolved {
-        border-color: #10b981;
-        box-shadow: 0 18px 42px rgba(15, 23, 42, 0.14), 0 0 0 4px rgba(16, 185, 129, 0.15);
+      #jobify-assist-callout#jobify-assist-callout {
+        position: fixed !important;
+        top: 16px !important;
+        left: 50% !important;
+        right: auto !important;
+        bottom: auto !important;
+        transform: translateX(-50%) !important;
+        z-index: 2147483646 !important;
+        box-sizing: border-box !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 16px !important;
+        width: auto !important;
+        min-width: min(360px, calc(100vw - 32px)) !important;
+        max-width: min(640px, calc(100vw - 32px)) !important;
+        margin: 0 !important;
+        padding: 14px 16px 14px 20px !important;
+        background: #ffffff !important;
+        color: #374151 !important;
+        border: 1px solid #e5e7eb !important;
+        border-radius: 14px !important;
+        box-shadow: 0 24px 48px -12px rgba(16, 24, 40, 0.22), 0 2px 6px rgba(16, 24, 40, 0.06) !important;
+        overflow: hidden !important;
+        font-size: 13px !important;
+        font-weight: 400 !important;
+        line-height: 1.45 !important;
+        letter-spacing: normal !important;
+        text-align: left !important;
+        text-transform: none !important;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        animation: jobifyCalloutIn 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
       }
-      #jobify-assist-callout .jb-ac-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        font-size: 11px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: #b45309;
-        background: #fef3c7;
-        padding: 3px 8px;
-        border-radius: 999px;
-        margin-bottom: 4px;
+      #jobify-assist-callout#jobify-assist-callout,
+      #jobify-assist-callout#jobify-assist-callout * {
+        font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", "Adwaita Sans",
+          Roboto, "Helvetica Neue", Arial, "Noto Sans", system-ui, sans-serif !important;
+        box-sizing: border-box !important;
       }
-      #jobify-assist-callout.resolved .jb-ac-badge {
-        color: #047857;
-        background: #d1fae5;
+      #jobify-assist-callout#jobify-assist-callout::before {
+        content: "" !important;
+        position: absolute !important;
+        top: 0 !important;
+        bottom: 0 !important;
+        left: 0 !important;
+        width: 4px !important;
+        background: #f59e0b !important;
       }
-      #jobify-assist-callout .jb-ac-title {
-        font-size: 13.5px;
-        font-weight: 700;
-        color: #0f172a;
-        line-height: 1.3;
+      #jobify-assist-callout#jobify-assist-callout.resolved::before {
+        background: #10b981 !important;
       }
-      #jobify-assist-callout .jb-ac-sub {
-        font-size: 12px;
-        color: #475569;
-        margin-top: 2px;
-        line-height: 1.35;
+      #jobify-assist-callout#jobify-assist-callout > div:first-child {
+        display: block !important;
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
       }
-      #jobify-assist-callout .jb-ac-actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-shrink: 0;
+      #jobify-assist-callout#jobify-assist-callout .jb-ac-badge {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        height: 22px !important;
+        margin: 0 0 6px !important;
+        padding: 0 8px !important;
+        border: 1px solid #fde68a !important;
+        border-radius: 999px !important;
+        background: #fffbeb !important;
+        color: #b45309 !important;
+        font-size: 11px !important;
+        font-weight: 650 !important;
+        line-height: 1 !important;
+        letter-spacing: 0.04em !important;
+        text-transform: uppercase !important;
+        white-space: nowrap !important;
       }
-      #jobify-assist-callout button {
-        appearance: none;
-        border: 1px solid #e2e8f0;
-        background: #f8fafc;
-        color: #0f172a;
-        font-size: 12px;
-        font-weight: 600;
-        padding: 7px 12px;
-        border-radius: 10px;
-        cursor: pointer;
-        white-space: nowrap;
+      #jobify-assist-callout#jobify-assist-callout.resolved .jb-ac-badge {
+        border-color: #a7f3d0 !important;
+        background: #ecfdf5 !important;
+        color: #047857 !important;
       }
-      #jobify-assist-callout button.jb-ac-primary {
-        background: linear-gradient(135deg, #2563eb, #0ea5e9);
-        color: #ffffff;
-        border-color: transparent;
+      #jobify-assist-callout#jobify-assist-callout .jb-ac-title {
+        margin: 0 !important;
+        padding: 0 !important;
+        font-size: 14px !important;
+        font-weight: 650 !important;
+        line-height: 1.35 !important;
+        letter-spacing: -0.01em !important;
+        color: #0b1220 !important;
+        text-transform: none !important;
       }
-      #jobify-assist-callout button:hover {
-        filter: brightness(0.97);
+      #jobify-assist-callout#jobify-assist-callout .jb-ac-sub {
+        display: -webkit-box !important;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden !important;
+        margin: 2px 0 0 !important;
+        padding: 0 !important;
+        font-size: 12.5px !important;
+        font-weight: 400 !important;
+        line-height: 1.45 !important;
+        color: #6b7280 !important;
+        text-transform: none !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout .jb-ac-actions {
+        display: flex !important;
+        align-items: center !important;
+        gap: 8px !important;
+        flex-shrink: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout button {
+        -webkit-appearance: none !important;
+        appearance: none !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 6px !important;
+        width: auto !important;
+        height: 34px !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 12px !important;
+        border: 1px solid #d1d5db !important;
+        border-radius: 10px !important;
+        background: #ffffff !important;
+        color: #374151 !important;
+        font-size: 12.5px !important;
+        font-weight: 600 !important;
+        line-height: 1 !important;
+        letter-spacing: normal !important;
+        text-transform: none !important;
+        text-decoration: none !important;
+        white-space: nowrap !important;
+        cursor: pointer !important;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05) !important;
+        transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout button:hover {
+        background: #f9fafb !important;
+        color: #0b1220 !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout button.jb-ac-primary {
+        background: #4f46e5 !important;
+        border-color: #4f46e5 !important;
+        color: #ffffff !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout button.jb-ac-primary:hover {
+        background: #4338ca !important;
+        border-color: #4338ca !important;
+        color: #ffffff !important;
+        transform: translateY(-1px);
+        box-shadow: 0 6px 16px -6px rgba(79, 70, 229, 0.55) !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout button:focus-visible {
+        outline: 2px solid rgba(79, 70, 229, 0.55) !important;
+        outline-offset: 2px !important;
+      }
+      @media (max-width: 560px) {
+        #jobify-assist-callout#jobify-assist-callout {
+          flex-wrap: wrap !important;
+          align-items: flex-start !important;
+          gap: 12px !important;
+        }
+        #jobify-assist-callout#jobify-assist-callout .jb-ac-actions {
+          width: 100% !important;
+        }
+        #jobify-assist-callout#jobify-assist-callout .jb-ac-actions button {
+          flex: 1 1 0 !important;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .jobify-error-focus-ring {
+          animation: none !important;
+          box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.25) !important;
+        }
+        #jobify-assist-callout#jobify-assist-callout {
+          animation: none !important;
+        }
       }
     `;
     (document.head || document.documentElement).appendChild(style);

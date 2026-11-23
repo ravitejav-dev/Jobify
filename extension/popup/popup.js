@@ -84,7 +84,7 @@ async function initPopup() {
       });
       setStatus(
         autoSubChk.checked
-          ? "🎯 Auto-Submit ON — submits automatically when ready"
+          ? "Auto-Submit ON — submits automatically when ready"
           : "⏸️ Auto-Submit OFF — pauses on final screen for review"
       );
     });
@@ -143,7 +143,7 @@ async function initPopup() {
     const shouldSubmit = autoSubChk ? autoSubChk.checked : true;
     setStatus(
       tailorResume
-        ? `🚀 Starting ${shouldSubmit ? "Tailor → Fill → Submit" : "Tailor → Fill → Review"}...`
+        ? `Starting ${shouldSubmit ? "Tailor → Fill → Submit" : "Tailor → Fill → Review"}...`
         : `⚡ Starting Fast ${shouldSubmit ? "Apply" : "Fill"}...`
     );
     const resp = await chrome.runtime
@@ -161,7 +161,7 @@ async function initPopup() {
       })
       .catch(() => null);
     if (resp?.ok) {
-      setStatus("🚀 Running on active tab!");
+      setStatus("Running on active tab!");
       setTimeout(() => window.close(), 650);
     } else {
       setStatus(`⚠️ ${resp?.error || "Open a job posting tab first."}`);
@@ -186,7 +186,7 @@ async function initPopup() {
     if (!tab?.id) return;
     const btn = e.currentTarget;
     btn.disabled = true;
-    setStatus("⏳ Filling current screen...");
+    setStatus("Filling current screen...");
     const resp = await chrome.runtime
       .sendMessage({
         type: "RUN_TAB_AUTOFILL",
@@ -233,7 +233,7 @@ async function initPopup() {
       }
     });
     btn.textContent = "✓ Saved";
-    setStatus("📌 Saved to Tracker!");
+    setStatus("Saved to Tracker!");
     const refreshed = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).catch(() => null);
     renderStats(refreshed?.state || {});
   });

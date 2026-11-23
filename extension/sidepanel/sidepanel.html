@@ -4,87 +4,260 @@
   <meta charset="UTF-8" />
   <title>Jobify Quick-Copy SidePanel</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { background: #ffffff; color: #0f172a; padding: 12px 14px; }
-    .hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #f1f5f9; }
-    .brand { display: flex; align-items: center; gap: 8px; }
+    /* Jobify side panel — Design System v2 ("Clean Pro") */
+    :root {
+      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", "Adwaita Sans", Roboto,
+        "Helvetica Neue", Arial, "Noto Sans", system-ui, sans-serif;
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-2: #f9fafb;
+      --surface-3: #f3f4f6;
+      --border: #e5e7eb;
+      --border-strong: #d1d5db;
+      --text: #0b1220;
+      --text-2: #374151;
+      --muted: #6b7280;
+      --faint: #9ca3af;
+      --brand: #4f46e5;
+      --brand-hover: #4338ca;
+      --brand-soft: #eef2ff;
+      --brand-border: #c7d2fe;
+      --brand-ring: rgba(79, 70, 229, 0.18);
+      --brand-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #06b6d4 100%);
+      --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+      --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
+      --shadow-lg: 0 24px 48px -12px rgba(16, 24, 40, 0.22);
+      --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-width: 280px;
+      background: var(--bg);
+      color: var(--text-2);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      text-rendering: optimizeLegibility;
+    }
+
+    button { font: inherit; color: inherit; }
+
+    /* Header */
+    .hdr {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      background: rgba(255, 255, 255, 0.9);
+      -webkit-backdrop-filter: saturate(180%) blur(12px);
+      backdrop-filter: saturate(180%) blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .logo {
-      width: 26px; height: 26px; border-radius: 7px;
-      background: linear-gradient(135deg, #0d9488, #0284c7);
-      color: #fff; font-weight: 900; font-size: 13px; display: flex; align-items: center; justify-content: center;
+      width: 30px; height: 30px; flex-shrink: 0; border-radius: 9px;
+      background: var(--brand-gradient); color: #ffffff;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px; font-weight: 750;
+      box-shadow: 0 1px 2px rgba(16, 24, 40, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.22);
     }
-    .title { font-size: 14px; font-weight: 800; color: #0f172a; }
-    .sub { font-size: 10.5px; color: #64748b; }
+    .brand-text { min-width: 0; }
+    .title { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); line-height: 1.25; }
+    .sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .ico {
+      width: 14px; height: 14px; flex-shrink: 0;
+      fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
+    }
+
+    .content { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 72px; }
+
+    /* Sections */
+    .section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: var(--shadow-xs);
+    }
+    .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .sec-title { font-size: 13.5px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
+    .sec-hint { font-size: 12px; color: var(--muted); }
+
+    /* Buttons */
     .btn {
-      background: linear-gradient(135deg, #0d9488, #0284c7); color: #fff; border: none;
-      border-radius: 8px; padding: 8px 11px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      min-height: 36px; padding: 0 14px;
+      border: 1px solid transparent; border-radius: 10px;
+      background: var(--brand); color: #ffffff;
+      font-size: 13px; font-weight: 600; line-height: 1.2; white-space: nowrap;
+      cursor: pointer; box-shadow: var(--shadow-xs);
+      transition: background-color 0.16s var(--ease), border-color 0.16s var(--ease), color 0.16s var(--ease),
+        box-shadow 0.16s var(--ease), transform 0.16s var(--ease);
     }
-    .btn:hover { opacity: 0.94; }
-    .btn.sec { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; }
-    .btn.sec:hover { background: #f1f5f9; }
-    .btn.hub { background: #f0fdfa; color: #0f766e; border: 1px solid #99f6e4; padding: 5px 9px; font-size: 11px; }
-    .section { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 11px; padding: 11px; margin-bottom: 11px; }
-    .sec-title { font-size: 10px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 8px; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .btn:hover { background: var(--brand-hover); }
+    .btn:focus-visible, .copy-card:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-ring); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
+    .btn.hero { width: 100%; min-height: 40px; font-size: 13.5px; }
+    .btn.hero:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm); }
+    .btn.sec { background: var(--surface); color: var(--text-2); border-color: var(--border-strong); }
+    .btn.sec:hover { background: var(--surface-2); color: var(--text); }
+    .btn.sm { min-height: 30px; padding: 0 10px; font-size: 12px; border-radius: 8px; box-shadow: none; }
+    .btn.hub {
+      min-height: 28px; padding: 0 10px; font-size: 12px; border-radius: 8px; box-shadow: none;
+      background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand-hover);
+    }
+    .btn.hub:hover { background: #e0e7ff; }
+
+    .actions { display: flex; flex-direction: column; gap: 8px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .grid > .btn { width: 100%; }
+
+    .live-status {
+      display: flex; align-items: center; gap: 8px;
+      min-height: 30px; padding: 6px 10px;
+      border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border);
+      font-size: 12px; font-weight: 560; color: var(--text-2);
+    }
+    .live-status::before {
+      content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%;
+      background: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft);
+    }
+    .live-status:empty { display: none; }
+
+    /* Tap-to-copy identity grid */
     .copy-card {
-      background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 7px 9px;
-      text-align: left; color: #0f172a; cursor: pointer; transition: border-color 0.14s;
+      position: relative;
+      display: block; width: 100%; min-width: 0;
+      padding: 8px 10px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      text-align: left; color: var(--text); cursor: pointer;
+      transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
     }
-    .copy-card:hover { border-color: #0d9488; background: #f0fdfa; }
-    .k { font-size: 9.5px; color: #64748b; font-weight: 700; text-transform: uppercase; display: block; }
-    .v { font-size: 11.5px; font-weight: 600; color: #0f172a; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
-    .exp-block, .sa-block {
-      background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 9px; margin-bottom: 7px;
+    .copy-card::after {
+      content: ""; position: absolute; top: 8px; right: 8px; width: 13px; height: 13px;
+      background: var(--brand);
+      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'/%3E%3C/svg%3E") center / contain no-repeat;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'/%3E%3C/svg%3E") center / contain no-repeat;
+      opacity: 0; transition: opacity 0.15s var(--ease);
     }
+    .copy-card:hover { border-color: var(--brand-border); background: #f8f9ff; box-shadow: var(--shadow-xs); }
+    .copy-card:hover::after, .copy-card:focus-visible::after { opacity: 1; }
+    .copy-card:active { background: var(--brand-soft); }
+    .k {
+      display: block; padding-right: 16px;
+      font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted);
+    }
+    .v {
+      display: block; margin-top: 2px;
+      font-size: 12.5px; font-weight: 600; color: var(--text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    /* Experience + saved-answer lists */
+    .exp-block, .sa-block { padding: 12px 0; }
+    .exp-block:first-child, .sa-block:first-child { padding-top: 2px; }
+    .exp-block:last-child, .sa-block:last-child { padding-bottom: 0; }
+    .exp-block + .exp-block, .sa-block + .sa-block { border-top: 1px solid var(--border); }
+    .blk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .blk-main { min-width: 0; flex: 1; }
+    .blk-title { font-size: 13px; font-weight: 650; color: var(--text); line-height: 1.35; }
+    .blk-sub { margin-top: 2px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .blk-head .btn { flex-shrink: 0; }
+    .sa-answer {
+      margin-top: 6px; font-size: 12.5px; line-height: 1.5; color: var(--text-2);
+      display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+    }
+    #sp-exp-list:empty::before { content: "No work experience saved yet."; }
+    #sp-sa-list:empty::before { content: "No saved answers yet."; }
+    #sp-exp-list:empty::before, #sp-sa-list:empty::before { display: block; font-size: 12.5px; color: var(--muted); }
+
+    /* Toast */
     .toast {
-      position: fixed; bottom: 12px; left: 12px; right: 12px; background: #0f766e; color: #ffffff;
-      padding: 8px 12px; border-radius: 8px; font-size: 11.5px; font-weight: 700; display: none; text-align: center;
-      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+      position: fixed; bottom: 14px; left: 14px; right: 14px; z-index: 10;
+      display: none;
+      padding: 10px 14px; border-radius: 12px;
+      background: #111827; color: #ffffff;
+      font-size: 12.5px; font-weight: 600; text-align: center;
+      box-shadow: var(--shadow-lg);
+      animation: spToastIn 0.2s var(--ease);
+    }
+    @keyframes spToastIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
     }
   </style>
 </head>
 <body>
   <div class="hdr">
     <div class="brand">
-      <div class="logo">J</div>
-      <div>
-        <div class="title">Jobify SidePanel</div>
-        <div class="sub">1-Click Autofill &amp; Quick-Copy</div>
+      <div class="logo" aria-hidden="true">J</div>
+      <div class="brand-text">
+        <div class="title">Jobify</div>
+        <div class="sub">Autofill &amp; quick copy</div>
       </div>
     </div>
-    <button class="btn hub" id="sp-hub">Hub ↗</button>
+    <button class="btn hub" id="sp-hub" title="Open Career Hub">
+      <span>Hub</span>
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
+    </button>
   </div>
 
-  <div class="section">
-    <div class="sec-title">Active Tab Actions</div>
-    <div style="display:flex;flex-direction:column;gap:6px;">
-      <button class="btn" id="sp-full-auto" style="width:100%;">
-        🚀 Tailor &amp; Auto-Apply
-      </button>
-      <div class="grid">
-        <button class="btn sec" id="sp-fill-only" style="width:100%;">⚡ Autofill Page</button>
-        <button class="btn sec" id="sp-fast-auto" style="width:100%;color:#0f766e;border-color:#99f6e4;">⚡ Fast Apply</button>
+  <main class="content">
+    <section class="section">
+      <div class="sec-head">
+        <div class="sec-title">Active tab</div>
+        <div class="sec-hint">Runs on the focused job tab</div>
       </div>
-      <div id="sp-live-status" style="font-size:11px;color:#0f766e;font-weight:700;min-height:14px;"></div>
-    </div>
-  </div>
+      <div class="actions">
+        <button class="btn hero" id="sp-full-auto">Tailor &amp; Auto-Apply</button>
+        <div class="grid">
+          <button class="btn sec" id="sp-fill-only">⚡ Autofill Page</button>
+          <button class="btn sec" id="sp-fast-auto">⚡ Fast Apply</button>
+        </div>
+        <div class="live-status" id="sp-live-status" role="status" aria-live="polite"></div>
+      </div>
+    </section>
 
-  <div class="section">
-    <div class="sec-title">Tap Any Field to Copy</div>
-    <div class="grid" id="sp-identity-grid"></div>
-  </div>
+    <section class="section">
+      <div class="sec-head">
+        <div class="sec-title">Tap a field to copy</div>
+      </div>
+      <div class="grid" id="sp-identity-grid"></div>
+    </section>
 
-  <div class="section">
-    <div class="sec-title">Work Experience Bullets</div>
-    <div id="sp-exp-list"></div>
-  </div>
+    <section class="section">
+      <div class="sec-head">
+        <div class="sec-title">Experience bullets</div>
+      </div>
+      <div id="sp-exp-list"></div>
+    </section>
 
-  <div class="section">
-    <div class="sec-title">Saved Common Answers</div>
-    <div id="sp-sa-list"></div>
-  </div>
+    <section class="section">
+      <div class="sec-head">
+        <div class="sec-title">Saved answers</div>
+      </div>
+      <div id="sp-sa-list"></div>
+    </section>
+  </main>
 
-  <div class="toast" id="sp-toast">Copied!</div>
+  <div class="toast" id="sp-toast" role="status" aria-live="polite">Copied!</div>
   <script type="module" src="sidepanel.js"></script>
 </body>
 </html>
