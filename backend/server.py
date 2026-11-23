@@ -2973,7 +2973,9 @@ def _fetch_dice_live(seq: int = 0) -> list:
                     if not val:
                         return ""
                     s = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m_u: chr(int(m_u.group(1), 16)), val)
-                    return html_lib.unescape(s).replace("\\/", "/").replace('\\"', '"').strip()
+                    s = html_lib.unescape(s).replace("\\/", "/").replace('\\"', '"').strip()
+                    # React Server Components escape a leading "$" as "$$" ("$$55 - $62 per hour").
+                    return s[1:] if s.startswith("$$") else s
 
                 title = _clean_rsc(t_m.group(1)) if t_m else ""
                 comp = _clean_rsc(c_m.group(1)) if c_m else "Dice Tech Partner"
