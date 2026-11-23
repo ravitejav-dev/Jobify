@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { classifySponsorship, hasExactPostingUrl, htmlToText, locationScope, makePostedAt } from "../extension/shared/jobs/normalize.js";
-import { parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseLeverList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
+import { parseAmazonList, parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseHimalayasList, parseJobicyList, parseLeverList, parseRemoteOkList, parseRemotiveList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseUsaJobsList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
 import { explainEmptyQuery, fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
 import { isAllowedSourceUrl, JOB_SOURCES } from "../extension/shared/jobs/registry.js";
@@ -314,3 +314,197 @@ test("scoreJob avoids bogus 100% scores, flags blockers before description loads
 });
 
 
+
+test("multi-employer boards keep each posting's employer, exact URL and US scope", async () => {
+  const [amazon] = parseAmazonList({ jobs: [{ id_icims: "10611673", title: "Software Development Engineer II", job_path: "/en/jobs/10611673/sde-ii", country_code: "USA", normalized_location: "Bellevue, Washington, USA", posted_date: "November 22, 2026", description: DESCRIPTION, job_schedule_type: "full-time" }] });
+  assert.equal(amazon.url, "https://www.amazon.jobs/en/jobs/10611673/sde-ii");
+  assert.equal(amazon.locationScope, "us");
+
+  const [remotive] = parseRemotiveList({ jobs: [{ id: 9, title: "Backend Engineer", company_name: "Acme Remote", url: "https://remotive.com/remote-jobs/software-development/backend-engineer-9", candidate_required_location: "USA, Canada", publication_date: "2026-11-17T10:00:00", description: `<p>${DESCRIPTION}</p>` }] });
+  assert.equal(remotive.company, "Acme Remote");
+  assert.equal(remotive.location, "Remote (United States, Canada)");
+  assert.equal(remotive.locationScope, "us");
+
+  const remoteOk = parseRemoteOkList([{ legal: "API terms" }, { id: "77", position: "Platform Engineer", company: "Beta", url: "https://remoteOK.com/remote-jobs/platform-engineer-beta-77", location: "Europe only", date: "2026-11-17T10:00:00+00:00" }]);
+  assert.equal(remoteOk.length, 1, "the legal notice is not a job");
+  assert.equal(remoteOk[0].url, "https://remoteok.com/remote-jobs/platform-engineer-beta-77");
+  assert.equal(remoteOk[0].locationScope, "non_us", "a Europe-only role is not offered as a US job");
+
+  const [himalayas] = parseHimalayasList({ jobs: [{ title: "ML Engineer", companyName: "Gamma", applicationLink: "https://himalayas.app/companies/gamma/jobs/ml-engineer", locationRestrictions: [], pubDate: 1795400000, minSalary: 150000, maxSalary: 180000, currency: "USD", salaryPeriod: "annual" }] });
+  assert.equal(himalayas.locationScope, "unknown", "worldwide remote is kept, not labeled US");
+  assert.equal(himalayas.compensation, "$150,000–$180,000 per year");
+
+  const [jobicy] = parseJobicyList({ jobs: [{ id: 5, jobTitle: "AI Engineer", companyName: "Delta", url: "https://jobicy.com/jobs/5-ai-engineer", jobGeo: "USA", pubDate: "2026-11-17T10:00:00+00:00" }] });
+  assert.equal(jobicy.location, "Remote (United States)");
+
+  const [federal] = parseUsaJobsList({ SearchResult: { SearchResultItems: [{ MatchedObjectDescriptor: { PositionID: "P1", PositionTitle: "IT Specialist", PositionURI: "https://www.usajobs.gov/job/812345678", OrganizationName: "NASA", PositionLocationDisplay: "Houston, Texas", PublicationStartDate: "2026-11-15", ApplicationCloseDate: "2099-01-01" } }] } });
+  assert.equal(federal.sourceJobId, "812345678");
+  assert.equal(federal.company, "NASA");
+  assert.equal(federal.closed, false);
+
+  const source = JOB_SOURCES.find((item) => item.type === "jobicy");
+  const feed = await refreshJobFeed({
+    sources: [source],
+    wait: noWait,
+    now: () => NOW,
+    fetchImpl: respond({ "jobicy.com": { jobs: [{ id: 5, jobTitle: "Software Engineer", companyName: "Delta", url: "https://jobicy.com/jobs/5-software-engineer", jobGeo: "USA", pubDate: "2026-11-17T10:00:00+00:00", jobDescription: DESCRIPTION }] } })
+  });
+  assert.equal(feed.jobs[0].company, "Delta", "the employer, not the board, is the company");
+  assert.equal(feed.jobs[0].ats, "Jobicy", "the board is credited as the source");
+  assert.ok(hasExactPostingUrl(feed.jobs[0]));
+});
+
+test("new source endpoints are allowlisted exactly, and nothing else on those hosts", () => {
+  assert.ok(isAllowedSourceUrl("https://www.amazon.jobs/en/search.json?base_query=software%20engineer"));
+  assert.ok(isAllowedSourceUrl("https://remotive.com/api/remote-jobs?category=software-dev&limit=100"));
+  assert.ok(isAllowedSourceUrl("https://himalayas.app/jobs/api/search?q=x&country=US"));
+  assert.equal(isAllowedSourceUrl("https://www.amazon.jobs/en/internal/jobs"), false);
+  assert.equal(isAllowedSourceUrl("https://remotive.com/admin"), false);
+  assert.equal(isAllowedSourceUrl("http://remoteok.com/api"), false);
+  const sourceFile = fs.readFileSync(path.join(ROOT, "backend/server.py"), "utf8");
+  for (const host of ["remotive.com", "remoteok.com", "jobicy.com", "www.amazon.jobs", "himalayas.app", "data.usajobs.gov"]) {
+    assert.ok(sourceFile.includes(`"${host}"`), `server.py allowlists ${host}`);
+  }
+});
+
+test("a 429 waits for the board's Retry-After before trying again", async () => {
+  const waits = [];
+  let calls = 0;
+  const payload = await fetchJson("https://boards-api.greenhouse.io/v1/boards/acme/jobs", {
+    wait: async (ms) => waits.push(ms),
+    fetchImpl: async () => (++calls === 1 ? new Response("{}", { status: 429, headers: { "Retry-After": "3" } }) : Response.json({ ok: true }))
+  });
+  assert.deepEqual(payload, { ok: true });
+  assert.deepEqual(waits, [3000]);
+});
+
+test("Remotive is read at most every six hours, and USAJobs stays off without a key", async () => {
+  const remotive = JOB_SOURCES.find((item) => item.type === "remotive");
+  const usajobs = JOB_SOURCES.find((item) => item.type === "usajobs");
+  let reads = 0;
+  const fetchImpl = async () => {
+    reads += 1;
+    return Response.json({ jobs: [{ id: 9, title: "Backend Engineer", company_name: "Acme Remote", url: "https://remotive.com/remote-jobs/software-development/backend-engineer-9", candidate_required_location: "USA", publication_date: "2026-11-17T10:00:00", description: DESCRIPTION }] });
+  };
+  const first = await refreshJobFeed({ sources: [remotive, usajobs], fetchImpl, wait: noWait, now: () => NOW });
+  assert.equal(reads, 1, "USAJobs made no request without a key");
+  assert.equal(first.health.find((h) => h.sourceId === usajobs.id).status, "disabled");
+  const second = await refreshJobFeed({ sources: [remotive], previous: first, fetchImpl, wait: noWait, now: () => new Date(NOW.getTime() + 60 * 60000) });
+  assert.equal(reads, 1, "an hour later the last Remotive read is reused");
+  assert.equal(second.jobs.length, 1);
+  await refreshJobFeed({ sources: [remotive], previous: second, fetchImpl, wait: noWait, now: () => new Date(NOW.getTime() + 7 * 60 * 60000) });
+  assert.equal(reads, 2, "after six hours Remotive is read again");
+});
+
+test("a first load streams partial feeds, and a partial feed is never treated as fresh", async () => {
+  const beta = { id: "greenhouse:beta", type: "greenhouse", slug: "beta", company: "Beta" };
+  const betaPayload = { jobs: [{ ...greenhousePayload.jobs[0], id: 12, absolute_url: "https://job-boards.greenhouse.io/beta/jobs/12" }] };
+  const fetchImpl = respond({ "/acme/jobs?content=false": greenhousePayload, "/beta/jobs?content=false": betaPayload, "/jobs/11": { content: DESCRIPTION }, "/jobs/12": { content: DESCRIPTION } });
+  const partials = [];
+  const full = await refreshJobFeed({ sources: [gh, beta], concurrency: 1, partialEveryMs: 0, wait: noWait, now: () => NOW, fetchImpl, onPartial: (feed) => partials.push(feed) });
+  assert.equal(partials.length, 1, "one partial after the first of two sources, none after the last");
+  assert.equal(partials[0].partial, true);
+  assert.deepEqual(partials[0].progress, { completed: 1, total: 2 });
+  assert.deepEqual(partials[0].health.map((h) => h.sourceId), ["greenhouse:acme"]);
+  assert.equal(full.partial, undefined, "the finished feed is not marked partial");
+  assert.equal(full.jobs.length, 2);
+
+  resetJobFeedForTests();
+  const seen = [];
+  await getJobFeed({ forceRefresh: true, sources: [gh, beta], concurrency: 1, partialEveryMs: 0, wait: noWait, fetchImpl, onPartial: (feed) => seen.push(feed) });
+  assert.equal(seen.length, 1, "the store forwards partials on a first fill");
+  // A refresh cut short leaves the partial feed cached; the next read must refresh it.
+  resetJobFeedForTests();
+  let lists = 0;
+  let release;
+  const held = new Promise((r) => { release = () => r(Response.json(betaPayload)); });
+  const hang = () => held;
+  const counting = async (url, init) => (String(url).includes("/beta/") ? hang() : (String(url).includes("content=false") && lists++, fetchImpl(url, init)));
+  const cut = getJobFeed({ forceRefresh: true, sources: [gh, beta], concurrency: 1, partialEveryMs: 0, wait: noWait, timeoutMs: 60000, fetchImpl: counting });
+  await new Promise((r) => setTimeout(r, 50));
+  const during = await getJobFeed({ sources: [gh, beta], fetchImpl: counting, wait: noWait });
+  assert.equal(during.feed.partial, true, "readers see the partial feed while the first load runs");
+  assert.equal(during.stale, true, "a partial feed is stale, never fresh");
+  assert.equal(during.refreshing, true);
+  assert.equal(lists, 1, "no second refresh starts while one is running");
+  release();
+  const finished = await cut;
+  assert.equal(finished.feed.partial, undefined, "the finished first load replaces the partial feed");
+  resetJobFeedForTests();
+});
+
+test("Greenhouse descriptions are reused while a posting is unedited, and refetched once it changes", async () => {
+  const sponsorText = `${DESCRIPTION} We sponsor H-1B visas for this role.`;
+  const posting = (updated) => ({ jobs: [{ ...greenhousePayload.jobs[0], updated_at: updated }] });
+  let details = 0;
+  const routes = (updated, content) => respond({ "/jobs?content=false": posting(updated), "/jobs/11": () => { details++; return { content }; } });
+  const first = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl: routes("2026-11-17T09:00:00Z", sponsorText) });
+  assert.equal(details, 1);
+  assert.equal(first.jobs[0].sourceUpdatedAt, "2026-11-17T09:00:00Z");
+  assert.equal(first.jobs[0].sponsorship.status, "sponsors");
+
+  const later = () => new Date("2026-11-18T14:00:00Z");
+  const second = await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: later, fetchImpl: routes("2026-11-17T09:00:00Z", "should not be read") });
+  assert.equal(details, 1, "an unedited posting is not fetched again");
+  assert.equal(second.health[0].detailsReused, 1);
+  assert.equal(second.jobs[0].description, first.jobs[0].description);
+  assert.equal(second.jobs[0].sponsorship.status, "sponsors", "sponsorship read from the full text carries over");
+  assert.equal(second.jobs[0].descriptionStatus, "full");
+
+  const edited = await refreshJobFeed({ sources: [gh], previous: second, wait: noWait, now: later, fetchImpl: routes("2026-11-18T13:00:00Z", `${DESCRIPTION} We are unable to sponsor visas.`) });
+  assert.equal(details, 2, "an edited posting is fetched again");
+  assert.equal(edited.health[0].detailsReused, 0);
+  assert.equal(edited.jobs[0].sponsorship.status, "does_not_sponsor");
+});
+
+test("a bot-protection challenge is reported as such and never retried", async () => {
+  let calls = 0;
+  const challenged = async () => { calls++; return new Response("<html>challenge</html>", { status: 429, headers: { "cf-mitigated": "challenge", "content-type": "text/html" } }); };
+  const result = await fetchSource(workday, { wait: noWait, fetchImpl: challenged });
+  assert.equal(calls, 1, "one request, no retries against a challenge");
+  assert.equal(result.health.status, "failed");
+  assert.equal(result.health.lastError.type, "bot_check");
+  assert.match(result.health.lastError.message, /bot protection/);
+});
+
+test("a board's first read fetches 8 descriptions, and the next refresh fills in the rest", async () => {
+  const jobs = Array.from({ length: 20 }, (_, i) => ({ ...greenhousePayload.jobs[0], id: 100 + i, title: `Software Engineer ${i}`, absolute_url: `https://job-boards.greenhouse.io/acme/jobs/${100 + i}` }));
+  let details = 0;
+  const fetchImpl = respond({ "/jobs?content=false": { jobs }, "/jobs/1": () => { details++; return { content: DESCRIPTION }; } });
+  const first = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl });
+  assert.equal(details, 8);
+  assert.equal(first.jobs.filter((j) => j.descriptionStatus === "full").length, 8);
+  assert.equal(first.jobs.length, 20, "jobs without a description are still listed");
+  details = 0;
+  const second = await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: () => NOW, fetchImpl });
+  assert.equal(details, 12, "only the 12 undescribed postings are fetched");
+  assert.equal(second.health[0].detailsReused, 8);
+  assert.equal(second.jobs.filter((j) => j.descriptionStatus === "full").length, 20);
+});
+
+test("sources are fetched round-robin across types, and the feed keeps the list order", async () => {
+  const beta = { id: "greenhouse:beta", type: "greenhouse", slug: "beta", company: "Beta" };
+  const seen = [];
+  const fetchImpl = async (url) => {
+    const host = new URL(url).hostname;
+    if (String(url).includes("content=false") || host === "api.lever.co") seen.push(host === "api.lever.co" ? "lever" : String(url).includes("/beta/") ? "beta" : "acme");
+    return Response.json(host === "api.lever.co" ? [] : { jobs: [] });
+  };
+  const feed = await refreshJobFeed({ sources: [gh, beta, lever], concurrency: 1, wait: noWait, now: () => NOW, fetchImpl });
+  assert.deepEqual(seen, ["acme", "lever", "beta"], "the Lever board is not queued behind every Greenhouse board");
+  assert.deepEqual(feed.health.map((h) => h.sourceId), ["greenhouse:acme", "greenhouse:beta", "lever:acme"]);
+});
+
+test("each refresh adds at most 12 new descriptions per board, up to the 24 most recent postings", async () => {
+  const jobs = Array.from({ length: 40 }, (_, i) => ({ ...greenhousePayload.jobs[0], id: 200 + i, title: `Software Engineer ${i}`, absolute_url: `https://job-boards.greenhouse.io/acme/jobs/${200 + i}` }));
+  let details = 0;
+  const fetchImpl = respond({ "/jobs?content=false": { jobs }, "/jobs/2": () => { details++; return { content: DESCRIPTION }; } });
+  const counts = [];
+  let feed = null;
+  for (let round = 0; round < 4; round++) {
+    details = 0;
+    feed = await refreshJobFeed({ sources: [gh], previous: feed, wait: noWait, now: () => NOW, fetchImpl });
+    counts.push([details, feed.jobs.filter((j) => j.descriptionStatus === "full").length]);
+  }
+  assert.deepEqual(counts, [[8, 8], [12, 20], [4, 24], [0, 24]]);
+});

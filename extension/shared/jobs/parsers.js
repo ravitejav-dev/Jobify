@@ -135,3 +135,135 @@ export function parseWorkdayDetail(payload) {
 function humanType(value = "") {
   return String(value).replace(/([a-z])([A-Z])/g, "$1-$2");
 }
+
+// Remote boards list jobs from many employers, so each posting carries its own company.
+// A posting open to the US, or worldwide, is kept; one limited to other countries is not.
+function remoteScope(regions) {
+  const list = (Array.isArray(regions) ? regions : String(regions || "").split(/[,;/|]+/)).map((r) => String(r).trim()).filter(Boolean);
+  if (!list.length) return "unknown";
+  if (list.some((r) => /^(us|usa|u\.s\.a?\.?|united states(?: of america)?|americas?|north america|us only|usa only)$|\b(usa|united states|north america|americas)\b|\bus only\b|\bus timezones?\b/i.test(r))) return "us";
+  if (list.some((r) => /worldwide|anywhere|global|remote$/i.test(r))) return "unknown";
+  return "non_us";
+}
+
+function remoteLocation(regions) {
+  const list = (Array.isArray(regions) ? regions : [regions]).map((r) => String(r || "").trim()).filter(Boolean);
+  if (!list.length) return "Remote (anywhere)";
+  const isUs = (r) => /^(united states(?: of america)?|u\.?s\.?a?\.?|us only|usa only)$/i.test(r);
+  const usFirst = list.some(isUs) ? ["United States"] : [];
+  const shown = [...new Set([...usFirst, ...list.filter((r) => !isUs(r))])];
+  return `Remote (${shown.length > 3 ? `${shown.slice(0, 3).join(", ")} +${shown.length - 3} more` : shown.join(", ")})`;
+}
+
+function salaryRange(min, max, currency = "USD", period = "") {
+  const lo = Number(min) || 0;
+  const hi = Number(max) || 0;
+  if (!lo && !hi) return "";
+  const fmt = (n) => `${currency === "USD" ? "$" : `${currency} `}${Math.round(n).toLocaleString("en-US")}`;
+  const span = lo && hi && lo !== hi ? `${fmt(lo)}–${fmt(hi)}` : fmt(lo || hi);
+  return period ? `${span} ${String(period).replace(/^yearly|annual$/i, "per year")}` : span;
+}
+
+export function parseAmazonList(payload) {
+  return expectArray(payload?.jobs, "Amazon jobs").filter((j) => j?.id_icims && j?.title && j?.job_path).map((j) => ({
+    sourceJobId: String(j.id_icims),
+    title: decodeEntities(j.title),
+    url: `https://www.amazon.jobs${j.job_path}`,
+    location: j.normalized_location || j.location || "",
+    locationScope: j.country_code ? locationScope("", j.country_code) : locationScope(j.location || ""),
+    employmentType: j.job_schedule_type ? humanType(String(j.job_schedule_type).replace(/-/g, " ")) : "",
+    posted: { published: j.posted_date },
+    descriptionText: [j.description, j.basic_qualifications && `Basic qualifications\n${j.basic_qualifications}`, j.preferred_qualifications && `Preferred qualifications\n${j.preferred_qualifications}`]
+      .filter(Boolean)
+      .map((part) => htmlToText(part))
+      .join("\n\n")
+  }));
+}
+
+export function parseRemotiveList(payload) {
+  return expectArray(payload?.jobs, "Remotive jobs").filter((j) => j?.id && j?.title && j?.url).map((j) => ({
+    sourceJobId: String(j.id),
+    title: decodeEntities(j.title),
+    company: decodeEntities(j.company_name || ""),
+    url: j.url,
+    location: remoteLocation(String(j.candidate_required_location || "").split(/,\s*/)),
+    locationScope: remoteScope(j.candidate_required_location),
+    workMode: "Remote",
+    employmentType: humanType(String(j.job_type || "").replace(/_/g, " ")),
+    posted: { published: j.publication_date ? `${j.publication_date}Z`.replace(/Z+$/, "Z") : null },
+    compensation: String(j.salary || "").trim(),
+    descriptionText: htmlToText(j.description || "")
+  }));
+}
+
+export function parseRemoteOkList(payload) {
+  // The first element is RemoteOK's legal notice, not a job.
+  return expectArray(payload, "Remote OK jobs").filter((j) => j?.id && j?.position && j?.url).map((j) => ({
+    sourceJobId: String(j.id),
+    title: decodeEntities(j.position),
+    company: decodeEntities(j.company || ""),
+    url: String(j.url).replace(/^https:\/\/remoteOK\.com/i, "https://remoteok.com"),
+    location: remoteLocation(String(j.location || "").split(/,\s*/)),
+    locationScope: remoteScope(j.location),
+    workMode: "Remote",
+    posted: { published: j.date || (j.epoch ? j.epoch * 1000 : null) },
+    compensation: salaryRange(j.salary_min, j.salary_max, "USD", "per year"),
+    descriptionText: htmlToText(j.description || "")
+  }));
+}
+
+export function parseHimalayasList(payload) {
+  return expectArray(payload?.jobs, "Himalayas jobs").filter((j) => j?.title && (j?.applicationLink || j?.guid)).map((j) => {
+    const url = j.applicationLink || j.guid;
+    return {
+      sourceJobId: String(url).replace(/\/+$/, "").split("/").pop(),
+      title: decodeEntities(j.title),
+      company: decodeEntities(j.companyName || ""),
+      url,
+      location: remoteLocation(j.locationRestrictions || []),
+      locationScope: remoteScope(j.locationRestrictions || []),
+      workMode: "Remote",
+      employmentType: j.employmentType || "",
+      posted: { published: j.pubDate ? j.pubDate * 1000 : null },
+      compensation: salaryRange(j.minSalary, j.maxSalary, j.currency || "USD", j.salaryPeriod === "annual" ? "per year" : j.salaryPeriod || ""),
+      descriptionText: htmlToText(j.description || "")
+    };
+  });
+}
+
+export function parseJobicyList(payload) {
+  return expectArray(payload?.jobs, "Jobicy jobs").filter((j) => j?.id && j?.jobTitle && j?.url).map((j) => ({
+    sourceJobId: String(j.id),
+    title: decodeEntities(j.jobTitle),
+    company: decodeEntities(j.companyName || ""),
+    url: j.url,
+    location: remoteLocation(String(j.jobGeo || "").split(/,\s*/)),
+    locationScope: remoteScope(j.jobGeo),
+    workMode: "Remote",
+    employmentType: (Array.isArray(j.jobType) ? j.jobType : [j.jobType]).filter(Boolean).join(", "),
+    posted: { published: j.pubDate },
+    compensation: salaryRange(j.salaryMin ?? j.annualSalaryMin, j.salaryMax ?? j.annualSalaryMax, j.salaryCurrency || "USD", j.salaryPeriod === "yearly" ? "per year" : j.salaryPeriod || ""),
+    descriptionText: htmlToText(j.jobDescription || "")
+  }));
+}
+
+export function parseUsaJobsList(payload) {
+  const items = expectArray(payload?.SearchResult?.SearchResultItems, "USAJobs results");
+  return items.map((item) => item?.MatchedObjectDescriptor).filter((d) => d?.PositionID && d?.PositionTitle && d?.PositionURI).map((d) => {
+    const pay = d.PositionRemuneration?.[0];
+    const details = d.UserArea?.Details || {};
+    return {
+      sourceJobId: String(d.PositionURI).split("/").filter(Boolean).pop(),
+      title: decodeEntities(d.PositionTitle),
+      company: decodeEntities(d.OrganizationName || d.DepartmentName || "US Government"),
+      url: d.PositionURI,
+      location: d.PositionLocationDisplay || "",
+      locationScope: "us",
+      employmentType: (d.PositionSchedule || []).map((s) => s?.Name).filter(Boolean).join(", "),
+      posted: { published: d.PublicationStartDate },
+      closed: d.ApplicationCloseDate ? new Date(d.ApplicationCloseDate).getTime() < Date.now() : false,
+      compensation: pay ? salaryRange(pay.MinimumRange, pay.MaximumRange, "USD", pay.Description || "") : "",
+      descriptionText: [d.QualificationSummary, details.JobSummary, ...(details.MajorDuties || [])].filter(Boolean).map((t) => htmlToText(String(t))).join("\n\n")
+    };
+  });
+}

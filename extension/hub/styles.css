@@ -56,6 +56,15 @@ main { width: min(100%, 1540px); margin: 0 auto; padding: clamp(16px, 2.2vw, 26p
 .btn.primary:hover { background: var(--jf-accent-hover); }
 .btn.active-filter-btn { background: var(--jf-accent-soft); border-color: var(--jf-accent); color: var(--jf-accent); }
 .btn:disabled { cursor: not-allowed; opacity: .5; }
+.btn.state-btn { cursor: default; border-color: transparent; }
+a.btn.state-btn { cursor: pointer; }
+.btn.state-btn.ok { background: var(--jf-ok-soft); color: var(--jf-ok); }
+.btn.state-btn.info { background: var(--jf-info-soft); color: var(--jf-info); }
+.btn.state-btn.warn { background: var(--jf-warn-soft); color: var(--jf-warn); }
+.btn.state-btn:active { transform: none; }
+.spin-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: jf-pulse 1.2s ease-in-out infinite; }
+@keyframes jf-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .spin-dot { animation: none; } }
 .icon-btn { display: inline-grid; place-items: center; width: 38px; height: 38px; flex: none; text-decoration: none; }
 .icon-btn.small { width: 30px; height: 30px; border-radius: 7px; }
 .icon-btn[aria-pressed="true"] { color: var(--jf-accent); background: var(--jf-accent-soft); border-color: transparent; }

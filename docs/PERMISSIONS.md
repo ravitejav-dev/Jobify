@@ -10,4 +10,4 @@
 | `alarms` | Runs the user-configured queue schedule |
 | `contentSettings` | Allows sign-in and apply popups only on supported ATS hosts and approved sites |
 
-Host access covers supported ATS and first-party sign-in hosts, the public job APIs, Gemini, and localhost. Other sites use `optional_host_permissions`, so access is requested per site. `notifications`, `clipboardWrite`, `<all_urls>` and `web_accessible_resources` were removed.
+Host access covers supported ATS and first-party sign-in hosts, the public job APIs, Gemini, and localhost. The public job APIs are the ATS board APIs (Greenhouse, Ashby, Lever, SmartRecruiters, Workday), Amazon's career search, the Remotive, Remote OK, Himalayas and Jobicy remote boards, and USAJobs (read only when a key is saved). The feed only reads them; nothing is posted. Other sites use `optional_host_permissions`, so access is requested per site. `notifications`, `clipboardWrite`, `<all_urls>` and `web_accessible_resources` were removed.

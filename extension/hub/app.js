@@ -77,6 +77,7 @@ const state = {
   hiddenIds: new Set(userLists.hiddenIds || []),
   customSources: userLists.customSources || [],
   newJobIds: new Set(),
+  launching: new Map(),
   selectedId: null,
   mobileDetailOpen: false,
   detailTab: "overview",
@@ -278,6 +279,27 @@ function holdLabel(app) {
   return HOLD_TEXT[app.holdReason] || (app.holdReason ? String(app.holdReason).replace(/_/g, " ") : "");
 }
 
+// The card's main button follows the job's tracked application: Apply -> In flight -> Needs you / Applied.
+// A job launched from this page counts as in flight until the extension's record moves past that launch.
+const LAUNCH_GRACE_MS = 5 * 60 * 1000;
+function launchPending(job, tracked) {
+  const at = state.launching.get(job.id);
+  if (!at) return false;
+  const updated = Date.parse(tracked?.updatedAt || tracked?.createdAt || "") || 0;
+  if (Date.now() - at > LAUNCH_GRACE_MS || updated >= at) { state.launching.delete(job.id); return false; }
+  return true;
+}
+function applyButton(job, tracked, excl, blocker, autoNow) {
+  const status = tracked ? statusOf(tracked) : "";
+  const label = `${esc(job.title)} at ${esc(job.company)}`;
+  if (status === "Submitted" || excl.reason === "applied") return `<span class="btn small state-btn ok" aria-label="Applied to ${label}">${icon("check", 14)}Applied</span>`;
+  if (status === "In Flight" || launchPending(job, tracked)) return `<span class="btn small state-btn info" aria-label="${label} is in flight"><i class="spin-dot" aria-hidden="true"></i>In flight</span>`;
+  if (status === "Needs You") return `<a class="btn small state-btn warn" href="#/review/${encodeURIComponent(job.id)}" title="${esc(holdLabel(tracked) || "Waiting on you before final submit")}">${icon("alert", 14)}Needs you</a>`;
+  const retry = status === "Failed";
+  const title = blocker || (state.connected ? (autoNow ? "Auto-apply with every check" : "Prepare in dry run") : "Connect the extension first");
+  return `<button class="btn small dark" data-prepare="${esc(job.id)}" ${blocker || !state.connected ? "disabled" : ""} title="${esc(title)}">${retry ? "Retry" : "Apply"}</button>`;
+}
+
 function jobCard(job) {
   const saved = state.savedJobs.includes(job.id);
   const tracked = appFor(job);
@@ -295,7 +317,7 @@ function jobCard(job) {
       ${blocker ? `<p class="jblock">${icon("alert", 13)}${esc(blocker)}</p>` : `<p class="jstatus">${sponsorshipBadge(job)}${excl.excluded ? badge(excl.reason === "applied" ? "Already applied" : excl.reason === "skipped" ? "Skipped" : "Hidden", "warn") : tracked ? pill(statusOf(tracked)) : ""}${job.staleSince ? badge("Stale", "warn") : ""}</p>`}
       <div class="jcard-tools"><button data-save="${esc(job.id)}" aria-pressed="${saved}">${icon("bookmark", 14)}${saved ? "Saved" : "Save"}</button><button data-open="${esc(job.id)}">${icon("review", 14)}Details</button>${excl.reason === "applied" ? "" : `<button data-mark-applied="${esc(job.id)}">${icon("check", 14)}Applied</button>`}</div>
     </div>
-    <div class="jcard-foot">${avatar(job.company, "sm")}<strong>${esc(job.company)}</strong><span class="spacer"></span><a class="icon-btn small open-post" href="${esc(job.url)}" target="_blank" rel="noreferrer" aria-label="Open the original ${esc(job.company)} posting" title="Open original posting">${icon("external", 15)}</a><button class="btn small ghosted" data-hide-job="${esc(job.id)}">Pass</button><button class="btn small dark" data-prepare="${esc(job.id)}" ${blocker || !state.connected ? "disabled" : ""} title="${esc(blocker || (state.connected ? (autoNow ? "Auto-apply with every check" : "Prepare in dry run") : "Connect the extension first"))}">Apply</button></div>
+    <div class="jcard-foot">${avatar(job.company, "sm")}<strong>${esc(job.company)}</strong><span class="spacer"></span><a class="icon-btn small open-post" href="${esc(job.url)}" target="_blank" rel="noreferrer" aria-label="Open the original ${esc(job.company)} posting" title="Open original posting">${icon("external", 15)}</a><button class="btn small ghosted" data-hide-job="${esc(job.id)}">Pass</button>${applyButton(job, tracked, excl, blocker, autoNow)}</div>
   </article>`;
 }
 
@@ -313,7 +335,7 @@ function filterBar() {
   const changed = (key) => (Array.isArray(DEFAULT_FILTERS[key]) ? (f[key] || []).length > 0 : String(f[key]) !== String(DEFAULT_FILTERS[key]));
   const companies = [...new Set((state.feed?.jobs || []).map((job) => job.company))].sort();
   const anyActive = ["maxHoursAgo", "workMode", "sponsorship", "platform", "experienceRange", "degreeLevel", "exclude", "locations", "companies", "roles", "query"].some(changed);
-  const searchLinks = externalSearchLinks(f.query).map((item) => `<a class="opt link-opt" href="${esc(item.url)}" target="_blank" rel="noreferrer" aria-label="Search ${esc(item.label)} in a new tab">${icon("external", 13)}${esc(item.label)}</a>`).join("");
+  const searchLinks = externalSearchLinks(f.query, { workMode: f.workMode, maxHoursAgo: f.maxHoursAgo, location: (f.locations || [])[0] || "" }).map((item) => `<a class="opt link-opt" href="${esc(item.url)}" target="_blank" rel="noreferrer" aria-label="Search ${esc(item.label)} in a new tab">${icon("external", 13)}${esc(item.label)}</a>`).join("");
   return `<div class="filterbar">
     <div class="searchbox"><select aria-label="Search in" data-scope>${[["title", "Title"], ["company", "Company"], ["anywhere", "Anywhere"]].map(([v, l]) => `<option value="${v}" ${f.scope === v ? "selected" : ""}>${l}</option>`).join("")}</select>${icon("search", 18)}<input id="job-search" value="${esc(f.query)}" placeholder="Search by title or keyword" aria-label="Search jobs"></div>
     <div class="excludes"><span>Exclude</span>${(f.exclude || []).map((word) => `<button class="tag" data-unexclude="${esc(word)}" aria-label="Stop excluding ${esc(word)}">${esc(word)}${icon("close", 11)}</button>`).join("")}<input id="exclude-input" placeholder="Add a word, then press Enter" aria-label="Exclude jobs containing a word"></div>
@@ -326,7 +348,7 @@ function filterBar() {
       ${chip("experienceRange", "Max experience", changed("experienceRange"), radios("experienceRange", [["ALL", "Any"], ["0-1", "Up to 1 year"], ["2-3", "Up to 3 years"], ["4-6", "Up to 6 years"]]))}
       <button class="fchip toggle ${f.sponsorship === "not_blocked" ? "on" : ""}" data-toggle-visa aria-pressed="${f.sponsorship === "not_blocked"}">${f.sponsorship === "not_blocked" ? icon("check", 13) : ""}Open to visa holders</button>
       ${chip("roles", "Role", changed("roles"), checks("roles", Object.keys(ROLE_GROUPS)), (f.roles || []).length)}
-      ${chip("platform", "Source", changed("platform"), radios("platform", [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"]]))}
+      ${chip("platform", "Source", changed("platform"), radios("platform", [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"]]))}
       ${chip("sortBy", "Sort", f.sortBy !== "newest", radios("sortBy", [["newest", "Newest first"], ["match", "Best match"]]))}
       ${searchLinks ? chip("external", "Other boards", false, searchLinks) : ""}
       <span class="chip-tools">${anyActive ? `<button class="link-btn" data-action="clear-filters">${icon("close", 12)}Clear</button>` : ""}<button class="link-btn ${f.onlySaved ? "on" : ""}" data-quick="onlySaved" aria-pressed="${f.onlySaved}">${icon("bookmark", 14)}Saved <b>${state.savedJobs.length}</b></button><button class="link-btn ${f.hideApplied ? "on" : ""}" data-quick="hideApplied" aria-pressed="${f.hideApplied}">${icon("eyeOff", 14)}Hide applied</button></span>
@@ -723,7 +745,7 @@ const views = {
         <button class="btn small primary" type="submit">${icon("plus", 14)}Add company board</button>
       </form>` : ""}
       ${state.customSources.length && IN_EXTENSION ? `<div class="saved-row">${state.customSources.map((s) => `<button class="chip" data-remove-source="${esc(s.id)}">${esc(s.company)} (${esc(s.type)}) ×</button>`).join("")}</div>` : ""}
-      <div class="table-wrap" tabindex="0" aria-label="Source health table"><table><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Jobs</th><th>Latency</th><th>Last error</th></tr></thead><tbody>${health.map((item) => `<tr><td><span class="cell-co">${avatar(item.company, "sm")}<span><strong>${esc(item.company)}</strong><small>${esc(item.source)}</small></span></span></td><td>${pill(item.status === "ok" ? "Submitted" : item.status === "empty" ? "Needs You" : "Failed").replace(/Submitted|Needs You|Failed/, item.status)}</td><td>${esc(when(item.lastSuccessAt))}</td><td>${item.jobCount}</td><td>${(item.latencyMs / 1000).toFixed(1)}s</td><td>${esc(item.lastError ? `${item.lastError.type}: ${item.lastError.message}` : "None")}</td></tr>`).join("")}</tbody></table>${health.length ? "" : skeleton()}</div>`;
+      <div class="table-wrap" tabindex="0" aria-label="Source health table"><table><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Jobs</th><th>Latency</th><th>Last error</th></tr></thead><tbody>${health.map((item) => `<tr><td><span class="cell-co">${avatar(item.company, "sm")}<span><strong>${esc(item.company)}</strong><small>${esc(item.source)}</small></span></span></td><td>${pill(item.status === "ok" ? "Submitted" : item.status === "empty" || item.status === "disabled" ? "Needs You" : "Failed").replace(/Submitted|Needs You|Failed/, item.status === "disabled" ? "off" : item.status)}</td><td>${esc(when(item.lastSuccessAt))}</td><td>${item.jobCount}</td><td>${(item.latencyMs / 1000).toFixed(1)}s</td><td>${esc(item.lastError ? `${item.lastError.type}: ${item.lastError.message}` : "None")}</td></tr>`).join("")}</tbody></table>${health.length ? "" : skeleton()}</div>`;
   },
   portals() {
     const head = pageHead("Connected portals", "Every company career site Jobify has applied through, and whether you're signed in there.");
@@ -880,7 +902,7 @@ async function refreshFeed() {
   state.feedError = "";
   const totalSources = JOB_SOURCES.length + (IN_EXTENSION ? state.customSources.length : 0);
   state.progress = { completed: 0, total: totalSources };
-  const prevIds = new Set((state.feed?.jobs || []).map((j) => j.id));
+  const prevIds = new Set(state.feed?.partial ? [] : (state.feed?.jobs || []).map((j) => j.id));
   render({ preserveFocus: true });
   try {
     const freshFeed = await loadLiveFeed(state.feed, (progress) => {
@@ -889,7 +911,12 @@ async function refreshFeed() {
       if (bar) bar.style.width = `${Math.round((progress.completed / Math.max(1, progress.total)) * 100)}%`;
       const caption = $(".progress-caption");
       if (caption) caption.textContent = `Checked ${progress.completed} of ${progress.total} live company boards`;
-    }, state.customSources);
+    }, state.customSources, (partial) => {
+      // First load only: show jobs from the boards that have answered so far.
+      if (state.feed?.jobs?.length && !state.feed.partial) return;
+      state.feed = partial;
+      render({ preserveFocus: true });
+    });
     state.feed = freshFeed;
     if (prevIds.size > 0) {
       state.newJobIds = new Set(freshFeed.jobs.filter((j) => !prevIds.has(j.id)).map((j) => j.id));
@@ -1123,6 +1150,7 @@ async function prepareJobs(ids) {
     if (!job || job.match.blockers.length) continue;
     const response = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url: job.url, options: { tailorResume: true, autoSubmit, jobMeta: { company: job.company, title: job.title, location: job.location, ats: job.ats, url: job.url, description: job.description, matchScore: job.matchScore ?? null } } }, 8000);
     if (!response?.ok) throw new Error(response?.error || "The extension could not start this job.");
+    state.launching.set(job.id, Date.now());
     queued++;
   }
   toast(`${plural(queued, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}. Track progress in Tracker.`);

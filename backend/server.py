@@ -11,6 +11,7 @@ from __future__ import annotations  # keeps `str | None` hints working on Python
 import base64
 import email
 import email.utils
+import http.client
 import imaplib
 import json
 import os
@@ -2568,8 +2569,21 @@ def is_allowed_source_url(raw_url: str) -> bool:
     parsed = urllib.parse.urlsplit(raw_url)
     if parsed.scheme != "https" or parsed.username or parsed.password:
         return False
+    # Keep in step with isAllowedSourceUrl in extension/shared/jobs/registry.js.
+    fixed_paths = {
+        "remotive": ("remotive.com", "/api/remote-jobs"),
+        "remoteok": ("remoteok.com", "/api"),
+        "jobicy": ("jobicy.com", "/api/v2/remote-jobs"),
+        "amazon": ("www.amazon.jobs", "/en/search.json"),
+        "himalayas": ("himalayas.app", "/jobs/api/search"),
+        "usajobs": ("data.usajobs.gov", "/api/search"),
+    }
     for source in JOB_SOURCES:
-        kind, slug = source["type"], source["slug"]
+        kind, slug = source["type"], source.get("slug", "")
+        if kind in fixed_paths:
+            if (parsed.netloc, parsed.path) == fixed_paths[kind]:
+                return True
+            continue
         if kind == "greenhouse" and parsed.netloc == "boards-api.greenhouse.io" and parsed.path.startswith(f"/v1/boards/{slug}/"):
             return True
         if kind == "ashby" and parsed.netloc == "api.ashbyhq.com" and parsed.path == f"/posting-api/job-board/{slug}":
@@ -2583,10 +2597,66 @@ def is_allowed_source_url(raw_url: str) -> bool:
     return False
 
 
+# Idle keep-alive connections per board host. Each request runs on its own thread, so the pool
+# is shared under a lock; reusing a TLS connection roughly halves a proxied board request.
+_PROXY_POOL: dict[str, list[tuple[http.client.HTTPSConnection, float]]] = {}
+_PROXY_POOL_LOCK = threading.Lock()
+_PROXY_POOL_MAX_IDLE = 8
+_PROXY_POOL_IDLE_SECONDS = 15  # boards may drop idle connections silently; never reuse old ones
+
+
+def _pooled_request(raw_url: str, body: bytes | None, headers: dict) -> tuple[int, bytes] | None:
+    """Sends the request over a pooled connection. Returns None for a redirect, so the caller
+    can let urllib follow it."""
+    parts = urllib.parse.urlsplit(raw_url)
+    if parts.scheme != "https" or not parts.hostname:
+        return None
+    host = parts.netloc
+    target = parts.path + (f"?{parts.query}" if parts.query else "")
+    method = "POST" if body is not None else "GET"
+    for attempt in range(2):
+        conn = None
+        with _PROXY_POOL_LOCK:
+            idle = _PROXY_POOL.get(host) or []
+            while idle and conn is None:
+                candidate, last_used = idle.pop()
+                if time.monotonic() - last_used <= _PROXY_POOL_IDLE_SECONDS:
+                    conn = candidate
+                else:
+                    candidate.close()
+        reused = conn is not None
+        conn = conn or http.client.HTTPSConnection(host, timeout=12)
+        try:
+            conn.request(method, target, body=body, headers=headers)
+            response = conn.getresponse()
+            data = response.read()
+        except (http.client.HTTPException, ConnectionError, OSError):
+            conn.close()
+            if reused and attempt == 0:
+                continue  # the board closed an idle connection; try once on a fresh one
+            raise
+        if response.will_close:
+            conn.close()
+        else:
+            with _PROXY_POOL_LOCK:
+                idle = _PROXY_POOL.setdefault(host, [])
+                if len(idle) < _PROXY_POOL_MAX_IDLE:
+                    idle.append((conn, time.monotonic()))
+                else:
+                    conn.close()
+        if 300 <= response.status < 400:
+            return None
+        return response.status, data if response.status < 400 else data[:2000]
+    return None
+
+
 def proxy_source_request(raw_url: str, body: bytes | None = None) -> tuple[int, bytes]:
     headers = {"Accept": "application/json", "Cache-Control": "no-cache", "Pragma": "no-cache", "User-Agent": "JobifyLocal/2.0"}
     if body is not None:
         headers["Content-Type"] = "application/json"
+    pooled = _pooled_request(raw_url, body, headers)
+    if pooled is not None:
+        return pooled
     request = urllib.request.Request(raw_url, data=body, headers=headers, method="POST" if body is not None else "GET")
     try:
         with urllib.request.urlopen(request, timeout=12) as response:

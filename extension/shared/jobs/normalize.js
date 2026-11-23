@@ -147,7 +147,8 @@ export function buildJob(raw, source, fetchedAt) {
     url: String(raw.url || "").replace(/^http:\/\//i, "https://"),
     fetchedAt,
     title: String(raw.title || "").trim(),
-    company: source.company,
+    // Multi-employer boards carry the employer per posting; the board is kept as the source.
+    company: String(raw.company || "").trim() || source.company,
     location: String(raw.location || "").trim() || "Location not listed",
     locationScope: raw.locationScope,
     workMode: inferWorkMode(raw.location, raw.workMode),
@@ -155,6 +156,8 @@ export function buildJob(raw, source, fetchedAt) {
     description: text.slice(0, MAX_DESCRIPTION_CHARS),
     descriptionStatus,
     postedAt: makePostedAt(raw.posted, now),
+    // The board's own last-edit stamp, used to tell when a cached description is still current.
+    sourceUpdatedAt: raw.posted?.updated || null,
     compensation: raw.compensation ? { text: raw.compensation, source: "posting" } : null,
     sponsorship: descriptionStatus === "missing" ? { status: "unknown", label: "Sponsorship unknown", evidence: null } : classifySponsorship(text),
     minimumYears: minYears.length ? Math.max(...minYears) : null,
@@ -164,7 +167,19 @@ export function buildJob(raw, source, fetchedAt) {
   return withCompatibilityFields(job);
 }
 
-const ATS_LABELS = { greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever", smartrecruiters: "SmartRecruiters", workday: "Workday" };
+const ATS_LABELS = {
+  greenhouse: "Greenhouse",
+  ashby: "Ashby",
+  lever: "Lever",
+  smartrecruiters: "SmartRecruiters",
+  workday: "Workday",
+  amazon: "Amazon Jobs",
+  remotive: "Remotive",
+  remoteok: "Remote OK",
+  himalayas: "Himalayas",
+  jobicy: "Jobicy",
+  usajobs: "USAJobs"
+};
 
 export function withCompatibilityFields(job) {
   return {
