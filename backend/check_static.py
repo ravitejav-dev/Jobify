@@ -31,7 +31,7 @@ def undefined_names(path: Path) -> list[str]:
     return sorted(found)
 
 
-EMPTY_CATCH = re.compile(r"catch\\s*(?:\\([^)]*\\))?\\s*\\{\\s*\\}|\\.catch\\(\\(\\s*\\w*\\s*\\)\\s*=>\\s*\\{\\s*\\}\\)")
+EMPTY_CATCH = re.compile(r"catch\s*(?:\([^)]*\))?\s*\{\s*\}|\.catch\(\(\s*\w*\s*\)\s*=>\s*\{\s*\}\)")
 
 
 def empty_catches() -> list[str]:

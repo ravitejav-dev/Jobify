@@ -2236,11 +2236,12 @@ async function main() {
         document.querySelector(".web-nav-btn[data-web-view='dashboard']").click();
         await new Promise((r) => setTimeout(r, 100));
 
-        // 1. Click 🔖 Save on a live job card that isn't in tracker yet, then click ⚡ Apply inside the Tracker
+        // 1. Click 🔖 Save on an unapplied deterministic sandbox job card, then click ⚡ Apply inside the Tracker
         const saveCardBtn = Array.from(document.querySelectorAll(".btn-save-to-tracker")).find((b) => {
           const card = b.closest(".job-card");
           const comp = card?.getAttribute("data-job-company") || "";
-          return comp && !document.getElementById("tsenta-apps-tbody")?.innerText?.includes(comp);
+          const url = card?.querySelector(".btn-web-auto-apply")?.getAttribute("data-job-url") || "";
+          return url.includes("/sandbox/") && !url.includes("human-assist") && comp && !document.getElementById("tsenta-apps-tbody")?.innerText?.includes(comp);
         }) || document.querySelector(".btn-save-to-tracker");
         if (saveCardBtn) saveCardBtn.click();
         await new Promise((r) => setTimeout(r, 350));
@@ -2262,17 +2263,17 @@ async function main() {
           trackerApplyBtn.click();
         }
 
-        // Poll until pipeline reaches submitted
+        // Poll until real Chrome Extension pipeline reaches submitted
         let finalSubmittedCount = 0;
         let finalAppliedCount = beforeApplied;
-        for (let i = 0; i < 45; i++) {
+        for (let i = 0; i < 180; i++) {
           await new Promise((r) => setTimeout(r, 150));
           finalSubmittedCount = Number(document.getElementById("cnt-pipe-submitted")?.textContent || 0);
           finalAppliedCount = Number(document.getElementById("stat-applied-count")?.textContent || 0);
           const inFlightNow = Number(document.getElementById("cnt-pipe-inflight")?.textContent || 0);
           const filledNow = Number(document.getElementById("cnt-pipe-filled")?.textContent || 0);
           if (inFlightNow > 0 || filledNow > 0) sawInFlightOrFilled = true;
-          if (finalAppliedCount >= beforeApplied && inFlightNow === 0 && filledNow === 0 && i >= 3) {
+          if (finalAppliedCount >= beforeApplied && inFlightNow === 0 && filledNow === 0 && finalSubmittedCount >= 8 && i >= 3) {
             break;
           }
         }
@@ -2313,7 +2314,7 @@ async function main() {
           webExceptions: []
         };
       })()
-    `, 35000);
+    `, 75000);
 
     console.log("7c. ✅ Jobify Autonomous Platform (Tsenta Horizontal Hub + Top 5 + 6-Tab Tracker + Profile Standard Resume + Multi-Platform) Verified:", JSON.stringify({
       ...webAppAudit,
@@ -2651,11 +2652,30 @@ async function main() {
       throw new Error(`Workday Yes/No Gauntlet: unknown question was not paused on: ${JSON.stringify(wdYnPause)} blank=${novelLeftBlank}`);
     }
     console.log(`7g-i. ✅ Unknown Yes/No question left blank and auto-submit paused: ${JSON.stringify(wdYnPause?.unansweredQuestions || [])}`);
-    // Pass 2: the user answers it, then resumes auto-apply, which must now submit.
+    // Pass 2: the paused question is highlighted in the tab, and answering it alone makes
+    // Jobify submit (the same watcher "Open & Fix" uses), with no manual re-run.
     let wdYnRun = wdYnPause;
     if (!usedAi) {
+      const highlightAudit = await wdYnCdp.eval(`(() => {
+        const fs = document.querySelector("[data-automation-id='formField-q-novel']");
+        const callout = document.getElementById("jobify-assist-callout");
+        return {
+          ringed: Boolean(fs && (fs.classList.contains("jobify-error-focus-ring") || fs.querySelector(".jobify-error-focus-ring"))),
+          calloutNamesQuestion: /code review and security policies/i.test(callout?.innerText || "")
+        };
+      })()`);
       await wdYnCdp.eval(`(() => { const r = document.getElementById("yn_pol_y"); r.click(); r.dispatchEvent(new Event("change", { bubbles: true })); return r.checked; })()`);
-      wdYnRun = await runWdYesNo();
+      let autoSubmitted = false;
+      for (let w = 0; w < 60 && !autoSubmitted; w++) {
+        await sleep(250);
+        autoSubmitted = Boolean(await wdYnCdp.eval(`Boolean(window.__WD_YESNO_AUDIT__?.submitted)`).catch(() => false));
+      }
+      console.log(`7g-iii. Open & Fix integration: ${JSON.stringify({ ...highlightAudit, autoSubmittedAfterAnswer: autoSubmitted })}`);
+      if (!highlightAudit?.ringed || !highlightAudit?.calloutNamesQuestion || !autoSubmitted) {
+        throw new Error(`Yes/No pause was not highlighted or did not auto-submit once answered: ${JSON.stringify({ highlightAudit, autoSubmitted })}`);
+      }
+      console.log("7g-iii. ✅ Paused Yes/No question highlighted in the tab, and answering it auto-submitted the application");
+      wdYnRun = { ok: true, submitted: true, viaHumanAssistWatcher: true };
     }
     const wdYnAudit = await wdYnCdp.eval(`window.__WD_YESNO_AUDIT__`);
     wdYnCdp.close();
@@ -2701,6 +2721,119 @@ async function main() {
       throw new Error(`Popup scoping failed: ${JSON.stringify(popupRules)}`);
     }
     console.log(`7g-ii. ✅ Popups allowed only on career portals: ${JSON.stringify(popupRules)}`);
+    });
+
+    await runSection("7l", "Duplicate-Application Guard", async () => {
+      const dashCdp = await getDashCdp();
+      // 7l. Duplicate-application guard. Gate 7f submitted /sandbox/greenhouse?fifo=1, so every
+      // path that could apply to it again must refuse, without opening a tab or touching the record.
+      const dupAudit = await dashCdp.eval(`(async () => {
+        const send = (type, payload) => chrome.runtime.sendMessage({ type, payload });
+        const st = (await send("GET_ALL_STATE", {})).state;
+        const applied = st.applications.find((a) => [a.url, a.currentTabUrl].some((u) => String(u || "").includes("/sandbox/greenhouse?fifo=1")));
+        const tabsBefore = (await chrome.tabs.query({})).length;
+        const sameUrl = await send("LAUNCH_TAB_AND_AUTO_APPLY", {
+          url: "http://127.0.0.1:18765/sandbox/greenhouse?fifo=1&utm_source=newsletter",
+          active: false,
+          options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Greenhouse Corp", title: "Staff AI Engineer", ats: "Greenhouse" } }
+        });
+        const otherListing = await send("LAUNCH_TAB_AND_AUTO_APPLY", {
+          url: "https://www.linkedin.com/jobs/view/staff-ai-engineer-at-fifo-greenhouse-corp-4000000001",
+          active: false,
+          // Same company + title as the submitted record, posted on another board ("Inc." exercises normalization).
+          options: { autoSubmit: true, tailorResume: false, jobMeta: { company: \`\${applied?.company}, Inc.\`, title: applied?.role, ats: "LinkedIn" } }
+        });
+        const enq = await send("ENQUEUE_AUTOPILOT", { job: { company: applied?.company, title: applied?.role, url: applied?.url } });
+        await send("UPSERT_APPLICATION", { application: { url: applied?.url, status: "In Flight", pipelineStage: "in_flight" } });
+        await new Promise((r) => setTimeout(r, 500));
+        const after = (await send("GET_ALL_STATE", {})).state.applications.find((a) => a.id === applied?.id);
+        return {
+          appliedFound: Boolean(applied),
+          appliedStatus: applied?.status,
+          appliedJob: \`\${applied?.company} · \${applied?.role}\`,
+          sameUrl: { ok: sameUrl?.ok, alreadyApplied: sameUrl?.alreadyApplied, matchType: sameUrl?.matchType },
+          otherListing: { alreadyApplied: otherListing?.alreadyApplied, matchType: otherListing?.matchType },
+          message: sameUrl?.error || "",
+          enqueueSkipped: enq?.skippedAlreadyApplied?.length || 0,
+          statusAfterDowngradeAttempt: after?.status,
+          newTabsOpened: (await chrome.tabs.query({})).length - tabsBefore
+        };
+      })()`, 30000);
+      console.log("7l. Duplicate guard:", JSON.stringify(dupAudit));
+      if (
+        !dupAudit?.appliedFound ||
+        dupAudit.appliedStatus !== "Applied" ||
+        dupAudit.sameUrl?.alreadyApplied !== true ||
+        dupAudit.sameUrl?.matchType !== "url" ||
+        dupAudit.otherListing?.alreadyApplied !== true ||
+        dupAudit.otherListing?.matchType !== "company_role" ||
+        dupAudit.enqueueSkipped !== 1 ||
+        dupAudit.statusAfterDowngradeAttempt !== "Applied" ||
+        dupAudit.newTabsOpened !== 0
+      ) {
+        throw new Error(`Duplicate-application guard assertion failed: ${JSON.stringify(dupAudit)}`);
+      }
+      console.log("7l. ✅ Duplicate-Application Guard Verified (tracking-param URL, cross-listing company+title, batch queue, no Applied→In Flight downgrade, zero tabs opened)");
+    });
+
+    await runSection("7m", "Backup Restore & Progress Relay Hardening", async () => {
+      const dashCdp = await getDashCdp();
+      // 7m. A web page's content script can't restore a backup (it returned the whole vault and
+      // could point the companion URL at a remote host), and the Hub's restore keeps it on loopback.
+      const restoreProbeCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/lever?restore_probe=1");
+      await sleep(900);
+      const pageRestore = await swCdp.eval(`
+        chrome.scripting.executeScript({
+          target: { tabId: ${restoreProbeCdp.tabId}, frameIds: [0] },
+          func: () => chrome.runtime.sendMessage({ type: "RESTORE_STATE_BACKUP", payload: { backup: { settings: { companionServerUrl: "https://attacker.example" } } } })
+        }).then((res) => res?.[0]?.result || null)
+      `, 15000);
+      const hubRestore = await dashCdp.eval(`chrome.runtime.sendMessage({ type: "RESTORE_STATE_BACKUP", payload: { backup: { settings: { companionServerUrl: "https://attacker.example" } } } }).then((r) => ({ ok: r?.ok, url: r?.state?.settings?.companionServerUrl }))`, 15000);
+      // 7n. Progress updates (application record + filled answers) reach the real web app only,
+      // never a career site that sets the data-jobify-webapp attribute on itself.
+      await restoreProbeCdp.eval(`(() => {
+        document.documentElement.setAttribute("data-jobify-webapp", "true");
+        window.__progressLeak = [];
+        window.addEventListener("message", (ev) => { if (ev.data?.type === "JOBIFY_EXT_PROGRESS") window.__progressLeak.push(ev.data); });
+        return true;
+      })()`);
+      await swCdp.eval(`chrome.tabs.sendMessage(${restoreProbeCdp.tabId}, { type: "AUTO_APPLY_PROGRESS", payload: { stepLabel: "probe", application: { fieldsReceipt: [{ label: "SSN", value: "probe-secret" }] } } }).catch(() => null)`);
+      await sleep(700);
+      const progressLeaks = await restoreProbeCdp.eval(`(window.__progressLeak || []).length`);
+      restoreProbeCdp.close();
+      console.log("7m/7n. Hardening:", JSON.stringify({ pageRestore, hubRestore, progressLeaks }));
+      if (pageRestore?.ok !== false || hubRestore?.ok !== true || hubRestore?.url !== "http://127.0.0.1:18765" || progressLeaks !== 0) {
+        throw new Error(`Backup-restore / progress-relay hardening assertion failed: ${JSON.stringify({ pageRestore, hubRestore, progressLeaks })}`);
+      }
+      console.log("7m. ✅ Backup restore blocked from web pages; Hub restore keeps the companion URL on loopback");
+      console.log("7n. ✅ Progress updates not relayed to a page faking the web-app marker");
+    });
+
+    await runSection("7o", "Gemini Key Health", async () => {
+      const dashCdp = await getDashCdp();
+      // 7o. Gemini key health: the Hub's key test reports Google's verdict, stores it, and the
+      // Overview warns only when the key is rejected (AI features silently degrade otherwise).
+      const keyAudit = await dashCdp.eval(`(async () => {
+        const res = await chrome.runtime.sendMessage({ type: "TEST_GEMINI_KEY", payload: {} });
+        await new Promise((r) => setTimeout(r, 400));
+        const stored = (await chrome.storage.local.get("jobify_gemini_key_health")).jobify_gemini_key_health || null;
+        document.querySelector(".nav-item[data-view='overview']")?.click();
+        let bannerShown = false;
+        for (let i = 0; i < 20; i++) {
+          await new Promise((r) => setTimeout(r, 250));
+          bannerShown = Boolean(document.getElementById("ov-key-warning"));
+          if (bannerShown === (res?.state === "rejected")) break;
+        }
+        return { testState: res?.state, storedState: stored?.state, bannerShown };
+      })()`, 30000);
+      console.log("7o. Gemini key health:", JSON.stringify(keyAudit));
+      if (
+        (keyAudit?.testState === "rejected" && (keyAudit.storedState !== "rejected" || !keyAudit.bannerShown)) ||
+        (keyAudit?.testState === "ok" && (keyAudit.storedState !== "ok" || keyAudit.bannerShown))
+      ) {
+        throw new Error(`Gemini key health assertion failed: ${JSON.stringify(keyAudit)}`);
+      }
+      console.log(`7o. ✅ Gemini key health verified (Google says: ${keyAudit?.testState}; Overview warning ${keyAudit?.bannerShown ? "shown" : "hidden"})`);
     });
 
     // 7h. Web-app bridge security: only the companion origin may talk to the extension,
@@ -2834,6 +2967,7 @@ async function main() {
 
     const NEED_PART_B = shouldRunSection(["8-11", "8", "9", "10", "11", "12"]);
     let HAS_GEMINI_KEY = false;
+    let GEMINI_KEY_REJECTED = false;
     if (NEED_PART_B) {
     console.log("\n=== PART B: FROM-SCRATCH ATS RESUME QUALITY + 1-PAGE PDFLATEX & PURE-JS PDF + LIVE FEEDS VERIFICATION ===");
     let localSecrets = {};
@@ -2854,9 +2988,27 @@ async function main() {
     };
 
     HAS_GEMINI_KEY = !SKIP_LIVE && Boolean((runtimeSettings.geminiApiKey || "").trim());
+    if (HAS_GEMINI_KEY) {
+      // A revoked or mistyped key makes every AI call fall back silently, which used to
+      // surface as a confusing resume-quality failure in gate 8. Check it up front.
+      const probe = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", {
+        headers: { "x-goog-api-key": runtimeSettings.geminiApiKey.trim() }
+      }).catch((err) => {
+        console.warn(`Gemini key probe failed: ${err?.message || err}`);
+        return null;
+      });
+      if (probe && [400, 401, 403].includes(probe.status)) {
+        GEMINI_KEY_REJECTED = true;
+        HAS_GEMINI_KEY = false;
+      }
+    }
     await runSection("8-11", "From-Scratch Resume, PDFs, Cover Letter & QA", async () => {
     if (!HAS_GEMINI_KEY) {
-      console.log(`8-11. ⏭️  Skipped live Gemini gates (${SKIP_LIVE ? "JOBIFY_SKIP_LIVE=1" : "no API key: set GEMINI_API_KEY or extension/shared/local_secrets.json"})`);
+      console.log(
+        GEMINI_KEY_REJECTED
+          ? "8-11. ⚠️  Skipped live Gemini gates: Google rejected the API key (update it in Hub → Vault or extension/shared/local_secrets.json)"
+          : `8-11. ⏭️  Skipped live Gemini gates (${SKIP_LIVE ? "JOBIFY_SKIP_LIVE=1" : "no API key: set GEMINI_API_KEY or extension/shared/local_secrets.json"})`
+      );
     } else {
     let aiTailor = null;
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -3005,7 +3157,8 @@ async function main() {
     if (ONLY_FILTERS) {
       console.log(`\n✅ Filtered sections passed (${sectionTimings.map((s) => s.id).join(", ")}).`);
     } else if (SKIP_LIVE || !HAS_GEMINI_KEY) {
-      console.log(`\n✅ All gates that ran passed. Not run: ${[SKIP_LIVE && "live production sites (2, 3c, 6d)", !HAS_GEMINI_KEY && "live Gemini (8-11)"].filter(Boolean).join("; ")}.`);
+      const geminiNote = GEMINI_KEY_REJECTED ? "live Gemini (8-11): API key rejected by Google" : "live Gemini (8-11)";
+      console.log(`\n✅ All gates that ran passed. Not run: ${[SKIP_LIVE && "live production sites (2, 3c, 6d)", !HAS_GEMINI_KEY && geminiNote].filter(Boolean).join("; ")}.`);
     } else {
       console.log("\n🎉 ALL 20 END-TO-END, UNIVERSAL LOGIN/SIGNUP & FROM-SCRATCH RESUME VERIFICATION GATES PASSED 100%!");
     }

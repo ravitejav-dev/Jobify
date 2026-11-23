@@ -11,6 +11,7 @@ import {
 } from "./default_profile.js";
 import { formatCompanyResumeFileName } from "./pdf_generator.js";
 import { jobKeyFromUrl } from "./run_ledger.js";
+import { isSubmittedApplication, AUTOMATION_STATUSES } from "./application_dedupe.js";
 
 export const STORAGE_KEYS = {
   PROFILE: "jobify_profile",
@@ -24,7 +25,8 @@ export const STORAGE_KEYS = {
   AUTOPILOT_QUEUE: "jobify_autopilot_queue",
   AUTOPILOT_LOGS: "jobify_autopilot_logs",
   INTERVIEW_PREPS: "jobify_interview_preps",
-  AUTO_APPLY_SESSION: "jobify_auto_apply_session"
+  AUTO_APPLY_SESSION: "jobify_auto_apply_session",
+  GEMINI_KEY_HEALTH: "jobify_gemini_key_health"
 };
 const KEYS = STORAGE_KEYS;
 
@@ -316,11 +318,25 @@ export async function ensureInitialized() {
   return { ...existing, ...patch };
 }
 
+// The companion server receives the Gemini key and Gmail app password, so it
+// must stay on this machine. Any non-loopback URL falls back to the default.
+export function sanitizeCompanionServerUrl(url) {
+  const raw = String(url || "");
+  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?\/?$/.test(raw)) {
+    return DEFAULT_SETTINGS.companionServerUrl;
+  }
+  return raw.replace(/\/$/, "");
+}
+
 export async function getAllState() {
   const raw = await ensureInitialized();
+  const storedSettings = raw[KEYS.SETTINGS];
   return {
     profile: raw[KEYS.PROFILE],
-    settings: raw[KEYS.SETTINGS],
+    // Sanitized on read too, so a URL saved before this rule existed is never used.
+    settings: storedSettings
+      ? { ...storedSettings, companionServerUrl: sanitizeCompanionServerUrl(storedSettings.companionServerUrl) }
+      : storedSettings,
     credentials: raw[KEYS.CREDENTIALS],
     savedAnswers: raw[KEYS.SAVED_ANSWERS],
     applications: raw[KEYS.APPLICATIONS],
@@ -329,7 +345,9 @@ export async function getAllState() {
     auditRecords: raw[KEYS.AUDIT_RECORDS] || [],
     interviewPreps: raw[KEYS.INTERVIEW_PREPS] || [],
     autopilotQueue: raw[KEYS.AUTOPILOT_QUEUE],
-    autopilotLogs: raw[KEYS.AUTOPILOT_LOGS]
+    autopilotLogs: raw[KEYS.AUTOPILOT_LOGS],
+    // { state: "ok" | "rejected" | "unknown", message, checkedAt } from the last Gemini call.
+    geminiKeyHealth: raw[KEYS.GEMINI_KEY_HEALTH] || null
   };
 }
 
@@ -361,13 +379,7 @@ export async function updateProfile(nextProfile) {
 export async function updateSettings(partialSettings) {
   const state = await getAllState();
   const merged = { ...state.settings, ...partialSettings };
-  // The companion server receives the Gemini key and Gmail app password, so it
-  // must stay on this machine. Refuse any non-loopback URL.
-  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d{1,5})?\/?$/.test(String(merged.companionServerUrl || ""))) {
-    merged.companionServerUrl = DEFAULT_SETTINGS.companionServerUrl;
-  } else {
-    merged.companionServerUrl = merged.companionServerUrl.replace(/\/$/, "");
-  }
+  merged.companionServerUrl = sanitizeCompanionServerUrl(merged.companionServerUrl);
   await chrome.storage.local.set({ [KEYS.SETTINGS]: merged });
   return merged;
 }
@@ -379,7 +391,75 @@ export async function updateCredentials(partialCreds) {
   return merged;
 }
 
-export async function upsertApplication(appEntry) {
+export function formatRelativeTime(isoStr, { nowMs = Date.now() } = {}) {
+  if (!isoStr) return "just now";
+  const ts = new Date(isoStr).getTime();
+  if (!Number.isFinite(ts) || ts <= 0) return "just now";
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 45) return "just now";
+  const mins = Math.floor(diffSec / 60);
+  if (mins === 1) return "1 minute ago";
+  if (mins < 60) return `${mins} minutes ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs === 1) return "1 hour ago";
+  if (hrs < 24) return `${hrs} hours ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return "yesterday";
+  if (days < 30) return `${days} days ago`;
+  const months = Math.floor(days / 30);
+  return months === 1 ? "1 month ago" : `${months} months ago`;
+}
+
+export function formatApplicationRelativeTime(app = {}, { nowMs = Date.now() } = {}) {
+  const status = String(app.status || "").trim();
+  const stage = String(app.pipelineStage || "").trim().toLowerCase();
+  const isApplied =
+    status === "Applied" ||
+    stage === "submitted" ||
+    ["Assessment", "Recruiter Screen", "Technical", "Final Loop", "Offer"].includes(status);
+  const isNeedsYou = status === "Needs You" || stage === "needs_you";
+  const isInFlight = status === "In Flight" || status === "Filled" || stage === "in_flight" || stage === "filled";
+  const isFailed = status === "Failed" || stage === "failed";
+  const isSkipped = status === "Skipped" || stage === "skipped";
+
+  const anchorIso = isApplied
+    ? app.appliedAt || app.updatedAt || app.createdAt
+    : app.updatedAt || app.createdAt || app.appliedAt;
+  const rel = formatRelativeTime(anchorIso, { nowMs });
+
+  if (status === "Applied" || stage === "submitted") return `Applied ${rel}`;
+  if (isNeedsYou) return `Needs help · ${rel}`;
+  if (isInFlight) return `Applying · ${rel}`;
+  if (isFailed) return `Failed ${rel}`;
+  if (isSkipped) return `Skipped ${rel}`;
+  if (status === "Bookmarked" || stage === "saved") return `Saved ${rel}`;
+  return `${status || "Updated"} · ${rel}`;
+}
+
+export async function clearWorkerTabReferences(closedTabId) {
+  if (!closedTabId) return;
+  const state = await getAllState();
+  let changed = false;
+  const nextApps = (state.applications || []).map((app) => {
+    if (Number(app.workerTabId) === Number(closedTabId)) {
+      changed = true;
+      return { ...app, workerTabId: null, workerTabOpen: false };
+    }
+    return app;
+  });
+  if (changed) {
+    await chrome.storage.local.set({ [KEYS.APPLICATIONS]: nextApps });
+  }
+}
+
+export async function upsertApplication(rawEntry) {
+  // allowReapply is a one-off instruction for this write, never stored on the record.
+  const { allowReapply = false, ...appEntry } = rawEntry || {};
+  // Pause details describe only the status they arrived with; a status update without them clears them.
+  if (appEntry.status) {
+    if (appEntry.needsYouReason === undefined) appEntry.needsYouReason = null;
+    if (appEntry.needsYouHost === undefined) appEntry.needsYouHost = null;
+  }
   const state = await getAllState();
   const apps = [...state.applications];
   // Tracking parameters (iframe flags, referral IDs) must not create a second row for the same job.
@@ -388,21 +468,58 @@ export async function upsertApplication(appEntry) {
   const idx = apps.findIndex((a) => (appEntry.id && a.id === appEntry.id) || (jobKey && a.url && keyOf(a.url) === jobKey));
 
   const now = new Date().toISOString();
+  const marksApplied =
+    appEntry.status === "Applied" || String(appEntry.pipelineStage || "").toLowerCase() === "submitted";
+
   if (idx >= 0) {
     const prev = apps[idx];
+    // Automation never turns an application that already reached the employer back into a
+    // draft. Re-launching an applied job used to flip "Applied" to "In Flight" and re-apply.
+    if (!allowReapply && isSubmittedApplication(prev) && AUTOMATION_STATUSES.has(appEntry.status)) {
+      return prev;
+    }
     const timeline = [...(prev.timeline || [])];
     if (appEntry.status && appEntry.status !== prev.status) {
       timeline.unshift({ date: now, event: `Status changed: ${prev.status} -> ${appEntry.status}` });
     }
+    const nextWorkerTabId =
+      appEntry.workerTabId !== undefined
+        ? appEntry.workerTabId
+        : marksApplied
+          ? null
+          : prev.workerTabId ?? null;
     apps[idx] = {
       ...prev,
       ...appEntry,
-      updatedAt: now,
+      workerTabId: nextWorkerTabId,
+      workerWindowId:
+        appEntry.workerWindowId !== undefined
+          ? appEntry.workerWindowId
+          : nextWorkerTabId
+            ? prev.workerWindowId ?? null
+            : null,
+      workerTabOpen: Boolean(nextWorkerTabId),
+      currentTabUrl: appEntry.currentTabUrl || prev.currentTabUrl || appEntry.url || prev.url || "",
+      errorFields: Array.isArray(appEntry.errorFields)
+        ? appEntry.errorFields
+        : marksApplied
+          ? []
+          : prev.errorFields || [],
+      validationErrors: Array.isArray(appEntry.validationErrors)
+        ? appEntry.validationErrors
+        : marksApplied
+          ? []
+          : prev.validationErrors || [],
+      appliedAt:
+        appEntry.appliedAt ||
+        (marksApplied ? prev.appliedAt || now : prev.appliedAt || null),
+      updatedAt: appEntry.updatedAt || now,
       timeline
     };
     await chrome.storage.local.set({ [KEYS.APPLICATIONS]: apps });
     return apps[idx];
   } else {
+    const nextWorkerTabId = appEntry.workerTabId ?? null;
     const created = {
       ...appEntry,
       id: appEntry.id || `app_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -412,6 +529,12 @@ export async function upsertApplication(appEntry) {
       salary: appEntry.salary || "",
       ats: appEntry.ats || "Career Portal",
       url: appEntry.url || "",
+      currentTabUrl: appEntry.currentTabUrl || appEntry.url || "",
+      workerTabId: nextWorkerTabId,
+      workerWindowId: appEntry.workerWindowId ?? null,
+      workerTabOpen: Boolean(nextWorkerTabId),
+      errorFields: Array.isArray(appEntry.errorFields) ? appEntry.errorFields : [],
+      validationErrors: Array.isArray(appEntry.validationErrors) ? appEntry.validationErrors : [],
       status: appEntry.status || "Bookmarked",
       pipelineStage: appEntry.pipelineStage || (appEntry.status === "Applied" ? "submitted" : "saved"),
       stepLabel: appEntry.stepLabel || (appEntry.status === "Applied" ? "Submitted" : appEntry.status || "Bookmarked"),
@@ -426,8 +549,9 @@ export async function upsertApplication(appEntry) {
       elapsedSeconds: Number(appEntry.elapsedSeconds || 0),
       notes: appEntry.notes || "",
       referrals: appEntry.referrals || [],
-      createdAt: now,
-      updatedAt: now,
+      appliedAt: appEntry.appliedAt || (marksApplied ? now : null),
+      createdAt: appEntry.createdAt || now,
+      updatedAt: appEntry.updatedAt || now,
       timeline: [{ date: now, event: `Added as ${appEntry.status || "Bookmarked"}` }]
     };
     apps.unshift(created);
@@ -553,7 +677,9 @@ export async function restoreStateBackup(backup = {}) {
     patch[KEYS.PROFILE] = { ...current.profile, ...backup.profile };
   }
   if (backup.settings && typeof backup.settings === "object") {
-    patch[KEYS.SETTINGS] = { ...current.settings, ...backup.settings };
+    const restored = { ...current.settings, ...backup.settings };
+    restored.companionServerUrl = sanitizeCompanionServerUrl(restored.companionServerUrl);
+    patch[KEYS.SETTINGS] = restored;
   }
   if (backup.credentials && typeof backup.credentials === "object") {
     patch[KEYS.CREDENTIALS] = { ...current.credentials, ...backup.credentials };

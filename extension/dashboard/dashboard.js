@@ -3,12 +3,50 @@ import { noteIgnoredError } from "../shared/diagnostics.js";
 import { scoreResumeATS } from "../shared/ats_analyzer.js";
 import { buildNetworkCopilotPathways, STAFFING_AGENCIES_DIRECTORY, fetchPersonalizedRecommendations } from "../shared/job_feeds.js";
 import { findTrackedApplication, isTrackedAppliedOrSkipped } from "../shared/jobs/applied_match.js";
+import { formatApplicationRelativeTime } from "../shared/storage.js";
+import { isSubmittedApplication } from "../shared/application_dedupe.js";
+
+// Apply / Retry only makes sense before an application reaches the employer. Rows in
+// Applied, OA, interviews, Offer or Rejected used to show it and would re-apply.
+function canStartApplication(app) {
+  if (!app || isSubmittedApplication(app)) return false;
+  if (["In Flight", "Needs You", "Queued", "Filled"].includes(app.status)) return false;
+  return !["in_flight", "filled", "needs_you", "queued"].includes(String(app.pipelineStage || ""));
+}
+
+// The service worker refuses to re-apply to a job that's already applied. Say so plainly
+// instead of leaving the button on "Application Started".
+function reportLaunchOutcome(res, btnEl = null) {
+  if (!res?.alreadyApplied) return false;
+  toast(res.error || "Already applied to this job.");
+  if (btnEl) {
+    btnEl.textContent = "✓ Already Applied";
+    btnEl.disabled = true;
+  }
+  return true;
+}
+
+// One line under the Vault's key field: what Google said about the key last time.
+function geminiKeyStatusHtml(health) {
+  const when = health?.checkedAt ? new Date(health.checkedAt).toLocaleString() : "";
+  if (health?.state === "ok") return `<span style="color:var(--jf-ok);">Google accepted this key${when ? ` · ${esc(when)}` : ""}</span>`;
+  if (health?.state === "rejected") {
+    return `<span style="color:var(--jf-warn);">Google rejected this key${health.message ? `: ${esc(health.message)}` : ""}. AI features are using offline fallbacks.</span>`;
+  }
+  if (health?.state === "missing") return `<span style="color:var(--jf-muted);">No key entered.</span>`;
+  if (health?.state === "error" || health?.state === "offline") {
+    return `<span style="color:var(--jf-muted);">Couldn't check right now${health.message ? `: ${esc(health.message)}` : ""}.</span>`;
+  }
+  return `<span style="color:var(--jf-muted);">Not checked yet.</span>`;
+}
 
 let STATE = null;
 let AUTO_APPLY_STATUS = null;
 let AUTO_APPLY_QUEUE_LEN = 0;
 let currentView = (location.hash || "#overview").replace("#", "") || "overview";
 let cachedLiveJobs = [];
+let hubHideAppliedJobs = true;
+let activeJobsGridRerender = null;
 let selectedJobIndexes = new Set();
 let expandedJobDetailUrls = new Set();
 
@@ -72,6 +110,58 @@ function toast(msg) {
   el.classList.add("show");
   clearTimeout(el._t);
   el._t = setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+function renderAppRelativeTimeBadge(app) {
+  if (!app) return "";
+  const relText = formatApplicationRelativeTime(app);
+  const iso = app.appliedAt || app.updatedAt || app.createdAt || "";
+  const exactTitle = iso ? new Date(iso).toLocaleString() : "";
+  const toneCls =
+    app.status === "Needs You" || app.pipelineStage === "needs_you"
+      ? "is-urgent"
+      : app.status === "Applied" || app.pipelineStage === "submitted"
+      ? "is-applied"
+      : "";
+  return `<span class="rel-time-pill ${toneCls}" data-rel-time-app="${esc(app.id)}" title="${esc(exactTitle)}">${esc(relText)}</span>`;
+}
+
+function renderOpenAppTabButton(app) {
+  if (!app || !(app.url || app.workerTabId)) return "";
+  const needsYou = app.status === "Needs You" || app.pipelineStage === "needs_you";
+  return `<button type="button" class="btn sm ${needsYou ? "warn" : "secondary"} btn-open-app-tab" data-id="${esc(app.id)}" title="${
+    needsYou ? "Open the filled tab at the field that needs you" : "Open the application tab"
+  }">${needsYou ? "Open &amp; Fix" : "Open Tab"}</button>`;
+}
+
+async function openSmartApplicationTab(app) {
+  if (!app) return;
+  const resp = await chrome.runtime
+    .sendMessage({
+      type: "OPEN_APPLICATION_TAB",
+      payload: {
+        applicationId: app.id,
+        url: app.currentTabUrl || app.url || "",
+        company: app.company || "",
+        role: app.role || "",
+        tabId: app.workerTabId || null
+      }
+    })
+    .catch(() => null);
+
+  if (resp?.reusedExistingTab) {
+    if (app.status === "Needs You" || (resp.errorFields || []).length > 0) {
+      toast("🎯 Focused already-filled tab & highlighted the missing field — auto-submits once you finish!");
+    } else {
+      toast("↗ Focused existing application tab!");
+    }
+  } else if (resp?.reopenedAndRefilled) {
+    toast("🔄 Re-opened & re-filled application up to the field needing your input!");
+  } else if (resp?.ok) {
+    toast("↗ Opened application tab!");
+  } else if (app.url) {
+    window.open(app.url, "_blank", "noopener");
+  }
 }
 
 function downloadBase64(base64, fileName, mime = "application/pdf") {
@@ -167,7 +257,7 @@ async function startJobApplicationInstant(job, btnEl = null) {
     btnEl.dataset.started = "1";
     btnEl.disabled = true;
   }
-  await chrome.runtime.sendMessage({
+  const launchRes = await chrome.runtime.sendMessage({
     type: "LAUNCH_TAB_AND_AUTO_APPLY",
     payload: {
       url: job.url,
@@ -186,6 +276,7 @@ async function startJobApplicationInstant(job, btnEl = null) {
       }
     }
   });
+  reportLaunchOutcome(launchRes, btnEl);
   await reloadState();
 }
 
@@ -324,14 +415,23 @@ function labelFormControls(root = document) {
 }
 new MutationObserver(() => labelFormControls()).observe(document.documentElement, { childList: true, subtree: true });
 
-function switchView(view) {
+let switchViewSeq = 0;
+
+async function switchView(view) {
+  const mySeq = ++switchViewSeq;
   currentView = VIEW_HEADERS[view] ? view : "overview";
   location.hash = currentView;
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === currentView));
   const [t, s] = VIEW_HEADERS[currentView];
   document.getElementById("topbar-title").textContent = t;
   document.getElementById("topbar-sub").textContent = s;
-  renderCurrentView();
+  if (STATE) {
+    renderCurrentView();
+  }
+  await reloadState();
+  if (mySeq === switchViewSeq && (!STATE || ["overview", "tracker", "autopilot"].includes(currentView))) {
+    return renderCurrentView();
+  }
 }
 
 async function renderCurrentView() {
@@ -440,6 +540,7 @@ async function renderOverview(c) {
   const interviewCount = apps.filter((a) => ["OA / Assessment", "Recruiter Screen", "Technical Interview", "Final Round"].includes(a.status)).length;
   const offerCount = apps.filter((a) => a.status === "Offer").length;
   const followUpDueCount = apps.filter(isFollowUpDue).length;
+  const geminiKeyRejected = STATE.geminiKeyHealth?.state === "rejected";
 
   if (ovTopJobsCache.length === 0) {
     ovTopJobsCache = await fetchLiveJobsHelper({
@@ -476,6 +577,14 @@ async function renderOverview(c) {
   const topAts = Object.entries(atsCounts).sort((a, b) => b[1] - a[1]).slice(0, 5);
 
   c.innerHTML = `
+    ${
+      geminiKeyRejected
+        ? `<div id="ov-key-warning" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px 14px;border:1px solid var(--jf-warn);background:var(--jf-warn-soft);border-radius:12px;font-size:12.5px;color:var(--jf-warn);">
+            <span><strong>Google rejected your Gemini API key.</strong> Résumé tailoring, cover letters and AI answers are using offline fallbacks until you add a working key.</span>
+            <button type="button" class="btn sm primary" id="ov-fix-key">Update key in Vault</button>
+          </div>`
+        : ""
+    }
     <!-- 1. TSENTA DASHBOARD FILTER BAR -->
     <div class="filter-shell" id="ov-filter-bar" style="margin-bottom:16px;">
       <div class="filter-top-row" style="margin-bottom:10px;">
@@ -562,6 +671,7 @@ async function renderOverview(c) {
                         <span class="tsenta-role-title">${esc(j.title)}</span>
                         ${matchChip(j)}
                         <span class="chip indigo">${esc(j.ats || "Portal")}</span>
+                        ${j.isLiveFetched ? `<span class="chip green" style="font-size:10.5px;">🟢 Live ${esc(j.liveSource || j.ats)}</span>` : ""}
                       </div>
                       <div class="tsenta-company-row">
                         <span class="tsenta-company-name">${esc(j.company)}</span>
@@ -650,7 +760,10 @@ async function renderOverview(c) {
                 ${dashboardFilteredApps
                   .slice(0, 15)
                   .map((a) => {
-                    const tone = matchesTsentaTab(a, "Submitted")
+                    // Rejected rows keep pipelineStage "submitted", so check the status before the Submitted tab.
+                    const tone = a.status === "Rejected"
+                      ? "rose"
+                      : matchesTsentaTab(a, "Submitted")
                       ? "green"
                       : matchesTsentaTab(a, "In Flight")
                       ? "sky"
@@ -675,14 +788,16 @@ async function renderOverview(c) {
                       ${a.holdReason ? `<div style="font-size:10.5px;color:var(--jf-warn);margin-top:2px;font-weight:700;">Hold: ${esc(a.holdReason)}${a.isTruthFailure ? " (Truth Check)" : ""}</div>` : ""}
                       ${a.mustHaveCoveragePct != null ? `<div style="font-size:10.5px;color:var(--jf-ink-2);">Evidence: ${a.mustHaveCoveragePct}%${a.keywordCoveragePct != null ? ` · KW: ${a.keywordCoveragePct}%` : ""}</div>` : ""}
                       ${a.detail ? `<div style="font-size:11px;color:var(--jf-muted);margin-top:3px;">${esc(a.detail)}</div>` : ""}
+                      <div style="margin-top:3px;">${renderAppRelativeTimeBadge(a)}</div>
                     </td>
                     <td>
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        ${renderOpenAppTabButton(a)}
                         <button type="button" class="btn sm secondary ov-trk-receipt" data-id="${esc(a.id)}">Receipt</button>
                         ${
                           a.isTruthFailure
                             ? `<button type="button" class="btn sm secondary trk-skip-hold" data-id="${esc(a.id)}">Skip</button>`
-                            : a.url && !matchesTsentaTab(a, "Submitted") && !matchesTsentaTab(a, "In Flight")
+                            : a.url && canStartApplication(a)
                               ? `<button type="button" class="btn sm emerald ov-trk-retry" data-id="${esc(a.id)}">Apply</button>`
                               : ""
                         }
@@ -806,7 +921,7 @@ async function renderOverview(c) {
     </div>
   `;
 
-  const refreshDashboardMatches = async () => {
+  const refreshDashboardMatches = async (forceRefresh = false) => {
     ovTopJobsCache = await fetchLiveJobsHelper({
       category: "ALL",
       location: ovFilterLocation,
@@ -814,7 +929,8 @@ async function renderOverview(c) {
       sponsorship: ovFilterSponsorship,
       maxHoursAgo: Number(ovFilterRecency) || 0,
       query: ovFilterQ,
-      limit: 25
+      forceRefresh: Boolean(forceRefresh),
+      limit: 80
     });
     renderOverview(c);
   };
@@ -823,23 +939,23 @@ async function renderOverview(c) {
   c.querySelector("#ov-filter-q")?.addEventListener("input", (e) => {
     ovFilterQ = e.target.value;
     clearTimeout(ovQTimer);
-    ovQTimer = setTimeout(refreshDashboardMatches, 180);
+    ovQTimer = setTimeout(() => refreshDashboardMatches(false), 180);
   });
   c.querySelector("#ov-filter-location")?.addEventListener("change", (e) => {
     ovFilterLocation = e.target.value;
-    refreshDashboardMatches();
+    refreshDashboardMatches(false);
   });
   c.querySelector("#ov-filter-degree")?.addEventListener("change", (e) => {
     ovFilterDegree = e.target.value;
-    refreshDashboardMatches();
+    refreshDashboardMatches(false);
   });
   c.querySelector("#ov-filter-sponsorship")?.addEventListener("change", (e) => {
     ovFilterSponsorship = e.target.value;
-    refreshDashboardMatches();
+    refreshDashboardMatches(false);
   });
   c.querySelector("#ov-filter-recency")?.addEventListener("change", (e) => {
     ovFilterRecency = e.target.value;
-    refreshDashboardMatches();
+    refreshDashboardMatches(false);
   });
   c.querySelector("#ov-filter-reset")?.addEventListener("click", () => {
     ovFilterQ = "";
@@ -847,7 +963,19 @@ async function renderOverview(c) {
     ovFilterDegree = "ALL";
     ovFilterSponsorship = "ALL";
     ovFilterRecency = "0";
-    refreshDashboardMatches();
+    refreshDashboardMatches(false);
+  });
+
+  c.querySelector("#ov-refresh-live-matches")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "⏳ Pulling Live Boards...";
+    try {
+      await refreshDashboardMatches(true);
+      toast("🔄 Pulled fresh live jobs across 9+ boards!");
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   c.querySelector("#ov-go-browse")?.addEventListener("click", () => switchView("jobs"));
@@ -947,6 +1075,13 @@ async function renderOverview(c) {
     });
   });
 
+  c.querySelectorAll(".btn-open-app-tab").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const app = (STATE.applications || []).find((x) => x.id === btn.dataset.id);
+      if (app) await openSmartApplicationTab(app);
+    });
+  });
+
   c.querySelectorAll(".ov-trk-retry").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const app = (STATE.applications || []).find((x) => x.id === btn.dataset.id);
@@ -959,13 +1094,14 @@ async function renderOverview(c) {
     });
   });
 
+  c.querySelector("#ov-fix-key")?.addEventListener("click", () => switchView("vault"));
+
   c.querySelector("#btn-ov-launch-url")?.addEventListener("click", async () => {
     const url = c.querySelector("#ov-custom-url")?.value.trim();
     if (!url) return toast("Paste a career portal or job posting URL first.");
     const company = c.querySelector("#ov-custom-company")?.value.trim() || "";
     const role = c.querySelector("#ov-custom-role")?.value.trim() || "";
-    toast("Application Started! Watch live progress in All Applications below.");
-    await chrome.runtime.sendMessage({
+    const launchRes = await chrome.runtime.sendMessage({
       type: "LAUNCH_TAB_AND_AUTO_APPLY",
       payload: {
         url,
@@ -977,6 +1113,9 @@ async function renderOverview(c) {
         }
       }
     });
+    if (!reportLaunchOutcome(launchRes)) {
+      toast("Application Started! Watch live progress in All Applications below.");
+    }
     await reloadState();
     renderOverview(c);
   });
@@ -1124,12 +1263,14 @@ function renderTracker(c) {
                         </div>
                         <div style="font-size:12px;color:var(--jf-ink-2);font-weight:500;">${esc(a.role)}</div>
                         <div style="font-size:11px;color:var(--jf-muted);">${esc(a.ats || "Portal")} • ${esc(a.resumeUsed || "1-Page PDF")}</div>
+                        <div>${renderAppRelativeTimeBadge(a)}</div>
                         ${isFollowUpDue(a) ? `<span class="chip amber" style="font-size:10px;align-self:flex-start;">Follow-Up Due (5d+)</span>` : ""}
                         <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;">
+                          ${renderOpenAppTabButton(a)}
                           <button type="button" class="btn sm secondary trk-open-receipt-modal" data-id="${esc(a.id)}">Receipt</button>
                           <button type="button" class="btn sm secondary trk-prep-btn" data-id="${esc(a.id)}">Prep</button>
                           ${
-                            a.url && a.status !== "Applied" && a.status !== "In Flight"
+                            a.url && canStartApplication(a)
                               ? `<button type="button" class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}">Apply</button>`
                               : ""
                           }
@@ -1199,16 +1340,25 @@ function renderTracker(c) {
                       </select>
                     </td>
                     <td>
+                      <div style="margin-bottom:4px;">${renderAppRelativeTimeBadge(a)}</div>
+                      ${
+                        Array.isArray(a.errorFields) && a.errorFields.length && (a.status === "Needs You" || a.pipelineStage === "needs_you")
+                          ? `<div style="font-size:11.5px;color:var(--jf-warn);font-weight:700;margin-bottom:4px;">Needs your input: ${esc(
+                              a.errorFields.slice(0, 2).map((ef) => (typeof ef === "string" ? ef : ef?.label || "")).filter(Boolean).join(", ")
+                            )}</div>`
+                          : ""
+                      }
                       <div style="font-size:11.5px;color:var(--jf-ink-2);margin-bottom:4px;">${esc(a.detail || "")}</div>
                       ${Array.isArray(a.gaps) && a.gaps.length ? `<div style="font-size:10.5px;color:var(--jf-warn);margin-bottom:4px;">Gaps: ${esc(a.gaps.join(", "))}</div>` : ""}
                       <input class="input trk-note-inp" data-id="${esc(a.id)}" value="${esc(a.notes || "")}" placeholder="Add interview note or referral contact..." style="font-size:11.5px;padding:5px 8px;" />
                     </td>
                     <td>
                       <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        ${renderOpenAppTabButton(a)}
                         ${
                           a.isTruthFailure
                             ? `<span class="chip rose" style="font-size:10.5px;">Truth Hold — Fix Evidence or Skip</span><button class="btn sm secondary trk-skip-hold" data-id="${esc(a.id)}">Skip</button>`
-                            : a.url && a.status !== "Applied" && a.status !== "In Flight"
+                            : a.url && canStartApplication(a)
                               ? `<button class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}" title="Run Autonomous Background Auto-Apply">${a.status === "Failed" ? "Retry" : a.holdReason ? "▶ Resume" : "Auto-Apply"}</button>`
                               : ""
                         }
@@ -1285,6 +1435,13 @@ function renderTracker(c) {
     btn.addEventListener("click", () => {
       trackerStatusTab = btn.dataset.trkStatusTab || "All";
       renderTracker(c);
+    });
+  });
+
+  c.querySelectorAll(".btn-open-app-tab").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const app = (STATE.applications || []).find((x) => x.id === btn.dataset.id);
+      if (app) await openSmartApplicationTab(app);
     });
   });
 
@@ -1378,8 +1535,7 @@ function renderTracker(c) {
       toast("Enter an Application URL to run Background Auto-Apply.");
       return;
     }
-    toast(`✓ Application Started for ${company}!`);
-    await chrome.runtime.sendMessage({
+    const launchRes = await chrome.runtime.sendMessage({
       type: "LAUNCH_TAB_AND_AUTO_APPLY",
       payload: {
         url,
@@ -1391,6 +1547,9 @@ function renderTracker(c) {
         }
       }
     });
+    if (!reportLaunchOutcome(launchRes)) {
+      toast(`✓ Application Started for ${company}!`);
+    }
     await reloadState();
     renderTracker(c);
   });
@@ -1422,12 +1581,12 @@ function renderTracker(c) {
       btn.classList.add("btn-started");
       btn.textContent = "✓ Application Started";
       btn.disabled = true;
-      toast(`✓ Application Started for ${app.company}!`);
-      await chrome.runtime.sendMessage({
+      const launchRes = await chrome.runtime.sendMessage({
         type: "LAUNCH_TAB_AND_AUTO_APPLY",
         payload: {
           url: app.url,
           active: false,
+          applicationId: app.id,
           options: {
             autoSubmit: true,
             tailorResume: true,
@@ -1435,6 +1594,9 @@ function renderTracker(c) {
           }
         }
       });
+      if (!reportLaunchOutcome(launchRes, btn)) {
+        toast(`✓ Application Started for ${app.company}!`);
+      }
       await reloadState();
       renderTracker(c);
     });
@@ -2472,6 +2634,7 @@ async function renderLiveJobs(c) {
                   <input type="checkbox" class="jf-batch-chk" data-idx="${idx}" ${selectedJobIndexes.has(idx) ? "checked" : ""} style="accent-color:var(--jf-accent);width:14px;height:14px;cursor:pointer;" />
                   <span style="font-weight: 680;font-size:13.5px;color:var(--jf-ink);">${esc(j.company)}</span>
                   <span class="chip indigo" style="font-size:10.5px;">${esc(j.ats)}</span>
+                  ${j.isLiveFetched ? `<span class="chip green" style="font-size:10.5px;">🟢 Live</span>` : ""}
                 </label>
                 <div style="display:flex;gap:4px;align-items:center;">
                   ${ts.isSkipped ? `<span class="chip slate">Skipped</span>` : ""}
@@ -2559,6 +2722,7 @@ async function renderLiveJobs(c) {
         }
         await startJobApplicationInstant(j, b);
         toast(`✓ Application Started for ${j.company} — tracked live in Tracker!`);
+        renderJobCardsGrid();
       });
     });
 
@@ -2613,9 +2777,9 @@ async function renderLiveJobs(c) {
       b.addEventListener("click", async () => {
         const j = cachedLiveJobs[Number(b.dataset.idx)];
         if (!j) return;
-        await chrome.runtime.sendMessage({ type: "ENQUEUE_AUTOPILOT", payload: { job: j } });
+        const enq = await chrome.runtime.sendMessage({ type: "ENQUEUE_AUTOPILOT", payload: { job: j } });
         await reloadState();
-        toast(`Added ${j.company} to Auto Apply queue`);
+        toast(enq?.skippedAlreadyApplied?.[0]?.reason || `Added ${j.company} to Auto Apply queue`);
       });
     });
   };
@@ -2833,7 +2997,7 @@ function renderAutopilot(c) {
   c.querySelector("#ap-add-url").addEventListener("click", async () => {
     const url = c.querySelector("#ap-url").value.trim();
     if (!url) return toast("Enter a valid job URL.");
-    await chrome.runtime.sendMessage({
+    const enq = await chrome.runtime.sendMessage({
       type: "ENQUEUE_AUTOPILOT",
       payload: {
         job: {
@@ -2845,7 +3009,7 @@ function renderAutopilot(c) {
     });
     await reloadState();
     renderAutopilot(c);
-    toast("Added to Autopilot queue!");
+    toast(enq?.skippedAlreadyApplied?.[0]?.reason || "Added to Autopilot queue!");
   });
 
   c.querySelector("#ap-add-bulk-btn")?.addEventListener("click", async () => {
@@ -2854,6 +3018,7 @@ function renderAutopilot(c) {
       .map((u) => u.trim())
       .filter((u) => /^https?:\/\//i.test(u));
     if (urls.length === 0) return toast("Paste one or more valid https:// job URLs first.");
+    let skipped = 0;
     for (const url of urls) {
       let hostComp = "Career Portal";
       try {
@@ -2862,14 +3027,19 @@ function renderAutopilot(c) {
       } catch (err) {
   noteIgnoredError("dashboard:urls", err);
 }
-      await chrome.runtime.sendMessage({
+      const enq = await chrome.runtime.sendMessage({
         type: "ENQUEUE_AUTOPILOT",
         payload: { job: { company: hostComp, title: "AI / Software Engineer", url } }
       });
+      skipped += enq?.skippedAlreadyApplied?.length || 0;
     }
     await reloadState();
     renderAutopilot(c);
-    toast(`Enqueued ${urls.length} career portal URLs!`);
+    toast(
+      skipped
+        ? `Enqueued ${urls.length - skipped} URL(s). Skipped ${skipped} you already applied to.`
+        : `Enqueued ${urls.length} career portal URLs!`
+    );
   });
 
   c.querySelector("#ap-seed-sandbox").addEventListener("click", async () => {
@@ -3268,6 +3438,10 @@ function renderVaultAndProfile(c) {
         <div class="form-row">
           <label class="field-lbl">Gemini API Key</label>
           <input class="input" type="password" id="vc-api-key" value="${esc(set.geminiApiKey)}" autocomplete="off" />
+          <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
+            <button type="button" class="btn sm secondary" id="vc-test-key">Test Key</button>
+            <span id="vc-key-status" style="font-size:11.5px;">${geminiKeyStatusHtml(STATE.geminiKeyHealth)}</span>
+          </div>
         </div>
         <div class="form-row" style="display:grid;gap:8px;">
           <label class="toggle-row">
@@ -3512,6 +3686,20 @@ function renderVaultAndProfile(c) {
     toast("Settings saved.");
   });
 
+  c.querySelector("#vc-test-key")?.addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    const statusEl = c.querySelector("#vc-key-status");
+    btn.disabled = true;
+    statusEl.textContent = "Checking with Google…";
+    const res = await chrome.runtime.sendMessage({
+      type: "TEST_GEMINI_KEY",
+      payload: { apiKey: c.querySelector("#vc-api-key").value.trim() }
+    });
+    btn.disabled = false;
+    statusEl.innerHTML = geminiKeyStatusHtml({ state: res?.state || "error", message: res?.message || res?.error || "", checkedAt: Date.now() });
+    toast(res?.ok ? "✅ Gemini key works" : `⚠️ ${res?.message || res?.error || "Key check failed"}`);
+  });
+
   c.querySelectorAll(".vc-copy-dom-pw").forEach((btn) => {
     btn.addEventListener("click", () => {
       navigator.clipboard.writeText(btn.dataset.pw || "");
@@ -3636,9 +3824,22 @@ chrome.storage?.onChanged?.addListener((_changes, area) => {
       (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT");
     if (!isTypingInForm && ["overview", "tracker", "autopilot"].includes(currentView)) {
       renderCurrentView();
+    } else if (!isTypingInForm && currentView === "jobs") {
+      activeJobsGridRerender?.();
     }
   }, 280);
 });
+
+setInterval(() => {
+  if (!STATE?.applications?.length) return;
+  const byId = new Map(STATE.applications.map((a) => [a.id, a]));
+  document.querySelectorAll("[data-rel-time-app]").forEach((el) => {
+    const app = byId.get(el.getAttribute("data-rel-time-app"));
+    if (app) {
+      el.textContent = formatApplicationRelativeTime(app);
+    }
+  });
+}, 30000);
 
 (async () => {
   await reloadState();

@@ -595,6 +595,22 @@ body {
   border-radius: 8px;
 }
 
+.btn.warn {
+  background: var(--jf-warn-soft);
+  border: 1px solid var(--jf-warn);
+  color: var(--jf-warn);
+}
+
+.rel-time-pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--jf-muted);
+  white-space: nowrap;
+}
+.rel-time-pill.is-urgent { color: var(--jf-warn); }
+.rel-time-pill.is-applied { color: var(--jf-ok); }
+
 .input,
 .select,
 .textarea {
