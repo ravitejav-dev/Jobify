@@ -25,9 +25,11 @@ Your Gemini API key and portal passwords are excluded from Git via `.gitignore` 
 Whenever code changes are pushed from Jetski to `main`:
 - **Automatic Live Pull Watcher (Recommended while testing)**:
   ```bash
-  node backend/dev_sync.mjs
+  node backend/dev_sync.mjs --server
   ```
   Polls `origin/main` every 5 seconds, automatically pulls new commits, and chimes when an update lands.
+  With `--server` it also runs `backend/server.py` (the web app at http://127.0.0.1:18765) and restarts it whenever a pull changes `backend/`, so don't start the server separately. Leave out `--server` if you'd rather run the server yourself.
+  After each update it prints what to reload: refresh the web app tab, and click `↻` when the extension changed.
 - **Or Manual Pull**:
   ```bash
   git pull
