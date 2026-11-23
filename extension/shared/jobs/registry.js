@@ -4,6 +4,11 @@ import sources from "./sources.js";
 
 export const JOB_SOURCES = Object.freeze(sources);
 
+// Aggregator postings link to a listing page (HN thread, Remotive, USAJobs...), not an ATS form,
+// so Jobify can't fill them: they are opened for the user instead of auto-applied.
+const AGGREGATOR_IDS = new Set(sources.filter((s) => s.aggregator).map((s) => s.id));
+export const isAggregatorJob = (job) => AGGREGATOR_IDS.has(job?.sourceId);
+
 // Fixed public endpoints for multi-employer boards. Their terms ask that jobs link back to
 // the board's own posting URL and name the board as the source, which the feed does.
 const AGGREGATOR_URLS = {

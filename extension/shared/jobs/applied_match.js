@@ -19,6 +19,10 @@ export function canonicalJobUrl(rawUrl = "") {
     if (ghJid) {
       return `${host}${pathname}#gh_jid=${ghJid}`;
     }
+    // HN postings differ only by ?id=, so keep it or every HN job would match.
+    if (host === "news.ycombinator.com" && parsed.searchParams.get("id")) {
+      return `${host}${pathname}?id=${parsed.searchParams.get("id")}`;
+    }
     if (host === "jobs.smartrecruiters.com") {
       const m = pathname.match(/^(\/[^/]+\/\d+)/);
       if (m) return `${host}${m[1]}`;
