@@ -52,9 +52,9 @@ import {
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
 import { createRunLedger, jobKeyFromUrl } from "../shared/run_ledger.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
-import { getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
+import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
 import { feedSummary } from "../shared/jobs/pipeline.js";
-import { JOB_SOURCES } from "../shared/jobs/registry.js";
+import { JOB_SOURCES, isAggregatorJob } from "../shared/jobs/registry.js";
 import { isJobExcluded } from "../shared/jobs/applied_match.js";
 import { PORTAL_ACCOUNTS_KEY, applyPortalEvent, forgetPortal, listPortals } from "../shared/portal_accounts.js";
 import {
@@ -356,7 +356,7 @@ async function runAutoApplyDiscovery({ manual = false } = {}) {
   const usedToday = (state.applications || []).filter((app) => app.autoDiscovered && new Date(app.createdAt || 0).toDateString() === today).length;
   const room = Math.max(0, Number(config.dailyCap) - usedToday);
   const picks = jobs
-    .filter((job) => !job.match?.blockers?.length && Number.isFinite(job.matchScore) && job.matchScore >= Number(config.minScore))
+    .filter((job) => !isAggregatorJob(job) && !job.match?.blockers?.length && Number.isFinite(job.matchScore) && job.matchScore >= Number(config.minScore))
     .filter((job) => !isJobExcluded(job, { applications: state.applications || [], manualApplied: lists.manualApplied || [], hiddenIds: lists.hiddenIds || [] }).excluded)
     .slice(0, room);
   for (const job of picks) {
@@ -3917,16 +3917,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "REFRESH_JOB_FEED": {
-        const extra = Array.isArray(payload?.customSources)
-          ? payload.customSources
-              .filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
-              .map((s) => ({
-                id: `${s.type}:${s.slug}`,
-                type: s.type,
-                slug: String(s.slug),
-                company: String(s.company || s.slug).slice(0, 60)
-              }))
-          : [];
+        const extra = customSourcesFrom(payload?.customSources);
         const existingIds = new Set(JOB_SOURCES.map((s) => s.id));
         const mergedSources = [...JOB_SOURCES, ...extra.filter((s) => !existingIds.has(s.id))];
         let lastWrittenAt = 0;

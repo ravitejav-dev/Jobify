@@ -1,6 +1,27 @@
 // Stale-while-revalidate cache for the live feed. Extension pages and the service worker use
 // chrome.storage; other runtimes keep the feed in memory.
 import { explainEmptyQuery, FEED_FRESH_MS, queryJobs, refreshJobFeed } from "./pipeline.js";
+import { JOB_SOURCES } from "./registry.js";
+
+// Boards the user added in the Hub (Sources page). Every refresh includes them, so a background
+// refresh doesn't drop their jobs from the stored feed.
+const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
+export function customSourcesFrom(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
+    .map((s) => ({ id: `${s.type}:${s.slug}`, type: s.type, slug: String(s.slug), company: String(s.company || s.slug).slice(0, 60) }));
+}
+
+async function defaultSources() {
+  let custom = [];
+  try {
+    if (hasStorage()) custom = customSourcesFrom((await chrome.storage.local.get(HUB_LISTS_KEY))?.[HUB_LISTS_KEY]?.customSources);
+  } catch (err) {
+    console.warn("[Jobify] Custom job sources unavailable:", err?.message || err);
+  }
+  const known = new Set(JOB_SOURCES.map((s) => s.id));
+  return [...JOB_SOURCES, ...custom.filter((s) => !known.has(s.id))];
+}
 
 export const JOB_FEED_STORAGE_KEY = "jobify_job_feed_v2";
 let memoryFeed = null;
@@ -69,9 +90,15 @@ async function applyUsaJobsHeader(email) {
 }
 
 function startRefresh(options) {
+  // A forced refresh with its own source list waits for a running refresh instead of reusing it,
+  // since that one may not include those sources.
+  if (refreshPromise && options.sources) {
+    return refreshPromise.catch(() => null).then(() => startRefresh(options));
+  }
   refreshPromise ||= (async () => {
     const previous = await readStoredFeed();
     const credentials = options.credentials || (await readFeedCredentials());
+    const sources = options.sources || (await defaultSources());
     // On a first fill (nothing cached yet), store partial feeds so pages can show jobs from
     // the sources that have already answered instead of waiting for all of them.
     const firstFill = !previous?.jobs?.length || previous.partial === true;
@@ -81,7 +108,7 @@ function startRefresh(options) {
           storeFeed(partial).catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err));
         }
       : options.onPartial || null;
-    const feed = await refreshJobFeed({ ...options, previous, credentials, onPartial });
+    const feed = await refreshJobFeed({ ...options, sources, previous, credentials, onPartial });
     await storeFeed(feed);
     return feed;
   })().finally(() => {

@@ -1,5 +1,6 @@
 import { icon } from "/shared/ui/icons.js";
 import { findTrackedApplication, isJobExcluded } from "/shared/jobs/applied_match.js";
+import { isAggregatorJob } from "/shared/jobs/registry.js";
 import { buildNetworkCopilotPathways } from "/shared/job_feeds.js";
 import AGENCIES, { AGENCY_CHECKED_AT } from "/shared/jobs/agency_status.js";
 import {
@@ -309,6 +310,7 @@ function applyButton(job, tracked, excl, blocker, autoNow) {
   if (status === "Submitted" || excl.reason === "applied") return `<span class="btn small state-btn ok" aria-label="Applied to ${label}">${icon("check", 14)}Applied</span>`;
   if (status === "In Flight" || launchPending(job, tracked)) return `<span class="btn small state-btn info" aria-label="${label} is in flight"><i class="spin-dot" aria-hidden="true"></i>In flight</span>`;
   if (status === "Needs You") return `<a class="btn small state-btn warn" href="#/review/${encodeURIComponent(job.id)}" title="${esc(holdLabel(tracked) || "Waiting on you before final submit")}">${icon("alert", 14)}Needs you</a>`;
+  if (isAggregatorJob(job)) return `<a class="btn small" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer" title="Listed on ${esc(job.ats || job.source)}: apply on the posting itself">Open posting</a>`;
   const retry = status === "Failed";
   const title = blocker || (state.connected ? (autoNow ? "Auto-apply with every check" : "Prepare in dry run") : "Connect the extension first");
   return `<button class="btn small dark" data-prepare="${esc(job.id)}" ${blocker || !state.connected ? "disabled" : ""} title="${esc(title)}">${retry ? "Retry" : "Apply"}</button>`;
@@ -1176,7 +1178,7 @@ async function prepareJobs(ids) {
   let queued = 0;
   for (const id of ids) {
     const job = scoredJob(findJob(id));
-    if (!job || job.match.blockers.length) continue;
+    if (!job || job.match.blockers.length || isAggregatorJob(job)) continue;
     const response = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url: job.url, options: { tailorResume: true, autoSubmit, jobMeta: { company: job.company, title: job.title, location: job.location, ats: job.ats, url: job.url, description: job.description, matchScore: job.matchScore ?? null } } }, 8000);
     if (!response?.ok) throw new Error(response?.error || "The extension could not start this job.");
     state.launching.set(job.id, Date.now());

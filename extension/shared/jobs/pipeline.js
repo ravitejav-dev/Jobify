@@ -52,13 +52,16 @@ async function withHostSlot(url, task) {
   const limit = HOST_LIMITS[host] || 3;
   const gate = hostGates.get(host) || { active: 0, queue: [] };
   hostGates.set(host, gate);
+  // A released slot is handed straight to the next waiter, so active never drops below the
+  // limit in between and a new caller can't slip in ahead of the queue.
   if (gate.active >= limit) await new Promise((resolve) => gate.queue.push(resolve));
-  gate.active += 1;
+  else gate.active += 1;
   try {
     return await task();
   } finally {
-    gate.active -= 1;
-    gate.queue.shift()?.();
+    const next = gate.queue.shift();
+    if (next) next();
+    else gate.active -= 1;
   }
 }
 
@@ -260,7 +263,8 @@ export async function fetchSource(source, { fetchImpl = fetch, now = () => new D
     const all = await listRaw(source, http, credentials);
     const relevant = all.filter(isRelevant).sort((a, b) => postedSortValue(b) - postedSortValue(a)).slice(0, Number(source.maxJobs) || MAX_PER_SOURCE);
     const previousById = new Map(previousJobs.map((job) => [String(job.sourceJobId), job]));
-    let detailBudget = previousJobs.length ? REFRESH_NEW_DETAILS : FIRST_FILL_DETAILS;
+    // Only Greenhouse descriptions are reused, so other boards keep the full budget on refreshes.
+    let detailBudget = source.type !== "greenhouse" && previousJobs.length ? DETAILS_PER_SOURCE : previousJobs.length ? REFRESH_NEW_DETAILS : FIRST_FILL_DETAILS;
     const planned = relevant.map((raw, index) => {
       const reuse = reusableDetail(raw, source, previousById);
       if (reuse) return { ...raw, descriptionText: reuse.description, reuse };
@@ -411,7 +415,9 @@ export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES,
       lastPartialAt = Date.now();
       partialGap = Math.min(partialGap * 2, 20000);
       try {
-        onPartial({ ...mergeJobs(done.filter(Boolean), previous, now()), partial: true, progress: { completed, total: sources.length } });
+        // Sources that haven't answered yet keep their previous jobs in the partial feed.
+        const sofar = sources.map((s, i) => done[i] || { jobs: previousBySource.get(s.id) || [], health: (previous?.health || []).find((h) => h.sourceId === s.id) }).filter((r) => r.health);
+        onPartial({ ...mergeJobs(sofar, previous, now()), partial: true, progress: { completed, total: sources.length } });
       } catch (err) {
         console.warn("[Jobify] Partial feed update failed:", err?.message || err);
       }
