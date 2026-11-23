@@ -2584,6 +2584,10 @@ def is_allowed_source_url(raw_url: str) -> bool:
             if (parsed.netloc, parsed.path) == fixed_paths[kind]:
                 return True
             continue
+        if kind == "hn" and parsed.netloc == "hn.algolia.com" and (
+            parsed.path == "/api/v1/search_by_date" or re.fullmatch(r"/api/v1/items/\d+", parsed.path)
+        ):
+            return True
         if kind == "greenhouse" and parsed.netloc == "boards-api.greenhouse.io" and parsed.path.startswith(f"/v1/boards/{slug}/"):
             return True
         if kind == "ashby" and parsed.netloc == "api.ashbyhq.com" and parsed.path == f"/posting-api/job-board/{slug}":

@@ -175,6 +175,7 @@ const ATS_LABELS = {
   workday: "Workday",
   amazon: "Amazon Jobs",
   remotive: "Remotive",
+  hn: "HN Who's Hiring",
   remoteok: "Remote OK",
   himalayas: "Himalayas",
   jobicy: "Jobicy",

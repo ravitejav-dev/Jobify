@@ -32,17 +32,39 @@ async function storeFeed(feed) {
   if (hasStorage()) await chrome.storage.local.set({ [JOB_FEED_STORAGE_KEY]: feed });
 }
 
-// Keys for sources that need one (USAJobs) live in the gitignored shared/local_secrets.json.
+// Keys for sources that need one (USAJobs) come from Hub Settings (chrome.storage) or, for
+// development, the gitignored shared/local_secrets.json.
 async function readFeedCredentials() {
+  const pick = (from = {}) => ({ usajobsApiKey: String(from.usajobsApiKey || "").trim(), usajobsEmail: String(from.usajobsEmail || "").trim() });
+  let found = pick();
   try {
-    if (typeof chrome === "undefined" || !chrome.runtime?.getURL) return {};
-    const res = await fetch(chrome.runtime.getURL("shared/local_secrets.json"));
-    if (!res.ok) return {};
-    const secrets = (await res.json()) || {};
-    return { usajobsApiKey: String(secrets.usajobsApiKey || "").trim(), usajobsEmail: String(secrets.usajobsEmail || "").trim() };
+    if (hasStorage()) found = pick((await chrome.storage.local.get("jobify_settings"))?.jobify_settings);
+    if ((!found.usajobsApiKey || !found.usajobsEmail) && typeof chrome !== "undefined" && chrome.runtime?.getURL) {
+      const res = await fetch(chrome.runtime.getURL("shared/local_secrets.json"));
+      if (res.ok) found = pick((await res.json()) || {});
+    }
   } catch (err) {
     console.warn("[Jobify] Feed credentials unavailable:", err?.message || err);
-    return {};
+  }
+  await applyUsaJobsHeader(found.usajobsEmail);
+  return found;
+}
+
+// USAJobs asks for the registered email in User-Agent, which fetch() cannot set in Chrome.
+// A session rule sets it on requests to data.usajobs.gov only, and is removed without a key.
+const USAJOBS_RULE_ID = 9101;
+async function applyUsaJobsHeader(email) {
+  const dnr = typeof chrome !== "undefined" ? chrome.declarativeNetRequest : null;
+  if (!dnr?.updateSessionRules) return;
+  try {
+    await dnr.updateSessionRules({
+      removeRuleIds: [USAJOBS_RULE_ID],
+      addRules: email
+        ? [{ id: USAJOBS_RULE_ID, priority: 1, action: { type: "modifyHeaders", requestHeaders: [{ header: "User-Agent", operation: "set", value: email }] }, condition: { requestDomains: ["data.usajobs.gov"], resourceTypes: ["xmlhttprequest", "other"] } }]
+        : []
+    });
+  } catch (err) {
+    console.warn("[Jobify] USAJobs header rule not set:", err?.message || err);
   }
 }
 
@@ -59,7 +81,7 @@ function startRefresh(options) {
           storeFeed(partial).catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err));
         }
       : options.onPartial || null;
-    const feed = await refreshJobFeed({ ...options, previous: firstFill ? null : previous, credentials, onPartial });
+    const feed = await refreshJobFeed({ ...options, previous, credentials, onPartial });
     await storeFeed(feed);
     return feed;
   })().finally(() => {

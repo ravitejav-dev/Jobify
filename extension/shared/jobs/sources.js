@@ -925,6 +925,186 @@ export default [
     ]
   },
   {
+    "id": "greenhouse:coreweave",
+    "type": "greenhouse",
+    "slug": "coreweave",
+    "company": "CoreWeave"
+  },
+  {
+    "id": "greenhouse:figureai",
+    "type": "greenhouse",
+    "slug": "figureai",
+    "company": "Figure"
+  },
+  {
+    "id": "greenhouse:relativity",
+    "type": "greenhouse",
+    "slug": "relativity",
+    "company": "Relativity Space"
+  },
+  {
+    "id": "greenhouse:planetlabs",
+    "type": "greenhouse",
+    "slug": "planetlabs",
+    "company": "Planet"
+  },
+  {
+    "id": "greenhouse:abnormalsecurity",
+    "type": "greenhouse",
+    "slug": "abnormalsecurity",
+    "company": "Abnormal Security"
+  },
+  {
+    "id": "greenhouse:wizinc",
+    "type": "greenhouse",
+    "slug": "wizinc",
+    "company": "Wiz"
+  },
+  {
+    "id": "greenhouse:chainguard",
+    "type": "greenhouse",
+    "slug": "chainguard",
+    "company": "Chainguard"
+  },
+  {
+    "id": "greenhouse:tanium",
+    "type": "greenhouse",
+    "slug": "tanium",
+    "company": "Tanium"
+  },
+  {
+    "id": "greenhouse:heygen",
+    "type": "greenhouse",
+    "slug": "heygen",
+    "company": "HeyGen"
+  },
+  {
+    "id": "greenhouse:launchdarkly",
+    "type": "greenhouse",
+    "slug": "launchdarkly",
+    "company": "LaunchDarkly"
+  },
+  {
+    "id": "ashby:posthog",
+    "type": "ashby",
+    "slug": "posthog",
+    "company": "PostHog"
+  },
+  {
+    "id": "ashby:warp",
+    "type": "ashby",
+    "slug": "warp",
+    "company": "Warp"
+  },
+  {
+    "id": "ashby:pika",
+    "type": "ashby",
+    "slug": "pika",
+    "company": "Pika"
+  },
+  {
+    "id": "ashby:resend",
+    "type": "ashby",
+    "slug": "resend",
+    "company": "Resend"
+  },
+  {
+    "id": "ashby:render",
+    "type": "ashby",
+    "slug": "render",
+    "company": "Render"
+  },
+  {
+    "id": "ashby:temporal",
+    "type": "ashby",
+    "slug": "temporal",
+    "company": "Temporal"
+  },
+  {
+    "id": "ashby:prefect",
+    "type": "ashby",
+    "slug": "prefect",
+    "company": "Prefect"
+  },
+  {
+    "id": "ashby:factory",
+    "type": "ashby",
+    "slug": "factory",
+    "company": "Factory"
+  },
+  {
+    "id": "ashby:openrouter",
+    "type": "ashby",
+    "slug": "openrouter",
+    "company": "OpenRouter"
+  },
+  {
+    "id": "ashby:sesame",
+    "type": "ashby",
+    "slug": "sesame",
+    "company": "Sesame"
+  },
+  {
+    "id": "ashby:cartesia",
+    "type": "ashby",
+    "slug": "cartesia",
+    "company": "Cartesia"
+  },
+  {
+    "id": "ashby:tavus",
+    "type": "ashby",
+    "slug": "tavus",
+    "company": "Tavus"
+  },
+  {
+    "id": "ashby:lovable",
+    "type": "ashby",
+    "slug": "lovable",
+    "company": "Lovable"
+  },
+  {
+    "id": "ashby:granola",
+    "type": "ashby",
+    "slug": "granola",
+    "company": "Granola"
+  },
+  {
+    "id": "ashby:gamma",
+    "type": "ashby",
+    "slug": "gamma",
+    "company": "Gamma"
+  },
+  {
+    "id": "ashby:attio",
+    "type": "ashby",
+    "slug": "attio",
+    "company": "Attio"
+  },
+  {
+    "id": "ashby:kalshi",
+    "type": "ashby",
+    "slug": "kalshi",
+    "company": "Kalshi"
+  },
+  {
+    "id": "ashby:polymarket",
+    "type": "ashby",
+    "slug": "polymarket",
+    "company": "Polymarket"
+  },
+  {
+    "id": "ashby:persona",
+    "type": "ashby",
+    "slug": "persona",
+    "company": "Persona"
+  },
+  {
+    "id": "ashby:ambiencehealthcare",
+    "type": "ashby",
+    "slug": "ambiencehealthcare",
+    "company": "Ambience Healthcare"
+  },
+  {
     "id": "remotive:software-dev",
     "type": "remotive",
     "company": "Remotive",
@@ -967,5 +1147,13 @@ export default [
       "software engineer",
       "data scientist"
     ]
+  },
+  {
+    "id": "hn:whoishiring",
+    "type": "hn",
+    "company": "Hacker News",
+    "aggregator": true,
+    "minRefreshMinutes": 360,
+    "maxJobs": 150
   }
 ];

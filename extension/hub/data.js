@@ -114,7 +114,7 @@ export async function loadLiveFeed(previous, onProgress, customSources = [], onP
   const existingIds = new Set(JOB_SOURCES.map((s) => s.id));
   const mergedSources = [...JOB_SOURCES, ...extra.filter((s) => !existingIds.has(s.id))];
   const firstFill = !previous?.jobs?.length || previous.partial === true;
-  return refreshJobFeed({ fetchImpl: sourceFetch, sources: mergedSources, previous: firstFill ? null : previous, onProgress, onPartial: firstFill ? onPartial : null, concurrency: 12, timeoutMs: 12000 });
+  return refreshJobFeed({ fetchImpl: sourceFetch, sources: mergedSources, previous, onProgress, onPartial: firstFill ? onPartial : null, concurrency: 12, timeoutMs: 12000 });
 }
 
 export const loadJobDetail = (job) => hydrateJob(job, { fetchImpl: sourceFetch });

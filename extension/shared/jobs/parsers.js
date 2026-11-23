@@ -267,3 +267,35 @@ export function parseUsaJobsList(payload) {
     };
   });
 }
+
+// One "Who is hiring?" thread: each top-level comment is one employer's post, conventionally
+// opening with "Company | Role | Location | ...". Replies and posts without that header are
+// skipped. The posting URL is the HN comment itself.
+const HN_ROLE_RE = /engineer|developer|scientist|\bsre\b|devops|\bswe\b|\bsde\b|programmer|architect/i;
+const HN_PLACE_RE = /remote|on-?site|hybrid|in[- ]office|,/i;
+const HN_NOT_PLACE_RE = /[$€£]\s?\d|\d+\s?k\b|full[- ]?time|part[- ]?time|contract|visa|equity|https?:/i;
+export function parseHnHiringThread(payload) {
+  return expectArray(payload?.children, "HN thread comments")
+    .filter((c) => c?.id && c?.text && c.author)
+    .map((c) => {
+      const header = htmlToText(String(c.text).split(/<p>/i)[0]).replace(/\s+/g, " ").trim();
+      const parts = header.split("|").map((part) => decodeEntities(part).trim()).filter(Boolean);
+      if (parts.length < 3) return null;
+      const [company, ...rest] = parts;
+      const title = rest.find((part) => HN_ROLE_RE.test(part)) || rest[0];
+      const location = rest.filter((part) => part !== title && HN_PLACE_RE.test(part) && !HN_NOT_PLACE_RE.test(part)).join(" • ");
+      return {
+        sourceJobId: String(c.id),
+        title: title.slice(0, 140),
+        company: company.slice(0, 80),
+        url: `https://news.ycombinator.com/item?id=${c.id}`,
+        location,
+        locationScope: location ? locationScope(location) : "unknown",
+        employmentType: rest.find((part) => /full[- ]?time|part[- ]?time|contract|intern/i.test(part)) || "",
+        posted: { published: c.created_at || null },
+        compensation: rest.find((part) => /[$€£]\s?\d/.test(part)) || "",
+        descriptionText: htmlToText(c.text)
+      };
+    })
+    .filter(Boolean);
+}

@@ -238,11 +238,25 @@ function listItems(items, fallback, tone = "") {
 function connectNote() {
   return state.connected ? "" : `<div class="notice">${icon("alert")}<div><strong>Extension not connected.</strong> Live jobs still work. Load the Jobify extension in Chrome to sync your tracker and prepare applications.</div></div>`;
 }
+// A board's bot check (for example Cloudflare's challenge) is not an outage: Jobify never tries
+// to get past one, keeps that board's last jobs, and reads it again on the next refresh.
+const isBlocked = (item) => item.status === "failed" && item.lastError?.type === "bot_check";
+function sourceErrorText(item) {
+  if (!item.lastError) return "None";
+  if (isBlocked(item)) return "The board's bot check blocked this read. Jobify does not get around bot checks; it keeps the last jobs and tries again next refresh.";
+  if (item.source === "usajobs" && [401, 403].includes(item.lastError.httpStatus)) return "USAJobs refused the key. Check the key and the email you registered with in Settings, Job sources.";
+  return `${item.lastError.type}: ${item.lastError.message}`;
+}
 function feedBanner() {
-  const failed = (state.feed?.health || []).filter((item) => item.status === "failed");
+  const health = state.feed?.health || [];
+  const failed = health.filter((item) => item.status === "failed" && !isBlocked(item));
+  const blocked = health.filter(isBlocked);
   if (state.feedError) return `<div class="notice danger">${icon("alert")}<div><strong>Jobs could not refresh.</strong> ${esc(state.feedError)}</div><button class="btn small" data-action="refresh">Try again</button></div>`;
-  if (!failed.length) return "";
-  return `<div class="notice">${icon("alert")}<div><strong>${plural(failed.length, "source")} failed.</strong> ${esc(failed.slice(0, 3).map((item) => item.company).join(", "))}. Older jobs from those sources are marked stale.</div><a class="btn small" href="#/sources">Details</a></div>`;
+  if (!failed.length && !blocked.length) return "";
+  const parts = [];
+  if (failed.length) parts.push(`<strong>${plural(failed.length, "source")} failed.</strong> ${esc(failed.slice(0, 3).map((item) => item.company).join(", "))}.`);
+  if (blocked.length) parts.push(`<strong>${plural(blocked.length, "board")} blocked by a bot check.</strong> ${esc(blocked.slice(0, 3).map((item) => item.company).join(", "))}.`);
+  return `<div class="notice">${icon("alert")}<div>${parts.join(" ")} Older jobs from those sources are marked stale.</div><a class="btn small" href="#/sources">Details</a></div>`;
 }
 function progressBar() {
   if (!state.loading) return "";
@@ -348,7 +362,7 @@ function filterBar() {
       ${chip("experienceRange", "Max experience", changed("experienceRange"), radios("experienceRange", [["ALL", "Any"], ["0-1", "Up to 1 year"], ["2-3", "Up to 3 years"], ["4-6", "Up to 6 years"]]))}
       <button class="fchip toggle ${f.sponsorship === "not_blocked" ? "on" : ""}" data-toggle-visa aria-pressed="${f.sponsorship === "not_blocked"}">${f.sponsorship === "not_blocked" ? icon("check", 13) : ""}Open to visa holders</button>
       ${chip("roles", "Role", changed("roles"), checks("roles", Object.keys(ROLE_GROUPS)), (f.roles || []).length)}
-      ${chip("platform", "Source", changed("platform"), radios("platform", [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"]]))}
+      ${chip("platform", "Source", changed("platform"), radios("platform", [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"], ["hn", "HN Who's Hiring"]]))}
       ${chip("sortBy", "Sort", f.sortBy !== "newest", radios("sortBy", [["newest", "Newest first"], ["match", "Best match"]]))}
       ${searchLinks ? chip("external", "Other boards", false, searchLinks) : ""}
       <span class="chip-tools">${anyActive ? `<button class="link-btn" data-action="clear-filters">${icon("close", 12)}Clear</button>` : ""}<button class="link-btn ${f.onlySaved ? "on" : ""}" data-quick="onlySaved" aria-pressed="${f.onlySaved}">${icon("bookmark", 14)}Saved <b>${state.savedJobs.length}</b></button><button class="link-btn ${f.hideApplied ? "on" : ""}" data-quick="hideApplied" aria-pressed="${f.hideApplied}">${icon("eyeOff", 14)}Hide applied</button></span>
@@ -745,7 +759,7 @@ const views = {
         <button class="btn small primary" type="submit">${icon("plus", 14)}Add company board</button>
       </form>` : ""}
       ${state.customSources.length && IN_EXTENSION ? `<div class="saved-row">${state.customSources.map((s) => `<button class="chip" data-remove-source="${esc(s.id)}">${esc(s.company)} (${esc(s.type)}) ×</button>`).join("")}</div>` : ""}
-      <div class="table-wrap" tabindex="0" aria-label="Source health table"><table><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Jobs</th><th>Latency</th><th>Last error</th></tr></thead><tbody>${health.map((item) => `<tr><td><span class="cell-co">${avatar(item.company, "sm")}<span><strong>${esc(item.company)}</strong><small>${esc(item.source)}</small></span></span></td><td>${pill(item.status === "ok" ? "Submitted" : item.status === "empty" || item.status === "disabled" ? "Needs You" : "Failed").replace(/Submitted|Needs You|Failed/, item.status === "disabled" ? "off" : item.status)}</td><td>${esc(when(item.lastSuccessAt))}</td><td>${item.jobCount}</td><td>${(item.latencyMs / 1000).toFixed(1)}s</td><td>${esc(item.lastError ? `${item.lastError.type}: ${item.lastError.message}` : "None")}</td></tr>`).join("")}</tbody></table>${health.length ? "" : skeleton()}</div>`;
+      <div class="table-wrap" tabindex="0" aria-label="Source health table"><table><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Jobs</th><th>Latency</th><th>Last error</th></tr></thead><tbody>${health.map((item) => `<tr><td><span class="cell-co">${avatar(item.company, "sm")}<span><strong>${esc(item.company)}</strong><small>${esc(item.source)}</small></span></span></td><td>${pill(item.status === "ok" ? "Submitted" : item.status === "empty" || item.status === "disabled" || isBlocked(item) ? "Needs You" : "Failed").replace(/Submitted|Needs You|Failed/, item.status === "disabled" ? "off" : isBlocked(item) ? "blocked" : item.status)}</td><td>${esc(when(item.lastSuccessAt))}</td><td>${item.jobCount}</td><td>${(item.latencyMs / 1000).toFixed(1)}s</td><td>${esc(sourceErrorText(item))}</td></tr>`).join("")}</tbody></table>${health.length ? "" : skeleton()}</div>`;
   },
   portals() {
     const head = pageHead("Connected portals", "Every company career site Jobify has applied through, and whether you're signed in there.");
@@ -775,6 +789,12 @@ const views = {
           <label class="toggle-row"><input type="checkbox" name="allowSeniorTitles" ${settings.allowSeniorTitles ? "checked" : ""}><span><strong>Allow Senior / Staff titles</strong><small>Turn off to hold roles above your verified years of experience.</small></span></label>
           <label class="stack-label"><span>Gemini API key (stored locally in Chrome)</span><input name="geminiApiKey" type="password" placeholder="${settings.geminiApiKey ? "Saved — enter new key to replace" : "AIza..."}" autocomplete="off"></label>
           <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save safety settings</button></div>
+        </form>
+        <form id="settings-sources-form" class="panel"><div class="panel-head"><h2>Job sources</h2>${badge(settings.usajobsApiKey ? "USAJobs on" : "USAJobs off", settings.usajobsApiKey ? "ok" : "neutral")}</div>
+          <p class="caption">USAJobs (federal tech roles) needs a free API key. Request one at <a href="https://developer.usajobs.gov/apirequest/" target="_blank" rel="noopener noreferrer">developer.usajobs.gov</a>; it arrives by email. Both values stay in this browser and are sent only to data.usajobs.gov.</p>
+          <label class="stack-label"><span>USAJobs API key</span><input name="usajobsApiKey" type="password" placeholder="${settings.usajobsApiKey ? "Saved — enter new key to replace" : "Paste the key from the email"}" autocomplete="off"></label>
+          <label class="stack-label"><span>Email you registered with USAJobs</span><input name="usajobsEmail" type="email" value="${esc(settings.usajobsEmail || "")}" autocomplete="off" placeholder="you@example.com"></label>
+          <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save job sources</button>${settings.usajobsApiKey ? `<button class="btn small ghosted" type="button" data-action="usajobs-off" ${canSave ? "" : "disabled"}>Turn off USAJobs</button>` : ""}</div>
         </form>
         ${section("Local Data & Backup", `<p class="caption">Cached live roles: ${plural(state.feed?.jobs?.length || 0, "role")}. Manual applied: ${state.manualApplied.length}, hidden: ${state.hiddenIds.size}.</p><div class="head-actions"><button class="btn small" data-action="clear-cache">Refresh &amp; clear job cache</button>${state.hiddenIds.size || state.manualApplied.length ? `<button class="btn small ghost" data-action="clear-hidden">Restore hidden jobs</button>` : ""}${IN_EXTENSION ? `<button class="btn small" data-action="export-backup">${icon("download", 14)}Export JSON</button><label class="btn small" for="import-backup-file">Import JSON<input id="import-backup-file" type="file" accept="application/json" hidden></label>` : ""}</div>`)}
         ${IN_EXTENSION ? section("Local Diagnostics (Redacted)", state.diagnostics.length ? `<div class="diag-list">${state.diagnostics.slice(-10).reverse().map((d) => `<div class="kv"><span><strong>${esc(d.scope)}</strong> · ${esc(d.message)}</span><small>${esc(ago(d.at))}</small></div>`).join("")}</div>` : "<p class='caption'>No recent warnings or errors recorded.</p>", `<button class="btn small ghost" data-action="load-diagnostics">Refresh log</button>`) : ""}
@@ -896,8 +916,13 @@ async function fetchScoresFromExtension() {
   }
 }
 
-async function refreshFeed() {
-  if (state.loading) return;
+// queueIfBusy: a change that needs a fresh read (a newly saved source key) runs another refresh
+// once the current one ends, instead of being dropped.
+async function refreshFeed({ queueIfBusy = false } = {}) {
+  if (state.loading) {
+    if (queueIfBusy) state.refreshAgain = true;
+    return;
+  }
   state.loading = true;
   state.feedError = "";
   const totalSources = JOB_SOURCES.length + (IN_EXTENSION ? state.customSources.length : 0);
@@ -933,6 +958,10 @@ async function refreshFeed() {
   } finally {
     state.loading = false;
     render({ preserveFocus: true });
+    if (state.refreshAgain) {
+      state.refreshAgain = false;
+      setTimeout(() => refreshFeed(), 0);
+    }
   }
 }
 
@@ -1384,6 +1413,13 @@ document.addEventListener("click", async (event) => {
       toast(result?.result?.queued ? `Queued ${plural(result.result.queued, "job")}` : result?.result?.reason || "Nothing to queue right now");
       await syncExtension();
     }
+    if (action === "usajobs-off") {
+      const cur = state.extension?.settings || {};
+      const resp = await extensionRequest("JOBIFY_WEB_UPDATE_SETTINGS", { settings: { ...cur, usajobsApiKey: "", usajobsEmail: "" } });
+      if (!resp?.ok) throw new Error(resp?.error || "Settings could not be saved.");
+      toast("USAJobs turned off");
+      await syncExtension();
+    }
     if (action === "print") window.print();
     if (action === "resume-queue") { const r = await extensionRequest("RESUME_PAUSED_QUEUE"); toast(`${plural(r?.resumed || 0, "paused job")} resumed`); await syncExtension(); }
     if (action === "stop") { await extensionRequest("JOBIFY_WEB_STOP_AUTO_APPLY"); toast("Stopping the current run"); }
@@ -1644,6 +1680,20 @@ document.addEventListener("submit", async (event) => {
       if (!resp?.ok) throw new Error(resp?.error || "Settings could not be saved.");
       toast("Safety settings updated");
       await syncExtension();
+    } else if (form.id === "settings-sources-form") {
+      const fd = new FormData(form);
+      const cur = state.extension?.settings || {};
+      const key = String(fd.get("usajobsApiKey") || "").trim();
+      const email = String(fd.get("usajobsEmail") || "").trim();
+      if (!key && !cur.usajobsApiKey) throw new Error("Paste your USAJobs API key first.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter the email you registered with USAJobs.");
+      const next = { ...cur, usajobsEmail: email };
+      if (key) next.usajobsApiKey = key;
+      const resp = await extensionRequest("JOBIFY_WEB_UPDATE_SETTINGS", { settings: next });
+      if (!resp?.ok) throw new Error(resp?.error || "Settings could not be saved.");
+      toast(state.loading ? "USAJobs is on. It is checked when this refresh finishes." : "USAJobs is on. Checking it now.");
+      await syncExtension();
+      refreshFeed({ queueIfBusy: true });
     }
   } catch (err) {
     toast(err.message);

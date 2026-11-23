@@ -26,11 +26,16 @@ export function usaJobsSearchUrl(query, page = 1) {
   return `https://data.usajobs.gov/api/search?${new URLSearchParams({ Keyword: query, ResultsPerPage: "250", Page: String(page), SortField: "opendate", SortDirection: "desc" })}`;
 }
 
+// Hacker News "Who is hiring?" threads, read through the public HN Algolia API.
+export const HN_HIRING_SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=10";
+export const hnItemUrl = (id) => `https://hn.algolia.com/api/v1/items/${encodeURIComponent(String(id))}`;
+
 export function sourceListUrl(source) {
   if (AGGREGATOR_URLS[source.type]) return AGGREGATOR_URLS[source.type];
   if (source.type === "amazon") return amazonSearchUrl(source.queries?.[0] || "software engineer");
   if (source.type === "himalayas") return himalayasSearchUrl(source.queries?.[0] || "software engineer");
   if (source.type === "usajobs") return usaJobsSearchUrl(source.queries?.[0] || "software engineer");
+  if (source.type === "hn") return HN_HIRING_SEARCH_URL;
   if (source.type === "greenhouse") return `https://boards-api.greenhouse.io/v1/boards/${source.slug}/jobs?content=false`;
   if (source.type === "ashby") return `https://api.ashbyhq.com/posting-api/job-board/${source.slug}?includeCompensation=true`;
   if (source.type === "lever") return `https://api.lever.co/v0/postings/${source.slug}?mode=json`;
@@ -55,6 +60,7 @@ export function isAllowedSourceUrl(rawUrl) {
     if (source.type === "amazon") return url.hostname === "www.amazon.jobs" && url.pathname === "/en/search.json";
     if (source.type === "himalayas") return url.hostname === "himalayas.app" && url.pathname === "/jobs/api/search";
     if (source.type === "usajobs") return url.hostname === "data.usajobs.gov" && url.pathname === "/api/search";
+    if (source.type === "hn") return url.hostname === "hn.algolia.com" && (url.pathname === "/api/v1/search_by_date" || /^\/api\/v1\/items\/\d+$/.test(url.pathname));
     if (source.type === "greenhouse") return url.hostname === "boards-api.greenhouse.io" && url.pathname.startsWith(`/v1/boards/${source.slug}/`);
     if (source.type === "ashby") return url.hostname === "api.ashbyhq.com" && url.pathname === `/posting-api/job-board/${source.slug}`;
     if (source.type === "lever") return url.hostname === "api.lever.co" && url.pathname === `/v0/postings/${source.slug}`;

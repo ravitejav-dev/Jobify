@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { classifySponsorship, hasExactPostingUrl, htmlToText, locationScope, makePostedAt } from "../extension/shared/jobs/normalize.js";
-import { parseAmazonList, parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseHimalayasList, parseJobicyList, parseLeverList, parseRemoteOkList, parseRemotiveList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseUsaJobsList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
+import { parseAmazonList, parseHnHiringThread, parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseHimalayasList, parseJobicyList, parseLeverList, parseRemoteOkList, parseRemotiveList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseUsaJobsList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
 import { explainEmptyQuery, fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
 import { isAllowedSourceUrl, JOB_SOURCES } from "../extension/shared/jobs/registry.js";
@@ -117,7 +117,7 @@ test("source failures are typed, visible, retried and keep the last good jobs as
 
 test("closed jobs disappear and duplicates merge", async () => {
   const first = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl: respond({ "/jobs?content=false": greenhousePayload, "/jobs/11": { content: DESCRIPTION } }) });
-  const second = await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: () => NOW, fetchImpl: respond({ "/jobs?content=false": { jobs: [] } }) });
+  const second = await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: () => new Date(NOW.getTime() + 3600000), fetchImpl: respond({ "/jobs?content=false": { jobs: [] } }) });
   assert.equal(second.jobs.length, 0);
   assert.equal(second.health[0].status, "empty");
   const job = first.jobs[0];
@@ -362,7 +362,11 @@ test("new source endpoints are allowlisted exactly, and nothing else on those ho
   assert.equal(isAllowedSourceUrl("https://remotive.com/admin"), false);
   assert.equal(isAllowedSourceUrl("http://remoteok.com/api"), false);
   const sourceFile = fs.readFileSync(path.join(ROOT, "backend/server.py"), "utf8");
-  for (const host of ["remotive.com", "remoteok.com", "jobicy.com", "www.amazon.jobs", "himalayas.app", "data.usajobs.gov"]) {
+  assert.ok(isAllowedSourceUrl("https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=10"));
+  assert.ok(isAllowedSourceUrl("https://hn.algolia.com/api/v1/items/50338728"));
+  assert.equal(isAllowedSourceUrl("https://hn.algolia.com/api/v1/users/pg"), false);
+  assert.equal(isAllowedSourceUrl("https://hn.algolia.com/api/v1/items/1/../users/pg"), false);
+  for (const host of ["remotive.com", "remoteok.com", "jobicy.com", "www.amazon.jobs", "himalayas.app", "data.usajobs.gov", "hn.algolia.com"]) {
     assert.ok(sourceFile.includes(`"${host}"`), `server.py allowlists ${host}`);
   }
 });
@@ -451,7 +455,7 @@ test("Greenhouse descriptions are reused while a posting is unedited, and refetc
   assert.equal(second.jobs[0].sponsorship.status, "sponsors", "sponsorship read from the full text carries over");
   assert.equal(second.jobs[0].descriptionStatus, "full");
 
-  const edited = await refreshJobFeed({ sources: [gh], previous: second, wait: noWait, now: later, fetchImpl: routes("2026-11-18T13:00:00Z", `${DESCRIPTION} We are unable to sponsor visas.`) });
+  const edited = await refreshJobFeed({ sources: [gh], previous: second, wait: noWait, now: () => new Date("2026-11-18T15:00:00Z"), fetchImpl: routes("2026-11-18T13:00:00Z", `${DESCRIPTION} We are unable to sponsor visas.`) });
   assert.equal(details, 2, "an edited posting is fetched again");
   assert.equal(edited.health[0].detailsReused, 0);
   assert.equal(edited.jobs[0].sponsorship.status, "does_not_sponsor");
@@ -476,7 +480,7 @@ test("a board's first read fetches 8 descriptions, and the next refresh fills in
   assert.equal(first.jobs.filter((j) => j.descriptionStatus === "full").length, 8);
   assert.equal(first.jobs.length, 20, "jobs without a description are still listed");
   details = 0;
-  const second = await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: () => NOW, fetchImpl });
+  const second = await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: () => new Date(NOW.getTime() + 3600000), fetchImpl });
   assert.equal(details, 12, "only the 12 undescribed postings are fetched");
   assert.equal(second.health[0].detailsReused, 8);
   assert.equal(second.jobs.filter((j) => j.descriptionStatus === "full").length, 20);
@@ -503,8 +507,52 @@ test("each refresh adds at most 12 new descriptions per board, up to the 24 most
   let feed = null;
   for (let round = 0; round < 4; round++) {
     details = 0;
-    feed = await refreshJobFeed({ sources: [gh], previous: feed, wait: noWait, now: () => NOW, fetchImpl });
+    feed = await refreshJobFeed({ sources: [gh], previous: feed, wait: noWait, now: () => new Date(NOW.getTime() + round * 3600000), fetchImpl });
     counts.push([details, feed.jobs.filter((j) => j.descriptionStatus === "full").length]);
   }
   assert.deepEqual(counts, [[8, 8], [12, 20], [4, 24], [0, 24]]);
+});
+
+test("a board read in the last 5 minutes is reused, even on a forced refresh", async () => {
+  let lists = 0;
+  const fetchImpl = respond({ "/jobs?content=false": () => { lists++; return greenhousePayload; }, "/jobs/11": { content: DESCRIPTION } });
+  const first = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl });
+  const soon = await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: () => new Date(NOW.getTime() + 4 * 60000), fetchImpl });
+  assert.equal(lists, 1, "not read again within 5 minutes");
+  assert.equal(soon.health[0].reusedFromLastRead, true);
+  assert.equal(soon.jobs.length, 1);
+  await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: () => new Date(NOW.getTime() + 6 * 60000), fetchImpl });
+  assert.equal(lists, 2, "read again after 5 minutes");
+  const failed = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl: async () => new Response("{}", { status: 404 }) });
+  await refreshJobFeed({ sources: [gh], previous: failed, wait: noWait, now: () => new Date(NOW.getTime() + 60000), fetchImpl });
+  assert.equal(lists, 3, "a board that failed is retried right away");
+});
+
+test("HN Who is hiring posts become jobs that link to the post, and other comments are skipped", async () => {
+  const thread = { children: [
+    { id: 501, author: "acme", created_at: "2026-11-17T10:00:00Z", text: "Acme Robotics | Senior Backend Engineer | San Francisco, CA | ONSITE | Full-time | $180k-$220k<p>We build robots. We sponsor H-1B visas for this role.</p>" },
+    { id: 502, author: "bob", created_at: "2026-11-17T11:00:00Z", text: "Is anyone hiring juniors this month?" },
+    { id: 503, author: null, text: "[deleted]" },
+    { id: 504, author: "beta", created_at: "2026-11-17T12:00:00Z", text: "Beta | Marketing Lead, Platform Engineer | REMOTE (worldwide) | Contract<p>Details.</p>" }
+  ] };
+  const parsed = parseHnHiringThread(thread);
+  assert.equal(parsed.length, 2, "only posts with a Company | Role | ... header");
+  assert.deepEqual([parsed[0].company, parsed[0].title, parsed[0].location, parsed[0].locationScope], ["Acme Robotics", "Senior Backend Engineer", "San Francisco, CA • ONSITE", "us"]);
+  assert.equal(parsed[0].url, "https://news.ycombinator.com/item?id=501");
+  assert.equal(parsed[0].compensation, "$180k-$220k");
+  assert.equal(parsed[1].title, "Marketing Lead, Platform Engineer");
+  assert.equal(parsed[1].locationScope, "unknown", "worldwide remote is kept, not labeled US");
+
+  const hn = JOB_SOURCES.find((source) => source.id === "hn:whoishiring");
+  const fetchImpl = respond({
+    "search_by_date": { hits: [{ objectID: "900", title: "Ask HN: Who wants to be hired? (November 2026)" }, { objectID: "901", title: "Ask HN: Who is hiring? (November 2026)" }] },
+    "/items/901": thread
+  });
+  const result = await fetchSource(hn, { wait: noWait, now: () => NOW, fetchImpl });
+  assert.equal(result.health.status, "ok");
+  assert.deepEqual(result.jobs.map((job) => job.sourceJobId), ["501"], "the Marketing-titled post is dropped by the usual title rules");
+  const acme = result.jobs.find((job) => job.sourceJobId === "501");
+  assert.equal(acme.ats, "HN Who's Hiring");
+  assert.equal(acme.sponsorship.status, "sponsors", "sponsorship comes from the post's own words");
+  assert.ok(hasExactPostingUrl(acme));
 });
