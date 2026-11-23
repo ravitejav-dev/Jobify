@@ -21,6 +21,7 @@ h1 { font-size: 15px; }
 .live.warn { background: var(--jf-warn-soft); }
 .live p { color: var(--jf-ink-2); font-size: 12px; }
 .danger { color: var(--jf-danger); }
+.live-actions { display: flex; flex-shrink: 0; gap: 5px; }
 .page-card, .safety, .stats { border: 1px solid var(--jf-line); border-radius: var(--jf-radius-m); background: var(--jf-surface); box-shadow: var(--jf-shadow-1); }
 .page-card { display: grid; gap: 8px; padding: 12px; }
 .tag { padding: 2px 6px; border-radius: 4px; background: var(--jf-surface-2); color: var(--jf-ink-2); font-size: 11px; font-weight: 650; }

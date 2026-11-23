@@ -9,6 +9,39 @@ function notifyCopied(label) {
   }, 2000);
 }
 
+// navigator.clipboard rejects when the panel isn't focused, so fall back to execCommand
+// and only show "Copied" when one of them actually worked.
+function legacyCopy(value) {
+  const ta = document.createElement("textarea");
+  ta.value = value;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:-1000px;left:-1000px;opacity:0;";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch (_) {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
+
+async function copyText(text, label) {
+  const value = String(text ?? "");
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(value);
+    ok = true;
+  } catch (_) {
+    ok = legacyCopy(value);
+  }
+  if (ok) notifyCopied(label);
+  else setLiveStatus(`⚠️ Couldn't copy ${label}. Click inside the panel and try again.`);
+  return ok;
+}
+
 function esc(s) {
   return String(s ?? "")
     .replace(/&/g, "&amp;")
@@ -70,8 +103,7 @@ function renderVaultContent(state) {
         setLiveStatus(`Set ${k} in Hub Vault first.`);
         return;
       }
-      navigator.clipboard.writeText(rawVal);
-      notifyCopied(k);
+      copyText(rawVal, k);
     });
   });
 
@@ -92,8 +124,7 @@ function renderVaultContent(state) {
     b.addEventListener("click", () => {
       const w = state.profile.workExperience[Number(b.dataset.idx)];
       const txt = (w.highlights || []).map((h) => `• ${h}`).join("\n");
-      navigator.clipboard.writeText(txt);
-      notifyCopied(`${w.company} bullets`);
+      copyText(txt, `${w.company} bullets`);
     });
   });
 
@@ -113,8 +144,7 @@ function renderVaultContent(state) {
   saList.querySelectorAll(".sp-sa-copy").forEach((b) => {
     b.addEventListener("click", () => {
       const sa = state.savedAnswers[Number(b.dataset.idx)];
-      navigator.clipboard.writeText(sa?.answer || "");
-      notifyCopied("Saved Answer");
+      copyText(sa?.answer || "", "Saved Answer");
     });
   });
 }

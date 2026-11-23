@@ -1503,18 +1503,115 @@
     return false;
   }
 
-  // Deterministic binary Yes/No polarity classifier when options are strictly ["Yes", "No"] and AI is offline or timed out
   // Yes/No questions the deterministic fallback could not classify. They are left
   // blank (never guessed "Yes") and auto-submit pauses so the user answers them.
+  // Each label keeps the element it came from so "Open & Fix" can point straight at it.
   const UNRESOLVED_YESNO_QUESTIONS = new Set();
+  const UNRESOLVED_YESNO_ANCHORS = new Map();
+  const YESNO_QUESTION_WRAPPER_SELECTOR =
+    "fieldset, [role='radiogroup'], [role='group'], .field, .form-group, .application-question, [data-automation-id*='formField'], .ashby-application-form-field-entry, [class*='fieldEntry']";
 
+  function cleanYesNoLabel(labelRaw) {
+    return String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+  }
+
+  // True once the question the anchor belongs to has any option chosen.
+  function isYesNoQuestionAnswered(anchor) {
+    if (!anchor) return false;
+    if (anchor.tagName === "SELECT") return Boolean(anchor.value) && anchor.selectedIndex > 0;
+    if (anchor.tagName === "INPUT" && (anchor.type === "radio" || anchor.type === "checkbox")) {
+      const scope = anchor.getRootNode?.() || document;
+      const group = anchor.name
+        ? Array.from(scope.querySelectorAll(`input[type='${anchor.type}'][name="${CSS.escape(anchor.name)}"]`))
+        : Array.from(
+            (anchor.closest(YESNO_QUESTION_WRAPPER_SELECTOR) || anchor.parentElement || anchor).querySelectorAll(
+              `input[type='${anchor.type}']`
+            )
+          );
+      return group.some((r) => r.checked);
+    }
+    if (anchor.tagName === "INPUT" || anchor.tagName === "BUTTON" || anchor.getAttribute?.("role") === "combobox") {
+      if (hasComboboxSelection(anchor)) return true;
+      if (anchor.getAttribute?.("role") === "combobox" && anchor.tagName !== "INPUT") {
+        const shown = (anchor.innerText || "").replace(/\s+/g, " ").trim();
+        if (shown && !/^select\b|^please\s+select\b|^choose\b|^none$|^--/i.test(shown)) return true;
+      }
+      if (anchor.tagName === "INPUT" || anchor.tagName === "BUTTON") return false;
+    }
+    // ARIA radio groups and Yes/No pill buttons: any option marked as chosen.
+    const opts = anchor.querySelectorAll?.(
+      "[role='radio'], [role='option'], [role='checkbox'], button, [role='button'], input[type='radio'], input[type='checkbox']"
+    );
+    return Array.from(opts || []).some((o) => o.checked || isCustomOptionSelected(o));
+  }
+
+  // React and Workday re-render questions, which detaches the stored element. Find the
+  // live control with the same label again; null means the question left the page.
+  function findYesNoAnchorByLabel(label) {
+    const controls = queryAllDeep(
+      document,
+      "input[type='radio'], input[type='checkbox'], select, [role='radiogroup'], [role='combobox'], button[aria-haspopup='listbox']"
+    );
+    for (const el of controls) {
+      if (el.closest?.("#jobify-copilot-host, #jobify-assist-callout")) continue;
+      if (cleanYesNoLabel(getFieldContext(el)?.primaryLabel) === label) return el;
+    }
+    try {
+      const { ariaRadioGroups, buttonChoiceGroups } = scanCustomInteractiveGroups(document);
+      for (const grp of [...ariaRadioGroups, ...buttonChoiceGroups]) {
+        if (cleanYesNoLabel(grp.label) === label) return grp.container;
+      }
+    } catch (err) { noteIgnoredError("adapters:merged", err); }
+    return null;
+  }
+
+  // Returns the live element for a question, re-finding it when it was re-rendered or
+  // recorded without one. A question that had an element and is gone left the page.
+  function liveYesNoAnchor(label) {
+    const stored = UNRESOLVED_YESNO_ANCHORS.get(label) || null;
+    if (stored && stored.isConnected) return stored;
+    const found = findYesNoAnchorByLabel(label);
+    if (found) {
+      UNRESOLVED_YESNO_ANCHORS.set(label, found);
+      return found;
+    }
+    if (stored) {
+      UNRESOLVED_YESNO_QUESTIONS.delete(label);
+      UNRESOLVED_YESNO_ANCHORS.delete(label);
+    }
+    return null;
+  }
+
+  // Questions that are still blank right now. One the user has since answered drops
+  // out, so callers can re-check before submitting without running another fill pass.
+  // A question never tied to an element stays listed: pausing is safer than guessing.
   function getUnresolvedYesNoQuestions() {
-    return [...UNRESOLVED_YESNO_QUESTIONS];
+    return [...UNRESOLVED_YESNO_QUESTIONS].filter((label) => {
+      const anchor = liveYesNoAnchor(label);
+      if (!anchor) return UNRESOLVED_YESNO_QUESTIONS.has(label);
+      return !isYesNoQuestionAnswered(anchor);
+    });
+  }
+
+  // Still-blank questions with the element to highlight, for the human-assist watcher.
+  function getUnresolvedYesNoTargets() {
+    return getUnresolvedYesNoQuestions()
+      .map((label) => ({ label, anchor: UNRESOLVED_YESNO_ANCHORS.get(label) || null }))
+      .filter((t) => t.anchor && t.anchor.isConnected);
   }
 
   function clearUnresolvedYesNoQuestions() {
     UNRESOLVED_YESNO_QUESTIONS.clear();
+    UNRESOLVED_YESNO_ANCHORS.clear();
     return true;
+  }
+
+  // Records a Yes/No question left for the user. askAiToPickOption reports labels without
+  // an element; an anchored entry is never replaced by an unanchored one.
+  function noteUnresolvedYesNo(cleanLabel, anchorEl = null) {
+    if (!cleanLabel) return;
+    UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+    if (anchorEl || !UNRESOLVED_YESNO_ANCHORS.has(cleanLabel)) UNRESOLVED_YESNO_ANCHORS.set(cleanLabel, anchorEl || null);
   }
 
   function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, opts = {}) {
@@ -1649,9 +1746,9 @@
     return null;
   }
 
-  function resolveBinaryYesNoFallback(labelRaw, profile = {}, jobMeta = null, savedAnswers = []) {
+  function resolveBinaryYesNoFallback(labelRaw, profile = {}, jobMeta = null, savedAnswers = [], anchorEl = null) {
     const q = String(labelRaw || "").toLowerCase();
-    const cleanLabel = String(labelRaw || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+    const cleanLabel = cleanYesNoLabel(labelRaw);
     const eeo = profile?.workAuthAndEEO || {};
     const listSaved = savedAnswers?.length ? savedAnswers : profile?.savedAnswers || [];
     if (!q) return null;
@@ -1666,13 +1763,13 @@
       if (/^remote(?:\s+only)?$/.test(arr)) return ["No"];
       const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
       if (userAns) return [userAns];
-      if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
       return null;
     }
     const waClass = classifyWorkAuthorizationQuestion(cleanLabel || labelRaw, eeo, { hasOptions: true });
     if (waClass.matched) {
       if (waClass.action === "hold") {
-        if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        noteUnresolvedYesNo(cleanLabel, anchorEl);
         return null;
       }
       return waClass.candidates || (waClass.answer ? [waClass.answer] : null);
@@ -1690,7 +1787,7 @@
       }
       const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
       if (userAns) return [userAns];
-      if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
       return null;
     }
 
@@ -1698,7 +1795,7 @@
       if (jobMeta?.eligible === true || profile?.eligibility?.eligible === true) {
         return ["Yes"];
       }
-      if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
       return null;
     }
 
@@ -1715,12 +1812,12 @@
       if (country) {
         return [/^(?:us|usa|u\.s\.a?\.?|united\s+states(?:\s+of\s+america)?)$/i.test(country) ? "Yes" : "No"];
       }
-      if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
       return null;
     }
     // Unknown question (e.g. "Do you have a PhD?", "Willing to relocate?"): guessing
     // "Yes" could submit a false attestation. Leave it for the user instead.
-    if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+    noteUnresolvedYesNo(cleanLabel, anchorEl);
     return null;
   }
 
@@ -1732,6 +1829,20 @@
     const hasYes = cleaned.some((s) => /^(yes|true|i\s+agree|i\s+confirm|yes,?\s+)/i.test(s));
     const hasNo = cleaned.some((s) => /^(no|false|i\s+do\s+not\s+agree|no,?\s+)/i.test(s));
     return hasYes && hasNo;
+  }
+
+  function isHumanOnlyField(el, ctx = null) {
+    if (!el) return false;
+    if (el.dataset?.jobifyNeedsHuman === "true" || el.hasAttribute?.("data-jobify-needs-human")) {
+      return true;
+    }
+    const c = ctx || getFieldContext(el);
+    const pLow = (c?.primaryLabel || "").toLowerCase();
+    const idNameLow = `${el.id || ""} ${el.name || ""} ${el.dataset?.automationId || ""} ${el.autocomplete || ""}`.toLowerCase();
+    const combined = `${pLow} | ${idNameLow}`;
+    return /\bsocial\s*security\b|\bssn\b|last\s*4\s*of\s*ssn|\btax\s*id\b|national\s*id\s*number|passport\s*number|driver'?s?\s*licen[sc]e\s*number|candidate\s*(live\s*)?(pin|passcode|verification\s*code)|security\s*(pin|token)|captcha\s*(code|text|answer)|human\s*verification/i.test(
+      combined
+    );
   }
 
   // Order-safe label resolver verified against real Greenhouse, Ashby, Workday & Lever questions
@@ -1753,9 +1864,10 @@
     const edu0 = (profile?.education || [])[0] || {};
     const listSaved = savedAnswers?.length ? savedAnswers : profile?.savedAnswers || [];
 
-    // 0. Guard against passwords, OTP boxes, site search, take-home URLs, and conditional follow-ups ("If yes, explain...")
+    // 0. Guard against passwords, OTP boxes, human-only verification PINs/IDs, site search, take-home URLs, and conditional follow-ups
     if (/password|search\s*jobs|keyword\s*search|filter\s*by/i.test(combinedLow)) return null;
     if (
+      isHumanOnlyField(el, ctx) ||
       el?.maxLength === 1 ||
       /\bone[- ]?time[- ]?code\b|\botp\b|verification\s*code|security\s*code|passcode|enter.*code.*sent/i.test(combinedLow)
     ) {
@@ -1783,7 +1895,7 @@
     ) {
       const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
       if (userAns) return [userAns];
-      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
       return { skip: true };
     }
     if (
@@ -1836,14 +1948,14 @@
       }
       const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
       if (userAns) return [userAns];
-      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
       return { skip: true };
     }
     if (/meet\s*(all\s*)?(the\s*)?(minimum|basic|required)\s*(qualifications?|requirements?)/i.test(pLow)) {
       if (jobMeta?.eligible === true || profile?.eligibility?.eligible === true) {
         return ["Yes"];
       }
-      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
       return { skip: true };
     }
     if (
@@ -1853,7 +1965,7 @@
     ) {
       const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
       if (userAns) return [userAns];
-      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
       return { skip: true };
     }
 
@@ -1862,7 +1974,7 @@
     const waClass = classifyWorkAuthorizationQuestion(waLabel, eeo, { hasOptions: true });
     if (waClass.matched) {
       if (waClass.action === "hold") {
-        if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
         return { skip: true };
       }
       return waClass.candidates || (waClass.answer ? [waClass.answer] : { skip: true });
@@ -1884,7 +1996,7 @@
     if (/\brelocat(e|ing|ion)\b/i.test(pLow)) {
       if (eeo.willingToRelocate) return [eeo.willingToRelocate];
       // Not saved: ask the user instead of inventing an answer.
-      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
       return { skip: true };
     }
     if (
@@ -1897,7 +2009,7 @@
     if (/notice\s*period|earliest.*start|when\s*can\s*you\s*start|start\s*date|available\s*to\s*start/i.test(pLow)) {
       if (eeo.earliestStartDate) return [eeo.earliestStartDate];
       // Not saved: ask the user instead of inventing an answer.
-      if (cleanLabel && (isFieldRequired(el, ctx) || !el)) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
       return { skip: true };
     }
     if (/deadlines?\s+or\s+timeline|timeline\s+considerations/i.test(pLow)) {
@@ -2339,7 +2451,7 @@
       }
 
       if (!candidates && isBinaryYesNoOptionList(optionLabels)) {
-        candidates = resolveBinaryYesNoFallback(ctx.primaryLabel || ctx.fullLabel, profile || {});
+        candidates = resolveBinaryYesNoFallback(ctx.primaryLabel || ctx.fullLabel, profile || {}, jobMeta || null, profile?.savedAnswers || [], comboEl);
       }
 
       const chosen = findMatchingOptionElement(optionEls, candidates);
@@ -4369,6 +4481,9 @@
 
     for (const inp of textInputs) {
       const ctx = getFieldContext(inp);
+      if (isHumanOnlyField(inp, ctx) && inp.autocomplete !== "one-time-code" && !inp.hasAttribute("data-jobify-otp")) {
+        continue;
+      }
       const sig = `${ctx.fullLabel} ${inp.placeholder || ""} ${inp.autocomplete || ""}`.toLowerCase();
       if (/zip|postal|area\s*code|country\s*code|phone|referral\s*code|promo/i.test(sig)) continue;
       if (
@@ -4934,7 +5049,7 @@
         desired = await askAiToPickOption(grp.label, optTexts, jobMeta, profile);
       }
       if (!desired && isBinYesNo) {
-        desired = resolveBinaryYesNoFallback(grp.label, profile, jobMeta, savedAnswers);
+        desired = resolveBinaryYesNoFallback(grp.label, profile, jobMeta, savedAnswers, grp.container);
       }
       if (!desired || desired.skip) continue;
       const wrappers = grp.options.map((o) => ({ el: o.el, innerText: o.text }));
@@ -5393,6 +5508,27 @@
     return insideAppContainer.length >= 2 || visibleInputs.length >= 3;
   }
 
+  function isBlockedCompanyOrProfileLink(el, rawHref = "") {
+    const href = String(rawHref || extractElementHref(el) || el?.getAttribute?.("href") || "").trim();
+    if (/linkedin\.com\/(company|school|in|showcase|feed|pulse|groups|events|learning)\b/i.test(href)) {
+      return true;
+    }
+    if (
+      /^\/(company|school|in|showcase|feed|pulse)\//i.test(href) &&
+      /linkedin\.com/i.test(location.hostname || "")
+    ) {
+      return true;
+    }
+    if (
+      el?.closest?.(
+        ".topcard__org-name-link, .job-details-jobs-unified-top-card__company-name, .sub-nav-cta__optional-url, .base-search-card__subtitle, [data-tracking-control-name*='company' i], [data-tracking-control-name*='card-subtitle' i], [data-tracking-control-name*='similar-jobs' i], [data-tracking-control-name*='people-also-viewed' i]"
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   function findApplyEntryCandidates(doc = document) {
     return queryAllDeep(
       doc,
@@ -5402,6 +5538,8 @@
       if (isHeaderOrNavButton(el)) return false;
       if (el.closest(COOKIE_CONSENT_SELECTOR)) return false;
       if (el.closest("#jobify-copilot-host")) return false;
+      const resolvedHref = extractElementHref(el) || el.getAttribute("href") || "";
+      if (isBlockedCompanyOrProfileLink(el, resolvedHref)) return false;
       const autoId = el.dataset?.automationId || "";
       if (/^(applyWithLinkedIn|useMyLastApplication|utilityButtonSignIn)$/i.test(autoId)) return false;
       const rawTxt = (el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "")
@@ -5409,7 +5547,7 @@
         .replace(/\s+/g, " ")
         .trim();
       if (
-        /with\s+(linkedin|indeed|seek|xing|glassdoor|google|apple|facebook)|use\s+my\s+last\s+(application|location)|refer\s+a\s+friend|job\s+alert|save\s+job|share/i.test(
+        /with\s+(linkedin|indeed|seek|xing|glassdoor|google|apple|facebook)|use\s+my\s+last\s+(application|location)|refer\s+a\s+friend|job\s+alert|save\s+job|share|view\s+company|company\s+page|follow\s+company/i.test(
           rawTxt
         )
       ) {
@@ -5436,13 +5574,34 @@
   async function clickApplyEntryButton() {
     document.documentElement.removeAttribute("data-jobify-last-window-open");
 
+    // Guard against LinkedIn Company Pages (/company/...): pivot to a real /jobs/view/ posting if present, never click company nav!
+    if (/linkedin\.com\/(company|school)\//i.test(location.href || "")) {
+      const firstJobPostingLink = Array.from(document.querySelectorAll("a[href*='/jobs/view/']")).find(
+        (a) => isElementVisible(a) && /^https?:\/\/[^/]*linkedin\.com\/jobs\/view\//i.test(a.href || "")
+      );
+      if (firstJobPostingLink?.href) {
+        try {
+          window.location.assign(firstJobPostingLink.href);
+        } catch (err) { noteIgnoredError("adapters:merged", err); }
+        return {
+          clicked: true,
+          pivotedFromCompanyPage: true,
+          href: firstJobPostingLink.href,
+          opensNewTab: false
+        };
+      }
+      return { clicked: false, blockedCompanyPage: true };
+    }
+
     const readCapturedWindowOpen = () => {
       const captured = document.documentElement.getAttribute("data-jobify-last-window-open") || "";
+      if (/linkedin\.com\/(company|school|in|showcase)\b/i.test(captured)) return null;
       return /^https?:\/\//i.test(captured) ? captured : null;
     };
 
     const navigateIfStuckOnSameView = async (rawHref, prevUrl) => {
       if (!rawHref || !/^https?:\/\//i.test(rawHref)) return false;
+      if (isBlockedCompanyOrProfileLink(null, rawHref)) return false;
       if (findApplyModalChoiceButton(document)) return false;
       if (
         location.href !== prevUrl ||
@@ -6459,7 +6618,7 @@
             desired = await askAiToPickOption(ctx.primaryLabel, radioOptTexts, meta, profile);
           }
           if (!desired && isBinYesNo) {
-            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, meta, savedAnswers);
+            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, meta, savedAnswers, el);
           }
           if (desired && !desired.skip) {
             const chosenWrap = findMatchingOptionElement(radioWrappers, desired);
@@ -6495,7 +6654,7 @@
               desired = await askAiToPickOption(cbGroup.groupCtx.primaryLabel, cbOptTexts, meta, profile);
             }
             if (!desired && isBinYesNo) {
-              desired = resolveBinaryYesNoFallback(cbGroup.groupCtx.primaryLabel, profile, meta, savedAnswers);
+              desired = resolveBinaryYesNoFallback(cbGroup.groupCtx.primaryLabel, profile, meta, savedAnswers, el);
             }
             if (desired && !desired.skip) {
               const chosen = findMatchingOptionElement(wrappers, desired);
@@ -6553,7 +6712,7 @@
             desired = await askAiToPickOption(ctx.primaryLabel, validOpts, meta, profile);
           }
           if (!desired && isBinYesNo) {
-            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, meta, savedAnswers);
+            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, meta, savedAnswers, el);
           }
           if (!desired) continue;
           if (sequentialOneByOne) {
@@ -6968,6 +7127,7 @@
       if (!flagged && !req && isOptionalUnneededExtraField(el, ctx, req)) continue;
       if (!flagged && !req && /\bemployee\s*id\b|employeeid/i.test(`${ctx.primaryLabel} ${el.id || ""}`)) continue;
 
+      const humanOnly = isHumanOnlyField(el, ctx);
       fields.push({
         refId: assignRef(el),
         label: (ctx.primaryLabel || el.placeholder || el.name || el.id || "Application Field").split("|")[0].trim(),
@@ -6976,6 +7136,7 @@
         inputType: (el.type || "text").toLowerCase(),
         required: req || flagged,
         flaggedInvalid: flagged,
+        needsHuman: humanOnly,
         currentValue: curVal.slice(0, 180),
         errorMessage: errTxt,
         placeholder: el.placeholder || "",
@@ -7002,6 +7163,7 @@
         queryAllDeep(document, `[data-jobify-ref="${CSS.escape(rep.refId)}"]`)[0];
       if (!el) continue;
       const info = fieldMap.get(rep.refId) || {};
+      if (info.needsHuman || isHumanOnlyField(el)) continue;
       const valStr = String(rep.value ?? "").trim();
 
       try {
@@ -7042,7 +7204,17 @@
           applied++;
         } else {
           const validOpts = Array.from(el.options || []).filter((o) => o.value !== "" && !o.disabled);
-          if (validOpts.length > 0 && setNativeValue(el, validOpts[0].value)) applied++;
+          if (isBinaryYesNoOptionList(validOpts.map((o) => o.text || o.value))) {
+            // The first option of a Yes/No dropdown is usually "Yes": never guess it. Record the
+            // question so auto-submit pauses and Open & Fix points the user at it.
+            const label = getFieldContext(el)?.primaryLabel || info.label || "";
+            if (cleanYesNoLabel(label)) {
+              UNRESOLVED_YESNO_QUESTIONS.add(cleanYesNoLabel(label));
+              UNRESOLVED_YESNO_ANCHORS.set(cleanYesNoLabel(label), el);
+            }
+          } else if (validOpts.length > 0 && setNativeValue(el, validOpts[0].value)) {
+            applied++;
+          }
         }
         continue;
       }
@@ -7164,10 +7336,11 @@
 
     // 2. Collect live form diagnostics (including CSS-in-JS / Tailwind red errors & rejected values!)
     const diagnostics = collectLiveFormDiagnostics(profile, meta, document);
+    const aiEligibleFields = diagnostics.fields.filter((f) => !f.needsHuman);
 
     // Prepare Resume / Cover Letter payloads in case a file input was flagged
     let resumePdfPayload = null;
-    if (diagnostics.fields.some((f) => f.kind === "file")) {
+    if (aiEligibleFields.some((f) => f.kind === "file")) {
       try {
         const selectedResumeId = options.resumeChoice || state.settings?.defaultResumeVariant || "one_page";
         const pdfResp = await chrome.runtime.sendMessage({
@@ -7180,8 +7353,8 @@
 }
     }
 
-    // 3. Invoke Gemini AI Form Error Doctor whenever any field is invalid/empty or page errors remain!
-    if (diagnostics.fields.length > 0 || diagnostics.pageErrors.length > 0) {
+    // 3. Invoke Gemini AI Form Error Doctor whenever any AI-eligible field is invalid/empty!
+    if (aiEligibleFields.length > 0) {
       let doctorResp = null;
       try {
         if (typeof chrome !== "undefined" && chrome.runtime?.id) {
@@ -7189,7 +7362,10 @@
             chrome.runtime.sendMessage({
               type: "DIAGNOSE_FORM_ERRORS",
               payload: {
-                diagnostics,
+                diagnostics: {
+                  pageErrors: diagnostics.pageErrors,
+                  fields: aiEligibleFields
+                },
                 jobMeta: meta
               }
             }),
@@ -7206,7 +7382,7 @@
           const rid = rep?.refId || rep?.ref;
           if (rid) repairedRefs.add(String(rid));
         }
-        aiRepairsApplied = await applyAiFormRepairs(doctorResp.diagnosis.repairs, diagnostics.fields, meta, {
+        aiRepairsApplied = await applyAiFormRepairs(doctorResp.diagnosis.repairs, aiEligibleFields, meta, {
           resumePdfPayload,
           coverLetterPdfPayload: options.coverLetterPdfPayload || null
         });
@@ -7233,6 +7409,7 @@
       if (isTrapOrSystemInput(el) || el.disabled) continue;
       if (el.type === "file" || el.type === "password") continue;
       if (!isVisibleAndEditable(el)) continue;
+      if (isHumanOnlyField(el)) continue;
       if (repairedRefs.has(el.getAttribute("data-jobify-ref")) || el.dataset?.jobifyAiRepaired === "1") continue;
 
       const flagged = isControlFlaggedInvalid(el);
@@ -7335,6 +7512,791 @@
     };
   }
 
+  // ============================================================================
+  // HUMAN-IN-THE-LOOP ERROR FIELD FOCUS, HIGHLIGHT & AUTO-SUBMIT WATCHER
+  // ============================================================================
+  function ensureHumanAssistStyles() {
+    if (document.getElementById("jobify-human-assist-style")) return;
+    const style = document.createElement("style");
+    style.id = "jobify-human-assist-style";
+    style.textContent = `
+      @keyframes jobifyErrorPulse {
+        0%, 100% { box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18), 0 4px 14px -4px rgba(245, 158, 11, 0.18); }
+        50% { box-shadow: 0 0 0 5px rgba(245, 158, 11, 0.26), 0 6px 20px -4px rgba(245, 158, 11, 0.24); }
+      }
+      .jobify-error-focus-ring {
+        outline: 2px solid #f59e0b !important;
+        outline-offset: 2px !important;
+        border-color: #f59e0b !important;
+        background-color: rgba(254, 243, 199, 0.3) !important;
+        animation: jobifyErrorPulse 1.8s ease-in-out infinite !important;
+        transition: outline-color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease !important;
+      }
+      .jobify-error-focus-ring:focus,
+      .jobify-error-focus-ring:focus-within {
+        outline-color: #4f46e5 !important;
+        border-color: #4f46e5 !important;
+        background-color: rgba(238, 242, 255, 0.45) !important;
+        box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.18), 0 8px 24px -6px rgba(79, 70, 229, 0.25) !important;
+        animation: none !important;
+      }
+      .jobify-error-resolved-ring {
+        outline: 2px solid #10b981 !important;
+        outline-offset: 2px !important;
+        border-color: #10b981 !important;
+        background-color: rgba(236, 253, 245, 0.5) !important;
+        box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.16) !important;
+        animation: none !important;
+        transition: outline-color 0.2s ease, border-color 0.2s ease, background-color 0.2s ease !important;
+      }
+
+      @keyframes jobifyCalloutIn {
+        from { opacity: 0; translate: 0 -8px; }
+        to { opacity: 1; translate: 0 0; }
+      }
+      #jobify-assist-callout#jobify-assist-callout {
+        position: fixed !important;
+        top: 16px !important;
+        left: 50% !important;
+        right: auto !important;
+        bottom: auto !important;
+        transform: translateX(-50%) !important;
+        z-index: 2147483646 !important;
+        box-sizing: border-box !important;
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 16px !important;
+        width: auto !important;
+        min-width: min(360px, calc(100vw - 32px)) !important;
+        max-width: min(640px, calc(100vw - 32px)) !important;
+        margin: 0 !important;
+        padding: 14px 16px 14px 20px !important;
+        background: #ffffff !important;
+        color: #374151 !important;
+        border: 1px solid #e5e7eb !important;
+        border-radius: 14px !important;
+        box-shadow: 0 24px 48px -12px rgba(16, 24, 40, 0.22), 0 2px 6px rgba(16, 24, 40, 0.06) !important;
+        overflow: hidden !important;
+        font-size: 13px !important;
+        font-weight: 400 !important;
+        line-height: 1.45 !important;
+        letter-spacing: normal !important;
+        text-align: left !important;
+        text-transform: none !important;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        animation: jobifyCalloutIn 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+      #jobify-assist-callout#jobify-assist-callout,
+      #jobify-assist-callout#jobify-assist-callout * {
+        font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", "Adwaita Sans",
+          Roboto, "Helvetica Neue", Arial, "Noto Sans", system-ui, sans-serif !important;
+        box-sizing: border-box !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout::before {
+        content: "" !important;
+        position: absolute !important;
+        top: 0 !important;
+        bottom: 0 !important;
+        left: 0 !important;
+        width: 4px !important;
+        background: #f59e0b !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout.resolved::before {
+        background: #10b981 !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout > div:first-child {
+        display: block !important;
+        flex: 1 1 auto !important;
+        min-width: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout .jb-ac-badge {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        height: 22px !important;
+        margin: 0 0 6px !important;
+        padding: 0 8px !important;
+        border: 1px solid #fde68a !important;
+        border-radius: 999px !important;
+        background: #fffbeb !important;
+        color: #b45309 !important;
+        font-size: 11px !important;
+        font-weight: 650 !important;
+        line-height: 1 !important;
+        letter-spacing: 0.04em !important;
+        text-transform: uppercase !important;
+        white-space: nowrap !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout.resolved .jb-ac-badge {
+        border-color: #a7f3d0 !important;
+        background: #ecfdf5 !important;
+        color: #047857 !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout .jb-ac-title {
+        margin: 0 !important;
+        padding: 0 !important;
+        font-size: 14px !important;
+        font-weight: 650 !important;
+        line-height: 1.35 !important;
+        letter-spacing: -0.01em !important;
+        color: #0b1220 !important;
+        text-transform: none !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout .jb-ac-sub {
+        display: -webkit-box !important;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden !important;
+        margin: 2px 0 0 !important;
+        padding: 0 !important;
+        font-size: 12.5px !important;
+        font-weight: 400 !important;
+        line-height: 1.45 !important;
+        color: #6b7280 !important;
+        text-transform: none !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout .jb-ac-actions {
+        display: flex !important;
+        align-items: center !important;
+        gap: 8px !important;
+        flex-shrink: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout button {
+        -webkit-appearance: none !important;
+        appearance: none !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 6px !important;
+        width: auto !important;
+        height: 34px !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 12px !important;
+        border: 1px solid #d1d5db !important;
+        border-radius: 10px !important;
+        background: #ffffff !important;
+        color: #374151 !important;
+        font-size: 12.5px !important;
+        font-weight: 600 !important;
+        line-height: 1 !important;
+        letter-spacing: normal !important;
+        text-transform: none !important;
+        text-decoration: none !important;
+        white-space: nowrap !important;
+        cursor: pointer !important;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05) !important;
+        transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout button:hover {
+        background: #f9fafb !important;
+        color: #0b1220 !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout button.jb-ac-primary {
+        background: #4f46e5 !important;
+        border-color: #4f46e5 !important;
+        color: #ffffff !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout button.jb-ac-primary:hover {
+        background: #4338ca !important;
+        border-color: #4338ca !important;
+        color: #ffffff !important;
+        transform: translateY(-1px);
+        box-shadow: 0 6px 16px -6px rgba(79, 70, 229, 0.55) !important;
+      }
+      #jobify-assist-callout#jobify-assist-callout button:focus-visible {
+        outline: 2px solid rgba(79, 70, 229, 0.55) !important;
+        outline-offset: 2px !important;
+      }
+      @media (max-width: 560px) {
+        #jobify-assist-callout#jobify-assist-callout {
+          flex-wrap: wrap !important;
+          align-items: flex-start !important;
+          gap: 12px !important;
+        }
+        #jobify-assist-callout#jobify-assist-callout .jb-ac-actions {
+          width: 100% !important;
+        }
+        #jobify-assist-callout#jobify-assist-callout .jb-ac-actions button {
+          flex: 1 1 0 !important;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .jobify-error-focus-ring {
+          animation: none !important;
+          box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.25) !important;
+        }
+        #jobify-assist-callout#jobify-assist-callout {
+          animation: none !important;
+        }
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function clearHumanAssistHighlights() {
+    if (window.__JOBIFY_HUMAN_ASSIST_WATCHER__?.cleanup) {
+      try {
+        window.__JOBIFY_HUMAN_ASSIST_WATCHER__.cleanup();
+      } catch (err) { noteIgnoredError("adapters:merged", err); }
+    }
+    window.__JOBIFY_HUMAN_ASSIST_WATCHER__ = null;
+    for (const el of queryAllDeep(document, ".jobify-error-focus-ring, .jobify-error-resolved-ring, [data-jobify-assist-target]")) {
+      el.classList.remove("jobify-error-focus-ring", "jobify-error-resolved-ring");
+      el.removeAttribute("data-jobify-assist-target");
+    }
+    const callout = document.getElementById("jobify-assist-callout");
+    if (callout) callout.remove();
+  }
+
+  function collectActionableBrokenTargets(doc = document) {
+    const targets = [];
+    const seenEls = new Set();
+    const seenRadioNames = new Set();
+
+    const addTarget = (el, displayEl, label, errorMessage, priority = 1, kind = "input") => {
+      if (!el || seenEls.has(el)) return;
+      seenEls.add(el);
+      targets.push({
+        el,
+        displayEl: displayEl || el,
+        label: (label || "Required Field").replace(/\s+/g, " ").trim(),
+        errorMessage: (errorMessage || "").replace(/\s+/g, " ").trim(),
+        priority,
+        kind
+      });
+    };
+
+    // Yes/No questions Jobify refused to guess come first: only the user can answer them.
+    for (const { label, anchor } of getUnresolvedYesNoTargets()) {
+      const wrap = anchor.closest?.(YESNO_QUESTION_WRAPPER_SELECTOR) || anchor;
+      addTarget(anchor, wrap, label, "Jobify won't guess this answer. Please choose it yourself", 0, "yesno");
+      // The same question's other options must not show up again as separate blockers.
+      if (anchor.tagName === "INPUT" && anchor.type === "radio" && anchor.name) seenRadioNames.add(anchor.name);
+      if (anchor.tagName === "INPUT" && anchor.type === "checkbox") {
+        const scope = anchor.getRootNode?.() || doc;
+        const siblings = anchor.name
+          ? Array.from(scope.querySelectorAll(`input[type='checkbox'][name="${CSS.escape(anchor.name)}"]`))
+          : Array.from(wrap.querySelectorAll?.("input[type='checkbox']") || []);
+        if (siblings.length <= 3) siblings.forEach((cb) => seenEls.add(cb));
+      }
+    }
+
+    const controls = queryAllDeep(
+      doc,
+      "input, select, textarea, [role='combobox'], [role='radiogroup'], [role='checkbox']"
+    );
+
+    for (const el of controls) {
+      if (isTrapOrSystemInput(el) || el.disabled) continue;
+      if (el.closest?.("#jobify-copilot-host, #jobify-assist-callout")) continue;
+      if (el.type === "hidden" || el.type === "submit" || el.type === "button" || el.type === "reset") continue;
+
+      if (el.type === "file") {
+        if (!isActionableFileInput(el)) continue;
+        const ctx = getFieldContext(el);
+        const errTxt = getControlValidationErrorText(el, null, true);
+        const req = isFieldRequired(el, ctx);
+        const flagged = Boolean(errTxt) || el.getAttribute("aria-invalid") === "true";
+        const hasFile = Boolean(el.files && el.files.length > 0);
+        if ((flagged || (req && !hasFile)) && !hasFile) {
+          const wrapper =
+            el.closest(".field, .form-group, .ashby-application-form-field-entry, [data-automation-id*='formField'], label") ||
+            el.parentElement ||
+            el;
+          addTarget(
+            el,
+            isElementVisible(el) ? el : wrapper,
+            ctx.primaryLabel || "Required File Upload",
+            errTxt || "Please attach the required file",
+            flagged ? 0 : 1,
+            "file"
+          );
+        }
+        continue;
+      }
+
+      if (!isElementVisible(el)) continue;
+
+      const ctx = getFieldContext(el);
+      const errTxt = getControlValidationErrorText(el, null, true);
+      const htmlInvalid = Boolean(typeof el.validity === "object" && el.validity && !el.validity.valid);
+      const wrapperErrNode = el
+        .closest(
+          ".field, .form-group, .application-question, .ashby-application-form-field-entry, [class*='fieldEntry'], [data-automation-id*='formField']"
+        )
+        ?.querySelector(".field-error, [data-automation-id='errorMessage'], .ashby-application-form-field-error, [id$='-error'], [role='alert']");
+      const wrapperErrTxt =
+        wrapperErrNode && isElementVisible(wrapperErrNode)
+          ? (wrapperErrNode.innerText || wrapperErrNode.textContent || "").trim()
+          : "";
+      const effectiveErr = errTxt || wrapperErrTxt;
+      const flagged = Boolean(effectiveErr) || el.getAttribute("aria-invalid") === "true" || htmlInvalid;
+      const req = isFieldRequired(el, ctx);
+      const humanOnly = isHumanOnlyField(el, ctx);
+
+      if (el.type === "radio" || el.getAttribute("role") === "radiogroup") {
+        const gk = el.name || ctx.primaryLabel || el.id || "radio";
+        if (seenRadioNames.has(gk)) continue;
+        seenRadioNames.add(gk);
+        if (el.type === "radio") {
+          const scope = el.getRootNode?.() || doc;
+          const radios = el.name
+            ? Array.from(scope.querySelectorAll(`input[type='radio'][name="${CSS.escape(el.name)}"]`))
+            : [el];
+          const checked = radios.some((r) => r.checked);
+          if (flagged || (req && !checked)) {
+            const wrap = el.closest("fieldset, .field, .form-group, .application-question") || el;
+            addTarget(el, wrap, ctx.primaryLabel || "Selection Required", effectiveErr || "Please choose an option", flagged ? 0 : 1, "radio");
+          }
+        } else {
+          const ariaChecked = Array.from(el.querySelectorAll("[role='radio']")).some(
+            (r) => r.getAttribute("aria-checked") === "true"
+          );
+          if (flagged || (req && !ariaChecked)) {
+            addTarget(el, el, ctx.primaryLabel || "Selection Required", effectiveErr || "Please choose an option", flagged ? 0 : 1, "aria_radio");
+          }
+        }
+        continue;
+      }
+
+      if (el.type === "checkbox" || el.getAttribute("role") === "checkbox") {
+        const checked = el.type === "checkbox" ? el.checked : el.getAttribute("aria-checked") === "true";
+        if (flagged || (req && !checked)) {
+          addTarget(el, el, getChoiceOptionLabel(el) || ctx.primaryLabel || "Required Confirmation", effectiveErr || "Confirmation required", flagged ? 0 : 1, "checkbox");
+        }
+        continue;
+      }
+
+      if (el.tagName === "SELECT") {
+        const hasVal = Boolean(el.value && el.selectedIndex > 0);
+        if (flagged || (req && !hasVal)) {
+          addTarget(el, el, ctx.primaryLabel || el.name || "Dropdown Selection", effectiveErr || "Please select an option", flagged ? 0 : 1, "select");
+        }
+        continue;
+      }
+
+      if (el.getAttribute("role") === "combobox" || isComboboxInput(el)) {
+        const hasComboVal = hasComboboxSelection(el) || Boolean((el.value || "").trim());
+        if (flagged || (req && !hasComboVal)) {
+          addTarget(el, el, ctx.primaryLabel || "Dropdown Selection", effectiveErr || "Please select an option", flagged ? 0 : 1, "combobox");
+        }
+        continue;
+      }
+
+      const val = (el.value || "").trim();
+      if (flagged || ((req || humanOnly) && !val)) {
+        addTarget(
+          el,
+          el,
+          ctx.primaryLabel || el.placeholder || el.name || el.id || "Required Field",
+          effectiveErr || (humanOnly ? "Requires your personal input" : "Required field needs your input"),
+          flagged ? 0 : humanOnly ? 0 : 1,
+          el.tagName === "TEXTAREA" ? "textarea" : "input"
+        );
+      }
+    }
+
+    targets.sort((a, b) => a.priority - b.priority);
+    return targets;
+  }
+
+  function renderHumanAssistCallout({ primaryTarget, remainingCount, resolved = false, statusText = "", onFocusClick = null, onSubmitNow = null }) {
+    if (window !== window.top) return;
+    ensureHumanAssistStyles();
+    let callout = document.getElementById("jobify-assist-callout");
+    if (!callout) {
+      callout = document.createElement("div");
+      callout.id = "jobify-assist-callout";
+      document.body.appendChild(callout);
+    }
+    callout.classList.toggle("resolved", Boolean(resolved));
+
+    const badgeText = resolved
+      ? "✅ Ready — Auto-Submitting"
+      : `⚡ ${remainingCount} Field${remainingCount === 1 ? "" : "s"} Need${remainingCount === 1 ? "s" : ""} You`;
+    const titleText = resolved
+      ? statusText || "Input complete — Auto-clicking Submit now..."
+      : `${primaryTarget?.label || "Application Field"}`;
+    const subText = resolved
+      ? "Jobify detected your fix and is submitting your application automatically."
+      : `${primaryTarget?.errorMessage ? `${primaryTarget.errorMessage} · ` : ""}Auto-clicks Submit as soon as you finish.`;
+
+    callout.innerHTML = `
+      <div style="min-width:0;flex:1;">
+        <div class="jb-ac-badge">${badgeText}</div>
+        <div class="jb-ac-title">${titleText.replace(/</g, "&lt;")}</div>
+        <div class="jb-ac-sub">${subText.replace(/</g, "&lt;")}</div>
+      </div>
+      <div class="jb-ac-actions">
+        ${
+          resolved
+            ? ""
+            : `<button type="button" id="jb-ac-focus-btn">🎯 Focus Field</button>
+               <button type="button" id="jb-ac-submit-btn" class="jb-ac-primary">Submit Now →</button>`
+        }
+      </div>
+    `;
+
+    const focusBtn = callout.querySelector("#jb-ac-focus-btn");
+    if (focusBtn && typeof onFocusClick === "function") {
+      focusBtn.onclick = (e) => {
+        e.preventDefault();
+        onFocusClick();
+      };
+    }
+    const submitBtn = callout.querySelector("#jb-ac-submit-btn");
+    if (submitBtn && typeof onSubmitNow === "function") {
+      submitBtn.onclick = (e) => {
+        e.preventDefault();
+        onSubmitNow();
+      };
+    }
+  }
+
+  function focusAndScrollTargetControl(target) {
+    if (!target?.el) return false;
+    const scrollNode = target.displayEl || target.el;
+    try {
+      scrollNode.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+    } catch (err) { noteIgnoredError("adapters:merged", err); }
+    try {
+      target.el.focus({ preventScroll: true });
+      if (
+        (target.el.tagName === "INPUT" || target.el.tagName === "TEXTAREA") &&
+        typeof target.el.setSelectionRange === "function" &&
+        !/^(checkbox|radio|file|number|date|email)$/i.test(target.el.type || "")
+      ) {
+        const len = (target.el.value || "").length;
+        target.el.setSelectionRange(len, len);
+      }
+    } catch (err) { noteIgnoredError("adapters:merged", err); }
+    return true;
+  }
+
+  function locateAndHighlightActionableErrorFields({ shouldFocus = true, autoSubmitArmed = true } = {}) {
+    ensureHumanAssistStyles();
+    for (const prev of queryAllDeep(document, ".jobify-error-focus-ring, [data-jobify-assist-target]")) {
+      prev.classList.remove("jobify-error-focus-ring");
+      prev.removeAttribute("data-jobify-assist-target");
+    }
+
+    const targets = collectActionableBrokenTargets(document);
+    for (const t of targets) {
+      t.displayEl.classList.remove("jobify-error-resolved-ring");
+      t.displayEl.classList.add("jobify-error-focus-ring");
+      t.displayEl.setAttribute("data-jobify-assist-target", "1");
+    }
+
+    if (targets.length > 0) {
+      const primary = targets[0];
+      if (shouldFocus) {
+        focusAndScrollTargetControl(primary);
+      }
+      if (autoSubmitArmed) {
+        renderHumanAssistCallout({
+          primaryTarget: primary,
+          remainingCount: targets.length,
+          resolved: false,
+          onFocusClick: () => focusAndScrollTargetControl(primary),
+          onSubmitNow: () => {
+            if (typeof chrome !== "undefined" && chrome.runtime?.id) {
+              chrome.runtime.sendMessage({
+                type: "RESUME_AUTO_APPLY_AFTER_HUMAN_FIX",
+                payload: { url: location.href, manualOverride: true }
+              }).catch((err) => noteIgnoredError("adapters:merged", err));
+            }
+          }
+        });
+      }
+      return {
+        ok: true,
+        count: targets.length,
+        primaryLabel: primary.label,
+        primaryError: primary.errorMessage,
+        fields: targets.map((t) => ({
+          label: t.label,
+          errorMessage: t.errorMessage,
+          kind: t.kind,
+          id: t.el.id || t.el.name || ""
+        }))
+      };
+    }
+
+    // Fallback if portal displays a top-level banner error without marking an input
+    const errScan = detectFormValidationErrors(document);
+    if (errScan.hasErrors) {
+      const bannerNode = document.querySelector(
+        "[aria-invalid='true'], [data-automation-id='errorMessage'], .field-error, .ashby-application-form-field-error, [role='alert']"
+      );
+      if (shouldFocus && bannerNode) {
+        try {
+          bannerNode.scrollIntoView({ behavior: "smooth", block: "center" });
+        } catch (err) { noteIgnoredError("adapters:merged", err); }
+      }
+      return {
+        ok: true,
+        count: 1,
+        primaryLabel: "Form Validation Banner",
+        primaryError: errScan.messages?.[0] || "Review highlighted error on form",
+        fields: [{ label: "Form Validation Banner", errorMessage: errScan.messages?.[0] || "", kind: "banner", id: "" }]
+      };
+    }
+
+    return { ok: true, count: 0, primaryLabel: "", primaryError: "", fields: [] };
+  }
+
+  function armHumanAssistAutoSubmitWatcher({
+    applicationId = "",
+    focusNow = false,
+    autoSubmitOnResolve = true
+  } = {}) {
+    // Reuse existing initial snapshot if watcher was already armed on this exact form state so partial user edits are recognized!
+    const prevSnapshot = window.__JOBIFY_HUMAN_ASSIST_WATCHER__?.initialSnapshot || null;
+    if (window.__JOBIFY_HUMAN_ASSIST_WATCHER__?.cleanup) {
+      try {
+        window.__JOBIFY_HUMAN_ASSIST_WATCHER__.cleanup();
+      } catch (err) { noteIgnoredError("adapters:merged", err); }
+    }
+
+    ensureHumanAssistStyles();
+    const targets = collectActionableBrokenTargets(document);
+    const initialSnapshot = prevSnapshot instanceof WeakMap ? prevSnapshot : new WeakMap();
+
+    for (const t of targets) {
+      t.displayEl.classList.remove("jobify-error-resolved-ring");
+      t.displayEl.classList.add("jobify-error-focus-ring");
+      t.displayEl.setAttribute("data-jobify-assist-target", "1");
+
+      if (!initialSnapshot.has(t.el)) {
+        const minLenMatch = (t.errorMessage || "").match(/(?:at\s+least|minimum(?:\s+of)?)\s+(\d+)\s*(?:char|digit)/i);
+        const attrMinLen = Number(t.el.getAttribute?.("data-min-length") || t.el.minLength || 0);
+        initialSnapshot.set(t.el, {
+          rawValue: (t.el.value || "").trim(),
+          wasFlagged: t.priority === 0,
+          minRequiredLength: Math.max(
+            minLenMatch ? Number(minLenMatch[1]) : 0,
+            attrMinLen > 0 ? attrMinLen : 0,
+            isHumanOnlyField(t.el) ? 4 : 1
+          )
+        });
+      }
+    }
+
+    if (targets.length === 0) {
+      return { ok: true, armed: false, count: 0, fields: [] };
+    }
+
+    const primary = targets[0];
+    if (focusNow) {
+      focusAndScrollTargetControl(primary);
+    }
+
+    let settleTimer = null;
+    let submittedLock = false;
+
+    const isSingleTargetResolved = (t) => {
+      const el = t.el;
+      if (!el || !el.isConnected) return true;
+      if (t.kind === "yesno") return isYesNoQuestionAnswered(el);
+      if (t.kind === "file" || el.type === "file") {
+        return Boolean(el.files && el.files.length > 0);
+      }
+      if (t.kind === "checkbox" || el.type === "checkbox" || el.getAttribute("role") === "checkbox") {
+        return el.type === "checkbox" ? Boolean(el.checked) : el.getAttribute("aria-checked") === "true";
+      }
+      if (t.kind === "radio" || el.type === "radio") {
+        const scope = el.getRootNode?.() || document;
+        const radios = el.name
+          ? Array.from(scope.querySelectorAll(`input[type='radio'][name="${CSS.escape(el.name)}"]`))
+          : [el];
+        return radios.some((r) => r.checked);
+      }
+      if (t.kind === "aria_radio") {
+        return Array.from(el.querySelectorAll("[role='radio']")).some((r) => r.getAttribute("aria-checked") === "true");
+      }
+      if (t.kind === "select" || el.tagName === "SELECT") {
+        const snap = initialSnapshot.get(el);
+        const cur = (el.value || "").trim();
+        if (!cur || el.selectedIndex <= 0) return false;
+        if (snap?.wasFlagged && snap.rawValue && cur === snap.rawValue) return false;
+        return true;
+      }
+      if (t.kind === "combobox") {
+        return hasComboboxSelection(el) || Boolean((el.value || "").trim());
+      }
+
+      const snap = initialSnapshot.get(el) || { rawValue: "", wasFlagged: false, minRequiredLength: 1 };
+      const cur = (el.value || "").trim();
+      if (!cur) return false;
+      if (snap.wasFlagged && snap.rawValue && cur === snap.rawValue) return false;
+      if (cur.length < (snap.minRequiredLength || 1)) return false;
+      try {
+        if (typeof el.checkValidity === "function" && !el.validity?.customError && !el.checkValidity()) {
+          return false;
+        }
+      } catch (err) { noteIgnoredError("adapters:merged", err); }
+      return true;
+    };
+
+    const triggerAutoResume = async (manualOverride = false) => {
+      if (submittedLock) return;
+      submittedLock = true;
+      if (settleTimer) clearTimeout(settleTimer);
+
+      renderHumanAssistCallout({
+        primaryTarget: primary,
+        remainingCount: 0,
+        resolved: true,
+        statusText: "🚀 Input complete — Auto-clicking Submit..."
+      });
+
+      try {
+        if (typeof chrome !== "undefined" && chrome.runtime?.id) {
+          const resp = await chrome.runtime.sendMessage({
+            type: "RESUME_AUTO_APPLY_AFTER_HUMAN_FIX",
+            payload: {
+              applicationId,
+              url: location.href,
+              manualOverride
+            }
+          });
+          if (resp?.submitted) {
+            clearHumanAssistHighlights();
+            return;
+          }
+          if (resp?.stillHasErrors) {
+            submittedLock = false;
+            window.__JOBIFY_HUMAN_ASSIST_WATCHER__ = null;
+            setTimeout(() => {
+              armHumanAssistAutoSubmitWatcher({
+                applicationId,
+                focusNow: true,
+                autoSubmitOnResolve
+              });
+            }, 250);
+            return;
+          }
+        }
+      } catch (_) {
+        submittedLock = false;
+      }
+    };
+
+    const evaluateProgress = (eventType = "input") => {
+      if (submittedLock || !autoSubmitOnResolve) return;
+      if (settleTimer) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
+      }
+
+      let unresolved = [];
+      for (const t of targets) {
+        const done = isSingleTargetResolved(t);
+        t.displayEl.classList.toggle("jobify-error-focus-ring", !done);
+        t.displayEl.classList.toggle("jobify-error-resolved-ring", done);
+        if (!done) unresolved.push(t);
+      }
+
+      if (unresolved.length > 0) {
+        const nextPrimary = unresolved[0];
+        renderHumanAssistCallout({
+          primaryTarget: nextPrimary,
+          remainingCount: unresolved.length,
+          resolved: false,
+          onFocusClick: () => focusAndScrollTargetControl(nextPrimary),
+          onSubmitNow: () => triggerAutoResume(true)
+        });
+        return;
+      }
+
+      renderHumanAssistCallout({
+        primaryTarget: primary,
+        remainingCount: 0,
+        resolved: true,
+        statusText: "✨ Field verified — Auto-clicking Submit..."
+      });
+
+      const delayMs = eventType === "enter" || eventType === "change" || eventType === "blur" ? 180 : 850;
+      settleTimer = setTimeout(() => {
+        triggerAutoResume(false);
+      }, delayMs);
+    };
+
+    const onInput = () => evaluateProgress("input");
+    const onChange = () => evaluateProgress("change");
+    const onFocusOut = () => evaluateProgress("blur");
+    const onKeyDown = (e) => {
+      if (e.key === "Enter" && e.target?.tagName !== "TEXTAREA") {
+        const allReady = targets.every(isSingleTargetResolved);
+        if (allReady) {
+          e.preventDefault();
+          evaluateProgress("enter");
+        }
+      }
+    };
+
+    // ARIA radios and Yes/No pill buttons change on click without input/change events.
+    // Re-check shortly after, once the page has updated aria-checked / selected state.
+    let clickTimer = null;
+    const onClick = (e) => {
+      if (e.target?.closest?.("#jobify-assist-callout, #jobify-copilot-host")) return;
+      if (clickTimer) clearTimeout(clickTimer);
+      clickTimer = setTimeout(() => evaluateProgress("change"), 150);
+    };
+
+    document.addEventListener("input", onInput, true);
+    document.addEventListener("change", onChange, true);
+    document.addEventListener("focusout", onFocusOut, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("click", onClick, true);
+
+    renderHumanAssistCallout({
+      primaryTarget: primary,
+      remainingCount: targets.length,
+      resolved: false,
+      onFocusClick: () => focusAndScrollTargetControl(primary),
+      onSubmitNow: () => triggerAutoResume(true)
+    });
+
+    const cleanup = () => {
+      if (settleTimer) clearTimeout(settleTimer);
+      if (clickTimer) clearTimeout(clickTimer);
+      document.removeEventListener("input", onInput, true);
+      document.removeEventListener("change", onChange, true);
+      document.removeEventListener("focusout", onFocusOut, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("click", onClick, true);
+    };
+
+    window.__JOBIFY_HUMAN_ASSIST_WATCHER__ = {
+      applicationId,
+      initialSnapshot,
+      cleanup
+    };
+
+    return {
+      ok: true,
+      armed: true,
+      count: targets.length,
+      primaryLabel: primary.label,
+      primaryError: primary.errorMessage,
+      fields: targets.map((t) => ({
+        label: t.label,
+        errorMessage: t.errorMessage,
+        kind: t.kind,
+        id: t.el.id || t.el.name || ""
+      }))
+    };
+  }
+
   // Self-contained per-frame entrypoint invoked by service_worker RUN_TAB_AUTOFILL across all frames (top + embedded ATS iframes)
   async function runFrameAutofill(options = {}) {
     let stateResp = null;
@@ -7402,6 +8364,8 @@
     isFieldRequired,
     classifyWorkAuthorizationQuestion,
     resolveBinaryYesNoFallback,
+    isHumanOnlyField,
+    isBlockedCompanyOrProfileLink,
     resolveDesiredValueForField,
     resolveDesiredValueForLabel,
     setNativeValue,
@@ -7442,6 +8406,9 @@
     detectFormValidationErrors,
     detectHardBlockerChallenge,
     healFormValidationErrors,
+    clearHumanAssistHighlights,
+    locateAndHighlightActionableErrorFields,
+    armHumanAssistAutoSubmitWatcher,
     inspectAutonomousScreenState,
     ensureApplicationFormOpen,
     runFullAutofill,

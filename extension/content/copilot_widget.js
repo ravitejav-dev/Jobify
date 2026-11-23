@@ -106,6 +106,33 @@
     }, 3200);
   }
 
+  // navigator.clipboard rejects when the page isn't focused or the click gesture has expired
+  // (for example after a slow Gemini call), so fall back to execCommand and report the result.
+  async function copyText(value) {
+    const text = String(value ?? "");
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (err) {
+      noteIgnoredError("widget:copyText", err);
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:-1000px;left:-1000px;opacity:0;";
+    (document.body || document.documentElement).appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (err) {
+      noteIgnoredError("widget:copyText", err);
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+
   function downloadBase64Pdf(base64, fileName) {
     if (!base64) return;
     const bin = atob(base64);
@@ -385,6 +412,8 @@
         }
       }
       * { box-sizing: border-box; }
+      /* Sites that reset styles can leave form controls on a serif font; keep the drawer font. */
+      button, input, select, textarea { font-family: inherit; }
 
       /* Subtle Take-Control Viewport Glow During Active Auto-Apply */
       .jb-control-frame {
@@ -964,14 +993,24 @@
     const detEl = shadowRoot.getElementById("jb-hud-detail");
     const stopBtn = shadowRoot.getElementById("jb-hud-stop");
     const badgeTxt = shadowRoot.getElementById("jb-hud-badge-txt");
+    const assistActions = shadowRoot.getElementById("jb-hud-assist-actions");
 
     if (badgeTxt) {
       const qSuffix = st.queuedCount > 0 ? ` · +${st.queuedCount} Queued` : "";
-      badgeTxt.textContent = st.running ? `Jobify Auto-Apply Active${qSuffix}` : `Jobify Status${qSuffix}`;
+      if (st.running) {
+        badgeTxt.textContent = `Jobify Auto-Apply Active${qSuffix}`;
+      } else if (st.stage === "needs_review") {
+        badgeTxt.textContent = `Needs Your Input · Auto-Submit Armed`;
+      } else {
+        badgeTxt.textContent = `Jobify Status${qSuffix}`;
+      }
     }
     if (stepEl) stepEl.textContent = st.stepLabel || "Working...";
     if (detEl) detEl.textContent = st.detail || "";
     if (stopBtn) stopBtn.style.display = st.running ? "inline-block" : "none";
+    if (assistActions) {
+      assistActions.style.display = !st.running && st.stage === "needs_review" ? "flex" : "none";
+    }
   }
 
   function renderDrawer() {
@@ -1194,15 +1233,16 @@
         b.disabled = false;
         b.textContent = "Cover Letter";
         if (resp?.ok && resp.record) {
-          try {
-            await navigator.clipboard.writeText(resp.record.coverLetter || "");
-          } catch (err) {
-  noteIgnoredError("widget:startAutoApply", err);
-}
-          if (resp.record.pdfBase64) {
+          const copied = await copyText(resp.record.coverLetter || "");
+          const downloaded = Boolean(resp.record.pdfBase64);
+          if (downloaded) {
             downloadBase64Pdf(resp.record.pdfBase64, resp.record.fileName);
           }
-          showToast(`Cover letter copied & downloaded!`, "success");
+          const done = [copied && "copied", downloaded && "downloaded"].filter(Boolean).join(" & ");
+          showToast(
+            done ? `Cover letter ${done}!` : "Cover letter saved. Copy it from Hub → Cover Letter.",
+            done ? "success" : "info"
+          );
         } else {
           showToast(`${resp?.error || "Cover letter failed"}`, "warn");
         }
@@ -1463,8 +1503,9 @@
             showToast(`Set ${k} in Hub → Vault`, "warn");
             return;
           }
-          navigator.clipboard.writeText(rawVal);
-          showToast(`Copied ${k}!`, "success");
+          copyText(rawVal).then((ok) =>
+            showToast(ok ? `Copied ${k}!` : `Couldn't copy ${k}. Click the page and try again.`, ok ? "success" : "warn")
+          );
         });
       });
 
@@ -1472,8 +1513,9 @@
         card.addEventListener("click", () => {
           const sa = appState.savedAnswers[Number(card.dataset.saIdx)];
           if (!sa?.answer) return;
-          navigator.clipboard.writeText(sa.answer);
-          showToast(`Copied "${sa.questionLabel}"!`, "success");
+          copyText(sa.answer).then((ok) =>
+            showToast(ok ? `Copied "${sa.questionLabel}"!` : "Couldn't copy. Click the page and try again.", ok ? "success" : "warn")
+          );
         });
       });
 
@@ -1531,6 +1573,10 @@
         </div>
         <div class="jb-hud-step" id="jb-hud-step">Preparing...</div>
         <div class="jb-hud-detail" id="jb-hud-detail"></div>
+        <div id="jb-hud-assist-actions" style="display:none;gap:8px;margin-top:10px;">
+          <button type="button" id="jb-hud-focus-err" style="flex:1;padding:6px 10px;border-radius:8px;border:1px solid rgba(251,191,36,0.45);background:rgba(251,191,36,0.16);color:#fde68a;font-size:11.5px;font-weight:700;cursor:pointer;">Focus Error Field</button>
+          <button type="button" id="jb-hud-resume-submit" style="padding:6px 12px;border-radius:8px;border:none;background:linear-gradient(135deg,#2563eb,#0ea5e9);color:#fff;font-size:11.5px;font-weight:700;cursor:pointer;">Submit Now</button>
+        </div>
       </div>
 
       <!-- Compact 3-Tab Panel -->
@@ -1603,6 +1649,20 @@
       drawerOpen = true;
       renderDrawer();
       showToast("Stopped Auto-Apply.", "warn");
+    });
+
+    shadowRoot.getElementById("jb-hud-focus-err")?.addEventListener("click", () => {
+      window.__JOBIFY_ADAPTERS__?.armHumanAssistAutoSubmitWatcher?.({
+        focusNow: true,
+        autoSubmitOnResolve: true
+      });
+    });
+
+    shadowRoot.getElementById("jb-hud-resume-submit")?.addEventListener("click", async () => {
+      await safeSendMessage({
+        type: "RESUME_AUTO_APPLY_AFTER_HUMAN_FIX",
+        payload: { url: location.href, manualOverride: true }
+      });
     });
 
     shadowRoot.getElementById("jb-close").addEventListener("click", () => {
@@ -1687,14 +1747,16 @@
         return { ok: true, result };
       }
       if (msg.type === "AUTO_APPLY_PROGRESS") {
-        if (document.documentElement?.hasAttribute("data-jobify-webapp")) {
+        // Same origin-only rule as the web-app bridge: a career site could set a
+        // data-jobify-webapp attribute to receive application records and filled answers.
+        if (isJobifyWebAppPage()) {
           window.postMessage(
             {
               source: "jobify-extension",
               type: "JOBIFY_EXT_PROGRESS",
               payload: msg.payload
             },
-            "*"
+            location.origin
           );
         } else {
           applyAutoApplyProgressUpdate(msg.payload);
@@ -1739,15 +1801,25 @@
     return true;
   });
 
+  // Trust is decided by origin only. A page-controlled marker (e.g. a
+  // data-jobify-webapp attribute) must never count: any website could set it
+  // and then read saved state, launch auto-apply or receive progress updates.
+  function isJobifyWebAppPage() {
+    const p = location.pathname;
+    const onAppPath = p === "/legacy" || p === "/" || p.startsWith("/app");
+    return (
+      IS_TOP_FRAME &&
+      (location.hostname === "127.0.0.1" || location.hostname === "localhost") &&
+      location.port === "18765" &&
+      location.protocol === "http:" &&
+      onAppPath
+    );
+  }
+
   // Jobify Web Platform <-> Chrome Extension Bridge
   function setupWebAppExtensionBridge() {
     if (!IS_TOP_FRAME) return false;
-    // Trust is decided by origin only. A page-controlled marker (e.g. a
-    // data-jobify-webapp attribute) must never enable this bridge: any website
-    // could set it and then read saved state or launch auto-apply.
-    const isWebApp =
-      (location.hostname === "127.0.0.1" && location.port === "18765" && (location.pathname === "/legacy" || location.pathname === "/" || location.pathname.startsWith("/app"))) ||
-      (location.hostname === "localhost" && location.port === "18765" && (location.pathname === "/legacy" || location.pathname === "/" || location.pathname.startsWith("/app")));
+    const isWebApp = isJobifyWebAppPage();
     if (!isWebApp) return false;
 
     document.documentElement.setAttribute("data-jobify-extension-connected", "true");
@@ -1932,6 +2004,14 @@
         if (data.type === "JOBIFY_WEB_OPEN_HUB") {
           const res = await safeSendMessage({
             type: "OPEN_DASHBOARD",
+            payload: data.payload || {}
+          });
+          reply(res);
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_OPEN_APP_TAB") {
+          const res = await safeSendMessage({
+            type: "OPEN_APPLICATION_TAB",
             payload: data.payload || {}
           });
           reply(res);

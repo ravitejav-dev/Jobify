@@ -15,12 +15,24 @@ python3 backend/server.py
 
 4. Open `http://127.0.0.1:18765`.
 
+To pull new commits from `origin/main` automatically while testing, run the watcher instead of step 3:
+
+```bash
+node backend/dev_sync.mjs --server
+```
+
+It polls `origin/main` every 5 seconds and fast-forwards when new commits land. With `--server` it also runs `backend/server.py` and restarts it when a pull changes `backend/`. After each update it says what to reload: refresh the web app tab, or click `↻` in the popup when the extension changed. It only works on a branch that `origin/main` can fast-forward.
+
 ## Safety defaults
 
 - No job, date, salary, sponsorship status or match score is invented.
 - Agreement buttons and consent checkboxes hold unless you confirmed that exact consent.
 - Worker restarts stop safely, and an uncertain submission is not retried.
 - Other sites require per-site permission.
+- The portal password is typed only on known ATS and sign-in hosts, local sandboxes, or sites you approve. On an unknown site the run pauses as **Needs You**, and **Open & Fix** opens the drawer to approve it.
+- A Yes/No question your profile can't answer is left blank and the run pauses as **Needs You**. Once you answer it, Jobify clicks Submit only if Auto-Submit is on.
+- Launching, queueing or running Autopilot on a job you already applied to (same posting, or same company and title within 90 days) is skipped, and an Applied record never flips back to In Flight. Turn this off in **Hub → Vault → Duplicate-Application Guard**.
+- If Google rejects your Gemini key, the Hub shows a warning. Use **Vault → Test Key** after saving a new one.
 
 ## Verification
 
@@ -32,5 +44,7 @@ node backend/check_extension_smoke.mjs
 node backend/check_web_quality.mjs
 node backend/check_live_feeds.mjs
 ```
+
+`JOBIFY_SKIP_LIVE=1` skips the gates that drive real career sites, so nothing is typed into third-party forms. `CHROME_PATH` overrides the Chrome binary. A Gemini key in `extension/shared/local_secrets.json` (or `GEMINI_API_KEY`) enables the live Gemini gates; a key Google rejects is reported and those gates are skipped.
 
 See `docs/JOB_SCHEMA.md`, `docs/PERMISSIONS.md` and `docs/QUALITY_BASELINE.md`.

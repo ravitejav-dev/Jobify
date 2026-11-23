@@ -3870,5 +3870,10 @@ if __name__ == "__main__":
     except OSError as exc:
         raise SystemExit(f"Jobify Companion Server could not bind 127.0.0.1:{PORT} ({exc}). Is another copy already running?")
     print(f"⚡ Jobify Companion Server listening on http://127.0.0.1:{PORT}", flush=True)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass  # Ctrl+C: exit quietly instead of printing a traceback.
+    finally:
+        server.server_close()
 

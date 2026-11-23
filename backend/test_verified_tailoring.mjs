@@ -1112,6 +1112,7 @@ async function loadServiceWorkerRuntime({ syntheticBank, initialStorage = {}, on
     tabs: {
       onCreated: { addListener() {} },
       onUpdated: { addListener() {}, removeListener() {} },
+      onRemoved: { addListener() {}, removeListener() {} },
       async query() { return [...openTabs.values()]; },
       async create({ url, active }) {
         const id = nextTabId++;

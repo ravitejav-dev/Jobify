@@ -17,14 +17,17 @@ import {
   saveInterviewPrep,
   restoreStateBackup,
   updateAutopilotQueue,
-  appendAutopilotLog
+  appendAutopilotLog,
+  clearWorkerTabReferences
 } from "../shared/storage.js";
 import { analyzeJobKeywords, scoreResumeATS, evaluateJobMatch } from "../shared/ats_analyzer.js";
 import {
   callGemini,
   generateInterviewPrepWithGemini,
   generateNetworkOutreachWithGemini,
-  diagnoseFormErrorsWithGemini
+  diagnoseFormErrorsWithGemini,
+  onGeminiKeyHealthChange,
+  testGeminiApiKey
 } from "../shared/gemini_client.js";
 import { countPdfPages, verifyTailoredResume } from "../shared/resume_verifier.js";
 import {
@@ -62,6 +65,25 @@ import {
   scopeCredentialsForHost,
   credentialsForInjection
 } from "../shared/trusted_hosts.js";
+import { findSubmittedApplication, describeDuplicate } from "../shared/application_dedupe.js";
+
+// Keep the last known Gemini key health in storage so the Hub can warn when Google
+// rejects the key (AI features otherwise fall back to templates without saying so).
+function saveGeminiKeyHealth(state, message = "") {
+  return chrome.storage.local
+    .set({ [STORAGE_KEYS.GEMINI_KEY_HEALTH]: { state, message, checkedAt: Date.now() } })
+    .catch((err) => noteIgnoredError("worker:merged", err));
+}
+onGeminiKeyHealthChange((health) => saveGeminiKeyHealth(health.state, health.message));
+
+// Explicit key checks always write their verdict; the listener above only fires on changes.
+async function checkAndSaveGeminiKey(apiKey, { recordHealth = true } = {}) {
+  const res = await testGeminiApiKey(apiKey, { recordHealth });
+  if (recordHealth && (res.state === "ok" || res.state === "rejected" || res.state === "missing")) {
+    await saveGeminiKeyHealth(res.state === "missing" ? "unknown" : res.state, res.state === "rejected" ? res.message : "");
+  }
+  return res;
+}
 
 // True for the popup, side panel, dashboard and other extension pages; false for
 // content scripts running inside web pages (which must never see the full vault).
@@ -77,6 +99,9 @@ let autoApplyAbortFlag = false;
 let autoApplyExecutionChain = Promise.resolve();
 let pendingAutoApplyCount = 0;
 let autoApplyQueueGeneration = 0;
+// Tabs where RESUME_AUTO_APPLY_AFTER_HUMAN_FIX is clicking Submit right now. A new
+// auto-apply run on the same tab waits for it, so the form is never submitted twice.
+const humanFixResumeTabs = new Set();
 let currentAutoApplyStatus = {
   running: false,
   stage: "idle",
@@ -166,14 +191,58 @@ function enqueueAutoApplyTask(taskFn) {
 const recentSpawnedTabs = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function isLinkedInCompanyOrNonJobUrl(rawUrl = "") {
+  const u = String(rawUrl || "").trim();
+  if (!u) return false;
+  if (/linkedin\.com\/(company|school|in|showcase|feed|pulse|groups|events|learning)\b/i.test(u)) {
+    return true;
+  }
+  if (/^https?:\/\/(www\.)?linkedin\.com\/jobs\/?(\?.*)?$/i.test(u) && !/currentJobId=\d+/i.test(u)) {
+    return true;
+  }
+  return false;
+}
+
+async function resolveSafeLaunchJobUrl(rawUrl = "", jbMeta = {}) {
+  const u = String(rawUrl || "").trim();
+  if (!isLinkedInCompanyOrNonJobUrl(u)) return u;
+  const slugMatch = u.match(/linkedin\.com\/company\/([^/?#]+)/i);
+  const comp = (jbMeta?.company || (slugMatch ? slugMatch[1].replace(/-/g, " ") : "") || "").trim();
+  const title = (jbMeta?.title || "Software Engineer").trim();
+  const kw = [comp, title].filter(Boolean).join(" ").trim() || "AI Software Engineer";
+  try {
+    const apiUrl = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(kw)}&location=${encodeURIComponent("United States")}&start=0`;
+    const resp = await fetch(apiUrl);
+    if (resp.ok) {
+      const html = await resp.text();
+      const viewMatch = html.match(/https:\/\/www\.linkedin\.com\/jobs\/view\/[a-zA-Z0-9_-]+-\d+/i);
+      if (viewMatch?.[0]) {
+        return viewMatch[0];
+      }
+    }
+  } catch (err) { noteIgnoredError("worker:merged", err); }
+  return `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(kw)}&location=United%20States`;
+}
+
 chrome.tabs.onCreated.addListener((tab) => {
+  const createdUrl = tab.pendingUrl || tab.url || "";
+  if (autoApplyRunning && tab.openerTabId === activeAutoApplyTabId && isLinkedInCompanyOrNonJobUrl(createdUrl)) {
+    chrome.tabs.remove(tab.id).catch((err) => noteIgnoredError("worker:merged", err));
+    return;
+  }
   recentSpawnedTabs.push({
     id: tab.id,
     openerTabId: tab.openerTabId || null,
-    url: tab.pendingUrl || tab.url || "",
+    url: createdUrl,
     createdAt: Date.now()
   });
   if (recentSpawnedTabs.length > 25) recentSpawnedTabs.shift();
+});
+
+chrome.tabs.onRemoved.addListener((closedTabId) => {
+  const idx = recentSpawnedTabs.findIndex((t) => t.id === closedTabId);
+  if (idx >= 0) recentSpawnedTabs.splice(idx, 1);
+  clearWorkerTabReferences(closedTabId).catch((err) => noteIgnoredError("worker:merged", err));
 });
 
 // Career portals open SSO / "Apply" windows as popups. Allow popups only on known
@@ -1601,6 +1670,7 @@ function findSpawnedChildTab(openerTabId, sinceMs) {
   const matched = [];
   for (let i = recentSpawnedTabs.length - 1; i >= 0; i--) {
     const item = recentSpawnedTabs[i];
+    if (isLinkedInCompanyOrNonJobUrl(item.url || "")) continue;
     if (item.createdAt >= sinceMs - 300 && item.id !== openerTabId) {
       if (!item.openerTabId || item.openerTabId === openerTabId) {
         matched.push(item);
@@ -1893,13 +1963,21 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       tailoredResume?.fileName ||
       formatCompanyResumeFileName(comp, "Resume", state?.profile?.personal);
 
+    const liveTab = tabId ? await chrome.tabs.get(tabId).catch(() => null) : null;
+    const isSubmittedState =
+      appPatch.status === "Applied" || String(appPatch.pipelineStage || "").toLowerCase() === "submitted";
+
     const savedApp = await upsertApplication({
       ...(options.applicationId ? { id: options.applicationId } : {}),
+      ...(options.allowReapply ? { allowReapply: true } : {}),
       company: comp,
       role,
       location: loc,
       ats,
       url,
+      currentTabUrl: liveTab?.url || url,
+      workerTabId: isSubmittedState && silentBackground ? null : liveTab?.id || tabId || null,
+      workerWindowId: isSubmittedState && silentBackground ? null : liveTab?.windowId || null,
       matchScore: appPatch.matchScore || activeJobMeta.matchScore || options.jobMeta?.matchScore || 94,
       resumeUsed: resumeFile,
       tailoredResumeId: tailoredResume?.id || null,
@@ -1920,6 +1998,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         role,
         ats,
         url,
+        workerTabId: savedApp?.workerTabId || null,
         pipelineStage: savedApp?.pipelineStage || progressPatch.stage,
         application: savedApp
       });
@@ -1965,6 +2044,12 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 }
     }
     await ensureTabScripts(tabId);
+    // The human-fix watcher may be clicking Submit on this tab right now. Let it finish
+    // (the loop below then sees the confirmation page), and disarm it so it can't fire mid-run.
+    for (let w = 0; w < 80 && humanFixResumeTabs.has(tabId); w++) {
+      await sleep(250);
+    }
+    await executeAdapterAcrossTab(tabId, "clearHumanAssistHighlights", [], { timeoutMs: 3000 }).catch(() => null);
 
     await syncInFlightApplication(
       {
@@ -2411,7 +2496,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       }
 
       // Check B: Email OTP / Security Code Challenge Detected!
-      if (screen.otpChallenge?.detected) {
+      const hasUnfilledCandidateForm =
+        screen.hasCandidateForm && (screen.inventory?.emptyRequiredCount || 0) >= 3 && totalFilledFields === 0;
+      if (screen.otpChallenge?.detected && !hasUnfilledCandidateForm) {
         let otpCode = null;
         let otpSource = "";
         for (let poll = 1; poll <= 14; poll++) {
@@ -2513,13 +2600,27 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         );
         if (!hasPortalPassword && !canProceedWithoutPassword) {
           await recordPortalEvent(screen.url, "needs_password", jobMeta?.company);
-          await broadcastAutoApplyProgress(tabId, {
-            running: false,
-            completed: false,
-            stage: "needs_review",
-            stepLabel: "Set Portal Password in Vault",
-            detail: "Open Hub → Vault once to save your portal password for automatic login & signup."
-          });
+          const vaultDetail = "Open Hub → Vault once to save your portal password for automatic login & signup.";
+          await syncInFlightApplication(
+            {
+              status: "Needs You",
+              pipelineStage: "needs_you",
+              stepLabel: "Save your portal password in Hub → Vault",
+              detail: vaultDetail,
+              notes: vaultDetail,
+              workerTabId: tabId,
+              needsYouReason: "missing_portal_password",
+              errorFields: [],
+              validationErrors: []
+            },
+            {
+              running: false,
+              completed: false,
+              stage: "needs_review",
+              stepLabel: "Set Portal Password in Vault",
+              detail: vaultDetail
+            }
+          );
           return {
             ok: true,
             submitted: false,
@@ -2613,13 +2714,28 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 
         if (unapprovedPasswordHost && !(authExec || []).some((e) => e?.result?.handled)) {
           await recordPortalEvent(screen.url, "needs_approval", jobMeta?.company);
-          await broadcastAutoApplyProgress(tabId, {
-            running: false,
-            completed: false,
-            stage: "needs_review",
-            stepLabel: "Approve this site for password entry",
-            detail: `Jobify does not recognise ${unapprovedPasswordHost} as a known careers portal, so it did not type your password. Open the Jobify drawer on that tab and click Login to approve it.`
-          });
+          const approvalDetail = `Jobify does not recognise ${unapprovedPasswordHost} as a known careers portal, so it did not type your password. Open the Jobify drawer on that tab and click Login to approve it.`;
+          await syncInFlightApplication(
+            {
+              status: "Needs You",
+              pipelineStage: "needs_you",
+              stepLabel: `Approve ${unapprovedPasswordHost} for password entry`,
+              detail: approvalDetail,
+              notes: approvalDetail,
+              workerTabId: tabId,
+              needsYouReason: "password_host_approval",
+              needsYouHost: unapprovedPasswordHost,
+              errorFields: [],
+              validationErrors: []
+            },
+            {
+              running: false,
+              completed: false,
+              stage: "needs_review",
+              stepLabel: "Approve this site for password entry",
+              detail: approvalDetail
+            }
+          );
           return {
             ok: true,
             submitted: false,
@@ -2810,7 +2926,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       const realResumeUploaded = Boolean(
         !resumeUploadFailedInSession && (resumeUploadedInSession || screen.resumeUploaded || !needResumeHere)
       );
-      const submitGate = evaluateFinalSubmitGate({
+      const submitGateInput = {
         jobMeta,
         state,
         evidenceBank,
@@ -2823,25 +2939,51 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         atsSupported: realAtsSupported,
         resumeUploaded: realResumeUploaded,
         options: { autoSubmit: requestedAutoSubmit }
-      });
+      };
+      const submitGate = evaluateFinalSubmitGate(submitGateInput);
 
       if (unresolvedQuestions.length) {
+        // Arm "submit once answered" only if the same gate would allow submitting once these
+        // questions are answered; the resume path relies on this stored verdict.
+        const allowFinalSubmit = Boolean(evaluateFinalSubmitGate({ ...submitGateInput, unresolvedQuestions: [] }).allowSubmit);
         const qList = unresolvedQuestions.slice(0, 3).map((q) => `“${q}”`).join(", ");
         const more = unresolvedQuestions.length > 3 ? ` +${unresolvedQuestions.length - 3} more` : "";
-        const detail = `Please answer: ${qList}${more}, then click Next/Submit.`;
+        const detail = allowFinalSubmit
+          ? `Please answer: ${qList}${more}. Jobify submits automatically once they're answered.`
+          : `Please answer: ${qList}${more}, then click Next/Submit.`;
         const stepLabel = `Answer ${unresolvedQuestions.length} Yes/No question(s)`;
+        // Highlight the questions now and arm the same watcher "Open & Fix" uses. It only
+        // auto-submits if this run was allowed to submit; otherwise it just points at them.
+        const armQuestions = (applicationId, focusNow) =>
+          executeAdapterAcrossTab(tabId, "armHumanAssistAutoSubmitWatcher", [
+            { applicationId, focusNow, autoSubmitOnResolve: allowFinalSubmit }
+          ]).catch(() => null);
+        await armQuestions(options.applicationId || "", !silentBackground);
         const reviewApp = await syncInFlightApplication(
           {
             status: "Needs You",
             pipelineStage: "needs_you",
-            holdReason: "unanswered_questions",
-            isTruthFailure: false,
             stepLabel,
             detail,
-            notes: detail
+            notes: detail,
+            workerTabId: tabId,
+            needsYouReason: "unanswered_questions",
+            holdReason: "unanswered_questions",
+            isTruthFailure: false,
+            autoSubmitArmed: allowFinalSubmit,
+            errorFields: unresolvedQuestions.map((q) => ({
+              label: q,
+              errorMessage: "Jobify won't guess this answer",
+              kind: "yesno",
+              id: ""
+            })),
+            validationErrors: []
           },
           { running: false, completed: false, stage: "needs_review", stepLabel: `${stepLabel}`, detail }
         );
+        if (reviewApp?.id && !options.applicationId) {
+          await armQuestions(reviewApp.id, false);
+        }
         return {
           ok: true,
           submitted: false,
@@ -3096,46 +3238,87 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           });
 
           const healRes = await executeMultiFrameValidationHeal(tabId, buildHealOptions(state));
-          totalFilledFields += Number(healRes.healedCount || 0);
-          if (healRes.analysisSummary) {
-            await broadcastAutoApplyProgress(tabId, {
-              stage: "healing_validation",
-              stepLabel: `AI Fixed ${healRes.healedCount || 1} Field(s) — Re-Submitting`,
-              detail: healRes.analysisSummary
-            });
+          const healedNow = Number(healRes.healedCount || 0);
+          totalFilledFields += healedNow;
+          if (healedNow > 0) {
+            if (healRes.analysisSummary) {
+              await broadcastAutoApplyProgress(tabId, {
+                stage: "healing_validation",
+                stepLabel: `AI Fixed ${healedNow} Field(s) — Re-Submitting`,
+                detail: healRes.analysisSummary
+              });
+            }
+            skipNextCleanFillOnce = true;
+            await sleep(280);
+            continue;
           }
-          skipNextCleanFillOnce = true;
-          await sleep(280);
-          continue;
+          // Zero fields changed during heal (e.g. human-only verification PIN/ID or unfillable custom field) -> hand off cleanly right away!
         }
 
-        // Honest fallback after 4 full AI diagnosis + re-submit attempts: never falsely claim Applied
+        // Honest handoff: keep filled tab open, highlight exact error field(s), and arm auto-submit watcher!
+        const assistExec = await executeAdapterAcrossTab(tabId, "armHumanAssistAutoSubmitWatcher", [
+          {
+            applicationId: options.applicationId || "",
+            focusNow: !silentBackground,
+            autoSubmitOnResolve: true
+          }
+        ]);
+        const assistResults = (assistExec || []).map((e) => e?.result).filter((r) => r?.armed && r?.count > 0);
+        const primaryAssist = assistResults[0] || null;
+        const allErrorFields = assistResults.flatMap((r) => r.fields || []);
+        const fieldCount = allErrorFields.length || 1;
+        const primaryFieldName = primaryAssist?.primaryLabel || "";
         const blockerMsg =
+          primaryAssist?.primaryError ||
           postSubmit.validationErrors?.[0] ||
-          "Form stayed open after submit — scrolled to remaining required field.";
-        await syncInFlightApplication(
+          "Click Open to fill the highlighted field — Jobify will auto-click Submit once finished.";
+        const stepSummary = primaryFieldName
+          ? `Needs input: ${primaryFieldName}`
+          : `${fieldCount} field${fieldCount === 1 ? "" : "s"} need quick check`;
+
+        const needsYouApp = await syncInFlightApplication(
           {
             status: "Needs You",
             pipelineStage: "needs_you",
-            stepLabel: "1 field needs quick check before submit",
-            detail: blockerMsg
+            stepLabel: stepSummary,
+            detail: blockerMsg,
+            workerTabId: tabId,
+            needsYouReason: "validation_error",
+            autoSubmitArmed: allowFinalSubmit,
+            errorFields: allErrorFields,
+            validationErrors: postSubmit.validationErrors || (blockerMsg ? [blockerMsg] : [])
           },
           {
             running: false,
             completed: false,
             stage: "needs_review",
-            stepLabel: "1 Field Needs Quick Check Before Submit",
-            detail: blockerMsg
+            stepLabel: `${stepSummary}`,
+            detail: allowFinalSubmit ? `${blockerMsg} (Auto-Submit armed)` : blockerMsg
           }
         );
+
+        //Ensure applicationId is passed into the armed watcher if it was newly minted during sync
+        if (needsYouApp?.id && !options.applicationId) {
+          await executeAdapterAcrossTab(tabId, "armHumanAssistAutoSubmitWatcher", [
+            {
+              applicationId: needsYouApp.id,
+              focusNow: false,
+              autoSubmitOnResolve: true
+            }
+          ]).catch((err) => noteIgnoredError("worker:merged", err));
+        }
+
         return {
           ok: true,
           submitted: false,
+          needsHumanInput: true,
+          errorFields: allErrorFields,
           validationErrors: postSubmit.validationErrors || [],
           tabId,
           totalFilledFields,
           tailoredResumeFile: tailoredResume?.fileName || null,
-          coverLetterFile: tailoredCoverLetter?.fileName || null
+          coverLetterFile: tailoredCoverLetter?.fileName || null,
+          application: needsYouApp
         };
       }
 
@@ -3189,6 +3372,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             : allowFinalSubmit
             ? "Filled every field Jobify could verify. Review it in the tracker."
             : "Paused before final submit (Safe Review Mode).",
+          workerTabId: tabId,
           fieldsReceipt: receipt.fields,
           resumeDiff: resumeDiffItems
         },
@@ -3263,13 +3447,26 @@ async function runAutopilotQueue() {
       const idx = latestQueue.findIndex((q) => q.id === item.id);
       if (idx < 0) continue;
 
+      // Runs unattended, so re-check right before opening the portal: the job may have been
+      // applied to by hand, or through another listing, since it was queued.
+      const dupNow =
+        state.settings?.duplicateApplyGuard === false ? null : findSubmittedApplication(state.applications, item);
+      if (dupNow) {
+        latestQueue[idx].status = "Skipped (Already Applied)";
+        latestQueue[idx].error = describeDuplicate(dupNow);
+        await updateAutopilotQueue(latestQueue);
+        await appendAutopilotLog(`Skipped ${item.company} — ${item.title}: ${describeDuplicate(dupNow)}`, "info");
+        continue;
+      }
+
       latestQueue[idx].status = "Running";
       await updateAutopilotQueue(latestQueue);
       await appendAutopilotLog(`Running silent background Auto-Apply for ${item.company} — ${item.title}`, "info");
 
       let workerTabId = null;
       try {
-        const tab = await chrome.tabs.create({ url: item.url, active: false });
+        const safeUrl = await resolveSafeLaunchJobUrl(item.url, item);
+        const tab = await chrome.tabs.create({ url: safeUrl, active: false });
         workerTabId = tab.id;
         await waitForTabComplete(tab.id, 18000);
         await ensureTabScripts(tab.id);
@@ -3283,31 +3480,45 @@ async function runAutopilotQueue() {
             title: item.title,
             location: item.location,
             ats: item.ats,
-            url: item.url,
+            url: safeUrl,
             matchScore: item.matchScore ?? null
           }
         });
 
-        if (execResp?.tabId && execResp.tabId !== workerTabId) {
-          chrome.tabs.remove(execResp.tabId).catch((err) => noteIgnoredError("worker:runAutopilotQueue", err));
-        }
-        if (workerTabId && !execResp?.blockedByCaptcha && !execResp?.pausedForOtp) {
-          chrome.tabs.remove(workerTabId).catch((err) => noteIgnoredError("worker:runAutopilotQueue", err));
+        if (execResp?.submitted || execResp?.skipped) {
+          if (execResp?.tabId && execResp.tabId !== workerTabId) {
+            chrome.tabs.remove(execResp.tabId).catch((err) => noteIgnoredError("worker:merged", err));
+          }
+          if (workerTabId) {
+            chrome.tabs.remove(workerTabId).catch((err) => noteIgnoredError("worker:merged", err));
+          }
+        } else if (execResp?.tabId && execResp.tabId !== workerTabId && workerTabId) {
+          // Close only the initial launcher tab if it spawned a child portal tab, keeping the filled child portal tab open!
+          chrome.tabs.remove(workerTabId).catch((err) => noteIgnoredError("worker:merged", err));
         }
 
         const updatedState = await getAllState();
         const q2 = [...updatedState.autopilotQueue];
         const i2 = q2.findIndex((q) => q.id === item.id);
         if (i2 >= 0) {
+          const waitsOnUser = Boolean(
+            execResp?.needsHumanInput ||
+              execResp?.pausedForUnansweredQuestions ||
+              execResp?.pausedForCredentials ||
+              execResp?.pausedForOtp ||
+              execResp?.blockedByCaptcha
+          );
           q2[i2].status = execResp?.submitted
             ? "Submitted"
             : execResp?.skipped
-            ? `Skipped (${execResp.holdReason || "ineligible"})`
-            : execResp?.held
-            ? `Held (${execResp.holdReason || "needs_review"})`
-            : execResp?.totalFilledFields > 0
-            ? "Autofilled (Ready)"
-            : "Opened / Needs Review";
+              ? `Skipped (${execResp.holdReason || "ineligible"})`
+              : waitsOnUser
+                ? "Needs Your Input"
+                : execResp?.held
+                  ? `Held (${execResp.holdReason || "needs_review"})`
+                  : execResp?.totalFilledFields > 0
+                    ? "Autofilled (Ready)"
+                    : "Opened / Needs Review";
           q2[i2].holdReason = execResp?.holdReason || null;
           q2[i2].isTruthFailure = Boolean(execResp?.isTruthFailure);
           q2[i2].filledCount = execResp?.totalFilledFields || 0;
@@ -3318,7 +3529,9 @@ async function runAutopilotQueue() {
         await appendAutopilotLog(
           execResp?.submitted
             ? `Completed ${item.company} — ${execResp?.totalFilledFields || 0} fields autofilled & submitted!`
-            : `Held ${item.company} (${execResp?.holdReason || "review"}) — continuing queue.`,
+            : execResp?.skipped
+              ? `Skipped ${item.company} (${execResp?.holdReason || "ineligible"}) — continuing queue.`
+              : `Held ${item.company} (${execResp?.holdReason || "review"}) — tab kept open for Open & Fix; continuing queue.`,
           execResp?.submitted ? "success" : "warn"
         );
       } catch (stepErr) {
@@ -3365,7 +3578,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "RESTORE_STATE_BACKUP": {
-        if (!isExtensionPageSender(sender)) return { ok: false, error: "Only extension pages may restore backups." };
+        // Restoring overwrites the vault and settings, and the reply carries the full state
+        // (passwords, API key). Only the Hub may do this, never a content script in a web page.
+        if (!isExtensionPageSender(sender)) {
+          return { ok: false, error: "Not allowed from this page." };
+        }
         const nextState = await restoreStateBackup(payload.backup || payload);
         return { ok: true, state: nextState };
       }
@@ -3382,8 +3599,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const { geminiApiKey: _k, companionServerUrl: _u, ...safeSettings } = nextSettings || {};
           nextSettings = safeSettings;
         }
+        const keyChanged =
+          typeof nextSettings?.geminiApiKey === "string" &&
+          nextSettings.geminiApiKey.trim() !== String(state.settings?.geminiApiKey || "").trim();
         const settings = await updateSettings(nextSettings);
+        if (keyChanged) {
+          // A new key gets checked right away so the Hub's warning clears (or appears) without
+          // waiting for the next AI call.
+          await saveGeminiKeyHealth("unknown");
+          checkAndSaveGeminiKey(settings.geminiApiKey).catch((err) => noteIgnoredError("worker:merged", err));
+        }
         return { ok: true, settings };
+      }
+
+      case "TEST_GEMINI_KEY": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed from this page." };
+        const savedKey = String(state.settings?.geminiApiKey || "").trim();
+        const keyToTest = typeof payload.apiKey === "string" ? payload.apiKey.trim() : savedKey;
+        return await checkAndSaveGeminiKey(keyToTest, { recordHealth: keyToTest === savedKey });
       }
 
       case "UPDATE_CREDENTIALS": {
@@ -3653,7 +3886,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "UPSERT_APPLICATION": {
-        const app = await upsertApplication(payload.application);
+        const app = await upsertApplication(payload?.application || payload);
         return { ok: true, application: app };
       }
 
@@ -3719,8 +3952,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "ENQUEUE_AUTOPILOT": {
         const q = [...(state.autopilotQueue || [])];
         const items = Array.isArray(payload.jobs) ? payload.jobs : [payload.job];
+        const skippedAlreadyApplied = [];
         for (const jb of items) {
           if (!jb?.url) continue;
+          const dup =
+            payload.allowReapply || state.settings?.duplicateApplyGuard === false
+              ? null
+              : findSubmittedApplication(state.applications, jb);
+          if (dup) {
+            skippedAlreadyApplied.push({ company: jb.company, title: jb.title, url: jb.url, reason: describeDuplicate(dup) });
+            continue;
+          }
           if (!q.some((existing) => existing.url === jb.url && existing.status === "Queued")) {
             q.push({
               id: `ap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -3737,7 +3979,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
         }
         await updateAutopilotQueue(q);
-        return { ok: true, queue: q };
+        return { ok: true, queue: q, skippedAlreadyApplied };
       }
 
       case "UPDATE_AUTOPILOT_QUEUE": {
@@ -3794,15 +4036,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "LAUNCH_TAB_AND_AUTO_APPLY": {
-        const jobUrl = String(payload.url || "").trim();
-        if (!jobUrl) return { ok: false, error: "Missing job URL." };
+        const rawJobUrl = String(payload.url || "").trim();
+        if (!rawJobUrl) return { ok: false, error: "Missing job URL." };
         // Default to silent background worker tab (active: false) so we NEVER hijack the user's current screen!
         const shouldFocusTab = payload.active === true;
         const silentBackground = !shouldFocusTab;
         const jbMeta = payload.options?.jobMeta || payload.jobMeta || {};
+        const jobUrl = await resolveSafeLaunchJobUrl(rawJobUrl, jbMeta);
+        // Hub → Vault "Duplicate-Application Guard" (on by default) can turn this off.
+        const allowReapply = Boolean(payload.allowReapply) || state.settings?.duplicateApplyGuard === false;
+        if (!allowReapply) {
+          const dup = findSubmittedApplication(state.applications, {
+            url: jobUrl,
+            altUrls: [rawJobUrl, jbMeta.url],
+            company: jbMeta.company,
+            title: jbMeta.title
+          });
+          if (dup) {
+            return {
+              ok: false,
+              alreadyApplied: true,
+              matchType: dup.matchType,
+              application: dup.application,
+              error: describeDuplicate(dup)
+            };
+          }
+        }
         const isCurrentlyBusy = Boolean(autoApplyRunning || pendingAutoApplyCount > 0);
 
         const queuedApp = await upsertApplication({
+          ...(payload.applicationId ? { id: payload.applicationId } : {}),
+          ...(allowReapply ? { allowReapply: true } : {}),
           company: jbMeta.company || "Target Company",
           role: jbMeta.title || "AI / Software Engineer",
           location: jbMeta.location || "United States",
@@ -3836,26 +4100,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             const out = await runFullAutoApplyWorkflow(createdTab.id, {
               _fromQueue: true,
               silentBackground,
+              allowReapply,
               applicationId: queuedApp?.id || null,
               autoSubmit:
                 payload.options?.autoSubmit !== undefined
                   ? Boolean(payload.options.autoSubmit)
                   : latestState.settings?.autoSubmitEnabled !== false,
               tailorResume: payload.options?.tailorResume !== false,
-              jobMeta: jbMeta
+              jobMeta: { ...jbMeta, url: jobUrl }
             });
-            if (
-              silentBackground &&
-              payload.keepTabOpen !== true &&
-              !out?.blockedByCaptcha &&
-              !out?.pausedForOtp
-            ) {
+            const finalWorkerTabId = out?.tabId || createdTab.id;
+            if (silentBackground && payload.keepTabOpen !== true && out?.submitted === true) {
               if (out?.tabId && out.tabId !== createdTab.id) {
                 chrome.tabs.remove(out.tabId).catch((err) => noteIgnoredError("worker:runTask", err));
               }
-              chrome.tabs.remove(createdTab.id).catch((err) => noteIgnoredError("worker:runTask", err));
+              chrome.tabs.remove(createdTab.id).catch((err) => noteIgnoredError("worker:merged", err));
+            } else {
+              // Keep the already-filled worker tab open whenever Needs You / OTP / CAPTCHA / Review occurs!
+              if (out?.tabId && out.tabId !== createdTab.id) {
+                chrome.tabs.remove(createdTab.id).catch((err) => noteIgnoredError("worker:merged", err));
+              }
+              const keptTab = await chrome.tabs.get(finalWorkerTabId).catch(() => null);
+              if (queuedApp?.id && keptTab?.id) {
+                await upsertApplication({
+                  id: queuedApp.id,
+                  workerTabId: keptTab.id,
+                  workerWindowId: keptTab.windowId || null,
+                  currentTabUrl: keptTab.url || jobUrl
+                }).catch((err) => noteIgnoredError("worker:merged", err));
+              }
             }
-            return { ...out, tabId: out?.tabId || createdTab.id };
+            return { ...out, tabId: finalWorkerTabId };
           } catch (err) {
             if (queuedApp?.id) {
               await upsertApplication({
@@ -3887,6 +4162,344 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           tabId: preCreatedTab?.id || null,
           application: queuedApp
         };
+      }
+
+      case "OPEN_APPLICATION_TAB": {
+        const appId = payload.applicationId || payload.id || "";
+        const rawUrl = String(payload.url || "").trim();
+        const normUrl = (u) => String(u || "").split("#")[0].replace(/\/+$/, "");
+
+        const app =
+          (state.applications || []).find(
+            (a) =>
+              (appId && a.id === appId) ||
+              (rawUrl && (normUrl(a.url) === normUrl(rawUrl) || normUrl(a.currentTabUrl) === normUrl(rawUrl)))
+          ) || null;
+
+        let existingTab = null;
+        if (app?.workerTabId) {
+          existingTab = await chrome.tabs.get(Number(app.workerTabId)).catch(() => null);
+        }
+        if (!existingTab) {
+          const candidateUrls = [app?.currentTabUrl, app?.url, rawUrl].map(normUrl).filter(Boolean);
+          if (candidateUrls.length > 0) {
+            const allTabs = await chrome.tabs.query({});
+            existingTab =
+              allTabs.find((t) => t.id && candidateUrls.includes(normUrl(t.url || t.pendingUrl || ""))) || null;
+          }
+        }
+
+        if (existingTab?.id) {
+          if (existingTab.windowId) {
+            await chrome.windows.update(existingTab.windowId, { focused: true }).catch((err) => noteIgnoredError("worker:merged", err));
+          }
+          await chrome.tabs.update(existingTab.id, { active: true });
+          await ensureTabScripts(existingTab.id);
+
+          const needsYouReason = app?.status === "Needs You" ? app?.needsYouReason || "" : "";
+          let focusedFields = [];
+          if (needsYouReason === "password_host_approval" || needsYouReason === "missing_portal_password") {
+            // Nothing on the form to fix. Arming the field watcher here would treat the empty
+            // password box as a form field and click Sign In by itself.
+            if (needsYouReason === "password_host_approval") {
+              await chrome.tabs
+                .sendMessage(existingTab.id, { type: "TOGGLE_COPILOT_DRAWER", payload: { open: true, tab: "autofill" } })
+                .catch(() => null);
+            } else {
+              await chrome.tabs.create({ url: chrome.runtime.getURL("dashboard/dashboard.html#vault") }).catch(() => null);
+            }
+            await broadcastAutoApplyProgress(existingTab.id, {
+              running: false,
+              completed: false,
+              stage: "needs_review",
+              applicationId: app?.id || null,
+              stepLabel:
+                needsYouReason === "password_host_approval"
+                  ? `Click Login in the drawer to approve ${app?.needsYouHost || "this site"}`
+                  : "Save your portal password in Hub → Vault",
+              detail:
+                needsYouReason === "password_host_approval"
+                  ? "Jobify only types your password on sites you approve. Then click Tailor & Apply to continue."
+                  : "Once it's saved, come back to this tab and click Tailor & Apply."
+            });
+          } else {
+            const assistExec = await executeAdapterAcrossTab(existingTab.id, "armHumanAssistAutoSubmitWatcher", [
+              {
+                applicationId: app?.id || appId || "",
+                focusNow: true,
+                // Keep the run's choice: a review-mode application is highlighted, never auto-submitted.
+                autoSubmitOnResolve: app?.autoSubmitArmed === true
+              }
+            ]);
+            const assistResults = (assistExec || []).map((e) => e?.result).filter((r) => r?.count > 0);
+            focusedFields = assistResults.flatMap((r) => r.fields || []);
+            const primaryField = assistResults[0]?.primaryLabel || app?.errorFields?.[0]?.label || "";
+
+            if (app?.status === "Needs You" || focusedFields.length > 0) {
+              await broadcastAutoApplyProgress(existingTab.id, {
+                running: false,
+                completed: false,
+                stage: "needs_review",
+                applicationId: app?.id || null,
+                stepLabel: primaryField ? `Fill "${primaryField}"` : "Fill Highlighted Field",
+                detail:
+                  app?.autoSubmitArmed !== true
+                    ? "Jobify focused the exact field. Auto-submit is off, so review and submit when ready."
+                    : "Jobify focused the exact field — once you finish, Submit clicks automatically!"
+              });
+            }
+          }
+
+          if (app?.id) {
+            await upsertApplication({
+              id: app.id,
+              workerTabId: existingTab.id,
+              workerWindowId: existingTab.windowId || null,
+              currentTabUrl: existingTab.url || app.currentTabUrl || app.url
+            }).catch((err) => noteIgnoredError("worker:merged", err));
+          }
+
+          return {
+            ok: true,
+            reusedExistingTab: true,
+            tabId: existingTab.id,
+            windowId: existingTab.windowId || null,
+            errorFields: focusedFields
+          };
+        }
+
+        // Tab was previously closed manually -> re-open and automatically re-fill up to the blocker if not already Applied!
+        const fallbackUrl = await resolveSafeLaunchJobUrl(
+          app?.currentTabUrl || app?.url || rawUrl,
+          { company: app?.company || payload.company, title: app?.role || payload.role }
+        );
+        if (!fallbackUrl) return { ok: false, error: "No URL available for this application." };
+
+        const newTab = await chrome.tabs.create({ url: fallbackUrl, active: true });
+        if (newTab.windowId) {
+          await chrome.windows.update(newTab.windowId, { focused: true }).catch((err) => noteIgnoredError("worker:merged", err));
+        }
+        const shouldRefill =
+          app &&
+          app.status !== "Applied" &&
+          String(app.pipelineStage || "").toLowerCase() !== "submitted";
+
+        if (shouldRefill) {
+          (async () => {
+            await waitForTabComplete(newTab.id, 18000);
+            await ensureTabScripts(newTab.id);
+            await runFullAutoApplyWorkflow(newTab.id, {
+              silentBackground: false,
+              applicationId: app.id,
+              autoSubmit: true,
+              tailorResume: true,
+              jobMeta: {
+                company: app.company,
+                title: app.role,
+                location: app.location,
+                ats: app.ats,
+                url: fallbackUrl,
+                matchScore: app.matchScore || 92
+              }
+            });
+          })().catch((err) => noteIgnoredError("worker:merged", err));
+        }
+
+        return {
+          ok: true,
+          reusedExistingTab: false,
+          refilledClosedTab: Boolean(shouldRefill),
+          tabId: newTab.id
+        };
+      }
+
+      case "RESUME_AUTO_APPLY_AFTER_HUMAN_FIX": {
+        const fromExtensionPage = isExtensionPageSender(sender);
+        // A content script can only resume (and so submit) the tab it is running in.
+        const targetTabId = fromExtensionPage ? payload.tabId || sender?.tab?.id : sender?.tab?.id;
+        if (!targetTabId) return { ok: false, error: "No target tab found to submit." };
+        // A full auto-apply run (or another resume) already owns this tab and will submit it.
+        if ((autoApplyRunning && activeAutoApplyTabId === targetTabId) || humanFixResumeTabs.has(targetTabId)) {
+          return { ok: false, submitted: false, busy: true, error: "Auto-apply is already working on this tab." };
+        }
+
+        const normUrl = (u) => String(u || "").split("#")[0].replace(/\/+$/, "");
+        const liveTab = await chrome.tabs.get(targetTabId).catch(() => null);
+        const tabUrl = liveTab?.url || (fromExtensionPage ? payload.url : "") || sender?.tab?.url || "";
+        const belongsToTab = (a) =>
+          Number(a.workerTabId) === Number(targetTabId) ||
+          Boolean(tabUrl && (normUrl(a.currentTabUrl) === normUrl(tabUrl) || normUrl(a.url) === normUrl(tabUrl)));
+
+        // From a web page the application id is only a hint: it must belong to this tab.
+        const app =
+          (state.applications || []).find(
+            (a) => payload.applicationId && a.id === payload.applicationId && (fromExtensionPage || belongsToTab(a))
+          ) ||
+          (state.applications || []).find(belongsToTab) ||
+          null;
+
+        const jobMeta = {
+          company: app?.company || "Target Company",
+          title: app?.role || "AI / Software Engineer",
+          location: app?.location || "United States",
+          ats: app?.ats || "Career Portal",
+          url: app?.url || tabUrl,
+          matchScore: app?.matchScore || 94
+        };
+        // "Submit Now" is an explicit click; otherwise submit only if this run was allowed to.
+        // Only a run whose submit gate allowed it records autoSubmitArmed: true. Records without
+        // the flag (password, approval and other pauses) never auto-submit on resume.
+        const allowFinalSubmit = Boolean(payload.manualOverride) || app?.autoSubmitArmed === true;
+
+        humanFixResumeTabs.add(targetTabId);
+        try {
+          await ensureTabScripts(targetTabId);
+
+          // Never submit while a Yes/No question Jobify refused to guess is still blank.
+          const yesNoExec = await executeAdapterAcrossTab(targetTabId, "getUnresolvedYesNoQuestions", [], {
+            timeoutMs: 3000
+          }).catch(() => []);
+          const stillUnanswered = [
+            ...new Set((yesNoExec || []).flatMap((e) => (Array.isArray(e?.result) ? e.result : [])))
+          ];
+          if (stillUnanswered.length) {
+            const more = stillUnanswered.length > 3 ? ` +${stillUnanswered.length - 3} more` : "";
+            const detail = `Please answer: ${stillUnanswered.slice(0, 3).map((q) => `“${q}”`).join(", ")}${more}.`;
+            await broadcastAutoApplyProgress(targetTabId, {
+              running: false,
+              completed: false,
+              stage: "needs_review",
+              applicationId: app?.id || null,
+              stepLabel: `Answer ${stillUnanswered.length} Yes/No question(s)`,
+              detail
+            });
+            return {
+              ok: false,
+              submitted: false,
+              stillHasErrors: true,
+              unansweredQuestions: stillUnanswered,
+              validationErrors: [detail]
+            };
+          }
+
+          await broadcastAutoApplyProgress(targetTabId, {
+            running: true,
+            completed: false,
+            stage: "submitting",
+            applicationId: app?.id || null,
+            stepLabel: allowFinalSubmit ? "Field Fixed — Auto-Clicking Submit..." : "Field Fixed — Continuing...",
+            detail: allowFinalSubmit
+              ? "Submitting your completed application & verifying confirmation..."
+              : "Moving to the next step. Auto-submit is off, so Jobify stops before the final Submit."
+          });
+
+          const preScreen = await inspectTabFrames(targetTabId, jobMeta);
+          const navExec = await executeAdapterAcrossTab(targetTabId, "clickWizardNextOrSubmit", [
+            { allowFinalSubmit }
+          ]);
+          const actions = (navExec || []).map((e) => e?.result).filter(Boolean);
+          const submitAct = actions.find((a) => a.action === "submit");
+          const nextAct = actions.find((a) => a.action === "next");
+
+          if (submitAct) {
+            const postRes = await waitForPostSubmitOutcome(
+              targetTabId,
+              preScreen,
+              jobMeta,
+              Boolean(submitAct.hadHtml5Invalid)
+            );
+            const postSubmit = postRes.screen || (await inspectTabFrames(targetTabId, jobMeta));
+
+            if (postRes.outcome === "confirmed" || postSubmit.isSubmittedConfirmation) {
+              await executeAdapterAcrossTab(targetTabId, "clearHumanAssistHighlights", []).catch((err) => noteIgnoredError("worker:merged", err));
+              const nowIso = new Date().toISOString();
+              const submittedApp = await upsertApplication({
+                ...(app?.id ? { id: app.id } : {}),
+                company: jobMeta.company,
+                role: jobMeta.title,
+                location: jobMeta.location,
+                ats: jobMeta.ats,
+                url: app?.url || postSubmit.url || tabUrl,
+                currentTabUrl: postSubmit.url || tabUrl,
+                status: "Applied",
+                pipelineStage: "submitted",
+                stepLabel: "Submitted",
+                detail: `Submitted via ${jobMeta.ats} · Auto-submitted right after your quick field input`,
+                appliedAt: nowIso,
+                workerTabId: null,
+                errorFields: [],
+                validationErrors: []
+              });
+
+              await broadcastAutoApplyProgress(targetTabId, {
+                running: false,
+                completed: true,
+                stage: "completed",
+                applicationId: submittedApp?.id || null,
+                application: submittedApp,
+                stepLabel: "Application Submitted!",
+                detail: `Auto-clicked Submit for ${jobMeta.company} — logged as Applied just now.`
+              });
+
+              chrome.action.setBadgeText({ text: "✓", tabId: targetTabId }).catch((err) => noteIgnoredError("worker:merged", err));
+              chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId: targetTabId }).catch((err) => noteIgnoredError("worker:merged", err));
+
+              return { ok: true, submitted: true, application: submittedApp };
+            }
+
+            if (postRes.outcome === "otp" || postSubmit.otpChallenge?.detected) {
+              runFullAutoApplyWorkflow(targetTabId, {
+                silentBackground: false,
+                applicationId: app?.id || null,
+                autoSubmit: true,
+                tailorResume: false,
+                jobMeta
+              }).catch((err) => noteIgnoredError("worker:merged", err));
+              return { ok: true, submitted: false, resumedOtp: true };
+            }
+
+            const remErr = postSubmit.validationErrors?.[0] || "Portal still shows a validation message — check highlighted field.";
+            await broadcastAutoApplyProgress(targetTabId, {
+              running: false,
+              completed: false,
+              stage: "needs_review",
+              applicationId: app?.id || null,
+              stepLabel: "Portal Requested Additional Check",
+              detail: remErr
+            });
+            return {
+              ok: false,
+              submitted: false,
+              stillHasErrors: true,
+              validationErrors: postSubmit.validationErrors || [remErr]
+            };
+          }
+
+          if (nextAct) {
+            await executeAdapterAcrossTab(targetTabId, "clearHumanAssistHighlights", []).catch((err) => noteIgnoredError("worker:merged", err));
+            await waitForTabSettle(targetTabId, 900, 5000);
+            runFullAutoApplyWorkflow(targetTabId, {
+              silentBackground: false,
+              applicationId: app?.id || null,
+              autoSubmit: allowFinalSubmit,
+              tailorResume: false,
+              jobMeta
+            }).catch((err) => noteIgnoredError("worker:merged", err));
+            return { ok: true, submitted: false, advancedStep: true };
+          }
+
+          await broadcastAutoApplyProgress(targetTabId, {
+            running: false,
+            completed: false,
+            stage: "needs_review",
+            applicationId: app?.id || null,
+            stepLabel: "Ready to Submit",
+            detail: "Click the portal's Submit button if visible."
+          });
+          return { ok: false, submitted: false, error: "No active Submit button detected on page." };
+        } finally {
+          humanFixResumeTabs.delete(targetTabId);
+        }
       }
 
       case "STOP_FULL_AUTO_APPLY": {
