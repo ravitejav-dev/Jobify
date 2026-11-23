@@ -736,5 +736,236 @@ export default [
     "type": "greenhouse",
     "slug": "zscaler",
     "company": "Zscaler"
+  },
+  {
+    "id": "greenhouse:doordashusa",
+    "type": "greenhouse",
+    "slug": "doordashusa",
+    "company": "DoorDash"
+  },
+  {
+    "id": "greenhouse:andurilindustries",
+    "type": "greenhouse",
+    "slug": "andurilindustries",
+    "company": "Anduril"
+  },
+  {
+    "id": "greenhouse:riotgames",
+    "type": "greenhouse",
+    "slug": "riotgames",
+    "company": "Riot Games"
+  },
+  {
+    "id": "greenhouse:nextdoor",
+    "type": "greenhouse",
+    "slug": "nextdoor",
+    "company": "Nextdoor"
+  },
+  {
+    "id": "greenhouse:scopely",
+    "type": "greenhouse",
+    "slug": "scopely",
+    "company": "Scopely"
+  },
+  {
+    "id": "greenhouse:yext",
+    "type": "greenhouse",
+    "slug": "yext",
+    "company": "Yext"
+  },
+  {
+    "id": "ashby:snowflake",
+    "type": "ashby",
+    "slug": "snowflake",
+    "company": "Snowflake"
+  },
+  {
+    "id": "ashby:sentry",
+    "type": "ashby",
+    "slug": "sentry",
+    "company": "Sentry"
+  },
+  {
+    "id": "ashby:airbyte",
+    "type": "ashby",
+    "slug": "airbyte",
+    "company": "Airbyte"
+  },
+  {
+    "id": "ashby:mercor",
+    "type": "ashby",
+    "slug": "mercor",
+    "company": "Mercor"
+  },
+  {
+    "id": "smartrecruiters:LinkedIn3",
+    "type": "smartrecruiters",
+    "slug": "LinkedIn3",
+    "company": "LinkedIn"
+  },
+  {
+    "id": "workday:adobe",
+    "type": "workday",
+    "host": "https://adobe.wd5.myworkdayjobs.com",
+    "tenant": "adobe",
+    "site": "external_experienced",
+    "company": "Adobe"
+  },
+  {
+    "id": "workday:intel",
+    "type": "workday",
+    "host": "https://intel.wd1.myworkdayjobs.com",
+    "tenant": "intel",
+    "site": "External",
+    "company": "Intel"
+  },
+  {
+    "id": "workday:capitalone",
+    "type": "workday",
+    "host": "https://capitalone.wd12.myworkdayjobs.com",
+    "tenant": "capitalone",
+    "site": "Capital_One",
+    "company": "Capital One"
+  },
+  {
+    "id": "workday:paypal",
+    "type": "workday",
+    "host": "https://paypal.wd1.myworkdayjobs.com",
+    "tenant": "paypal",
+    "site": "jobs",
+    "company": "PayPal"
+  },
+  {
+    "id": "workday:workday",
+    "type": "workday",
+    "host": "https://workday.wd5.myworkdayjobs.com",
+    "tenant": "workday",
+    "site": "Workday",
+    "company": "Workday"
+  },
+  {
+    "id": "workday:target",
+    "type": "workday",
+    "host": "https://target.wd5.myworkdayjobs.com",
+    "tenant": "target",
+    "site": "targetcareers",
+    "company": "Target"
+  },
+  {
+    "id": "workday:cisco",
+    "type": "workday",
+    "host": "https://cisco.wd5.myworkdayjobs.com",
+    "tenant": "cisco",
+    "site": "Cisco_Careers",
+    "company": "Cisco"
+  },
+  {
+    "id": "workday:disney",
+    "type": "workday",
+    "host": "https://disney.wd5.myworkdayjobs.com",
+    "tenant": "disney",
+    "site": "disneycareer",
+    "company": "Disney"
+  },
+  {
+    "id": "workday:broadcom",
+    "type": "workday",
+    "host": "https://broadcom.wd1.myworkdayjobs.com",
+    "tenant": "broadcom",
+    "site": "External_Career",
+    "company": "Broadcom"
+  },
+  {
+    "id": "workday:att",
+    "type": "workday",
+    "host": "https://att.wd1.myworkdayjobs.com",
+    "tenant": "att",
+    "site": "ATTGeneral",
+    "company": "AT&T"
+  },
+  {
+    "id": "workday:ebay",
+    "type": "workday",
+    "host": "https://ebay.wd5.myworkdayjobs.com",
+    "tenant": "ebay",
+    "site": "apply",
+    "company": "eBay"
+  },
+  {
+    "id": "workday:zoom",
+    "type": "workday",
+    "host": "https://zoom.wd5.myworkdayjobs.com",
+    "tenant": "zoom",
+    "site": "Zoom",
+    "company": "Zoom"
+  },
+  {
+    "id": "workday:crowdstrike",
+    "type": "workday",
+    "host": "https://crowdstrike.wd5.myworkdayjobs.com",
+    "tenant": "crowdstrike",
+    "site": "crowdstrikecareers",
+    "company": "CrowdStrike"
+  },
+  {
+    "id": "workday:snapchat",
+    "type": "workday",
+    "host": "https://snapchat.wd1.myworkdayjobs.com",
+    "tenant": "snapchat",
+    "site": "snap",
+    "company": "Snap"
+  },
+  {
+    "id": "amazon:jobs",
+    "type": "amazon",
+    "company": "Amazon",
+    "queries": [
+      "software engineer",
+      "machine learning engineer"
+    ]
+  },
+  {
+    "id": "remotive:software-dev",
+    "type": "remotive",
+    "company": "Remotive",
+    "aggregator": true,
+    "minRefreshMinutes": 360
+  },
+  {
+    "id": "remoteok:dev",
+    "type": "remoteok",
+    "company": "Remote OK",
+    "aggregator": true,
+    "minRefreshMinutes": 60
+  },
+  {
+    "id": "himalayas:us-engineering",
+    "type": "himalayas",
+    "company": "Himalayas",
+    "aggregator": true,
+    "minRefreshMinutes": 60,
+    "queries": [
+      "software engineer",
+      "machine learning engineer"
+    ]
+  },
+  {
+    "id": "jobicy:us-engineering",
+    "type": "jobicy",
+    "company": "Jobicy",
+    "aggregator": true,
+    "minRefreshMinutes": 60
+  },
+  {
+    "id": "usajobs:it",
+    "type": "usajobs",
+    "company": "USAJobs",
+    "aggregator": true,
+    "requiresKey": "usajobs",
+    "minRefreshMinutes": 60,
+    "queries": [
+      "software engineer",
+      "data scientist"
+    ]
   }
 ];

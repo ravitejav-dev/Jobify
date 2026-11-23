@@ -77,6 +77,12 @@
     "https://api.ashbyhq.com/*",
     "https://api.lever.co/*",
     "https://api.smartrecruiters.com/*",
+    "https://www.amazon.jobs/*",
+    "https://remotive.com/*",
+    "https://remoteok.com/*",
+    "https://himalayas.app/*",
+    "https://jobicy.com/*",
+    "https://data.usajobs.gov/*",
     "https://generativelanguage.googleapis.com/*"
   ],
   "content_scripts": [

@@ -55,7 +55,7 @@ export async function writeCachedFeed(feed) {
 }
 
 export const clearCachedFeed = () => (IN_EXTENSION ? chrome.storage.local.remove(FEED_KEY) : idb("readwrite", (store) => store.delete("latest")));
-export const isFeedFresh = (feed) => Boolean(feed?.fetchedAt) && Date.now() - new Date(feed.fetchedAt).getTime() < HUB_FRESH_MS;
+export const isFeedFresh = (feed) => Boolean(feed?.fetchedAt) && !feed.partial && Date.now() - new Date(feed.fetchedAt).getTime() < HUB_FRESH_MS;
 
 export async function readUserLists() {
   const fallback = { manualApplied: [], hiddenIds: [], customSources: [] };
@@ -85,7 +85,7 @@ export async function writeUserLists(lists) {
   }
 }
 
-export async function loadLiveFeed(previous, onProgress, customSources = []) {
+export async function loadLiveFeed(previous, onProgress, customSources = [], onPartial = null) {
   const extra = IN_EXTENSION
     ? (customSources || []).filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && s?.slug)
     : [];
@@ -96,6 +96,9 @@ export async function loadLiveFeed(previous, onProgress, customSources = []) {
         listener = (changes, area) => {
           if (area === "local" && changes.jobify_feed_progress?.newValue) {
             onProgress(changes.jobify_feed_progress.newValue);
+          }
+          if (area === "local" && changes[FEED_KEY]?.newValue?.partial && onPartial) {
+            onPartial(changes[FEED_KEY].newValue);
           }
         };
         chrome.storage.onChanged.addListener(listener);
@@ -110,19 +113,35 @@ export async function loadLiveFeed(previous, onProgress, customSources = []) {
   }
   const existingIds = new Set(JOB_SOURCES.map((s) => s.id));
   const mergedSources = [...JOB_SOURCES, ...extra.filter((s) => !existingIds.has(s.id))];
-  return refreshJobFeed({ fetchImpl: sourceFetch, sources: mergedSources, previous, onProgress, concurrency: 6, timeoutMs: 12000 });
+  const firstFill = !previous?.jobs?.length || previous.partial === true;
+  return refreshJobFeed({ fetchImpl: sourceFetch, sources: mergedSources, previous: firstFill ? null : previous, onProgress, onPartial: firstFill ? onPartial : null, concurrency: 12, timeoutMs: 12000 });
 }
 
 export const loadJobDetail = (job) => hydrateJob(job, { fetchImpl: sourceFetch });
 export { explainEmptyQuery, feedSummary, JOB_SOURCES, queryJobs };
 
-export function externalSearchLinks(query = "") {
+// Opens each site's own job search in the user's browser, pre-filled from the Hub filters.
+// LinkedIn and Dice have no public job API, so Jobify links to them instead of reading them.
+export function externalSearchLinks(query = "", { workMode = "ALL", maxHoursAgo = "0", location = "" } = {}) {
   const q = String(query || "").trim() || "Software Engineer";
-  const encoded = encodeURIComponent(q);
+  const place = { "Bay Area": "San Francisco Bay Area", "New York": "New York, NY", "Los Angeles": "Los Angeles, CA" }[location] || String(location || "").trim();
+  const where = place && !/^remote$/i.test(place) ? place : "United States";
+  const remote = workMode === "Remote" || /^remote$/i.test(location);
+  const hours = Number(maxHoursAgo) || 0;
+  const linkedin = new URLSearchParams({ keywords: q, location: where });
+  if (hours) linkedin.set("f_TPR", `r${hours * 3600}`);
+  const workplace = { Remote: "2", Hybrid: "3", "On-site": "1" }[workMode];
+  if (workplace) linkedin.set("f_WT", workplace);
+  const dice = new URLSearchParams({ q, location: where, countryCode: "US" });
+  if (hours) dice.set("filters.postedDate", hours <= 24 ? "ONE" : hours <= 72 ? "THREE" : hours <= 168 ? "SEVEN" : "THIRTY");
+  if (remote) dice.set("filters.workplaceTypes", "Remote");
+  const indeed = new URLSearchParams({ q: remote ? `${q} remote` : q, l: remote ? "Remote" : where });
+  if (hours) indeed.set("fromage", String(Math.max(1, Math.ceil(hours / 24))));
   return [
-    { label: "LinkedIn", url: `https://www.linkedin.com/jobs/search/?keywords=${encoded}&location=United%20States` },
-    { label: "Indeed", url: `https://www.indeed.com/jobs?q=${encoded}&l=United+States` },
-    { label: "Google Jobs", url: `https://www.google.com/search?q=${encoded}+jobs` }
+    { label: "LinkedIn", url: `https://www.linkedin.com/jobs/search/?${linkedin}` },
+    { label: "Dice", url: `https://www.dice.com/jobs?${dice}` },
+    { label: "Indeed", url: `https://www.indeed.com/jobs?${indeed}` },
+    { label: "Google Jobs", url: `https://www.google.com/search?${new URLSearchParams({ q: `${q} jobs ${remote ? "remote" : where}`, ibp: "htl;jobs" })}` }
   ];
 }
 

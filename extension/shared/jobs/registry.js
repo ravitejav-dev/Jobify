@@ -4,7 +4,33 @@ import sources from "./sources.js";
 
 export const JOB_SOURCES = Object.freeze(sources);
 
+// Fixed public endpoints for multi-employer boards. Their terms ask that jobs link back to
+// the board's own posting URL and name the board as the source, which the feed does.
+const AGGREGATOR_URLS = {
+  remotive: "https://remotive.com/api/remote-jobs?category=software-dev&limit=100",
+  remoteok: "https://remoteok.com/api?tag=dev",
+  jobicy: "https://jobicy.com/api/v2/remote-jobs?count=100&geo=usa&industry=engineering"
+};
+
+export function amazonSearchUrl(query, offset = 0) {
+  const params = new URLSearchParams({ base_query: query, result_limit: "100", offset: String(offset), sort: "recent" });
+  params.append("normalized_country_code[]", "USA");
+  return `https://www.amazon.jobs/en/search.json?${params}`;
+}
+
+export function himalayasSearchUrl(query, page = 1) {
+  return `https://himalayas.app/jobs/api/search?${new URLSearchParams({ q: query, country: "US", page: String(page) })}`;
+}
+
+export function usaJobsSearchUrl(query, page = 1) {
+  return `https://data.usajobs.gov/api/search?${new URLSearchParams({ Keyword: query, ResultsPerPage: "250", Page: String(page), SortField: "opendate", SortDirection: "desc" })}`;
+}
+
 export function sourceListUrl(source) {
+  if (AGGREGATOR_URLS[source.type]) return AGGREGATOR_URLS[source.type];
+  if (source.type === "amazon") return amazonSearchUrl(source.queries?.[0] || "software engineer");
+  if (source.type === "himalayas") return himalayasSearchUrl(source.queries?.[0] || "software engineer");
+  if (source.type === "usajobs") return usaJobsSearchUrl(source.queries?.[0] || "software engineer");
   if (source.type === "greenhouse") return `https://boards-api.greenhouse.io/v1/boards/${source.slug}/jobs?content=false`;
   if (source.type === "ashby") return `https://api.ashbyhq.com/posting-api/job-board/${source.slug}?includeCompensation=true`;
   if (source.type === "lever") return `https://api.lever.co/v0/postings/${source.slug}?mode=json`;
@@ -22,10 +48,18 @@ export function isAllowedSourceUrl(rawUrl) {
   }
   if (url.protocol !== "https:") return false;
   return JOB_SOURCES.some((source) => {
+    if (AGGREGATOR_URLS[source.type]) {
+      const allowed = new URL(AGGREGATOR_URLS[source.type]);
+      return url.origin === allowed.origin && url.pathname === allowed.pathname;
+    }
+    if (source.type === "amazon") return url.hostname === "www.amazon.jobs" && url.pathname === "/en/search.json";
+    if (source.type === "himalayas") return url.hostname === "himalayas.app" && url.pathname === "/jobs/api/search";
+    if (source.type === "usajobs") return url.hostname === "data.usajobs.gov" && url.pathname === "/api/search";
     if (source.type === "greenhouse") return url.hostname === "boards-api.greenhouse.io" && url.pathname.startsWith(`/v1/boards/${source.slug}/`);
     if (source.type === "ashby") return url.hostname === "api.ashbyhq.com" && url.pathname === `/posting-api/job-board/${source.slug}`;
     if (source.type === "lever") return url.hostname === "api.lever.co" && url.pathname === `/v0/postings/${source.slug}`;
     if (source.type === "smartrecruiters") return url.hostname === "api.smartrecruiters.com" && url.pathname.startsWith(`/v1/companies/${source.slug}/postings`);
-    return url.origin === source.host && url.pathname.startsWith(`/wday/cxs/${source.tenant}/${source.site}/`);
+    if (source.type === "workday") return url.origin === source.host && url.pathname.startsWith(`/wday/cxs/${source.tenant}/${source.site}/`);
+    return false;
   });
 }

@@ -1,13 +1,19 @@
 // Fetch, validate, merge and query live jobs. Network access is injected so the same code
 // runs in the extension, the local web app, the live checker and offline tests.
-import { JOB_SOURCES, sourceListUrl } from "./registry.js";
+import { JOB_SOURCES, amazonSearchUrl, himalayasSearchUrl, sourceListUrl, usaJobsSearchUrl } from "./registry.js";
 import { buildJob, withCompatibilityFields } from "./normalize.js";
 import {
   FeedError,
+  parseAmazonList,
   parseAshbyList,
   parseGreenhouseDetail,
   parseGreenhouseList,
+  parseHimalayasList,
+  parseJobicyList,
   parseLeverList,
+  parseRemoteOkList,
+  parseRemotiveList,
+  parseUsaJobsList,
   parseSmartRecruitersDetail,
   parseSmartRecruitersList,
   parseWorkdayDetail,
@@ -22,19 +28,72 @@ const TITLE_RE = /\b(software|full[- ]?stack|back[- ]?end|front[- ]?end|platform
 const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b|policy|student|part[- ]time|rf and technical surveillance|countermeasures|offensive security|physical security|firmware|silicon|\basic\b|\brtl\b|field response)/i;
 const MAX_PER_SOURCE = 60;
 const DETAILS_PER_SOURCE = 24;
+// The first read of a board fetches fewer descriptions so a fresh install fills quickly; later
+// refreshes reuse those and spend the full budget on the rest.
+const FIRST_FILL_DETAILS = 8;
+// Later refreshes add at most this many new descriptions per board, still only for the
+// DETAILS_PER_SOURCE most recent postings, so coverage grows 8 -> 20 -> 24 without a slow refresh.
+const REFRESH_NEW_DETAILS = 12;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function fetchJson(url, { fetchImpl = fetch, init = {}, timeoutMs = 10000, retries = 2, wait = sleep } = {}) {
+// Boards rate-limit per host (Greenhouse answers 429 when ~5 of its boards are read at
+// once), so requests to one host are capped and queued instead of fired together.
+const HOST_LIMITS = { "boards-api.greenhouse.io": 2, "api.ashbyhq.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1 };
+const hostGates = new Map();
+
+async function withHostSlot(url, task) {
+  let host = "";
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return task();
+  }
+  const limit = HOST_LIMITS[host] || 3;
+  const gate = hostGates.get(host) || { active: 0, queue: [] };
+  hostGates.set(host, gate);
+  if (gate.active >= limit) await new Promise((resolve) => gate.queue.push(resolve));
+  gate.active += 1;
+  try {
+    return await task();
+  } finally {
+    gate.active -= 1;
+    gate.queue.shift()?.();
+  }
+}
+
+// Retry-After is seconds or an HTTP date. Capped so one slow board can't stall the feed.
+function retryAfterMs(response, attempt) {
+  const backoff = Math.min(8000, 1000 * 2 ** attempt);
+  const header = response?.headers?.get?.("retry-after");
+  if (!header) return backoff;
+  const seconds = Number(header);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : new Date(header).getTime() - Date.now();
+  return Number.isFinite(ms) && ms > 0 ? Math.min(15000, Math.max(ms, 500)) : backoff;
+}
+
+export async function fetchJson(url, { fetchImpl = fetch, init = {}, timeoutMs = 10000, retries = 3, wait = sleep } = {}) {
   let lastError = null;
+  let delayMs = 0;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    if (attempt > 0) await wait(Math.min(4000, 500 * 2 ** (attempt - 1)));
+    if (attempt > 0) await wait(delayMs || Math.min(4000, 500 * 2 ** (attempt - 1)));
+    delayMs = 0;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timer = null;
     try {
-      const response = await fetchImpl(url, { credentials: "omit", cache: "no-store", ...init, signal: controller.signal });
+      // The timeout starts once the request leaves the host queue, not while it waits there.
+      const response = await withHostSlot(url, () => {
+        timer = setTimeout(() => controller.abort(), timeoutMs);
+        return fetchImpl(url, { credentials: "omit", cache: "no-store", ...init, signal: controller.signal });
+      });
+      // A bot-protection challenge (Cloudflare marks it cf-mitigated: challenge) is not a rate
+      // limit: retrying cannot pass it and Jobify never tries to get around it, so stop here.
+      if (response.headers?.get?.("cf-mitigated") === "challenge") {
+        throw new FeedError("bot_check", "The board's bot protection challenged this automated read", response.status);
+      }
       if (!response.ok) {
         const type = response.status === 429 ? "rate_limited" : response.status === 404 ? "not_found" : "http";
         lastError = new FeedError(type, `HTTP ${response.status}`, response.status);
+        if (response.status === 429) delayMs = retryAfterMs(response, attempt);
         if (response.status === 429 || response.status >= 500) continue;
         throw lastError;
       }
@@ -76,8 +135,39 @@ function postedSortValue(raw) {
   return new Date(raw.posted?.published || raw.posted?.updated || 0).getTime() || 0;
 }
 
-async function listRaw(source, http) {
+function uniqueById(items) {
+  const seen = new Map();
+  for (const item of items) if (!seen.has(item.sourceJobId)) seen.set(item.sourceJobId, item);
+  return [...seen.values()];
+}
+
+async function listRaw(source, http, credentials = {}) {
   const url = sourceListUrl(source);
+  if (source.type === "remotive") return parseRemotiveList(await http(url));
+  if (source.type === "remoteok") return parseRemoteOkList(await http(url));
+  if (source.type === "jobicy") return parseJobicyList(await http(url));
+  if (source.type === "amazon") {
+    const pages = [];
+    for (const query of source.queries || ["software engineer"]) pages.push(...parseAmazonList(await http(amazonSearchUrl(query))));
+    return uniqueById(pages);
+  }
+  if (source.type === "himalayas") {
+    const pages = [];
+    for (const query of source.queries || ["software engineer"]) {
+      for (let page = 1; page <= 3; page++) {
+        const batch = parseHimalayasList(await http(himalayasSearchUrl(query, page)));
+        pages.push(...batch);
+        if (batch.length < 20) break;
+      }
+    }
+    return uniqueById(pages);
+  }
+  if (source.type === "usajobs") {
+    const headers = { Accept: "application/json", "Authorization-Key": credentials.usajobsApiKey, "User-Agent": credentials.usajobsEmail };
+    const pages = [];
+    for (const query of source.queries || ["software engineer"]) pages.push(...parseUsaJobsList(await http(usaJobsSearchUrl(query), { headers })));
+    return uniqueById(pages);
+  }
   if (source.type === "greenhouse") return parseGreenhouseList(await http(url));
   if (source.type === "ashby") return parseAshbyList(await http(url));
   if (source.type === "lever") return parseLeverList(await http(url));
@@ -127,16 +217,53 @@ async function addDetails(raw, source, http) {
   }
 }
 
-export async function fetchSource(source, { fetchImpl = fetch, now = () => new Date(), timeoutMs = 10000, wait = sleep } = {}) {
+// Greenhouse's detail call returns only the description, and the board rate-limits by request
+// rate, so a description cached from an earlier refresh is reused while the posting's
+// updated_at is unchanged. Reused postings keep the sponsorship and years read from the full text.
+function reusableDetail(raw, source, previousById) {
+  if (source.type !== "greenhouse" || raw.descriptionText || !raw.posted?.updated) return null;
+  const prev = previousById.get(String(raw.sourceJobId));
+  if (!prev || prev.descriptionStatus !== "full" || prev.staleSince || prev.sourceUpdatedAt !== raw.posted.updated) return null;
+  return prev;
+}
+
+export async function fetchSource(source, { fetchImpl = fetch, now = () => new Date(), timeoutMs = 10000, wait = sleep, credentials = {}, previousJobs = [] } = {}) {
   const started = Date.now();
+  if (source.requiresKey === "usajobs" && !(credentials.usajobsApiKey && credentials.usajobsEmail)) {
+    return {
+      jobs: [],
+      health: {
+        sourceId: source.id,
+        source: source.type,
+        company: source.company,
+        status: "disabled",
+        postingsSeen: 0,
+        jobCount: 0,
+        detailFailures: 0,
+        latencyMs: 0,
+        lastSuccessAt: null,
+        lastError: { type: "needs_key", message: "Add usajobsApiKey and usajobsEmail to extension/shared/local_secrets.json to turn this source on", httpStatus: null }
+      }
+    };
+  }
   const effectiveTimeout = source.type === "workday" ? Math.max(timeoutMs, 15000) : timeoutMs;
   const http = (url, init = {}) => fetchJson(url, { fetchImpl, init, timeoutMs: effectiveTimeout, wait });
   const fetchedAt = new Date(now()).toISOString();
   try {
-    const all = await listRaw(source, http);
+    const all = await listRaw(source, http, credentials);
     const relevant = all.filter(isRelevant).sort((a, b) => postedSortValue(b) - postedSortValue(a)).slice(0, MAX_PER_SOURCE);
-    const enriched = await mapLimit(relevant, source.type === "workday" ? 2 : 5, (raw, index) => (index < DETAILS_PER_SOURCE ? addDetails(raw, source, http) : raw));
-    const jobs = enriched.filter((raw) => !raw.closed && raw.locationScope !== "non_us" && raw.url).map((raw) => buildJob(raw, source, fetchedAt));
+    const previousById = new Map(previousJobs.map((job) => [String(job.sourceJobId), job]));
+    let detailBudget = previousJobs.length ? REFRESH_NEW_DETAILS : FIRST_FILL_DETAILS;
+    const planned = relevant.map((raw, index) => {
+      const reuse = reusableDetail(raw, source, previousById);
+      if (reuse) return { ...raw, descriptionText: reuse.description, reuse };
+      return { ...raw, fetchDetail: index < DETAILS_PER_SOURCE && detailBudget-- > 0 };
+    });
+    const enriched = await mapLimit(planned, source.type === "workday" ? 2 : 5, ({ fetchDetail, ...raw }) => (fetchDetail ? addDetails(raw, source, http) : raw));
+    const jobs = enriched.filter((raw) => !raw.closed && raw.locationScope !== "non_us" && raw.url).map(({ reuse, ...raw }) => {
+      const job = buildJob(raw, source, fetchedAt);
+      return reuse ? withCompatibilityFields({ ...job, sponsorship: reuse.sponsorship, minimumYears: reuse.minimumYears }) : job;
+    });
     return {
       jobs,
       health: {
@@ -147,6 +274,7 @@ export async function fetchSource(source, { fetchImpl = fetch, now = () => new D
         postingsSeen: all.length,
         jobCount: jobs.length,
         detailFailures: enriched.filter((raw) => raw.detailError).length,
+        detailsReused: planned.filter((raw) => raw.reuse).length,
         latencyMs: Date.now() - started,
         lastSuccessAt: fetchedAt,
         lastError: all.length ? null : { type: "empty_board", message: "The board returned no postings", httpStatus: null }
@@ -224,15 +352,62 @@ export async function hydrateJob(job, { fetchImpl = fetch, now = () => new Date(
   return withCompatibilityFields(buildJob(detailed, source, new Date(now()).toISOString()));
 }
 
-export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES, previous = null, now = () => new Date(), concurrency = 5, timeoutMs = 10000, wait = sleep, onProgress = null } = {}) {
+// Some boards ask to be read only a few times a day (Remotive: at most 4). Until a source's
+// interval has passed, its jobs from the last successful read are kept as they are.
+function reuseRecent(source, previous, now) {
+  const minutes = Number(source.minRefreshMinutes) || 0;
+  if (!minutes || !previous) return null;
+  const health = (previous.health || []).find((h) => h.sourceId === source.id);
+  const last = health?.status === "ok" ? new Date(health.lastSuccessAt || 0).getTime() : 0;
+  if (!last || new Date(now()).getTime() - last >= minutes * 60000) return null;
+  return { jobs: (previous.jobs || []).filter((job) => job.sourceId === source.id), health: { ...health, reusedFromLastRead: true } };
+}
+
+// Per-host gates keep each board under its rate limit, so the overall cap only bounds how
+// many different hosts are read at once.
+// onPartial, when given, receives a merged feed of the sources finished so far (marked
+// partial: true) first after partialEveryMs and then at doubling gaps, so a first load can show jobs early.
+export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES, previous = null, now = () => new Date(), concurrency = 12, timeoutMs = 10000, wait = sleep, onProgress = null, onPartial = null, partialEveryMs = 2500, credentials = {} } = {}) {
   let completed = 0;
-  const results = await mapLimit(sources, concurrency, async (source) => {
-    const result = await fetchSource(source, { fetchImpl, now, timeoutMs, wait });
+  let lastPartialAt = Date.now();
+  // Each partial is a full copy of the feed so far, so the gap doubles (2.5s, 5s, 10s, ...):
+  // the first jobs show quickly without re-sending megabytes every few seconds.
+  let partialGap = partialEveryMs;
+  const done = new Array(sources.length);
+  const previousBySource = new Map();
+  for (const job of previous?.jobs || []) {
+    if (!previousBySource.has(job.sourceId)) previousBySource.set(job.sourceId, []);
+    previousBySource.get(job.sourceId).push(job);
+  }
+  // Fetch in round-robin order across source types, so boards on other hosts run while one
+  // host's queue (Greenhouse allows 2 at a time) works through its boards. Output keeps list order.
+  const byType = new Map();
+  sources.forEach((source, index) => {
+    if (!byType.has(source.type)) byType.set(source.type, []);
+    byType.get(source.type).push(index);
+  });
+  const order = [];
+  for (let round = 0; order.length < sources.length; round++) {
+    for (const indexes of byType.values()) if (round < indexes.length) order.push(indexes[round]);
+  }
+  await mapLimit(order, concurrency, async (index) => {
+    const source = sources[index];
+    const result = reuseRecent(source, previous, now) || (await fetchSource(source, { fetchImpl, now, timeoutMs, wait, credentials, previousJobs: previousBySource.get(source.id) || [] }));
     completed += 1;
+    done[index] = result;
     onProgress?.({ completed, total: sources.length, sourceId: source.id });
+    if (onPartial && completed < sources.length && Date.now() - lastPartialAt >= partialGap) {
+      lastPartialAt = Date.now();
+      partialGap = Math.min(partialGap * 2, 20000);
+      try {
+        onPartial({ ...mergeJobs(done.filter(Boolean), previous, now()), partial: true, progress: { completed, total: sources.length } });
+      } catch (err) {
+        console.warn("[Jobify] Partial feed update failed:", err?.message || err);
+      }
+    }
     return result;
   });
-  return mergeJobs(results, previous, now());
+  return mergeJobs(done, previous, now());
 }
 
 export function feedSummary(feed) {
@@ -240,9 +415,10 @@ export function feedSummary(feed) {
   return {
     fetchedAt: feed?.fetchedAt || null,
     total: feed?.jobs?.length || 0,
-    sources: health.length,
+    sources: health.filter((h) => h.status !== "disabled").length,
     healthy: health.filter((h) => h.status === "ok").length,
-    failed: health.filter((h) => h.status !== "ok").map((h) => ({ sourceId: h.sourceId, company: h.company, error: h.lastError }))
+    disabled: health.filter((h) => h.status === "disabled").map((h) => ({ sourceId: h.sourceId, company: h.company, reason: h.lastError?.message || "" })),
+    failed: health.filter((h) => h.status !== "ok" && h.status !== "disabled").map((h) => ({ sourceId: h.sourceId, company: h.company, error: h.lastError }))
   };
 }
 

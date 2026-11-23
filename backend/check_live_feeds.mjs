@@ -5,7 +5,15 @@ import fs from "node:fs";
 import { refreshJobFeed, feedSummary } from "../extension/shared/jobs/pipeline.js";
 import { hasExactPostingUrl } from "../extension/shared/jobs/normalize.js";
 
-const feed = await refreshJobFeed({ timeoutMs: 12000 });
+// A USAJobs key in the gitignored local_secrets.json turns that source on; without one it reports "disabled".
+let credentials = {};
+try {
+  const secrets = JSON.parse(fs.readFileSync(new URL("../extension/shared/local_secrets.json", import.meta.url), "utf8"));
+  credentials = { usajobsApiKey: secrets.usajobsApiKey || "", usajobsEmail: secrets.usajobsEmail || "" };
+} catch {
+  credentials = {};
+}
+const feed = await refreshJobFeed({ timeoutMs: 12000, credentials });
 const summary = feedSummary(feed);
 const rows = feed.health.map((h) => ({
   source: h.sourceId,

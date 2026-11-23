@@ -32,10 +32,34 @@ async function storeFeed(feed) {
   if (hasStorage()) await chrome.storage.local.set({ [JOB_FEED_STORAGE_KEY]: feed });
 }
 
+// Keys for sources that need one (USAJobs) live in the gitignored shared/local_secrets.json.
+async function readFeedCredentials() {
+  try {
+    if (typeof chrome === "undefined" || !chrome.runtime?.getURL) return {};
+    const res = await fetch(chrome.runtime.getURL("shared/local_secrets.json"));
+    if (!res.ok) return {};
+    const secrets = (await res.json()) || {};
+    return { usajobsApiKey: String(secrets.usajobsApiKey || "").trim(), usajobsEmail: String(secrets.usajobsEmail || "").trim() };
+  } catch (err) {
+    console.warn("[Jobify] Feed credentials unavailable:", err?.message || err);
+    return {};
+  }
+}
+
 function startRefresh(options) {
   refreshPromise ||= (async () => {
     const previous = await readStoredFeed();
-    const feed = await refreshJobFeed({ ...options, previous });
+    const credentials = options.credentials || (await readFeedCredentials());
+    // On a first fill (nothing cached yet), store partial feeds so pages can show jobs from
+    // the sources that have already answered instead of waiting for all of them.
+    const firstFill = !previous?.jobs?.length || previous.partial === true;
+    const onPartial = firstFill
+      ? (partial) => {
+          options.onPartial?.(partial);
+          storeFeed(partial).catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err));
+        }
+      : options.onPartial || null;
+    const feed = await refreshJobFeed({ ...options, previous: firstFill ? null : previous, credentials, onPartial });
     await storeFeed(feed);
     return feed;
   })().finally(() => {
@@ -46,7 +70,8 @@ function startRefresh(options) {
 
 export async function getJobFeed({ forceRefresh = false, now = Date.now, ...options } = {}) {
   const cached = await readStoredFeed();
-  const age = cached?.fetchedAt ? now() - new Date(cached.fetchedAt).getTime() : Infinity;
+  // A partial feed is what a cut-short first load left behind, so it never counts as fresh.
+  const age = cached?.fetchedAt && !cached.partial ? now() - new Date(cached.fetchedAt).getTime() : Infinity;
   if (forceRefresh || !cached) return { feed: await startRefresh(options), stale: false, refreshing: false };
   if (age <= FEED_FRESH_MS) return { feed: cached, stale: false, refreshing: Boolean(refreshPromise) };
   startRefresh(options).catch((err) => console.warn("[Jobify] Background job refresh failed:", err));
