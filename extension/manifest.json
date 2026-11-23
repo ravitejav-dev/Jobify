@@ -36,7 +36,8 @@
     "tabs",
     "sidePanel",
     "alarms",
-    "contentSettings"
+    "contentSettings",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
     "https://*.myworkdayjobs.com/*",
@@ -82,6 +83,7 @@
     "https://remoteok.com/*",
     "https://himalayas.app/*",
     "https://jobicy.com/*",
+    "https://hn.algolia.com/*",
     "https://data.usajobs.gov/*",
     "https://generativelanguage.googleapis.com/*"
   ],

@@ -3572,7 +3572,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               ...state,
               auditRecords: [],
               credentials: scopeCredentialsForHost(state.credentials, hostFromUrl(sender.url || sender.tab?.url || "")),
-              settings: { ...state.settings, geminiApiKey: state.settings?.geminiApiKey ? "(set)" : "" }
+              settings: { ...state.settings, geminiApiKey: state.settings?.geminiApiKey ? "(set)" : "", usajobsApiKey: state.settings?.usajobsApiKey ? "(set)" : "", usajobsEmail: "" }
             };
         return { ok: true, state: visibleState, autoApplyStatus: scopedStatus, queueLength: pendingAutoApplyCount };
       }
@@ -3596,7 +3596,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         let nextSettings = payload.settings;
         if (!isExtensionPageSender(sender)) {
           // Web pages may toggle preferences, never secrets or where secrets are sent.
-          const { geminiApiKey: _k, companionServerUrl: _u, ...safeSettings } = nextSettings || {};
+          const { geminiApiKey: _k, companionServerUrl: _u, usajobsApiKey: _j, usajobsEmail: _e, ...safeSettings } = nextSettings || {};
           nextSettings = safeSettings;
         }
         const keyChanged =

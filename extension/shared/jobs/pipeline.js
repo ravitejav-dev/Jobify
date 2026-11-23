@@ -1,10 +1,11 @@
 // Fetch, validate, merge and query live jobs. Network access is injected so the same code
 // runs in the extension, the local web app, the live checker and offline tests.
-import { JOB_SOURCES, amazonSearchUrl, himalayasSearchUrl, sourceListUrl, usaJobsSearchUrl } from "./registry.js";
+import { HN_HIRING_SEARCH_URL, JOB_SOURCES, amazonSearchUrl, himalayasSearchUrl, hnItemUrl, sourceListUrl, usaJobsSearchUrl } from "./registry.js";
 import { buildJob, withCompatibilityFields } from "./normalize.js";
 import {
   FeedError,
   parseAmazonList,
+  parseHnHiringThread,
   parseAshbyList,
   parseGreenhouseDetail,
   parseGreenhouseList,
@@ -38,7 +39,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Boards rate-limit per host (Greenhouse answers 429 when ~5 of its boards are read at
 // once), so requests to one host are capped and queued instead of fired together.
-const HOST_LIMITS = { "boards-api.greenhouse.io": 2, "api.ashbyhq.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1 };
+const HOST_LIMITS = { "boards-api.greenhouse.io": 2, "api.ashbyhq.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1, "hn.algolia.com": 1 };
 const hostGates = new Map();
 
 async function withHostSlot(url, task) {
@@ -144,6 +145,12 @@ function uniqueById(items) {
 async function listRaw(source, http, credentials = {}) {
   const url = sourceListUrl(source);
   if (source.type === "remotive") return parseRemotiveList(await http(url));
+  if (source.type === "hn") {
+    const hits = (await http(HN_HIRING_SEARCH_URL))?.hits || [];
+    const thread = hits.find((hit) => /^Ask HN: Who is hiring\?/i.test(hit?.title || "") && /^\d+$/.test(String(hit.objectID)));
+    if (!thread) throw new FeedError("empty_board", "No current Who is hiring? thread");
+    return parseHnHiringThread(await http(hnItemUrl(thread.objectID)));
+  }
   if (source.type === "remoteok") return parseRemoteOkList(await http(url));
   if (source.type === "jobicy") return parseJobicyList(await http(url));
   if (source.type === "amazon") {
@@ -242,7 +249,7 @@ export async function fetchSource(source, { fetchImpl = fetch, now = () => new D
         detailFailures: 0,
         latencyMs: 0,
         lastSuccessAt: null,
-        lastError: { type: "needs_key", message: "Add usajobsApiKey and usajobsEmail to extension/shared/local_secrets.json to turn this source on", httpStatus: null }
+        lastError: { type: "needs_key", message: "Add your free USAJobs API key and its email in Hub Settings, Job sources, to turn this source on", httpStatus: null }
       }
     };
   }
@@ -251,7 +258,7 @@ export async function fetchSource(source, { fetchImpl = fetch, now = () => new D
   const fetchedAt = new Date(now()).toISOString();
   try {
     const all = await listRaw(source, http, credentials);
-    const relevant = all.filter(isRelevant).sort((a, b) => postedSortValue(b) - postedSortValue(a)).slice(0, MAX_PER_SOURCE);
+    const relevant = all.filter(isRelevant).sort((a, b) => postedSortValue(b) - postedSortValue(a)).slice(0, Number(source.maxJobs) || MAX_PER_SOURCE);
     const previousById = new Map(previousJobs.map((job) => [String(job.sourceJobId), job]));
     let detailBudget = previousJobs.length ? REFRESH_NEW_DETAILS : FIRST_FILL_DETAILS;
     const planned = relevant.map((raw, index) => {
@@ -354,8 +361,12 @@ export async function hydrateJob(job, { fetchImpl = fetch, now = () => new Date(
 
 // Some boards ask to be read only a few times a day (Remotive: at most 4). Until a source's
 // interval has passed, its jobs from the last successful read are kept as they are.
+// A board read successfully in the last few minutes is reused instead of read again, even on a
+// forced refresh: postings rarely change that fast, and back-to-back reads trip rate limits.
+const MIN_REREAD_MINUTES = 5;
+
 function reuseRecent(source, previous, now) {
-  const minutes = Number(source.minRefreshMinutes) || 0;
+  const minutes = Number(source.minRefreshMinutes) || MIN_REREAD_MINUTES;
   if (!minutes || !previous) return null;
   const health = (previous.health || []).find((h) => h.sourceId === source.id);
   const last = health?.status === "ok" ? new Date(health.lastSuccessAt || 0).getTime() : 0;
