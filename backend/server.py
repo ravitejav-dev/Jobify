@@ -8676,6 +8676,11 @@ if __name__ == "__main__":
     # Bind first, then crawl: a port clash exits immediately instead of after a live pull.
     threading.Thread(target=aggregate_live_jobs, kwargs={"force_refresh": True}, daemon=True).start()
     print(f"⚡ Jobify Companion Server listening on http://127.0.0.1:{PORT}", flush=True)
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass  # Ctrl+C: exit quietly instead of printing a traceback.
+    finally:
+        server.server_close()
 
 
