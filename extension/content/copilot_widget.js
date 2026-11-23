@@ -412,7 +412,10 @@
         }
       }
       * { box-sizing: border-box; }
-      /* Sites that reset styles can leave form controls on a serif font; keep the drawer font. */
+      /* The host element carries an inline all:initial, which beats :host, so font and color
+         would fall back to the browser default (serif, black). Set them on each top-level
+         surface instead, and let form controls inherit them. */
+      :host > * { font-family: var(--jf-font); color: var(--jf-ink); }
       button, input, select, textarea { font-family: inherit; }
 
       /* Subtle Take-Control Viewport Glow During Active Auto-Apply */
