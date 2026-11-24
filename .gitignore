@@ -1,6 +1,8 @@
 # Local secrets & API keys (NEVER commit to GitHub)
 extension/shared/local_secrets.json
 extension/shared/local_secrets.js
+extension/shared/local_evidence.json
+extension/shared/standard_resume_verified.pdf
 .env
 .env.*
 
@@ -13,4 +15,9 @@ __pycache__/
 .DS_Store
 node_modules/
 *_Tailored_Sample.pdf
-Raviteja_velanati_*.pdf
+
+# Private profile and resumes
+extension/shared/local_profile.json
+extension/assets/*.pdf
+/*.pdf
+backend/local/

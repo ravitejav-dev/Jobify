@@ -67,16 +67,14 @@ function renderVaultContent(state) {
   const creds = state.credentials || {};
   const hasPortalPw = Boolean(creds.portalPassword);
 
-  // Skip blank parts so an empty profile doesn't produce "undefined, undefined undefined".
-  const cityLine = [p.city, [p.stateCode, p.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-
+  const locDisplay = [p.city, [p.stateCode, p.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ") || "";
   // Tuple format: [label, copyValue, displayValue]
   const fields = [
-    ["First Name", p.firstName, p.firstName],
-    ["Last Name", p.lastName, p.lastName],
-    ["Email", p.email, p.email],
-    ["Phone", p.phone, p.phone],
-    ["Location", cityLine, cityLine],
+    ["First Name", p.firstName, p.firstName || "Set in Profile"],
+    ["Last Name", p.lastName, p.lastName || "Set in Profile"],
+    ["Email", p.email, p.email || "Set in Profile"],
+    ["Phone", p.phone, p.phone || "Set in Profile"],
+    ["Location", locDisplay, locDisplay || "Set in Profile"],
     ["LinkedIn", p.linkedin, p.linkedin],
     ["GitHub", p.github, p.github],
     ["Portfolio", p.portfolio, p.portfolio],
@@ -102,7 +100,7 @@ function renderVaultContent(state) {
     b.addEventListener("click", () => {
       const [k, rawVal] = fields[Number(b.dataset.idx)];
       if (!rawVal) {
-        setLiveStatus(`⚠️ Set ${k} in Hub Vault first.`);
+        setLiveStatus(`Set ${k} in Hub Vault first.`);
         return;
       }
       copyText(rawVal, k);
@@ -114,13 +112,9 @@ function renderVaultContent(state) {
     .map(
       (w, idx) => `
       <div class="exp-block">
-        <div class="blk-head">
-          <div class="blk-main">
-            <div class="blk-title">${esc(w.company)}</div>
-            <div class="blk-sub">${esc(w.title)} (${esc(w.startDateDisplay)} – ${esc(w.endDateDisplay)})</div>
-          </div>
-          <button class="btn sec sm sp-exp-copy" data-idx="${idx}">Copy Bullets</button>
-        </div>
+        <div style="font-size:12px;font-weight:800;color:var(--jf-ink);">${esc(w.company)}</div>
+        <div style="font-size:10.5px;color:var(--jf-muted);margin-bottom:6px;">${esc(w.title)} (${esc(w.startDateDisplay)} – ${esc(w.endDateDisplay)})</div>
+        <button class="btn sec sp-exp-copy" data-idx="${idx}" style="width:100%;">Copy Bullets</button>
       </div>
     `
     )
@@ -139,11 +133,9 @@ function renderVaultContent(state) {
     .map(
       (sa, idx) => `
       <div class="sa-block">
-        <div class="blk-head">
-          <div class="blk-main blk-title">${esc(sa.questionLabel)}</div>
-          <button class="btn sec sm sp-sa-copy" data-idx="${idx}">Copy Answer</button>
-        </div>
-        <div class="sa-answer">${esc(sa.answer)}</div>
+        <div style="font-size:11px;font-weight:800;color:var(--jf-accent);margin-bottom:3px;">${esc(sa.questionLabel)}</div>
+        <div style="font-size:11px;color:var(--jf-ink-2);margin-bottom:6px;line-height:1.4;">${esc(sa.answer)}</div>
+        <button class="btn sec sp-sa-copy" data-idx="${idx}" style="width:100%;">Copy Answer</button>
       </div>
     `
     )
@@ -157,10 +149,44 @@ function renderVaultContent(state) {
   });
 }
 
+async function refreshTabContext() {
+  const atsEl = document.getElementById("sp-ctx-ats");
+  const titleEl = document.getElementById("sp-ctx-title");
+  const subEl = document.getElementById("sp-ctx-sub");
+  try {
+    const tab = await getActiveTab();
+    if (!tab?.id || !/^https?:/i.test(tab.url || "")) {
+      if (atsEl) atsEl.textContent = "Standby";
+      if (titleEl) titleEl.textContent = "Open a job posting tab";
+      if (subEl) subEl.textContent = "Your verified profile below is ready whenever you need quick copy-paste.";
+      return;
+    }
+    const ctx = await chrome.tabs.sendMessage(tab.id, { type: "GET_PAGE_CONTEXT" }).catch(() => null);
+    const pm = ctx?.pageMeta;
+    if (ctx?.ok && pm?.isRelevantPage) {
+      const score = ctx.analysis?.match?.matchScore;
+      if (atsEl) atsEl.textContent = pm.ats || "Job Page";
+      if (titleEl) titleEl.textContent = pm.title || tab.title || "Job posting";
+      if (subEl) subEl.textContent = [pm.company, pm.location, Number.isFinite(score) ? `${score}% match` : ""].filter(Boolean).join(" · ") || "Ready to tailor or fill.";
+    } else {
+      if (atsEl) atsEl.textContent = "Web Page";
+      if (titleEl) titleEl.textContent = tab.title || "Active tab";
+      if (subEl) subEl.textContent = "Navigate to an application form to enable autofill.";
+    }
+  } catch (err) {
+    console.warn("Side panel could not read tab context:", err);
+  }
+}
+
 async function initSidePanel() {
   const resp = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).catch(() => null);
   const state = resp?.state || {};
+  const dryPill = document.getElementById("sp-safety-pill");
+  if (dryPill) {
+    dryPill.textContent = state.settings?.tailoringDryRun === false ? "Dry run off" : "Dry run on · holds before submit";
+  }
   renderVaultContent(state);
+  await refreshTabContext();
 
   if (resp?.autoApplyStatus?.stepLabel) {
     setLiveStatus(resp.autoApplyStatus.stepLabel);
@@ -172,7 +198,7 @@ async function initSidePanel() {
 
   document.getElementById("sp-full-auto")?.addEventListener("click", async () => {
     const tab = await getActiveTab();
-    if (!tab?.id) return setLiveStatus("⚠️ Focus a job tab first.");
+    if (!tab?.id) return setLiveStatus("Focus a job tab first.");
     const autoSub = currentState.settings?.autoSubmitEnabled !== false;
     setLiveStatus(autoSub ? "Tailoring, filling & auto-submitting..." : "Tailoring & filling for review...");
     const r = await chrome.runtime
@@ -181,26 +207,26 @@ async function initSidePanel() {
         payload: { tabId: tab.id, options: { autoSubmit: autoSub, tailorResume: true } }
       })
       .catch(() => null);
-    setLiveStatus(r?.ok ? "Running on active tab!" : `⚠️ ${r?.error || "Failed"}`);
+    setLiveStatus(r?.ok ? "Running on active tab!" : `${r?.error || "Failed"}`);
   });
 
   document.getElementById("sp-fast-auto")?.addEventListener("click", async () => {
     const tab = await getActiveTab();
-    if (!tab?.id) return setLiveStatus("⚠️ Focus a job tab first.");
+    if (!tab?.id) return setLiveStatus("Focus a job tab first.");
     const autoSub = currentState.settings?.autoSubmitEnabled !== false;
-    setLiveStatus(autoSub ? "⚡ Fast filling & auto-submitting..." : "⚡ Fast filling for review...");
+    setLiveStatus(autoSub ? "Fast filling & auto-submitting..." : "Fast filling for review...");
     const r = await chrome.runtime
       .sendMessage({
         type: "START_FULL_AUTO_APPLY",
         payload: { tabId: tab.id, options: { autoSubmit: autoSub, tailorResume: false } }
       })
       .catch(() => null);
-    setLiveStatus(r?.ok ? "⚡ Fast Apply running!" : `⚠️ ${r?.error || "Failed"}`);
+    setLiveStatus(r?.ok ? "Fast Apply running!" : `${r?.error || "Failed"}`);
   });
 
   document.getElementById("sp-fill-only")?.addEventListener("click", async () => {
     const tab = await getActiveTab();
-    if (!tab?.id) return setLiveStatus("⚠️ Focus a job tab first.");
+    if (!tab?.id) return setLiveStatus("Focus a job tab first.");
     setLiveStatus("Filling current screen...");
     const r = await chrome.runtime
       .sendMessage({
@@ -209,7 +235,7 @@ async function initSidePanel() {
       })
       .catch(() => null);
     setLiveStatus(
-      r?.ok && r.filledCount > 0 ? `✓ Filled ${r.filledCount} field(s) (no submit)` : "⚠️ Expand the application form first."
+      r?.ok && r.filledCount > 0 ? `✓ Filled ${r.filledCount} field(s) (no submit)` : "Expand the application form first."
     );
   });
 

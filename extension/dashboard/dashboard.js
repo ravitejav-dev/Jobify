@@ -1,6 +1,8 @@
+import { noteIgnoredError } from "../shared/diagnostics.js";
 // Jobify Full-Page Career Hub Controller (White Edition + Full Autonomous Suite)
 import { scoreResumeATS } from "../shared/ats_analyzer.js";
 import { buildNetworkCopilotPathways, STAFFING_AGENCIES_DIRECTORY, fetchPersonalizedRecommendations } from "../shared/job_feeds.js";
+import { findTrackedApplication, isTrackedAppliedOrSkipped } from "../shared/jobs/applied_match.js";
 import { formatApplicationRelativeTime } from "../shared/storage.js";
 import { isSubmittedApplication } from "../shared/application_dedupe.js";
 
@@ -27,15 +29,15 @@ function reportLaunchOutcome(res, btnEl = null) {
 // One line under the Vault's key field: what Google said about the key last time.
 function geminiKeyStatusHtml(health) {
   const when = health?.checkedAt ? new Date(health.checkedAt).toLocaleString() : "";
-  if (health?.state === "ok") return `<span style="color:#047857;">✅ Google accepted this key${when ? ` · ${esc(when)}` : ""}</span>`;
+  if (health?.state === "ok") return `<span style="color:var(--jf-ok);">Google accepted this key${when ? ` · ${esc(when)}` : ""}</span>`;
   if (health?.state === "rejected") {
-    return `<span style="color:#b45309;">⚠️ Google rejected this key${health.message ? `: ${esc(health.message)}` : ""}. AI features are using offline fallbacks.</span>`;
+    return `<span style="color:var(--jf-warn);">Google rejected this key${health.message ? `: ${esc(health.message)}` : ""}. AI features are using offline fallbacks.</span>`;
   }
-  if (health?.state === "missing") return `<span style="color:#64748b;">No key entered.</span>`;
+  if (health?.state === "missing") return `<span style="color:var(--jf-muted);">No key entered.</span>`;
   if (health?.state === "error" || health?.state === "offline") {
-    return `<span style="color:#64748b;">Couldn't check right now${health.message ? `: ${esc(health.message)}` : ""}.</span>`;
+    return `<span style="color:var(--jf-muted);">Couldn't check right now${health.message ? `: ${esc(health.message)}` : ""}.</span>`;
   }
-  return `<span style="color:#64748b;">Not checked yet.</span>`;
+  return `<span style="color:var(--jf-muted);">Not checked yet.</span>`;
 }
 
 let STATE = null;
@@ -67,15 +69,30 @@ let pendingInterviewDraft = null;
 const TSENTA_STATUS_TABS = ["All", "Submitted", "In Flight", "Needs You", "Failed", "Skipped"];
 
 const VIEW_HEADERS = {
-  overview: ["Dashboard", "Your top matches, application status and activity at a glance"],
-  jobs: ["Browse Jobs", "Filter live roles, save the ones you like, and apply in one click"],
-  autopilot: ["Auto Apply", "Queue job links and let Jobify apply in the background, one at a time"],
-  tracker: ["Tracker", "Every application with its stage, receipt and résumé changes"],
-  vault: ["Profile", "Your résumé, candidate details and application defaults"],
-  resume: ["Resume AI", "Tailor your résumé to a job description and export a one-page PDF"],
-  cover: ["Cover Letter", "Draft, edit and export tailored cover letters"],
-  interview: ["Interview Prep", "A role-specific cheat sheet: pitch, technical Q&A and STAR stories"],
-  network: ["Referrals", "Find warm intro paths and draft outreach messages"]
+  overview: [
+    "Dashboard",
+    "Live matches, held decisions and application status in one place."
+  ],
+  jobs: [
+    "Browse Jobs",
+    "Real postings with visible dates, sponsorship evidence and match reasons."
+  ],
+  autopilot: [
+    "Application Queue",
+    "Prepare approved jobs one at a time. Every safety check still applies."
+  ],
+  tracker: [
+    "Tracker",
+    "Status, reasons, receipts and resume changes for every application."
+  ],
+  vault: [
+    "Profile & My Standard Resume — All Candidate Fields & Workday Defaults",
+    "Manage your Standard Resume PDF, edit all candidate & Workday Yes/No screening defaults, and configure zero-touch vault"
+  ],
+  resume: ["AI Resume Tailor, Live Editor & ATS Heatmap", "Tailor bullets with Gemini 3.5 Flash, interactively edit every section & re-compile 1-page ATS PDFs"],
+  cover: ["AI Cover Letter Studio", "Generate custom recruiter-ready cover letters, manage saved drafts & export ATS PDFs"],
+  interview: ["AI Interview Prep & Role Cheat-Sheet Studio", "Synthesize 60s elevator pitches, role-specific system design Q&As & quantified STAR stories"],
+  network: ["Network Copilot — Warm Referral Pathfinder", "Map alumni, ex-colleagues, hiring managers & AI-drafted outreach notes"]
 };
 
 function esc(s) {
@@ -95,32 +112,6 @@ function toast(msg) {
   el._t = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
-// navigator.clipboard rejects when the tab isn't focused; fall back to execCommand and
-// only report success when one of them worked.
-async function copyToClipboard(text, successMsg) {
-  const value = String(text ?? "");
-  let ok = false;
-  try {
-    await navigator.clipboard.writeText(value);
-    ok = true;
-  } catch (_) {
-    const ta = document.createElement("textarea");
-    ta.value = value;
-    ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;top:-1000px;left:-1000px;opacity:0;";
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      ok = document.execCommand("copy");
-    } catch (_) {
-      ok = false;
-    }
-    ta.remove();
-  }
-  toast(ok ? successMsg : "⚠️ Couldn't copy. Click the page and try again.");
-  return ok;
-}
-
 function renderAppRelativeTimeBadge(app) {
   if (!app) return "";
   const relText = formatApplicationRelativeTime(app);
@@ -133,6 +124,14 @@ function renderAppRelativeTimeBadge(app) {
       ? "is-applied"
       : "";
   return `<span class="rel-time-pill ${toneCls}" data-rel-time-app="${esc(app.id)}" title="${esc(exactTitle)}">${esc(relText)}</span>`;
+}
+
+function renderOpenAppTabButton(app) {
+  if (!app || !(app.url || app.workerTabId)) return "";
+  const needsYou = app.status === "Needs You" || app.pipelineStage === "needs_you";
+  return `<button type="button" class="btn sm ${needsYou ? "warn" : "secondary"} btn-open-app-tab" data-id="${esc(app.id)}" title="${
+    needsYou ? "Open the filled tab at the field that needs you" : "Open the application tab"
+  }">${needsYou ? "Open &amp; Fix" : "Open Tab"}</button>`;
 }
 
 async function openSmartApplicationTab(app) {
@@ -152,12 +151,12 @@ async function openSmartApplicationTab(app) {
 
   if (resp?.reusedExistingTab) {
     if (app.status === "Needs You" || (resp.errorFields || []).length > 0) {
-      toast("Focused already-filled tab & highlighted the missing field — auto-submits once you finish!");
+      toast("🎯 Focused already-filled tab & highlighted the missing field — auto-submits once you finish!");
     } else {
       toast("↗ Focused existing application tab!");
     }
   } else if (resp?.reopenedAndRefilled) {
-    toast("Re-opened & re-filled application up to the field needing your input!");
+    toast("🔄 Re-opened & re-filled application up to the field needing your input!");
   } else if (resp?.ok) {
     toast("↗ Opened application tab!");
   } else if (app.url) {
@@ -227,39 +226,19 @@ function matchesTsentaTab(app, tab) {
   return true;
 }
 
-// errorFields entries are {label, errorMessage, kind} objects (older records may hold plain strings).
-function errorFieldLabels(fields, limit = 2) {
-  return (Array.isArray(fields) ? fields : [])
-    .map((f) => (f && typeof f === "object" ? f.label || f.errorMessage || "" : f))
-    .map((s) => String(s ?? "").trim())
-    .filter(Boolean)
-    .slice(0, limit);
-}
-
 function getJobTrackState(job, applications = []) {
-  const jUrl = normalizeUrlKey(job?.url);
-  const jComp = String(job?.company || "").trim().toLowerCase();
-  const jRole = String(job?.title || job?.role || "").trim().toLowerCase();
-  const matched = applications.find((a) => {
-    const aUrl = normalizeUrlKey(a.url);
-    if (jUrl && aUrl && jUrl === aUrl) return true;
-    return Boolean(
-      jComp &&
-        jRole &&
-        String(a.company || "").trim().toLowerCase() === jComp &&
-        String(a.role || "").trim().toLowerCase() === jRole
-    );
-  });
+  const matched = findTrackedApplication(job, applications);
   if (!matched) {
     return { app: null, isSubmitted: false, isStarted: false, isSkipped: false, isSaved: false };
   }
   const st = String(matched.status || "");
   const stage = String(matched.pipelineStage || "");
+  const excluded = isTrackedAppliedOrSkipped(matched);
   return {
     app: matched,
-    isSubmitted: st === "Applied" || stage === "submitted",
+    isSubmitted: excluded === "applied",
     isStarted: st === "In Flight" || st === "Filled" || stage === "in_flight" || stage === "filled",
-    isSkipped: st === "Skipped" || st === "Passed" || stage === "skipped",
+    isSkipped: excluded === "skipped",
     isSaved: st === "Bookmarked"
   };
 }
@@ -292,7 +271,7 @@ async function startJobApplicationInstant(job, btnEl = null) {
           location: job.location,
           ats: job.ats,
           url: job.url,
-          matchScore: job.matchScore || 95
+          matchScore: job.matchScore ?? null
         }
       }
     }
@@ -316,7 +295,7 @@ async function passJobToSkipped(job) {
         pipelineStage: "skipped",
         stepLabel: "Skipped (Passed)",
         detail: "Passed from Job Feed",
-        matchScore: job.matchScore || 90
+        matchScore: job.matchScore ?? null
       }
     }
   });
@@ -340,8 +319,8 @@ function openReceiptModal(app) {
   const receiptFields = Array.isArray(app.fieldsReceipt) && app.fieldsReceipt.length
     ? app.fieldsReceipt
     : [
-        { label: "Full Name", value: STATE?.profile?.personal?.fullName || "Raviteja Velanati" },
-        { label: "Email", value: STATE?.credentials?.portalEmail || "ravitejavelanati11@gmail.com" },
+        { label: "Full Name", value: STATE?.profile?.personal?.fullName || "Your profile" },
+        { label: "Email", value: STATE?.credentials?.portalEmail || STATE?.profile?.personal?.email || "" },
         { label: "Phone", value: STATE?.profile?.personal?.phone || "(774) 418-6241" },
         { label: "Résumé PDF", value: app.resumeUsed || "Tailored 1-Page ATS PDF" },
         { label: "US Work Auth", value: STATE?.profile?.workAuthAndEEO?.authorizedUS || "Yes" },
@@ -353,36 +332,36 @@ function openReceiptModal(app) {
   bodyEl.innerHTML = `
     <div class="grid-2">
       <div class="sub-box">
-        <div class="receipt-title ok">
+        <div style="font-weight: 680;color:var(--jf-ok);margin-bottom:10px;font-size:13.5px;">
           ✓ What Just Got Sent to ${esc(app.ats || app.company)} (${receiptFields.length} verified fields)
         </div>
-        <div class="receipt-fields one-col">
+        <div style="display:grid;grid-template-columns:1fr;gap:6px;font-size:12.5px;">
           ${receiptFields
             .map(
-              (f) => `<div class="receipt-field">
-                <span class="k">✓ ${esc(f.label)}:</span>
-                <span>${esc(f.value)}</span>
+              (f) => `<div style="padding:7px 10px;background:var(--jf-surface);border-radius:8px;border:1px solid var(--jf-line);">
+                <span style="color:var(--jf-ok);font-weight:700;">✓ ${esc(f.label)}:</span>
+                <span style="color:var(--jf-ink);margin-left:5px;">${esc(f.value)}</span>
               </div>`
             )
             .join("")}
         </div>
       </div>
       <div class="sub-box">
-        <div class="receipt-title brand">
+        <div style="font-weight: 680;color:var(--jf-accent);margin-bottom:10px;font-size:13.5px;">
           Tailored Résumé Diff (${esc(app.resumeUsed || "1-Page ATS PDF")})
         </div>
         ${
           diffList.length === 0
-            ? `<div class="muted-text">
+            ? `<div style="font-size:12.5px;color:var(--jf-ink-2);line-height:1.55;">
                 1-page ATS résumé compiled with target job title header, 4-sentence impact summary, 4 structured skill categories, and 14 quantified bullets with unique action verbs.
               </div>`
             : diffList
                 .slice(0, 4)
                 .map(
-                  (d) => `<div class="diff-item">
-                    <div class="diff-head">${esc(d.company)} — ${esc(d.role)}</div>
-                    <div class="diff-before">− ${esc(d.before)}</div>
-                    <div class="diff-after">+ ${esc(d.after)}</div>
+                  (d) => `<div style="margin-bottom:8px;padding:9px;background:var(--jf-surface);border:1px solid var(--jf-line);border-radius:8px;font-size:12px;">
+                    <div style="font-weight:700;color:var(--jf-ink);margin-bottom:4px;">${esc(d.company)} — ${esc(d.role)}</div>
+                    <div style="color:var(--jf-danger);margin-bottom:3px;">− ${esc(d.before)}</div>
+                    <div style="color:var(--jf-ok);">+ ${esc(d.after)}</div>
                   </div>`
                 )
                 .join("")
@@ -407,20 +386,34 @@ async function reloadState() {
   AUTO_APPLY_STATUS = resp?.autoApplyStatus || null;
   AUTO_APPLY_QUEUE_LEN = Number(resp?.queueLength || 0);
 
-  document.getElementById("sb-user-name").textContent = STATE.profile?.personal?.fullName || "Raviteja Velanati";
+  document.getElementById("sb-user-name").textContent = STATE.profile?.personal?.fullName || "Your profile";
   document.getElementById("sb-user-email").textContent = STATE.profile?.personal?.email || "";
-  document.getElementById("topbar-model-pill").textContent = STATE.settings?.primaryModel || "gemini-3.5-flash";
+  document.getElementById("topbar-model-pill").textContent = `AI: ${STATE.settings?.primaryModel || "gemini-3.5-flash"}${
+    STATE.settings?.enableSmartFallback ? " • Smart Quota Ready" : ""
+  }`;
 
   const qPill = document.getElementById("topbar-queue-pill");
   if (qPill) {
     if (AUTO_APPLY_STATUS?.running || AUTO_APPLY_QUEUE_LEN > 0) {
       qPill.style.display = "inline-flex";
-      qPill.textContent = `⚡ Active Auto-Apply${AUTO_APPLY_QUEUE_LEN > 0 ? ` • +${AUTO_APPLY_QUEUE_LEN} Queued` : ""}`;
+      qPill.textContent = `Active Auto-Apply${AUTO_APPLY_QUEUE_LEN > 0 ? ` • +${AUTO_APPLY_QUEUE_LEN} Queued` : ""}`;
     } else {
       qPill.style.display = "none";
     }
   }
 }
+
+function labelFormControls(root = document) {
+  for (const control of root.querySelectorAll("input:not([type=hidden]), select, textarea")) {
+    if (control.labels?.length || control.getAttribute("aria-label")) continue;
+    const nearby = control.previousElementSibling?.matches?.("label, .filter-lbl, .field-label")
+      ? control.previousElementSibling
+      : control.closest("div")?.querySelector("label, .filter-lbl, .field-label");
+    const label = nearby?.textContent?.trim() || control.placeholder || control.id.replace(/[-_]/g, " ");
+    if (label) control.setAttribute("aria-label", label);
+  }
+}
+new MutationObserver(() => labelFormControls()).observe(document.documentElement, { childList: true, subtree: true });
 
 let switchViewSeq = 0;
 
@@ -456,23 +449,77 @@ async function renderCurrentView() {
   if (currentView === "vault") return renderVaultAndProfile(c);
 }
 
+async function renderSourceHealth(c) {
+  const anchor = c.querySelector("#jf-grid-wrap");
+  if (!anchor) return;
+  const resp = await chrome.runtime.sendMessage({ type: "GET_JOB_FEED_HEALTH" }).catch((err) => ({ ok: false, error: err.message }));
+  c.querySelector("#jf-source-health")?.remove();
+  const failed = resp?.summary?.failed || [];
+  const text = resp?.ok
+    ? `${resp.summary.healthy} of ${resp.summary.sources} sources healthy · ${resp.summary.total} live jobs${failed.length ? ` · Problem: ${failed.slice(0, 3).map((item) => item.company).join(", ")}` : ""}`
+    : `Source status is unavailable: ${resp?.error || "unknown error"}`;
+  anchor.insertAdjacentHTML("beforebegin", `<div class="source-health ${failed.length || !resp?.ok ? "has-errors" : ""}" id="jf-source-health"><span>${esc(text)}</span><button type="button" class="btn sm secondary" id="jf-copy-diagnostics">Copy diagnostics</button></div>`);
+  c.querySelector("#jf-copy-diagnostics").addEventListener("click", async () => {
+    const report = await chrome.runtime.sendMessage({ type: "GET_DIAGNOSTICS" });
+    await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+    toast("Redacted diagnostics copied.");
+  });
+}
+
+function confirmBulkApply(jobs) {
+  const eligible = jobs.filter((job) => !job.match?.blockers?.length && !["does_not_sponsor", "citizenship_or_clearance"].includes(job.sponsorship?.status));
+  const held = jobs.filter((job) => !eligible.includes(job));
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "bulk-preview";
+    dialog.setAttribute("aria-label", "Review applications before queueing");
+    dialog.innerHTML = `
+      <h2>Review ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} before queueing</h2>
+      <p>Each job still goes through verification. Dry run, sponsorship, consent and final submit checks are not skipped.</p>
+      <ul>${eligible.map((job) => `<li><strong>${esc(job.title)}</strong> · ${esc(job.company)} · ${esc(job.sponsorship?.label || "Sponsorship unknown")}</li>`).join("") || "<li>No jobs can be queued.</li>"}</ul>
+      ${held.length ? `<h3>Left out</h3><ul>${held.map((job) => `<li><strong>${esc(job.title)}</strong> · ${esc(job.match?.blockers?.[0] || job.sponsorship?.label || "Blocked")}</li>`).join("")}</ul>` : ""}
+      <div class="bulk-preview-actions"><button type="button" class="btn secondary" data-bulk="cancel">Cancel</button><button type="button" class="btn primary" data-bulk="ok" ${eligible.length ? "" : "disabled"}>Queue ${eligible.length}</button></div>`;
+    document.body.appendChild(dialog);
+    const done = (value) => {
+      dialog.close();
+      dialog.remove();
+      resolve(value);
+    };
+    dialog.querySelector('[data-bulk="cancel"]').addEventListener("click", () => done([]));
+    dialog.querySelector('[data-bulk="ok"]').addEventListener("click", () => done(eligible));
+    dialog.addEventListener("cancel", () => done([]));
+    dialog.showModal();
+  });
+}
+
+function matchChip(job) {
+  return Number.isFinite(job?.matchScore)
+    ? `<span class="chip green" title="${esc([...(job.match?.matched || []).slice(0, 5), ...(job.match?.blockers || [])].join(", "))}">${job.matchScore}% evidence match</span>`
+    : `<span class="chip slate">Match not scored</span>`;
+}
+
+function sponsorshipChip(job) {
+  const info = job?.sponsorship;
+  if (!info) return `<span class="chip slate">Sponsorship unknown</span>`;
+  const tone = info.status === "sponsors" ? "green" : info.status === "unknown" ? "slate" : "amber";
+  return `<span class="chip ${tone}" title="${esc(info.evidence || "No sponsorship statement found in the posting.")}">${esc(info.label)}</span>`;
+}
+
+let lastJobQueryInfo = { total: 0, emptyReasons: [] };
+
 async function fetchLiveJobsHelper(filterPayload) {
-  let jobs = [];
   try {
-    jobs = await fetchPersonalizedRecommendations(STATE?.profile || {}, filterPayload);
-  } catch (_) {}
-  if (jobs.length === 0) {
-    try {
-      const resp = await chrome.runtime.sendMessage({
-        type: "FETCH_RECOMMENDED_JOBS",
-        payload: filterPayload
-      });
-      if (Array.isArray(resp?.jobs) && resp.jobs.length > 0) {
-        jobs = resp.jobs;
-      }
-    } catch (_) {}
+    const resp = await chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: filterPayload });
+    if (resp?.ok) {
+      lastJobQueryInfo = { total: resp.total || 0, emptyReasons: resp.emptyReasons || [] };
+      return Array.isArray(resp.jobs) ? resp.jobs : [];
+    }
+    throw new Error(resp?.error || "The job feed did not respond.");
+  } catch (err) {
+    noteIgnoredError("dashboard:fetchLiveJobsHelper", err);
+    lastJobQueryInfo = { total: 0, emptyReasons: [] };
+    return fetchPersonalizedRecommendations(STATE?.profile || {}, filterPayload);
   }
-  return jobs;
 }
 
 async function renderOverview(c) {
@@ -503,18 +550,22 @@ async function renderOverview(c) {
       sponsorship: ovFilterSponsorship,
       maxHoursAgo: Number(ovFilterRecency) || 0,
       query: ovFilterQ,
-      limit: 80
+      limit: 25
     });
   }
 
-  const eligibleTopMatches = ovTopJobsCache.filter((j) => {
-    const ts = getJobTrackState(j, apps);
-    return !ts.isStarted && !ts.isSubmitted && !ts.isSkipped;
-  });
-  const externalLiveFirst = eligibleTopMatches.filter((j) => !String(j.url || "").startsWith("http://127.0.0.1"));
-  const localFallbackMatches = eligibleTopMatches.filter((j) => String(j.url || "").startsWith("http://127.0.0.1"));
-  const top5Jobs = [...externalLiveFirst, ...localFallbackMatches].slice(0, 5);
-  const allTop5Started = top5Jobs.length === 0 && ovTopJobsCache.length > 0;
+  const top5Jobs = ovTopJobsCache
+    .filter((j) => {
+      const ts = getJobTrackState(j, apps);
+      return !ts.isSkipped && !ts.isSubmitted;
+    })
+    .slice(0, 5);
+  const allTop5Started =
+    top5Jobs.length > 0 &&
+    top5Jobs.every((j) => {
+      const ts = getJobTrackState(j, apps);
+      return ts.isStarted || ts.isSubmitted;
+    });
 
   const dashboardFilteredApps = apps.filter((a) => matchesTsentaTab(a, ovStatusTab));
 
@@ -528,47 +579,22 @@ async function renderOverview(c) {
   c.innerHTML = `
     ${
       geminiKeyRejected
-        ? `<div id="ov-key-warning" class="alert warning">
-            <span>⚠️ <strong>Google rejected your Gemini API key.</strong> Résumé tailoring, cover letters and AI answers are using offline fallbacks until you add a working key.</span>
+        ? `<div id="ov-key-warning" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:12px 14px;border:1px solid var(--jf-warn);background:var(--jf-warn-soft);border-radius:12px;font-size:12.5px;color:var(--jf-warn);">
+            <span><strong>Google rejected your Gemini API key.</strong> Résumé tailoring, cover letters and AI answers are using offline fallbacks until you add a working key.</span>
             <button type="button" class="btn sm primary" id="ov-fix-key">Update key in Vault</button>
           </div>`
         : ""
     }
-
-    <!-- KPI SUMMARY -->
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-lbl">Tracked jobs</div>
-        <div class="kpi-val">${apps.length}</div>
-        <div class="kpi-hint">${appliedCount} submitted${needsYouCount ? ` · ${needsYouCount} need you` : ""}${followUpDueCount ? ` · ${followUpDueCount} follow-up due` : ""}</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-lbl">Résumé ATS score</div>
-        <div class="kpi-val">${baseAudit.totalScore}<span class="unit">/100</span></div>
-        <div class="kpi-hint">Baseline résumé vs. AI platform roles</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-lbl">Tailored résumés</div>
-        <div class="kpi-val">${(STATE.tailoredResumes || []).length}</div>
-        <div class="kpi-hint">One-page PDFs generated</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-lbl">Interview prep</div>
-        <div class="kpi-val">${(STATE.interviewPreps || []).length}</div>
-        <div class="kpi-hint">Role cheat sheets saved</div>
-      </div>
-    </div>
-
-    <!-- FILTERS FOR TOP MATCHES -->
-    <div class="filter-shell" id="ov-filter-bar">
-      <div class="filter-top-row">
+    <!-- 1. TSENTA DASHBOARD FILTER BAR -->
+    <div class="filter-shell" id="ov-filter-bar" style="margin-bottom:16px;">
+      <div class="filter-top-row" style="margin-bottom:10px;">
         <div class="filter-search-wrap">
           <input class="filter-search-input" id="ov-filter-q" placeholder="Filter top matches by role, company, skill, or city..." value="${esc(ovFilterQ)}" />
         </div>
         <button class="btn sm secondary" id="ov-filter-reset" type="button">↺ Reset</button>
-        <button class="btn sm secondary" id="ov-go-browse" type="button">Browse all jobs →</button>
+        <button class="btn sm secondary" id="ov-go-browse" type="button">Browse All Jobs →</button>
       </div>
-      <div class="filter-grid-4">
+      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;">
         <div class="filter-group">
           <label class="filter-lbl" for="ov-filter-location">Location</label>
           <select class="filter-select-clean" id="ov-filter-location">
@@ -594,9 +620,8 @@ async function renderOverview(c) {
           <label class="filter-lbl" for="ov-filter-sponsorship">Visa / H-1B</label>
           <select class="filter-select-clean" id="ov-filter-sponsorship">
             <option value="ALL" ${ovFilterSponsorship === "ALL" ? "selected" : ""}>All Roles</option>
-            <option value="H-1B Sponsor" ${ovFilterSponsorship === "H-1B Sponsor" ? "selected" : ""}>H-1B &amp; Visa Sponsors</option>
-            <option value="STEM OPT" ${ovFilterSponsorship === "STEM OPT" ? "selected" : ""}>F-1 OPT / STEM OPT</option>
-            <option value="W2 / C2C" ${ovFilterSponsorship === "W2 / C2C" ? "selected" : ""}>W2 / C2C</option>
+            <option value="H-1B Sponsor" ${ovFilterSponsorship === "H-1B Sponsor" ? "selected" : ""}>Not ruled out for visa holders</option>
+            <option value="sponsors" ${ovFilterSponsorship === "sponsors" ? "selected" : ""}>Posting says it sponsors</option>
           </select>
         </div>
         <div class="filter-group">
@@ -611,29 +636,24 @@ async function renderOverview(c) {
       </div>
     </div>
 
-    <!-- TOP JOB MATCHES (5) + APPLY TO ALL 5 -->
-    <div class="card" id="ov-top-matches-card">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Top matches <span class="chip outline" style="margin-left:4px;">${top5Jobs.length}</span></div>
-          <div class="card-head-sub">Fresh, unapplied roles ranked for ${esc(STATE.profile?.personal?.fullName || "Raviteja Velanati")}. Applied roles move to the tracker.</div>
+    <!-- 2. TOP JOB MATCHES (5) + APPLY TO ALL 5 -->
+    <div class="card" id="ov-top-matches-card" style="border-color:var(--jf-accent-soft);">
+      <div class="card-title" style="flex-wrap:wrap;gap:10px;">
+        <div>
+          <div style="font-size:16px;font-weight: 680;color:var(--jf-ink);">Top Job Matches (${top5Jobs.length})</div>
+          <div style="font-size:12px;color:var(--jf-muted);font-weight:500;">Ranked from live postings and your verified evidence</div>
         </div>
-        <div class="card-head-actions">
-          <button type="button" class="btn sm secondary" id="ov-refresh-live-matches">Refresh Fresh Jobs</button>
+        <div style="display:flex;gap:8px;align-items:center;">
           <button type="button" class="btn ${allTop5Started ? "btn-started" : "emerald"}" id="btn-apply-top-5" ${top5Jobs.length === 0 || allTop5Started ? "disabled" : ""}>
-            ${allTop5Started ? "✓ All Filtered Matches Applied" : `⚡ Apply to All ${top5Jobs.length || 5}`}
+            ${allTop5Started ? "Queued for verification" : `Review ${top5Jobs.length || 5} for queue`}
           </button>
         </div>
       </div>
 
       ${
         top5Jobs.length === 0
-          ? `<div class="empty-state">
-              <div class="es-icon">🎯</div>
-              <div class="es-title">You're all caught up</div>
-              <div class="es-hint">Every matching role for this filter has been applied to or passed. Click <strong>Refresh Fresh Jobs</strong> or <strong>Reset</strong> to see more live openings.</div>
-            </div>`
-          : `<div id="ov-top-matches-list">
+          ? `<div style="padding:18px;text-align:center;color:var(--jf-muted);font-size:13px;">No top matches for this filter. Click <strong>Reset</strong> to view all recommended roles.</div>`
+          : `<div style="display:flex;flex-direction:column;gap:10px;" id="ov-top-matches-list">
               ${top5Jobs
                 .map((j, idx) => {
                   const ts = getJobTrackState(j, apps);
@@ -643,36 +663,37 @@ async function renderOverview(c) {
                     ? "✓ Submitted"
                     : ts.isStarted
                     ? "✓ Application Started"
-                    : "⚡ Apply";
+                    : "Apply";
                   return `
                   <div class="tsenta-job-row" data-ov-job-row="true" data-idx="${idx}">
                     <div class="tsenta-job-main">
-                      <div class="job-title-line">
+                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
                         <span class="tsenta-role-title">${esc(j.title)}</span>
-                        <span class="chip green">${j.matchScore || 95}% match</span>
-                        <span class="chip">${esc(j.ats || "Portal")}</span>
-                        ${j.isLiveFetched ? `<span class="chip sky chip-live" title="Live posting from ${esc(j.liveSource || j.ats)}">Live</span>` : ""}
+                        ${matchChip(j)}
+                        <span class="chip indigo">${esc(j.ats || "Portal")}</span>
+                        ${j.isLiveFetched ? `<span class="chip green" style="font-size:10.5px;">🟢 Live ${esc(j.liveSource || j.ats)}</span>` : ""}
                       </div>
                       <div class="tsenta-company-row">
                         <span class="tsenta-company-name">${esc(j.company)}</span>
-                        <span class="mi mi-loc">${esc(j.location || "United States")}</span>
-                        <span class="mi mi-edu">${esc(j.degreeLevel || "Bachelor's")}+</span>
-                        ${j.compensation || j.salaryDisplay ? `<span class="mi mi-pay salary">${esc(j.compensation || j.salaryDisplay)}</span>` : ""}
-                        <span class="mi mi-time">${esc(j.postedLabel || "Recent")}</span>
+                        <span>•</span>
+                        <span>${esc(j.location || "Location not listed")}</span>
+                        ${j.compensation || j.salaryDisplay ? `<span>•</span><span style="color:var(--jf-ok);font-weight:700;">${esc(j.compensation || j.salaryDisplay)}</span>` : ""}
+                        <span>•</span>
+                        <span>${esc(j.postedLabel || "Date unavailable")}</span>
                       </div>
                       ${
                         detailOpen
                           ? `<div class="job-details-drawer">
-                              <div class="details-title">Role snapshot &amp; requirements</div>
-                              <div>${esc(
+                              <div style="font-weight:700;color:var(--jf-ink);margin-bottom:4px;">Role Snapshot &amp; Requirements</div>
+                              <div style="margin-bottom:6px;">${esc(
                                 j.description ||
                                   `${j.title} at ${j.company} (${j.location}). Seeking ${j.degreeLevel || "Bachelor's"}+ degree with hands-on Python, TypeScript, Cloud/K8s, and AI/ML production engineering.`
                               )}</div>
-                              <div class="details-actions">
-                                <span class="chip">${esc(j.workMode || "Hybrid")}</span>
-                                <span class="chip">${esc(j.experienceLabel || "2–4 Yrs")}</span>
-                                ${j.h1bSponsor ? `<span class="chip">${esc(j.sponsorshipType || "H-1B Sponsor")}</span>` : ""}
-                                <a class="link" href="${esc(j.url)}" target="_blank">Open original posting ↗</a>
+                              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                                <span class="chip sky">${esc(j.workMode || "Work mode not listed")}</span>
+                                <span class="chip amber">${esc(j.experienceLabel || "Experience not listed")}</span>
+                                ${sponsorshipChip(j)}
+                                <a href="${esc(j.url)}" target="_blank" style="margin-left:auto;color:var(--jf-accent);font-weight:700;font-size:12px;">Open Original Posting ↗</a>
                               </div>
                             </div>`
                           : ""
@@ -681,7 +702,7 @@ async function renderOverview(c) {
                     <div class="tsenta-job-actions">
                       <button type="button" class="btn sm secondary ov-job-save" data-idx="${idx}">${ts.isSaved ? "✓ Saved" : "Save"}</button>
                       <button type="button" class="btn sm secondary ov-job-details" data-idx="${idx}">${detailOpen ? "▴ Hide" : "Details"}</button>
-                      <button type="button" class="btn sm secondary pass-btn ov-job-pass" data-idx="${idx}">✕ Pass</button>
+                      <button type="button" class="btn sm secondary ov-job-pass" data-idx="${idx}">✕ Pass</button>
                       <button type="button" class="btn sm ${applyStartedOrDone ? "btn-started" : "emerald"} ov-job-apply" data-idx="${idx}" ${applyStartedOrDone ? "disabled" : ""}>${applyLabel}</button>
                     </div>
                   </div>`;
@@ -691,16 +712,14 @@ async function renderOverview(c) {
       }
     </div>
 
-    <!-- ALL APPLICATIONS (SIDE-BY-SIDE STATUS TABS) -->
+    <!-- 3. ALL APPLICATIONS & TRACKER (SIDE-BY-SIDE TSENTA STATUS TABS) -->
     <div class="card" id="ov-applications-tracker-card">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Applications</div>
-          <div class="card-head-sub">Every job you apply to or pass shows up here in real time</div>
+      <div class="card-title" style="flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+        <div>
+          <div style="font-size:16px;font-weight: 680;color:var(--jf-ink);">All Applications &amp; Live Tracker</div>
+          <div style="font-size:12px;color:var(--jf-muted);font-weight:500;">Every job you Apply or Pass appears here immediately in real time</div>
         </div>
-        <div class="card-head-actions">
-          <button type="button" class="btn sm secondary" id="ov-open-full-tracker">Open tracker →</button>
-        </div>
+        <button type="button" class="btn sm secondary" id="ov-open-full-tracker">Open Full Tracker &amp; Kanban →</button>
       </div>
 
       <div class="tsenta-status-tabs" id="ov-tsenta-tabs">
@@ -724,27 +743,23 @@ async function renderOverview(c) {
 
       ${
         dashboardFilteredApps.length === 0
-          ? `<div class="empty-state">
-              <div class="es-icon">📭</div>
-              <div class="es-title">No applications in ${esc(ovStatusTab)} yet</div>
-              <div class="es-hint">Click <strong>⚡ Apply</strong> on a match above, or <strong>Apply to All</strong>, and it will show up here.</div>
+          ? `<div style="padding:20px;text-align:center;color:var(--jf-muted);font-size:13px;background:var(--jf-surface-2);border-radius:10px;border:1px dashed var(--jf-line-strong);">
+              No applications in <strong>${esc(ovStatusTab)}</strong> yet. Click <strong>Apply</strong> or <strong>Apply to All 5</strong> above to start auto-applying!
             </div>`
-          : `<div class="table-wrap"><table class="table table-aligned table-overview">
+          : `<table class="table">
               <thead>
                 <tr>
                   <th>Company &amp; Role</th>
                   <th>Location</th>
                   <th>ATS / Résumé</th>
                   <th>Live Status</th>
-                  <th>Activity</th>
-                  <th class="th-right">Actions</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 ${dashboardFilteredApps
                   .slice(0, 15)
                   .map((a) => {
-                    const isNeedsYou = matchesTsentaTab(a, "Needs You");
                     // Rejected rows keep pipelineStage "submitted", so check the status before the Submitted tab.
                     const tone = a.status === "Rejected"
                       ? "rose"
@@ -752,82 +767,92 @@ async function renderOverview(c) {
                       ? "green"
                       : matchesTsentaTab(a, "In Flight")
                       ? "sky"
-                      : isNeedsYou
+                      : matchesTsentaTab(a, "Needs You")
                       ? "amber"
                       : matchesTsentaTab(a, "Failed")
                       ? "rose"
                       : "slate";
-                    const errLabels = isNeedsYou ? errorFieldLabels(a.errorFields) : [];
-                    const errSummary = errLabels.length > 0 ? `Needs your input: ${errLabels.join(", ")}` : "";
                     return `
-                  <tr class="${isNeedsYou ? "row-needs-you" : ""}">
+                  <tr>
                     <td>
-                      <div class="cell-title">${esc(a.company)}</div>
-                      <div class="cell-sub">${esc(a.role)}</div>
+                      <div style="font-weight:700;color:var(--jf-ink);">${esc(a.company)}</div>
+                      <div style="font-size:12px;color:var(--jf-ink-2);">${esc(a.role)}</div>
                     </td>
-                    <td class="nowrap cell-meta">${esc(a.location || "United States")}</td>
+                    <td style="font-size:12px;color:var(--jf-ink-2);">${esc(a.location || "United States")}</td>
                     <td>
-                      <span class="chip">${esc(a.ats || "Portal")}</span>
-                      <span class="cell-file" title="${esc(a.resumeUsed || "1-Page ATS PDF")}">${esc(a.resumeUsed || "1-Page ATS PDF")}</span>
-                    </td>
-                    <td>
-                      <span class="chip status ${tone}">${esc(a.stepLabel || a.status || "In Flight")}</span>
-                      ${errSummary ? `<div class="cell-warn">⚠️ ${esc(errSummary)}</div>` : a.detail ? `<div class="cell-detail">${esc(a.detail)}</div>` : ""}
-                    </td>
-                    <td class="nowrap">
-                      ${renderAppRelativeTimeBadge(a)}
+                      <span class="chip indigo">${esc(a.ats || "Portal")}</span>
+                      <div style="font-size:11px;color:var(--jf-ok);margin-top:3px;font-weight:600;">${esc(a.resumeUsed || "1-Page ATS PDF")}</div>
                     </td>
                     <td>
-                      <div class="row-actions-right">
-                        ${
-                          a.url || a.workerTabId
-                            ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}" title="${isNeedsYou ? "Focus already-filled tab, highlight error field & auto-submit once fixed" : "Focus existing tab or open posting"}">${isNeedsYou ? "Open & Fix" : "Open ↗"}</button>`
-                            : ""
-                        }
+                      <span class="chip ${tone}">${esc(a.stepLabel || a.status || "In Flight")}</span>
+                      ${a.holdReason ? `<div style="font-size:10.5px;color:var(--jf-warn);margin-top:2px;font-weight:700;">Hold: ${esc(a.holdReason)}${a.isTruthFailure ? " (Truth Check)" : ""}</div>` : ""}
+                      ${a.mustHaveCoveragePct != null ? `<div style="font-size:10.5px;color:var(--jf-ink-2);">Evidence: ${a.mustHaveCoveragePct}%${a.keywordCoveragePct != null ? ` · KW: ${a.keywordCoveragePct}%` : ""}</div>` : ""}
+                      ${a.detail ? `<div style="font-size:11px;color:var(--jf-muted);margin-top:3px;">${esc(a.detail)}</div>` : ""}
+                      <div style="margin-top:3px;">${renderAppRelativeTimeBadge(a)}</div>
+                    </td>
+                    <td>
+                      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        ${renderOpenAppTabButton(a)}
                         <button type="button" class="btn sm secondary ov-trk-receipt" data-id="${esc(a.id)}">Receipt</button>
                         ${
-                          a.url && !matchesTsentaTab(a, "Submitted") && !matchesTsentaTab(a, "In Flight") && !isNeedsYou
-                            ? `<button type="button" class="btn sm emerald ov-trk-retry" data-id="${esc(a.id)}">⚡ Apply</button>`
-                            : ""
+                          a.isTruthFailure
+                            ? `<button type="button" class="btn sm secondary trk-skip-hold" data-id="${esc(a.id)}">Skip</button>`
+                            : a.url && canStartApplication(a)
+                              ? `<button type="button" class="btn sm emerald ov-trk-retry" data-id="${esc(a.id)}">Apply</button>`
+                              : ""
                         }
+                        ${a.url ? `<a class="btn sm secondary" href="${esc(a.url)}" target="_blank">Open ↗</a>` : ""}
                       </div>
                     </td>
                   </tr>`;
                   })
                   .join("")}
               </tbody>
-            </table></div>`
+            </table>`
       }
     </div>
 
-    <!-- DIRECT URL LAUNCHER -->
-    <div class="card">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Auto-apply from any job link</div>
-          <div class="card-head-sub">Paste a posting from Workday, Greenhouse, Lever, Ashby and 30+ other portals. Company and role are detected for you.</div>
-        </div>
-        <span class="chip outline">35+ ATS portals</span>
+    <!-- 4. KPI SUMMARY & DIRECT URL LAUNCHER -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-val">${apps.length}</div>
+        <div class="kpi-lbl">Tracked Jobs (${appliedCount} Submitted${followUpDueCount ? ` • ${followUpDueCount} Follow-Up Due` : ""})</div>
       </div>
-      <div class="launch-grid">
+      <div class="kpi-card">
+        <div class="kpi-val" style="color:var(--jf-ok);">${baseAudit.totalScore}/100</div>
+        <div class="kpi-lbl">Baseline ATS Resume Score</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val">${(STATE.tailoredResumes || []).length}</div>
+        <div class="kpi-lbl">AI-Tailored 1-Page PDF Resumes</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-val" style="color:#7c3aed;">${(STATE.interviewPreps || []).length}</div>
+        <div class="kpi-lbl">AI Role Interview Cheat-Sheets</div>
+      </div>
+    </div>
+
+    <div class="card" style="border-color:var(--jf-accent-soft);background:var(--jf-surface-2);">
+      <div class="card-title">
+        <span>Prepare from a job URL</span>
+        <span class="chip green">35+ ATS Portals + Workday Yes/No + FIFO Queue</span>
+      </div>
+      <div style="display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:center;">
         <input class="input" id="ov-custom-url" placeholder="https://company.wd5.myworkdayjobs.com/... or https://job-boards.greenhouse.io/..." />
         <input class="input" id="ov-custom-company" placeholder="Company (optional — auto-detected)" />
         <input class="input" id="ov-custom-role" placeholder="Role Title (optional — auto-detected)" />
-        <button class="btn emerald" id="btn-ov-launch-url">⚡ Auto-Apply Now</button>
+        <button class="btn emerald" id="btn-ov-launch-url">Auto-Apply Now</button>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Pipeline</div>
-          <div class="card-head-sub">How your applications are moving, and where they were sent</div>
-        </div>
-        <div class="chip-wrap">
+      <div class="card-title">
+        <span>Application Conversion Funnel &amp; Portal Telemetry</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
           ${
             topAts.length
-              ? topAts.map(([k, cnt]) => `<span class="chip">${esc(k)} · ${cnt}</span>`).join("")
-              : `<span class="chip">Ready for multi-portal tracking</span>`
+              ? topAts.map(([k, cnt]) => `<span class="chip slate">${esc(k)}: ${cnt}</span>`).join("")
+              : `<span class="chip slate">Ready for multi-portal tracking</span>`
           }
         </div>
       </div>
@@ -842,11 +867,11 @@ async function renderOverview(c) {
           .map(
             (st) => `
           <div class="funnel-step">
-            <div class="funnel-head">
-              <span class="funnel-val">${st.val}</span>
-              <span class="funnel-pct">${apps.length ? st.pct : 0}%</span>
+            <div style="display:flex;justify-content:space-between;align-items:baseline;">
+              <span style="font-size:20px;font-weight: 680;color:var(--jf-ink);">${st.val}</span>
+              <span style="font-size:11px;font-weight:700;color:var(--jf-accent);">${apps.length ? st.pct : 0}%</span>
             </div>
-            <div class="funnel-lbl">${esc(st.label)}</div>
+            <div style="font-size:12px;color:var(--jf-ink-2);font-weight:600;margin-top:2px;">${esc(st.label)}</div>
             <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:${apps.length ? Math.max(6, st.pct) : 0}%;"></div></div>
           </div>`
           )
@@ -856,47 +881,35 @@ async function renderOverview(c) {
 
     <div class="grid-2">
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Test sandboxes</div>
-            <div class="card-head-sub">Practice forms for checking autofill and Workday yes/no answers</div>
-          </div>
-        </div>
-        <div class="grid-2" style="gap:8px;">
-          <a class="btn secondary" href="${esc(chrome.runtime.getURL("sandbox/greenhouse.html"))}" target="_blank">Greenhouse Sandbox ↗</a>
-          <a class="btn secondary" href="${esc(chrome.runtime.getURL("sandbox/workday.html"))}" target="_blank">Workday + Signup ↗</a>
-          <a class="btn secondary" href="${esc(`${companionUrl}/sandbox/workday-yesno`)}" target="_blank">Workday Yes/No Stress ↗</a>
+        <div class="card-title">Test autofill in local sandboxes</div>
+        <div class="grid-2" style="gap:10px;">
+          <a class="btn primary" href="${esc(chrome.runtime.getURL("sandbox/greenhouse.html"))}" target="_blank">Greenhouse Sandbox ↗</a>
+          <a class="btn primary" href="${esc(chrome.runtime.getURL("sandbox/workday.html"))}" target="_blank">Workday + Signup ↗</a>
+          <a class="btn emerald" href="${esc(`${companionUrl}/sandbox/workday-yesno`)}" target="_blank">Workday Yes/No Stress ↗</a>
           <a class="btn secondary" href="${esc(`${companionUrl}/sandbox/portal-advanced`)}" target="_blank">Shadow DOM + Repeater ↗</a>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Recent tailored résumés</div>
-            <div class="card-head-sub">One-page PDFs built for specific roles</div>
-          </div>
-          <div class="card-head-actions">
+        <div class="card-title">
+          <span>Recent AI-Tailored Resumes</span>
+          <div style="display:flex;gap:8px;">
             <button class="btn sm secondary" id="ov-go-interview">Interview Prep</button>
             <button class="btn sm primary" id="ov-go-resume">+ Tailor Resume</button>
           </div>
         </div>
         ${
           (STATE.tailoredResumes || []).length === 0
-            ? `<div class="empty-state">
-                <div class="es-icon">📄</div>
-                <div class="es-title">No tailored résumés yet</div>
-                <div class="es-hint">Apply to a match above or click <strong>+ Tailor Resume</strong> to build a one-page ATS PDF.</div>
-              </div>`
-            : `<div style="display:grid;gap:8px;">
+            ? `<p style="font-size:13px;color:var(--jf-muted);">No tailored resumes generated yet. Click Apply on any match above or "+ Tailor Resume" to build a 1-page ATS PDF.</p>`
+            : `<div style="display:grid;gap:6px;">
                 ${STATE.tailoredResumes
                   .slice(0, 3)
                   .map(
                     (r, i) => `
-                  <div class="sub-box inline-split" style="padding:10px 12px;">
-                    <div style="min-width:0;">
-                      <span class="cell-title">${esc(r.company)}</span>
-                      <span class="cell-meta"> — ${esc(r.role)}</span>
+                  <div class="sub-box" style="padding:8px 10px;display:flex;justify-content:space-between;align-items:center;">
+                    <div>
+                      <strong style="color:var(--jf-ink);font-size:12.5px;">${esc(r.company)}</strong>
+                      <span style="font-size:12px;color:var(--jf-ink-2);"> — ${esc(r.role)}</span>
                     </div>
                     <button class="btn sm secondary ov-dl-tr" data-idx="${i}">⬇ PDF</button>
                   </div>`
@@ -956,10 +969,10 @@ async function renderOverview(c) {
   c.querySelector("#ov-refresh-live-matches")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
-    btn.textContent = "Pulling Live Boards...";
+    btn.textContent = "⏳ Pulling Live Boards...";
     try {
       await refreshDashboardMatches(true);
-      toast("Pulled fresh live jobs across 9+ boards!");
+      toast("🔄 Pulled fresh live jobs across 9+ boards!");
     } finally {
       btn.disabled = false;
     }
@@ -972,9 +985,15 @@ async function renderOverview(c) {
 
   c.querySelector("#btn-apply-top-5")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
+    const pendingTop = top5Jobs.filter((j) => {
+      const ts = getJobTrackState(j, STATE.applications || []);
+      return !ts.isSubmitted && !ts.isStarted;
+    });
+    const approvedTop = await confirmBulkApply(pendingTop);
+    if (!approvedTop.length) return;
     btn.classList.remove("emerald");
     btn.classList.add("btn-started");
-    btn.textContent = "✓ All 5 Applications Started";
+    btn.textContent = "Queued for verification";
     btn.disabled = true;
     c.querySelectorAll(".ov-job-apply").forEach((b) => {
       b.classList.remove("emerald");
@@ -982,12 +1001,8 @@ async function renderOverview(c) {
       b.textContent = "✓ Application Started";
       b.disabled = true;
     });
-    for (const j of top5Jobs) {
-      const ts = getJobTrackState(j, STATE.applications || []);
-      if (ts.isSubmitted || ts.isStarted) continue;
-      await startJobApplicationInstant(j, null);
-    }
-    toast(`Started all ${top5Jobs.length} top matches! Track live below.`);
+    for (const j of approvedTop) await startJobApplicationInstant(j, null);
+    toast(`Queued ${approvedTop.length} for verification. Track them below.`);
     renderOverview(c);
   });
 
@@ -1026,7 +1041,7 @@ async function renderOverview(c) {
             url: j.url,
             status: "Bookmarked",
             stepLabel: "Saved",
-            matchScore: j.matchScore || 94
+            matchScore: j.matchScore ?? null
           }
         }
       });
@@ -1156,18 +1171,37 @@ function renderTracker(c) {
 
   c.innerHTML = `
     <div class="card">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Pipeline <span class="chip outline" style="margin-left:4px;">${filteredApps.length}${filteredApps.length !== apps.length ? ` of ${apps.length}` : ""}</span></div>
-          <div class="card-head-sub">Filter by status, open the live tab, or check what was sent</div>
+      <div class="card-title">
+        <span>+ Add or Auto-Apply Job in Background (Zero Tab Interruption)</span>
+        <button class="btn sm secondary" id="trk-export-csv">⬇ Export CSV</button>
+      </div>
+      <div class="grid-3">
+        <input class="input" id="trk-comp" placeholder="Company (e.g., Anthropic)" />
+        <input class="input" id="trk-role" placeholder="Role Title (e.g., AI Platform Engineer)" />
+        <input class="input" id="trk-url" placeholder="Application URL (https://...)" />
+      </div>
+      <div class="grid-3" style="margin-top:10px;">
+        <input class="input" id="trk-loc" placeholder="Location (e.g., San Francisco, CA)" />
+        <select class="select" id="trk-status">
+          ${statuses.map((s) => `<option value="${esc(s)}" ${s === "Bookmarked" ? "selected" : ""}>${esc(s)}</option>`).join("")}
+        </select>
+        <div style="display:flex;gap:8px;">
+          <button class="btn secondary" id="trk-add-btn" style="flex:1;">+ Save to Tracker</button>
+          <button class="btn emerald" id="trk-add-and-apply-btn" style="flex:1.2;">Auto-Apply in Background</button>
         </div>
-        <div class="card-head-actions">
-          <div class="seg" role="group" aria-label="Tracker view">
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title" style="flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+        <span>Live Application Pipeline &amp; Tracker (${filteredApps.length}${filteredApps.length !== apps.length ? ` of ${apps.length}` : ""})</span>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <div style="display:inline-flex;gap:4px;background:var(--jf-surface-2);padding:3px;border-radius:9px;border:1px solid var(--jf-line);">
             <button type="button" class="btn sm secondary ${trackerViewMode === "table" ? "active-tab" : ""}" id="btn-trk-view-table">Table</button>
             <button type="button" class="btn sm secondary ${trackerViewMode === "kanban" ? "active-tab" : ""}" id="btn-trk-view-kanban">Kanban</button>
           </div>
-          <input class="input input-sm" id="trk-filter-q" value="${esc(trackerFilterQ)}" placeholder="Search company, role, notes..." style="width:220px;" />
-          <select class="select select-sm" id="trk-filter-stage" style="width:180px;">
+          <input class="input" id="trk-filter-q" value="${esc(trackerFilterQ)}" placeholder="Search company, role, notes..." style="width:210px;padding:6px 10px;font-size:12px;" />
+          <select class="select" id="trk-filter-stage" style="width:165px;padding:6px 10px;font-size:12px;">
             <option value="All" ${trackerFilterStage === "All" ? "selected" : ""}>All Sub-Stages (${apps.length})</option>
             ${statuses
               .map(
@@ -1178,7 +1212,6 @@ function renderTracker(c) {
               )
               .join("")}
           </select>
-          <button class="btn sm secondary" id="trk-export-csv">⬇ Export CSV</button>
         </div>
       </div>
 
@@ -1204,15 +1237,11 @@ function renderTracker(c) {
 
       ${
         filteredApps.length === 0
-          ? `<div class="empty-state">
-              <div class="es-icon">🗂️</div>
-              <div class="es-title">${apps.length === 0 ? "No applications yet" : "Nothing matches this filter"}</div>
-              <div class="es-hint">${
-                apps.length === 0
-                  ? "No applications logged yet. Click Apply on any job in Dashboard or Browse Jobs to watch it transition live!"
-                  : `No applications in "${esc(trackerStatusTab)}" match the current filter.`
-              }</div>
-            </div>`
+          ? `<p style="font-size:13px;color:var(--jf-muted);">${
+              apps.length === 0
+                ? "No applications logged yet. Click Apply on any job in Dashboard or Browse Jobs to watch it transition live!"
+                : `No applications in "${trackerStatusTab}" match the current filter.`
+            }</p>`
           : trackerViewMode === "kanban"
           ? `<div class="kanban-board" id="trk-kanban-board">
               ${kanbanColumns
@@ -1222,63 +1251,56 @@ function renderTracker(c) {
                   <div class="kanban-col" data-drop-status="${esc(col.targetStatus)}">
                     <div class="kanban-col-hdr">
                       <span>${esc(col.title)}</span>
-                      <span class="chip">${colApps.length}</span>
+                      <span class="chip indigo">${colApps.length}</span>
                     </div>
                     ${colApps
-                      .map((a) => {
-                        const isNeedsYou = matchesTsentaTab(a, "Needs You");
-                        return `
-                      <div class="kanban-card ${isNeedsYou ? "row-needs-you" : ""}" draggable="true" data-drag-id="${esc(a.id)}">
-                        <div class="kanban-card-top">
-                          <span class="kanban-card-company">${esc(a.company)}</span>
-                          <span class="chip green">${a.matchScore || 92}%</span>
+                      .map(
+                        (a) => `
+                      <div class="kanban-card" draggable="true" data-drag-id="${esc(a.id)}">
+                        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:4px;">
+                          <strong style="color:var(--jf-ink);font-size:13px;">${esc(a.company)}</strong>
+                          <span class="chip green" style="font-size:10.5px;">${a.matchScore || 92}%</span>
                         </div>
-                        <div class="kanban-card-role">${esc(a.role)}</div>
-                        <div class="kanban-card-meta">${esc(a.ats || "Portal")} · ${esc(a.resumeUsed || "1-Page PDF")}</div>
+                        <div style="font-size:12px;color:var(--jf-ink-2);font-weight:500;">${esc(a.role)}</div>
+                        <div style="font-size:11px;color:var(--jf-muted);">${esc(a.ats || "Portal")} • ${esc(a.resumeUsed || "1-Page PDF")}</div>
                         <div>${renderAppRelativeTimeBadge(a)}</div>
-                        ${isFollowUpDue(a) ? `<span class="chip amber" style="align-self:flex-start;">Follow-Up Due (5d+)</span>` : ""}
-                        <div class="kanban-card-actions">
-                          ${
-                            a.url || a.workerTabId
-                              ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}">${isNeedsYou ? "Open & Fix" : "Open ↗"}</button>`
-                              : ""
-                          }
+                        ${isFollowUpDue(a) ? `<span class="chip amber" style="font-size:10px;align-self:flex-start;">Follow-Up Due (5d+)</span>` : ""}
+                        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;">
+                          ${renderOpenAppTabButton(a)}
                           <button type="button" class="btn sm secondary trk-open-receipt-modal" data-id="${esc(a.id)}">Receipt</button>
                           <button type="button" class="btn sm secondary trk-prep-btn" data-id="${esc(a.id)}">Prep</button>
                           ${
                             a.url && canStartApplication(a)
-                              ? `<button type="button" class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}">⚡ Apply</button>`
+                              ? `<button type="button" class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}">Apply</button>`
                               : ""
                           }
                         </div>
-                      </div>`;
-                      })
+                      </div>`
+                      )
                       .join("")}
                   </div>`;
                 })
                 .join("")}
             </div>`
-          : `<div class="table-wrap"><table class="table table-aligned table-tracker">
+          : `<table class="table">
               <thead>
                 <tr>
                   <th>Company &amp; Role</th>
-                  <th>ATS / Résumé</th>
+                  <th>ATS / Résumé PDF</th>
                   <th>Match</th>
-                  <th>Stage</th>
-                  <th>Activity</th>
-                  <th>Notes</th>
-                  <th class="th-right">Actions</th>
+                  <th>Live Pipeline Stage</th>
+                  <th>Telemetry / Notes</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 ${filteredApps
                   .map((a) => {
                     const isExpanded = expandedReceiptAppId === a.id;
-                    const isNeedsYou = matchesTsentaTab(a, "Needs You");
                     const badgeTone =
                       a.status === "In Flight"
                         ? "sky"
-                        : a.status === "Filled" || isNeedsYou
+                        : a.status === "Filled" || a.status === "Needs You"
                         ? "amber"
                         : a.status === "Applied"
                         ? "green"
@@ -1289,103 +1311,107 @@ function renderTracker(c) {
                         : "indigo";
                     const receiptFields = Array.isArray(a.fieldsReceipt) ? a.fieldsReceipt : [];
                     const diffList = Array.isArray(a.resumeDiff) ? a.resumeDiff : [];
-                    const errLabels = isNeedsYou ? errorFieldLabels(a.errorFields) : [];
-                    const errFieldsText =
-                      errLabels.length > 0 ? `⚠️ Missing: ${errLabels.join(", ")} (auto-submits once fixed)` : "";
-                    // Yes/No pauses put the same question in detail ("Please answer: …"); show it once.
-                    const showDetail = Boolean(a.detail) && !errLabels.some((l) => String(a.detail).includes(l));
                     return `
-                  <tr data-id="${esc(a.id)}" class="${isNeedsYou ? "row-needs-you" : ""}">
+                  <tr data-id="${esc(a.id)}">
                     <td>
-                      <div class="cell-title">${esc(a.company)}</div>
-                      <div class="cell-sub">${esc(a.role)}</div>
-                      <div class="cell-meta">${esc(a.location || "United States")}</div>
-                      ${isFollowUpDue(a) ? `<div style="margin-top:6px;"><span class="chip amber">Follow-Up Due</span></div>` : ""}
+                      <div style="font-weight:700;color:var(--jf-ink);">${esc(a.company)}</div>
+                      <div style="font-size:12px;color:var(--jf-ink-2);">${esc(a.role)}</div>
+                      <div style="font-size:11px;color:var(--jf-muted);">${esc(a.location || "United States")}</div>
+                      ${isFollowUpDue(a) ? `<div style="margin-top:3px;"><span class="chip amber" style="font-size:10.5px;">Follow-Up Due</span></div>` : ""}
+                      ${a.url ? `<a href="${esc(a.url)}" target="_blank" style="font-size:11px;color:var(--jf-accent);font-weight:600;">Open Posting ↗</a>` : ""}
                     </td>
                     <td>
-                      <span class="chip">${esc(a.ats || "Portal")}</span>
-                      <span class="cell-file" title="${esc(a.resumeUsed || "Tailored PDF")}">${esc(a.resumeUsed || "Tailored PDF")}</span>
+                      <span class="chip indigo">${esc(a.ats || "Portal")}</span>
+                      <div style="font-size:11px;color:var(--jf-ok);margin-top:4px;font-family:monospace;font-weight:600;">${esc(a.resumeUsed || "Tailored PDF")}</div>
                     </td>
-                    <td class="nowrap"><span class="chip green">${a.matchScore || 92}%</span></td>
                     <td>
-                      <div style="margin-bottom:6px;">
-                        <span class="chip status ${badgeTone}">${esc(a.stepLabel || a.status || "Applied")}</span>
+                      <span class="chip green">${a.mustHaveCoveragePct ?? a.matchScore ?? 0}%</span>
+                      ${a.keywordCoveragePct != null ? `<div style="font-size:10.5px;color:var(--jf-muted);margin-top:2px;">KW: ${a.keywordCoveragePct}%</div>` : ""}
+                    </td>
+                    <td>
+                      <div style="margin-bottom:4px;">
+                        <span class="chip ${badgeTone}">${esc(a.stepLabel || a.status || "Applied")}</span>
+                        ${a.holdReason ? `<span class="chip ${a.isTruthFailure ? "rose" : "amber"}" style="margin-left:4px;font-size:10.5px;">${esc(a.holdReason)}</span>` : ""}
                       </div>
-                      <select class="select select-sm trk-stage-sel" data-id="${esc(a.id)}">
+                      <select class="select trk-stage-sel" data-id="${esc(a.id)}" style="width:165px;font-size:11.5px;padding:4px 8px;">
                         ${statuses
                           .map((s) => `<option value="${esc(s)}" ${a.status === s ? "selected" : ""}>${esc(s)}</option>`)
                           .join("")}
                       </select>
                     </td>
-                    <td class="nowrap">
-                      ${renderAppRelativeTimeBadge(a)}
+                    <td>
+                      <div style="margin-bottom:4px;">${renderAppRelativeTimeBadge(a)}</div>
+                      ${
+                        Array.isArray(a.errorFields) && a.errorFields.length && (a.status === "Needs You" || a.pipelineStage === "needs_you")
+                          ? `<div style="font-size:11.5px;color:var(--jf-warn);font-weight:700;margin-bottom:4px;">Needs your input: ${esc(
+                              a.errorFields.slice(0, 2).map((ef) => (typeof ef === "string" ? ef : ef?.label || "")).filter(Boolean).join(", ")
+                            )}</div>`
+                          : ""
+                      }
+                      <div style="font-size:11.5px;color:var(--jf-ink-2);margin-bottom:4px;">${esc(a.detail || "")}</div>
+                      ${Array.isArray(a.gaps) && a.gaps.length ? `<div style="font-size:10.5px;color:var(--jf-warn);margin-bottom:4px;">Gaps: ${esc(a.gaps.join(", "))}</div>` : ""}
+                      <input class="input trk-note-inp" data-id="${esc(a.id)}" value="${esc(a.notes || "")}" placeholder="Add interview note or referral contact..." style="font-size:11.5px;padding:5px 8px;" />
                     </td>
-                    <td class="cell-notes">
-                      ${errFieldsText ? `<div class="cell-warn" style="margin:0 0 4px;">${esc(errFieldsText)}</div>` : ""}
-                      ${showDetail ? `<div class="cell-detail" style="margin:0 0 6px;">${esc(a.detail)}</div>` : ""}
-                      <input class="input input-sm trk-note-inp" data-id="${esc(a.id)}" value="${esc(a.notes || "")}" placeholder="Add interview note or referral contact..." />
-                    </td>
-                    <td class="cell-actions">
-                      <div class="row-actions-right">
+                    <td>
+                      <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        ${renderOpenAppTabButton(a)}
                         ${
-                          a.url || a.workerTabId
-                            ? `<button type="button" class="btn sm ${isNeedsYou ? "needs-you-open" : "secondary"} btn-open-app-tab" data-id="${esc(a.id)}" title="${isNeedsYou ? "Focus already-filled tab, highlight error field & auto-submit once fixed" : "Focus existing tab or open posting"}">${isNeedsYou ? "Open & Fix" : "Open ↗"}</button>`
-                            : ""
+                          a.isTruthFailure
+                            ? `<span class="chip rose" style="font-size:10.5px;">Truth Hold — Fix Evidence or Skip</span><button class="btn sm secondary trk-skip-hold" data-id="${esc(a.id)}">Skip</button>`
+                            : a.url && canStartApplication(a)
+                              ? `<button class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}" title="Run Autonomous Background Auto-Apply">${a.status === "Failed" ? "Retry" : a.holdReason ? "▶ Resume" : "Auto-Apply"}</button>`
+                              : ""
                         }
-                        ${
-                          a.url && canStartApplication(a)
-                            ? `<button class="btn sm emerald trk-auto-apply" data-id="${esc(a.id)}" title="Run Autonomous Background Auto-Apply">${a.status === "Failed" ? "Retry" : "Auto-Apply"}</button>`
-                            : ""
-                        }
-                        <button class="btn sm secondary trk-view-receipt" data-id="${esc(a.id)}" title="Submission receipt &amp; tailored résumé diff">${isExpanded ? "Hide" : "Receipt"}</button>
+                        ${(a.consentItems || []).map((item) => `<button class="btn sm secondary trk-confirm-consent" data-key="${esc(item.key)}" title="${esc(item.label)}">I confirm: ${esc(item.label.slice(0, 48))}</button>`).join("")}
+                        <button class="btn sm secondary trk-view-receipt" data-id="${esc(a.id)}">${isExpanded ? "Hide" : "Receipt & Diff"}</button>
                         <button class="btn sm secondary trk-prep-btn" data-id="${esc(a.id)}" title="AI Interview Prep">Prep</button>
-                        <button class="btn sm danger trk-del" data-id="${esc(a.id)}" title="Remove from tracker" aria-label="Remove ${esc(a.company)} from tracker">✕</button>
+                        <button class="btn sm danger trk-del" data-id="${esc(a.id)}">✕</button>
                       </div>
                     </td>
                   </tr>
                   ${
                     isExpanded
-                      ? `<tr class="receipt-row">
-                          <td colspan="7">
+                      ? `<tr>
+                          <td colspan="6" style="background:var(--jf-surface-2);padding:16px;border-left:3px solid var(--jf-ok);">
                             <div class="grid-2">
                               <div>
-                                <div class="receipt-title ok">
+                                <div style="font-weight: 680;color:var(--jf-ok);margin-bottom:8px;">
                                   ✓ What Just Got Sent to ${esc(a.ats || a.company)} (${receiptFields.length || a.filledCount || 8} fields · 0 skipped)
                                 </div>
-                                <div class="receipt-fields">
+                                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;">
                                   ${(receiptFields.length
                                     ? receiptFields
                                     : [
-                                        { label: "Full name", value: STATE.profile?.personal?.fullName || "Raviteja Velanati" },
-                                        { label: "Email", value: STATE.credentials?.portalEmail || "ravitejavelanati11@gmail.com" },
+                                        { label: "Full name", value: STATE.profile?.personal?.fullName || "Your profile" },
+                                        { label: "Email", value: STATE.credentials?.portalEmail || STATE.profile?.personal?.email || "" },
                                         { label: "Phone", value: STATE.profile?.personal?.phone || "(774) 418-6241" },
                                         { label: "Résumé", value: a.resumeUsed || "Tailored 1-Page PDF" },
                                         { label: "Authorized in US", value: "Yes" }
                                       ]
                                   )
                                     .map(
-                                      (f) => `<div class="receipt-field">
-                                        <span class="k">✓ ${esc(f.label)}:</span>
-                                        <span>${esc(f.value)}</span>
+                                      (f) => `<div style="padding:6px 8px;background:var(--jf-surface);border-radius:6px;border:1px solid var(--jf-line);">
+                                        <span style="color:var(--jf-ok);font-weight:700;">✓ ${esc(f.label)}:</span>
+                                        <span style="color:var(--jf-ink);margin-left:4px;">${esc(f.value)}</span>
                                       </div>`
                                     )
                                     .join("")}
                                 </div>
                               </div>
                               <div>
-                                <div class="receipt-title brand">
+                                <div style="font-weight: 680;color:var(--jf-accent);margin-bottom:8px;">
                                   Tailored Résumé Diff (${esc(a.resumeUsed || "1-Page ATS PDF")})
                                 </div>
                                 ${
                                   diffList.length === 0
-                                    ? `<div class="muted-text">Tailored 1-page ATS résumé attached with role-aligned summary, 4 skill categories, and 14 quantified bullets.</div>`
+                                    ? `<div style="font-size:12px;color:var(--jf-ink-2);">Tailored 1-page ATS résumé attached with role-aligned summary, 4 skill categories, and 14 quantified bullets.</div>`
                                     : diffList
                                         .slice(0, 3)
                                         .map(
-                                          (d) => `<div class="diff-item">
-                                            <div class="diff-head">${esc(d.company)} — ${esc(d.role)}</div>
-                                            <div class="diff-before">− ${esc(d.before)}</div>
-                                            <div class="diff-after">+ ${esc(d.after)}</div>
+                                          (d) => `<div style="margin-bottom:8px;padding:8px;background:var(--jf-surface);border:1px solid var(--jf-line);border-radius:6px;font-size:11.5px;">
+                                            <div style="font-weight:700;color:var(--jf-ink);margin-bottom:4px;">${esc(d.company)} — ${esc(d.role)}</div>
+                                            <div style="color:var(--jf-danger);margin-bottom:3px;">− ${esc(d.before)}</div>
+                                            <div style="color:var(--jf-ok);">+ ${esc(d.after)}</div>
                                           </div>`
                                         )
                                         .join("")
@@ -1400,32 +1426,8 @@ function renderTracker(c) {
                   })
                   .join("")}
               </tbody>
-            </table></div>`
+            </table>`
       }
-    </div>
-
-    <div class="card">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Add a job</div>
-          <div class="card-head-sub">Save a role to your tracker, or auto-apply in a background tab without leaving this page</div>
-        </div>
-      </div>
-      <div class="add-grid">
-        <input class="input" id="trk-comp" placeholder="Company (e.g., Anthropic)" />
-        <input class="input" id="trk-role" placeholder="Role Title (e.g., AI Platform Engineer)" />
-        <input class="input" id="trk-url" placeholder="Application URL (https://...)" />
-      </div>
-      <div class="add-grid" style="margin-top:10px;">
-        <input class="input" id="trk-loc" placeholder="Location (e.g., San Francisco, CA)" />
-        <select class="select" id="trk-status">
-          ${statuses.map((s) => `<option value="${esc(s)}" ${s === "Bookmarked" ? "selected" : ""}>${esc(s)}</option>`).join("")}
-        </select>
-        <div class="btn-row" style="flex-wrap:nowrap;">
-          <button class="btn secondary" id="trk-add-btn" style="flex:1;">+ Save to Tracker</button>
-          <button class="btn emerald" id="trk-add-and-apply-btn" style="flex:1.3;">Auto-Apply in Background</button>
-        </div>
-      </div>
     </div>
   `;
 
@@ -1489,7 +1491,9 @@ function renderTracker(c) {
       inp.focus();
       try {
         inp.setSelectionRange(pos, pos);
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("dashboard:module", err);
+}
     }
   });
 
@@ -1519,7 +1523,7 @@ function renderTracker(c) {
     });
     await reloadState();
     renderTracker(c);
-    toast("✅ Application saved in Tracker!");
+    toast("Application saved in Tracker!");
   });
 
   c.querySelector("#trk-add-and-apply-btn")?.addEventListener("click", async () => {
@@ -1550,6 +1554,25 @@ function renderTracker(c) {
     renderTracker(c);
   });
 
+  c.querySelectorAll(".trk-skip-hold").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await chrome.runtime.sendMessage({
+        type: "UPSERT_APPLICATION",
+        payload: {
+          application: {
+            id: btn.dataset.id,
+            status: "Skipped",
+            pipelineStage: "skipped",
+            stepLabel: "Skipped by user"
+          }
+        }
+      });
+      await reloadState();
+      renderCurrentView();
+      toast("Application skipped.");
+    });
+  });
+
   c.querySelectorAll(".trk-auto-apply").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const app = (STATE.applications || []).find((x) => x.id === btn.dataset.id);
@@ -1576,6 +1599,16 @@ function renderTracker(c) {
       }
       await reloadState();
       renderTracker(c);
+    });
+  });
+
+  c.querySelectorAll(".trk-confirm-consent").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const resp = await chrome.runtime.sendMessage({ type: "CONFIRM_CONSENT", payload: { key: btn.dataset.key } });
+      if (!resp?.ok) return toast(resp?.error || "Consent could not be saved.");
+      btn.disabled = true;
+      btn.textContent = "Confirmed";
+      toast("Saved for this exact consent on this site.");
     });
   });
 
@@ -1656,15 +1689,12 @@ function renderResumeStudio(c) {
   c.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Target job</div>
-            <div class="card-head-sub">Paste the job description you want to tailor for</div>
-          </div>
-          <div class="card-head-actions">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+          <div class="card-title" style="margin:0;">Target Job Description</div>
+          <div style="display:flex;gap:6px;align-items:center;">
             ${
               savedResumes.length
-                ? `<select class="select select-sm" id="rs-load-saved" style="width:220px;">
+                ? `<select class="select" id="rs-load-saved" style="width:210px;padding:4px 8px;font-size:11.5px;">
                     <option value="">Load Saved Tailored Resume...</option>
                     ${savedResumes
                       .slice(0, 12)
@@ -1673,49 +1703,40 @@ function renderResumeStudio(c) {
                   </select>`
                 : ""
             }
-            <button type="button" class="btn sm secondary" id="rs-sample-btn">Load Sample JD</button>
+            <button type="button" class="btn secondary" id="rs-sample-btn" style="padding:5px 10px;font-size:11.5px;">Load Sample JD</button>
           </div>
         </div>
         <div class="grid-2 form-row">
           <div>
-            <label class="field-lbl" for="rs-comp">Company Name</label>
+            <label class="field-lbl">Company Name</label>
             <input class="input" id="rs-comp" placeholder="e.g., Anthropic" value="" />
           </div>
           <div>
-            <label class="field-lbl" for="rs-role">Role Title</label>
-            <input class="input" id="rs-role" placeholder="e.g., AI Platform &amp; Evaluation Engineer" value="" />
+            <label class="field-lbl">Role Title</label>
+            <input class="input" id="rs-role" placeholder="e.g., AI Platform & Evaluation Engineer" value="" />
           </div>
         </div>
         <div class="form-row">
-          <label class="field-lbl" for="rs-model">Gemini Tailoring Model</label>
+          <label class="field-lbl">Gemini Tailoring Model (From-Scratch Builder)</label>
           <select class="select" id="rs-model">
             <option value="gemini-3.5-flash" ${STATE.settings.primaryModel === "gemini-3.5-flash" ? "selected" : ""}>Gemini 3.5 Flash (Fast From-Scratch ATS Builder)</option>
             <option value="gemini-3-flash-preview" ${STATE.settings.primaryModel === "gemini-3-flash-preview" ? "selected" : ""}>Gemini 3 Flash Preview (Deep Bullet Restructuring)</option>
           </select>
         </div>
         <div class="form-row">
-          <label class="field-lbl" for="rs-jd">Paste Full Job Description</label>
+          <label class="field-lbl">Paste Full Job Description</label>
           <textarea class="textarea" id="rs-jd" style="min-height:240px;" placeholder="Paste the target job description here..."></textarea>
         </div>
-        <div class="btn-row">
-          <button class="btn primary" id="rs-tailor-btn">Build From-Scratch Resume &amp; PDF</button>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <button class="btn secondary" id="rs-scan-btn">Scan Missing Keywords &amp; ATS Heatmap</button>
+          <button class="btn primary" id="rs-tailor-btn">Build From-Scratch Resume &amp; PDF</button>
         </div>
       </div>
 
       <div class="card" id="rs-output-panel">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Résumé editor &amp; ATS check</div>
-            <div class="card-head-sub">Edit any section, then re-compile a one-page PDF</div>
-          </div>
-        </div>
-        <div id="rs-results-inner" class="muted-text">
-          <div class="empty-state">
-            <div class="es-icon">✨</div>
-            <div class="es-title">Nothing tailored yet</div>
-            <div class="es-hint">Paste a target job description (or click <strong>Load Sample JD</strong>), then click <strong>Scan Missing Keywords</strong> or <strong>Build From-Scratch Resume &amp; PDF</strong>. Every generated section can be edited live and re-compiled into a 1-page PDF in 1 click.</div>
-          </div>
+        <div class="card-title">Interactive Resume Editor, ATS Heatmap &amp; 1-Page PDF Compiler</div>
+        <div id="rs-results-inner" style="font-size:13px;color:var(--jf-muted);">
+          Paste a target job description (or click <strong>Load Sample JD</strong>), then click <strong>Scan Missing Keywords</strong> or <strong>Build From-Scratch Resume &amp; PDF</strong>. Every generated section can be edited live and re-compiled into a 1-page PDF in 1 click.
         </div>
       </div>
     </div>
@@ -1729,31 +1750,29 @@ function renderResumeStudio(c) {
     const audit = scoreResumeATS(STATE.profile, jd);
     const out = c.querySelector("#rs-results-inner");
     out.innerHTML = `
-      <div class="sub-box score-banner">
-        <div style="display:flex;align-items:center;gap:16px;">
-          <div class="score-big">${audit.totalScore}<span class="unit">/100</span></div>
+      <div class="sub-box" style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:14px;">
+          <div style="font-size:32px;font-weight: 680;color:var(--jf-ok);">${audit.totalScore}/100</div>
           <div>
-            <div class="cell-title">Baseline ATS readability &amp; keyword match</div>
-            <div class="cell-meta">Keyword coverage <strong>${audit.keywords.keywordCoveragePct}%</strong> · Quantified bullets <strong>${audit.breakdown.quantifiedImpact.quantifiedBullets}/${audit.breakdown.quantifiedImpact.totalBullets}</strong></div>
+            <div style="font-weight: 680;color:var(--jf-ink);">Baseline ATS Readability &amp; Keyword Heatmap</div>
+            <div style="font-size:12px;color:var(--jf-ink-2);">Keyword Coverage: <strong>${audit.keywords.keywordCoveragePct}%</strong> • Quantified Bullets: <strong>${audit.breakdown.quantifiedImpact.quantifiedBullets}/${audit.breakdown.quantifiedImpact.totalBullets}</strong></div>
           </div>
         </div>
       </div>
-      <div class="funnel-bar-track" style="margin:0 0 18px;height:8px;">
+      <div class="funnel-bar-track" style="margin-bottom:14px;height:9px;">
         <div class="funnel-bar-fill" style="width:${Math.min(100, audit.keywords.keywordCoveragePct)}%;"></div>
       </div>
-      <div style="margin-bottom:14px;">
+      <div style="margin-bottom:12px;">
         <div class="field-lbl">Missing Keywords to Inject (${audit.keywords.missing.length})</div>
-        <div class="chip-wrap">
         ${
           audit.keywords.missing.length
             ? audit.keywords.missing.map((m) => `<span class="chip amber">+ ${esc(m.keyword)}</span>`).join("")
             : `<span class="chip green">Zero missing keywords!</span>`
         }
-        </div>
       </div>
       <div>
         <div class="field-lbl">Matched Keywords (${audit.keywords.matched.length})</div>
-        <div class="chip-wrap">${audit.keywords.matched.map((m) => `<span class="chip green">✓ ${esc(m.keyword)}</span>`).join("")}</div>
+        ${audit.keywords.matched.map((m) => `<span class="chip green">✓ ${esc(m.keyword)}</span>`).join("")}
       </div>
     `;
   };
@@ -1765,24 +1784,24 @@ function renderResumeStudio(c) {
     const catEntries = Object.entries(t.skillsCategories || {});
 
     out.innerHTML = `
-      <div class="sub-box inline-split" style="border-color:var(--success-border);background:var(--success-soft);margin-bottom:16px;">
-        <div style="min-width:0;">
-          <div class="cell-title" style="color:var(--success);font-size:14.5px;" id="rs-live-score-lbl">✅ Tailored ATS Score: ${rec.atsScore || 95}/100</div>
-          <div class="cell-meta" style="color:var(--success);">Header: <strong>${esc(t.targetJobTitle || rec.role)}</strong> · Model: ${esc(rec.modelUsed)} · Engine: ${esc(rec.pdfEngine || "pdflatex")}</div>
+      <div class="sub-box" style="display:flex;justify-content:space-between;align-items:center;border-color:var(--jf-ok-soft);background:var(--jf-ok-soft);margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+        <div>
+          <div style="font-weight: 680;color:var(--jf-ok);font-size:15px;" id="rs-live-score-lbl">Tailored ATS Score: ${rec.atsScore || 95}/100</div>
+          <div style="font-size:11.5px;color:var(--jf-ok);">Header: <strong>${esc(t.targetJobTitle || rec.role)}</strong> • Model: ${esc(rec.modelUsed)} • Engine: ${esc(rec.pdfEngine || "pdflatex")}</div>
         </div>
-        <div class="btn-row">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn secondary sm" id="btn-rs-recompile" type="button">Re-Compile 1-Page PDF</button>
           <button class="btn emerald sm" id="rs-dl-pdf" type="button">⬇ Download ${esc(rec.fileName)}</button>
         </div>
       </div>
 
       <div class="form-row">
-        <label class="field-lbl" for="ed-target-title">Editable Target Role Header</label>
+        <label class="field-lbl">Editable Target Role Header</label>
         <input class="input" id="ed-target-title" value="${esc(t.targetJobTitle || rec.role || "")}" />
       </div>
 
       <div class="form-row">
-        <label class="field-lbl" for="ed-summary">Editable Summary (4-Sentence From-Scratch Framework)</label>
+        <label class="field-lbl">Editable Summary (4-Sentence From-Scratch Framework)</label>
         <textarea class="textarea" id="ed-summary" style="min-height:92px;">${esc(t.summary || "")}</textarea>
       </div>
 
@@ -1792,11 +1811,11 @@ function renderResumeStudio(c) {
           ${catEntries
             .map(
               ([cat, items], idx) => `
-            <div class="sub-box" style="padding:10px 12px;">
-              <div class="cell-title" style="font-size:12.5px;margin-bottom:6px;">${esc(cat)}</div>
-              <input class="input input-sm ed-skill-cat" data-cat-name="${esc(cat)}" data-cat-idx="${idx}" value="${esc(
+            <div class="sub-box" style="padding:8px 10px;">
+              <div style="font-size:11.5px;font-weight:700;color:var(--jf-accent);margin-bottom:4px;">${esc(cat)}</div>
+              <input class="input ed-skill-cat" data-cat-name="${esc(cat)}" data-cat-idx="${idx}" value="${esc(
                 Array.isArray(items) ? items.join(", ") : String(items || "")
-              )}" />
+              )}" style="padding:6px 9px;font-size:12px;" />
             </div>`
             )
             .join("")}
@@ -1806,15 +1825,32 @@ function renderResumeStudio(c) {
       <div class="form-row">
         <label class="field-lbl">Editable Experience Bullets (1 bullet per line)</label>
         ${(t.experience || [])
-          .map(
-            (exp, idx) => `
+          .map((exp, idx) => {
+            if (Array.isArray(exp.subProjects) && exp.subProjects.length > 0) {
+              return `
           <div class="sub-box" style="margin-bottom:8px;">
-            <div style="font-weight:700;color:#0f172a;font-size:12.5px;margin-bottom:5px;">${esc(exp.company)} — ${esc(exp.title)} (${esc(exp.period)})</div>
+            <div style="font-weight:700;color:var(--jf-ink);font-size:12.5px;margin-bottom:5px;">${esc(exp.company)} — ${esc(exp.title)} (${esc(exp.period)})</div>
+            ${exp.subProjects
+              .map(
+                (sp, spIdx) => `
+              <div style="margin-top:6px;">
+                <div style="font-size:11.5px;font-weight:700;color:var(--jf-accent);margin-bottom:3px;">Project: ${esc(sp.name)} (${esc(sp.period)})</div>
+                <textarea class="textarea ed-exp-sub-bullets" data-exp-idx="${idx}" data-sp-idx="${spIdx}" style="min-height:72px;font-size:12px;">${esc(
+                  (sp.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || "")).join("\n")
+                )}</textarea>
+              </div>`
+              )
+              .join("")}
+          </div>`;
+            }
+            return `
+          <div class="sub-box" style="margin-bottom:8px;">
+            <div style="font-weight:700;color:var(--jf-ink);font-size:12.5px;margin-bottom:5px;">${esc(exp.company)} — ${esc(exp.title)} (${esc(exp.period)})</div>
             <textarea class="textarea ed-exp-bullets" data-exp-idx="${idx}" style="min-height:95px;font-size:12px;">${esc(
-              (exp.bullets || []).join("\n")
+              (exp.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || "")).join("\n")
             )}</textarea>
-          </div>`
-          )
+          </div>`;
+          })
           .join("")}
       </div>
 
@@ -1824,9 +1860,9 @@ function renderResumeStudio(c) {
           .map(
             (pr, idx) => `
           <div class="sub-box" style="margin-bottom:8px;">
-            <div style="font-weight:700;color:#0f172a;font-size:12.5px;margin-bottom:5px;">${esc(pr.name)} (${esc(pr.stack || "")})</div>
+            <div style="font-weight:700;color:var(--jf-ink);font-size:12.5px;margin-bottom:5px;">${esc(pr.name)} (${esc(pr.stack || "")})</div>
             <textarea class="textarea ed-proj-bullets" data-proj-idx="${idx}" style="min-height:68px;font-size:12px;">${esc(
-              (pr.bullets || []).join("\n")
+              (pr.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || "")).join("\n")
             )}</textarea>
           </div>`
           )
@@ -1860,23 +1896,41 @@ function renderResumeStudio(c) {
       });
       if (Object.keys(nextCats).length > 0) nextTailored.skillsCategories = nextCats;
 
+      out.querySelectorAll(".ed-exp-sub-bullets").forEach((ta) => {
+        const idx = Number(ta.dataset.expIdx);
+        const spIdx = Number(ta.dataset.spIdx);
+        const sp = nextTailored.experience?.[idx]?.subProjects?.[spIdx];
+        if (sp) {
+          const orig = sp.bullets || [];
+          sp.bullets = ta.value
+            .split("\n")
+            .map((line) => line.replace(/^[•\-*]\s*/, "").trim())
+            .filter(Boolean)
+            .map((text, bIdx) => (typeof orig[bIdx] === "object" && orig[bIdx] ? { ...orig[bIdx], text } : { text, evidenceIds: orig[0]?.evidenceIds || [] }));
+        }
+      });
+
       out.querySelectorAll(".ed-exp-bullets").forEach((ta) => {
         const idx = Number(ta.dataset.expIdx);
         if (nextTailored.experience?.[idx]) {
+          const orig = nextTailored.experience[idx].bullets || [];
           nextTailored.experience[idx].bullets = ta.value
             .split("\n")
             .map((line) => line.replace(/^[•\-*]\s*/, "").trim())
-            .filter(Boolean);
+            .filter(Boolean)
+            .map((text, bIdx) => (typeof orig[bIdx] === "object" && orig[bIdx] ? { ...orig[bIdx], text } : { text, evidenceIds: orig[0]?.evidenceIds || [] }));
         }
       });
 
       out.querySelectorAll(".ed-proj-bullets").forEach((ta) => {
         const idx = Number(ta.dataset.projIdx);
         if (nextTailored.projects?.[idx]) {
+          const orig = nextTailored.projects[idx].bullets || [];
           nextTailored.projects[idx].bullets = ta.value
             .split("\n")
             .map((line) => line.replace(/^[•\-*]\s*/, "").trim())
-            .filter(Boolean);
+            .filter(Boolean)
+            .map((text, bIdx) => (typeof orig[bIdx] === "object" && orig[bIdx] ? { ...orig[bIdx], text } : { text, evidenceIds: orig[0]?.evidenceIds || [] }));
         }
       });
 
@@ -1903,7 +1957,7 @@ function renderResumeStudio(c) {
         await reloadState();
         currentRec = recomp.record;
         renderInteractiveEditor(currentRec);
-        toast(`✅ Re-compiled 1-page PDF (${currentRec.fileName}) — ATS Score: ${currentRec.atsScore}/100!`);
+        toast(`Re-compiled 1-page PDF (${currentRec.fileName}) — ATS Score: ${currentRec.atsScore}/100!`);
       } else {
         toast(`Error: ${recomp?.error || "Re-compile failed"}`);
       }
@@ -1967,25 +2021,22 @@ function renderCoverStudio(c) {
   c.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Generate a cover letter</div>
-            <div class="card-head-sub">Tailored to the role, exported as a clean PDF</div>
-          </div>
-          <button type="button" class="btn sm secondary" id="cl-sample-btn">Load Sample JD</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <div class="card-title" style="margin:0;">Generate Tailored Cover Letter</div>
+          <button type="button" class="btn secondary" id="cl-sample-btn" style="padding:4px 10px;font-size:11.5px;">Load Sample JD</button>
         </div>
         <div class="grid-2 form-row">
           <div>
-            <label class="field-lbl" for="cl-comp">Company</label>
+            <label class="field-lbl">Company</label>
             <input class="input" id="cl-comp" placeholder="e.g., OpenAI" value="" />
           </div>
           <div>
-            <label class="field-lbl" for="cl-role">Role Title</label>
+            <label class="field-lbl">Role Title</label>
             <input class="input" id="cl-role" placeholder="e.g., Software Engineer, Agentic Evaluation" value="" />
           </div>
         </div>
         <div class="form-row">
-          <label class="field-lbl" for="cl-tone">Tone</label>
+          <label class="field-lbl">Tone</label>
           <select class="select" id="cl-tone">
             <option value="Concise & Technical">Concise &amp; Technical (Recommended)</option>
             <option value="High-Impact Builder">High-Impact Builder</option>
@@ -1993,21 +2044,18 @@ function renderCoverStudio(c) {
           </select>
         </div>
         <div class="form-row">
-          <label class="field-lbl" for="cl-jd">Job Description</label>
+          <label class="field-lbl">Job Description</label>
           <textarea class="textarea" id="cl-jd" style="min-height:200px;" placeholder="Paste the target job description here..."></textarea>
         </div>
         <button class="btn primary" id="cl-gen-btn">Generate Cover Letter + PDF</button>
       </div>
 
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Editor</div>
-            <div class="card-head-sub">Edit freely; the PDF is rebuilt from your text</div>
-          </div>
+        <div class="card-title">
+          <span>Cover Letter Editor &amp; Export</span>
           ${
             savedLetters.length > 1
-              ? `<select class="select select-sm" id="cl-history-sel" style="width:220px;">
+              ? `<select class="select" id="cl-history-sel" style="width:210px;padding:4px 8px;font-size:11.5px;">
                   ${savedLetters.map((l, idx) => `<option value="${idx}">${esc(l.company)} — ${esc(l.role)}</option>`).join("")}
                 </select>`
               : ""
@@ -2016,12 +2064,12 @@ function renderCoverStudio(c) {
         <textarea class="textarea" id="cl-editor" style="min-height:310px;" placeholder="Your generated cover letter will appear here...">${esc(
           savedLetters[0]?.coverLetter || ""
         )}</textarea>
-        <div class="inline-split" style="margin-top:12px;">
-          <div class="btn-row">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap;gap:8px;">
+          <div style="display:flex;gap:10px;">
             <button class="btn secondary" id="cl-copy-btn">Copy Text</button>
             <button class="btn emerald" id="cl-dl-btn" ${savedLetters[0]?.pdfBase64 ? "" : "disabled"}>⬇ Download Latest PDF</button>
           </div>
-          <span class="cell-meta" style="margin:0;" id="cl-word-count"></span>
+          <span style="font-size:11.5px;color:var(--jf-muted);" id="cl-word-count"></span>
         </div>
       </div>
     </div>
@@ -2088,7 +2136,8 @@ function renderCoverStudio(c) {
   });
 
   c.querySelector("#cl-copy-btn").addEventListener("click", () => {
-    copyToClipboard(c.querySelector("#cl-editor").value, "Copied cover letter!");
+    navigator.clipboard.writeText(c.querySelector("#cl-editor").value);
+    toast("Copied cover letter!");
   });
 
   c.querySelector("#cl-dl-btn").addEventListener("click", async () => {
@@ -2127,15 +2176,12 @@ function renderInterviewStudio(c) {
   c.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Role &amp; interview scope</div>
-            <div class="card-head-sub">Tell Jobify which interview you're preparing for</div>
-          </div>
-          <div class="card-head-actions">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+          <div class="card-title" style="margin:0;">Target Role &amp; Interview Scope</div>
+          <div style="display:flex;gap:6px;align-items:center;">
             ${
               preps.length
-                ? `<select class="select select-sm" id="ip-history-sel" style="width:210px;">
+                ? `<select class="select" id="ip-history-sel" style="width:205px;padding:4px 8px;font-size:11.5px;">
                     <option value="">Saved Prep Cheat-Sheets...</option>
                     ${preps.map((p, i) => `<option value="${i}">${esc(p.company)} — ${esc(p.role)}</option>`).join("")}
                   </select>`
@@ -2146,39 +2192,32 @@ function renderInterviewStudio(c) {
         </div>
         <div class="grid-2 form-row">
           <div>
-            <label class="field-lbl" for="ip-comp">Company Name</label>
+            <label class="field-lbl">Company Name</label>
             <input class="input" id="ip-comp" placeholder="e.g., Anthropic" value="${esc(draft.company)}" />
           </div>
           <div>
-            <label class="field-lbl" for="ip-role">Role Title</label>
+            <label class="field-lbl">Role Title</label>
             <input class="input" id="ip-role" placeholder="e.g., Staff Agentic Evaluation Engineer" value="${esc(draft.role)}" />
           </div>
         </div>
         <div class="form-row">
-          <label class="field-lbl" for="ip-url">Job URL (Optional)</label>
+          <label class="field-lbl">Job URL (Optional)</label>
           <input class="input" id="ip-url" placeholder="https://..." value="${esc(draft.url)}" />
         </div>
         <div class="form-row">
-          <label class="field-lbl" for="ip-jd">Job Description / Interview Focus</label>
+          <label class="field-lbl">Job Description / Interview Focus</label>
           <textarea class="textarea" id="ip-jd" style="min-height:190px;" placeholder="Paste the job description or recruiter notes here...">${esc(draft.jd)}</textarea>
         </div>
         <button class="btn primary" id="btn-ip-generate" type="button">Generate AI Interview Cheat-Sheet</button>
       </div>
 
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Cheat sheet</div>
-            <div class="card-head-sub">Pitch, technical Q&amp;A, STAR stories and questions to ask</div>
-          </div>
-          <div class="btn-row" id="ip-export-actions"></div>
+        <div class="card-title">
+          <span>Role-Specific Interview Cheat-Sheet</span>
+          <div style="display:flex;gap:6px;" id="ip-export-actions"></div>
         </div>
-        <div id="ip-output" class="muted-text">
-          <div class="empty-state">
-            <div class="es-icon">🎤</div>
-            <div class="es-title">No cheat sheet yet</div>
-            <div class="es-hint">Generate a tailored cheat-sheet to get a 60-second elevator pitch, role-specific technical &amp; architecture Q&amp;As, STAR behavioral stories backed by your real metrics, and high-signal questions to ask your interviewer.</div>
-          </div>
+        <div id="ip-output" style="font-size:13px;color:var(--jf-muted);">
+          Generate a tailored cheat-sheet to get a 60-second elevator pitch, role-specific technical &amp; architecture Q&amp;As, STAR behavioral stories backed by your real metrics, and high-signal questions to ask your interviewer.
         </div>
       </div>
     </div>
@@ -2206,7 +2245,8 @@ function renderInterviewStudio(c) {
       <button type="button" class="btn sm emerald" id="ip-export-md">⬇ Export .md</button>
     `;
     act.querySelector("#ip-copy-all")?.addEventListener("click", () => {
-      copyToClipboard(mdExport, "Copied full interview cheat-sheet!");
+      navigator.clipboard.writeText(mdExport);
+      toast("Copied full interview cheat-sheet!");
     });
     act.querySelector("#ip-export-md")?.addEventListener("click", () => {
       const safeComp = String(p.company || rec.company || "Company").replace(/[^A-Za-z0-9]+/g, "_");
@@ -2214,44 +2254,44 @@ function renderInterviewStudio(c) {
     });
 
     out.innerHTML = `
-      <div class="prep-item highlight">
-        <div class="inline-split" style="margin-bottom:8px;">
-          <span class="field-lbl" style="margin:0;color:var(--brand-hover);">60-Second Tailored Elevator Pitch</span>
-          <span class="chip outline">${esc(rec.modelUsed || "gemini-3.5-flash")}</span>
+      <div class="prep-item" style="border-color:var(--jf-accent-soft);background:var(--jf-accent-soft);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <span class="field-lbl" style="margin:0;color:var(--jf-accent);">60-Second Tailored Elevator Pitch</span>
+          <span class="chip indigo">${esc(rec.modelUsed || "gemini-3.5-flash")}</span>
         </div>
-        <div class="prep-a" style="color:var(--text);">${esc(p.elevatorPitch)}</div>
+        <div style="color:var(--jf-ink);line-height:1.55;font-size:13px;">${esc(p.elevatorPitch)}</div>
       </div>
 
-      <div style="margin-top:18px;">
-        <div class="field-lbl">🧠 Technical &amp; System Design Deep-Dives (${(p.technicalQuestions || []).length})</div>
+      <div style="margin-top:14px;">
+        <div class="field-lbl">Technical &amp; System Design Deep-Dives (${(p.technicalQuestions || []).length})</div>
         ${(p.technicalQuestions || [])
           .map(
             (q, i) => `
           <div class="prep-item">
-            <div class="prep-q">Q${i + 1}. ${esc(q.question)}</div>
-            <div class="prep-a">${esc(q.keyPoints)}</div>
+            <div style="font-weight:700;color:var(--jf-ink);margin-bottom:5px;">Q${i + 1}. ${esc(q.question)}</div>
+            <div style="color:var(--jf-ink-2);font-size:12.5px;line-height:1.5;">${esc(q.keyPoints)}</div>
           </div>`
           )
           .join("")}
       </div>
 
-      <div style="margin-top:18px;">
-        <div class="field-lbl">🏆 Quantified STAR Behavioral Stories (${(p.behavioralStories || []).length})</div>
+      <div style="margin-top:14px;">
+        <div class="field-lbl">Quantified STAR Behavioral Stories (${(p.behavioralStories || []).length})</div>
         ${(p.behavioralStories || [])
           .map(
             (s) => `
           <div class="prep-item">
-            <div class="prep-q">${esc(s.competency)}</div>
-            <div class="prep-a">${esc(s.starSummary)}</div>
+            <div style="font-weight:700;color:var(--jf-ok);margin-bottom:4px;">${esc(s.competency)}</div>
+            <div style="color:var(--jf-ink-2);font-size:12.5px;line-height:1.5;">${esc(s.starSummary)}</div>
           </div>`
           )
           .join("")}
       </div>
 
-      <div style="margin-top:18px;">
-        <div class="field-lbl">💡 Questions to Ask the Interviewer</div>
+      <div style="margin-top:14px;">
+        <div class="field-lbl">Questions to Ask the Interviewer</div>
         <div class="prep-item">
-          <ul class="prep-list">
+          <ul style="padding-left:18px;color:var(--jf-ink);line-height:1.6;font-size:12.5px;">
             ${(p.questionsToAsk || []).map((q) => `<li>${esc(q)}</li>`).join("")}
           </ul>
         </div>
@@ -2279,7 +2319,7 @@ function renderInterviewStudio(c) {
   c.querySelector("#btn-ip-generate")?.addEventListener("click", async (e) => {
     const btn = e.currentTarget;
     const company = c.querySelector("#ip-comp").value.trim() || "Anthropic";
-    const title = c.querySelector("#ip-role").value.trim() || "Senior AI & Platform Engineer";
+    const title = c.querySelector("#ip-role").value.trim() || "AI & Platform Engineer";
     const url = c.querySelector("#ip-url").value.trim();
     const description = c.querySelector("#ip-jd").value.trim();
 
@@ -2310,12 +2350,11 @@ async function renderLiveJobs(c) {
         <div class="filter-search-wrap">
           <input class="filter-search-input" id="jf-q" placeholder="Search by job role, company name, skill, or city..." value="" />
         </div>
-        <button class="btn sm ${hubHideAppliedJobs ? "emerald" : "secondary"}" id="jf-toggle-fresh" type="button">Fresh Unapplied Only</button>
         <button class="btn sm secondary" id="jf-select-top5" type="button">Select Top 5 Unapplied</button>
         <button class="btn sm emerald" id="btn-jf-batch-apply" type="button" style="display:none;">Batch Auto-Apply Selected (0)</button>
         <button class="btn sm secondary" id="jf-toggle-staffing" type="button">128 Staffing Agencies</button>
         <button class="btn sm secondary" id="jf-reset" type="button" style="display:none;">↺ Reset Filters</button>
-        <button class="btn sm primary" id="jf-refresh" type="button">Pull Fresh Live Jobs</button>
+        <button class="btn sm primary" id="jf-refresh" type="button">↻ Pull Live Jobs</button>
       </div>
 
       <div class="filter-grid-8">
@@ -2348,17 +2387,11 @@ async function renderLiveJobs(c) {
           <label class="filter-lbl" for="jf-platform">Platform / ATS</label>
           <select class="filter-select-clean" id="jf-platform">
             <option value="ALL">All Platforms</option>
-            <option value="Workday">Workday</option>
-            <option value="LinkedIn">LinkedIn</option>
-            <option value="Dice">Dice</option>
-            <option value="Staffing">Staffing Agencies (128)</option>
-            <option value="Microsoft">Microsoft Careers</option>
             <option value="Greenhouse">Greenhouse</option>
             <option value="Ashby">Ashby</option>
             <option value="Lever">Lever</option>
             <option value="SmartRecruiters">SmartRecruiters</option>
-            <option value="Indeed">Indeed / iCIMS</option>
-            <option value="BuiltIn">BuiltIn / Wellfound</option>
+            <option value="Workday">Workday</option>
           </select>
         </div>
 
@@ -2379,10 +2412,9 @@ async function renderLiveJobs(c) {
           <label class="filter-lbl" for="jf-sponsorship">Visa / H-1B</label>
           <select class="filter-select-clean" id="jf-sponsorship">
             <option value="ALL">All Roles</option>
-            <option value="H-1B Sponsor">H-1B &amp; Visa Sponsors</option>
-            <option value="H-1B Transfer">H-1B Transfer &amp; Cap</option>
-            <option value="STEM OPT">F-1 OPT / STEM OPT</option>
-            <option value="W2 / C2C">W2 / C2C Sponsor</option>
+            <option value="H-1B Sponsor">Not ruled out for visa holders</option>
+            <option value="sponsors">Posting says it sponsors</option>
+            <option value="unknown">Sponsorship not mentioned</option>
           </select>
         </div>
 
@@ -2425,25 +2457,19 @@ async function renderLiveJobs(c) {
       <div class="active-filters-bar" id="jf-active-chips"></div>
     </div>
 
-    <div id="jf-staffing-drawer" class="card" style="display:none;">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Staffing agencies</div>
-          <div class="card-head-sub">Career portals for all ${STAFFING_AGENCIES_DIRECTORY.length} agencies that support H-1B, OPT/STEM OPT, W2 &amp; C2C</div>
+    <div id="jf-staffing-drawer" class="card" style="display:none;margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
+        <div>
+          <div style="font-weight:700;font-size:15px;color:var(--jf-ink);">128 Staffing Agencies Directory</div>
+          <div style="font-size:12px;color:var(--jf-muted);">Direct career portals across all ${STAFFING_AGENCIES_DIRECTORY.length} staffing agencies supporting H-1B, OPT/STEM OPT, W2 &amp; C2C</div>
         </div>
-        <div style="flex:0 1 320px;min-width:220px;">
-          <input class="filter-search-input" id="jf-staffing-search" placeholder="Search 128 agencies (e.g., TEKsystems, Insight Global, Kforce)..." value="" />
-        </div>
+        <input class="filter-search-input" id="jf-staffing-search" placeholder="Search 128 agencies (e.g., TEKsystems, Insight Global, Kforce)..." style="max-width:300px;" value="" />
       </div>
-      <div id="jf-staffing-grid" class="job-feed-grid" style="max-height:380px;overflow-y:auto;padding:2px 4px 2px 2px;"></div>
+      <div id="jf-staffing-grid" class="job-feed-grid" style="max-height:360px;overflow-y:auto;padding-right:4px;"></div>
     </div>
 
     <div id="jf-grid-wrap">
-      <div class="empty-state">
-        <div class="es-icon">⏳</div>
-        <div class="es-title">Loading live roles…</div>
-        <div class="es-hint">Pulling live roles across Workday, LinkedIn, Dice, Staffing Agencies, Greenhouse, Ashby &amp; Lever...</div>
-      </div>
+      <div class="card">Pulling live roles across Workday, LinkedIn, Dice, Staffing Agencies, Greenhouse, Ashby &amp; Lever...</div>
     </div>
   `;
 
@@ -2464,17 +2490,15 @@ async function renderLiveJobs(c) {
     grid.innerHTML = list
       .map(
         (a) => `
-        <div class="job-card" style="padding:14px;gap:10px;">
-          <div>
-            <div class="inline-split" style="margin-bottom:4px;flex-wrap:nowrap;">
-              <span class="cell-title" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.name)}</span>
-              <span class="chip">${esc(a.portalType)}</span>
-            </div>
-            <div class="cell-meta" style="margin:0;">H-1B · STEM OPT · W2 / C2C</div>
+        <div class="job-card" style="padding:11px 13px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <span style="font-weight:700;color:var(--jf-ink);font-size:13.5px;">${esc(a.name)}</span>
+            <span class="chip indigo" style="font-size:10.5px;">${esc(a.portalType)}</span>
           </div>
-          <div class="btn-row" style="flex-wrap:nowrap;">
+          <div style="font-size:11px;color:var(--jf-ok);font-weight:600;margin-bottom:6px;">H-1B • STEM OPT • W2 / C2C</div>
+          <div style="display:flex;gap:6px;">
             <button class="btn sm emerald jf-filter-agency" data-agency="${esc(a.name)}" style="flex:1;">Filter Jobs</button>
-            <a class="btn sm secondary" href="${esc(a.url)}" target="_blank" style="flex:1;">Open Portal ↗</a>
+            <a class="btn sm primary" href="${esc(a.url)}" target="_blank" style="flex:1;text-align:center;">Open Portal ↗</a>
           </div>
         </div>`
       )
@@ -2553,49 +2577,41 @@ async function renderLiveJobs(c) {
   const renderJobCardsGrid = () => {
     const wrap = c.querySelector("#jf-grid-wrap");
     if (!wrap) return;
+    if (cachedLiveJobs.length === 0) {
+      const reasons = lastJobQueryInfo.emptyReasons.filter((item) => item.wouldShow > 0).slice(0, 3);
+      wrap.innerHTML = `<div class="card empty-filters" role="status"><h3>No jobs match all ${lastJobQueryInfo.emptyReasons.length} filters</h3><p>${lastJobQueryInfo.total} live jobs are loaded.${reasons.length ? " Removing one filter would help:" : " Reset filters to see them."}</p><div class="empty-filter-actions">${reasons.map((item) => `<button type="button" class="btn sm secondary jf-drop-filter" data-filter="${esc(item.key)}">Remove ${esc(item.label)} · show ${item.wouldShow}</button>`).join("")}</div></div>`;
+      const ids = { platform: "#jf-platform", maxHoursAgo: "#jf-recency", sponsorship: "#jf-sponsorship", roleType: "#jf-role-type", experienceRange: "#jf-exp", workMode: "#jf-work-mode", location: "#jf-location", degreeLevel: "#jf-degree", query: "#jf-q" };
+      wrap.querySelectorAll(".jf-drop-filter").forEach((btn) => btn.addEventListener("click", () => {
+        const input = c.querySelector(ids[btn.dataset.filter]);
+        if (!input) return;
+        input.value = btn.dataset.filter === "maxHoursAgo" ? "0" : btn.dataset.filter === "query" ? "" : "ALL";
+        input.dispatchEvent(new Event(btn.dataset.filter === "query" ? "input" : "change"));
+      }));
+      return;
+    }
+
     const apps = STATE?.applications || [];
     const dupGuardOn = STATE?.settings?.duplicateApplyGuard !== false;
-    const indexedAll = cachedLiveJobs.map((j, idx) => ({ j, idx, ts: getJobTrackState(j, apps) }));
-    const indexedVisible = indexedAll.filter(({ ts }) => !hubHideAppliedJobs || (!ts.isSubmitted && !ts.isStarted));
-    const hiddenAppliedCount = Math.max(0, indexedAll.length - indexedVisible.length);
-    const liveRolesCount = cachedLiveJobs.filter((j) => j.isLiveFetched).length;
-    const liveBoardsCount = new Set(cachedLiveJobs.filter((j) => j.isLiveFetched).map((j) => j.liveSource || j.ats)).size;
-
-    const freshToggleBtn = c.querySelector("#jf-toggle-fresh");
-    if (freshToggleBtn) {
-      freshToggleBtn.classList.toggle("emerald", Boolean(hubHideAppliedJobs));
-      freshToggleBtn.classList.toggle("secondary", !hubHideAppliedJobs);
-      freshToggleBtn.textContent = hubHideAppliedJobs
-        ? `Fresh Unapplied Only (${indexedVisible.length})`
-        : `Showing All incl. Applied (${indexedAll.length})`;
-    }
-
-    if (cachedLiveJobs.length === 0) {
-      wrap.innerHTML = `<div class="empty-state">
-        <div class="es-icon">🔍</div>
-        <div class="es-title">No roles match these filters</div>
-        <div class="es-hint">No matching roles found for this filter combination. Click <strong>Reset Filters</strong> to show all live jobs.</div>
-      </div>`;
-      return;
-    }
-
-    if (indexedVisible.length === 0) {
-      wrap.innerHTML = `<div class="empty-state">
-        <div class="es-icon">🎉</div>
-        <div class="es-title">You've applied to everything here</div>
-        <div class="es-hint">All matching roles in this view have been applied to! Click <strong>Pull Fresh Live Jobs</strong> or toggle <strong>Showing All</strong> above.</div>
-      </div>`;
-      return;
-    }
+    const hiddenApplied = [];
+    const visibleJobs = cachedLiveJobs.filter((j) => {
+      const ts = getJobTrackState(j, apps);
+      if (ts.isSubmitted) {
+        hiddenApplied.push(j);
+        return false;
+      }
+      return true;
+    });
 
     wrap.innerHTML = `
-      <div class="results-bar">
-        <span>Showing <strong>${indexedVisible.length}</strong> ${hubHideAppliedJobs ? "fresh unapplied" : "total"} roles${hiddenAppliedCount > 0 ? ` <span style="color:var(--success);font-weight:600;">(${hiddenAppliedCount} applied hidden — in Tracker)</span>` : ""} · Click <strong>⚡ Apply</strong> to start auto-applying</span>
-        <span class="live-sync">Live Feed Synced (${liveRolesCount > 0 ? `${liveRolesCount} live across ${liveBoardsCount} boards` : "Multi-Platform Ready"})</span>
+      <div style="margin-bottom:12px;font-size:13px;color:var(--jf-ink-2);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <span>Showing <strong style="color:var(--jf-ink);">${visibleJobs.length}</strong> live roles${hiddenApplied.length ? ` (${hiddenApplied.length} applied hidden)` : ""} • Click <strong>Apply</strong> to start auto-applying &amp; immediately track in <strong>Tracker</strong></span>
+        <span style="font-size:11.5px;color:var(--jf-ok);font-weight:700;">● Multi-Platform Live Feed Synced</span>
       </div>
       <div class="job-feed-grid">
-        ${indexedVisible
-          .map(({ j, idx, ts }) => {
+        ${cachedLiveJobs
+          .map((j, idx) => {
+            const ts = getJobTrackState(j, apps);
+            if (ts.isSubmitted) return "";
             const detailOpen = expandedJobDetailUrls.has(j.url);
             const isStartedOrDone = ts.isStarted || (ts.isSubmitted && dupGuardOn);
             const applyBtnClass = ts.isStarted
@@ -2607,57 +2623,57 @@ async function renderLiveJobs(c) {
               ? "✓ Application Started"
               : ts.isSubmitted && dupGuardOn
               ? "✓ Submitted"
-              : "⚡ Apply";
+              : "Apply";
 
             return `
           <div class="job-card ${ts.isSkipped ? "passed-card" : ""} ${selectedJobIndexes.has(idx) ? "selected-card" : ""}" data-hub-job-card="true" data-card-idx="${idx}">
             <div>
-              <!-- Header: batch checkbox, company, ATS, live, match score -->
-              <div class="job-card-top">
-                <label class="job-card-company">
-                  <input type="checkbox" class="jf-batch-chk" data-idx="${idx}" ${selectedJobIndexes.has(idx) ? "checked" : ""} aria-label="Select ${esc(j.company)} for batch apply" />
-                  <span class="job-card-company-name">${esc(j.company)}</span>
-                  <span class="chip">${esc(j.ats)}</span>
-                  ${j.isLiveFetched ? `<span class="chip sky chip-live">Live</span>` : ""}
+              <!-- Top Header: Batch Checkbox + Company Name + ATS + Match Score -->
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;gap:6px;flex-wrap:wrap;">
+                <label style="display:inline-flex;align-items:center;gap:7px;cursor:pointer;">
+                  <input type="checkbox" class="jf-batch-chk" data-idx="${idx}" ${selectedJobIndexes.has(idx) ? "checked" : ""} style="accent-color:var(--jf-accent);width:14px;height:14px;cursor:pointer;" />
+                  <span style="font-weight: 680;font-size:13.5px;color:var(--jf-ink);">${esc(j.company)}</span>
+                  <span class="chip indigo" style="font-size:10.5px;">${esc(j.ats)}</span>
+                  ${j.isLiveFetched ? `<span class="chip green" style="font-size:10.5px;">🟢 Live</span>` : ""}
                 </label>
-                <div class="btn-row" style="gap:4px;">
-                  ${ts.isSkipped ? `<span class="chip">Skipped</span>` : ""}
-                  <span class="chip green">${j.matchScore}% match</span>
+                <div style="display:flex;gap:4px;align-items:center;">
+                  ${ts.isSkipped ? `<span class="chip slate">Skipped</span>` : ""}
+                  ${matchChip(j)}
                 </div>
               </div>
 
-              <div class="job-card-title">${esc(j.title)}</div>
+              <!-- Prominent Job Role Title -->
+              <div style="font-weight: 680;font-size:15.5px;color:var(--jf-ink);margin-bottom:6px;line-height:1.32;">${esc(j.title)}</div>
 
-              <!-- Location, degree level, compensation -->
-              <div class="job-card-meta">
-                <span class="mi mi-loc">${esc(j.location || "United States")}</span>
-                <span class="mi mi-edu">${esc(j.degreeLevel || "Bachelor's")}+</span>
+              <!-- Location + Degree Level + Compensation -->
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--jf-ink-2);margin-bottom:9px;font-weight:500;">
+                <span>${esc(j.location || "Location not listed")}</span>
                 ${
                   j.compensation || j.salaryDisplay
-                    ? `<span class="mi mi-pay salary">${esc(j.compensation || j.salaryDisplay)}</span>`
+                    ? `<span>•</span><span style="color:var(--jf-ok);font-weight:700;">${esc(j.compensation || j.salaryDisplay)}</span>`
                     : ""
                 }
               </div>
 
-              <!-- Attributes (neutral) -->
-              <div class="chip-wrap">
-                <span class="chip outline mi mi-time">${esc(j.postedLabel || "Recent")}</span>
-                <span class="chip outline">${esc(j.roleType || "Full-Time")}</span>
-                <span class="chip outline">${esc(j.experienceLabel || `${j.experienceRange || "2-3"} Yrs`)}</span>
-                <span class="chip outline">${esc(j.workMode || "Hybrid")}</span>
-                ${j.h1bSponsor ? `<span class="chip outline">${esc(j.sponsorshipType || "H-1B Sponsor")}</span>` : ""}
+              <!-- Attribute Badges -->
+              <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:4px;">
+                <span class="chip sky" style="font-size:10.5px;">${esc(j.postedLabel || "Date unavailable")}</span>
+                <span class="chip indigo" style="font-size:10.5px;">${esc(j.roleType || "Type not listed")}</span>
+                <span class="chip amber" style="font-size:10.5px;">${esc(j.experienceLabel || "Experience not listed")}</span>
+                <span class="chip slate" style="font-size:10.5px;">${esc(j.workMode || "Work mode not listed")}</span>
+                ${sponsorshipChip(j)}
               </div>
 
-              <!-- Expandable details -->
+              <!-- Expandable Details Drawer -->
               ${
                 detailOpen
                   ? `<div class="job-details-drawer">
-                      <div class="details-title">Role details &amp; qualifications</div>
-                      <div>${esc(
+                      <div style="font-weight:700;color:var(--jf-ink);margin-bottom:4px;">Role Details &amp; Qualifications</div>
+                      <div style="margin-bottom:8px;">${esc(
                         j.description ||
                           `${j.title} at ${j.company} (${j.location}). Degree level: ${j.degreeLevel || "Bachelor's"}+. Core stack: Python, TypeScript, Cloud Infrastructure, Distributed Systems & AI/LLM Engineering.`
                       )}</div>
-                      <div class="details-actions">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                         <a class="btn sm secondary" href="${esc(j.url)}" target="_blank">Open Posting ↗</a>
                         <button type="button" class="btn sm secondary jf-ap" data-idx="${idx}">Add to Auto Apply Queue</button>
                       </div>
@@ -2666,14 +2682,14 @@ async function renderLiveJobs(c) {
               }
             </div>
 
-            <!-- Actions: Save | Details | Pass | Apply -->
-            <div class="job-card-actions">
+            <!-- Tsenta 4-Action Footer: Save | Details | Pass | Apply -->
+            <div style="display:grid;grid-template-columns:auto auto auto 1.35fr;gap:6px;margin-top:10px;align-items:center;">
               <button type="button" class="btn sm secondary jf-save" data-idx="${idx}" title="Save to Tracker">${ts.isSaved ? "✓ Saved" : "Save"}</button>
               <button type="button" class="btn sm secondary jf-details-btn" data-idx="${idx}" title="View Role Details">${detailOpen ? "▴ Hide" : "Details"}</button>
-              <button type="button" class="btn sm secondary pass-btn jf-pass" data-idx="${idx}" title="Pass &amp; mark Skipped">✕ Pass</button>
+              <button type="button" class="btn sm secondary jf-pass" data-idx="${idx}" title="Pass &amp; mark Skipped">✕ Pass</button>
               <button type="button" class="btn sm ${applyBtnClass} jf-launch-auto" data-idx="${idx}" data-applied="${
               ts.isSubmitted ? "1" : "0"
-            }" ${isStartedOrDone ? "disabled" : ""}>${applyBtnText}</button>
+            }" ${isStartedOrDone ? "disabled" : ""} style="justify-content:center;">${applyBtnText}</button>
             </div>
           </div>`;
           })
@@ -2701,7 +2717,7 @@ async function renderLiveJobs(c) {
         const j = cachedLiveJobs[Number(b.dataset.idx)];
         if (!j) return;
         if (b.dataset.applied === "1" && STATE?.settings?.duplicateApplyGuard !== false) {
-          toast(`🛡️ Duplicate Guard: You already submitted ${j.company} (${j.title}).`);
+          toast(`Duplicate Guard: You already submitted ${j.company} (${j.title}).`);
           return;
         }
         await startJobApplicationInstant(j, b);
@@ -2767,62 +2783,40 @@ async function renderLiveJobs(c) {
       });
     });
   };
-  activeJobsGridRerender = renderJobCardsGrid;
 
   const loadJobs = async (forceRefresh = false) => {
     selectedJobIndexes.clear();
     syncBatchButton();
     syncFilterVisualState();
-    const refreshBtn = c.querySelector("#jf-refresh");
-    if (forceRefresh && refreshBtn) {
-      refreshBtn.disabled = true;
-      refreshBtn.textContent = "Pulling Live Boards...";
-    }
-    try {
-      const location = c.querySelector("#jf-location").value;
-      const degreeLevel = c.querySelector("#jf-degree").value;
-      const platform = c.querySelector("#jf-platform").value;
-      const maxHoursAgo = Number(c.querySelector("#jf-recency").value) || 0;
-      const sponsorship = c.querySelector("#jf-sponsorship").value;
-      const roleType = c.querySelector("#jf-role-type").value;
-      const experienceRange = c.querySelector("#jf-exp").value;
-      const workMode = c.querySelector("#jf-work-mode").value;
-      const query = c.querySelector("#jf-q").value.trim();
+    const location = c.querySelector("#jf-location").value;
+    const degreeLevel = c.querySelector("#jf-degree").value;
+    const platform = c.querySelector("#jf-platform").value;
+    const maxHoursAgo = Number(c.querySelector("#jf-recency").value) || 0;
+    const sponsorship = c.querySelector("#jf-sponsorship").value;
+    const roleType = c.querySelector("#jf-role-type").value;
+    const experienceRange = c.querySelector("#jf-exp").value;
+    const workMode = c.querySelector("#jf-work-mode").value;
+    const query = c.querySelector("#jf-q").value.trim();
 
-      const filterPayload = {
-        category: "ALL",
-        location,
-        degreeLevel,
-        platform,
-        maxHoursAgo,
-        sponsorship,
-        roleType,
-        experienceRange,
-        workMode,
-        query,
-        forceRefresh,
-        limit: 260
-      };
+    const filterPayload = {
+      category: "ALL",
+      location,
+      degreeLevel,
+      platform,
+      maxHoursAgo,
+      sponsorship,
+      roleType,
+      experienceRange,
+      workMode,
+      query,
+      forceRefresh,
+      limit: 140
+    };
 
-      cachedLiveJobs = await fetchLiveJobsHelper(filterPayload);
-      renderJobCardsGrid();
-      if (forceRefresh) {
-        toast("Pulled fresh live jobs across 9+ boards!");
-      }
-    } finally {
-      if (forceRefresh && refreshBtn) {
-        refreshBtn.disabled = false;
-        refreshBtn.textContent = "Pull Fresh Live Jobs";
-      }
-    }
-  };
-
-  c.querySelector("#jf-toggle-fresh")?.addEventListener("click", () => {
-    hubHideAppliedJobs = !hubHideAppliedJobs;
-    selectedJobIndexes.clear();
-    syncBatchButton();
+    cachedLiveJobs = await fetchLiveJobsHelper(filterPayload);
     renderJobCardsGrid();
-  });
+    renderSourceHealth(c);
+  };
 
   c.querySelector("#jf-select-top5")?.addEventListener("click", () => {
     const apps = STATE?.applications || [];
@@ -2844,16 +2838,14 @@ async function renderLiveJobs(c) {
     const indices = [...selectedJobIndexes];
     if (indices.length === 0) return;
     const btn = e.currentTarget;
+    const approved = await confirmBulkApply(indices.map((idx) => cachedLiveJobs[idx]).filter(Boolean));
+    if (!approved.length) return;
     btn.disabled = true;
-    btn.textContent = `✓ Starting ${indices.length} Applications...`;
-    for (const idx of indices) {
-      const j = cachedLiveJobs[idx];
-      if (!j) continue;
-      await startJobApplicationInstant(j, null);
-    }
+    btn.textContent = `Queueing ${approved.length}...`;
+    for (const j of approved) await startJobApplicationInstant(j, null);
     selectedJobIndexes.clear();
     btn.disabled = false;
-    toast(`✓ Started ${indices.length} applications — all tracked in Tracker!`);
+    toast(`Queued ${approved.length} for verification. Track them in Tracker.`);
     renderJobCardsGrid();
     syncBatchButton();
   });
@@ -2892,15 +2884,12 @@ function renderAutopilot(c) {
   c.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Autopilot runner</div>
-            <div class="card-head-sub">Works through your queue one job at a time, in background tabs</div>
-          </div>
-          <span class="chip outline">Queue · ${AUTO_APPLY_QUEUE_LEN} pending</span>
+        <div class="card-title">
+          <span>Autopilot Configuration &amp; Runner</span>
+          <span class="chip indigo">FIFO Queue: ${AUTO_APPLY_QUEUE_LEN} Pending</span>
         </div>
         <div class="form-row">
-          <label class="field-lbl" for="ap-mode">Execution Mode</label>
+          <label class="field-lbl">Execution Mode</label>
           <select class="select" id="ap-mode">
             <option value="full_auto" ${STATE.settings.autopilotMode !== "safe_review" ? "selected" : ""}>True Full Autopilot — Tailor PDF, Autofill &amp; Click Submit Automatically (Default)</option>
             <option value="safe_review" ${STATE.settings.autopilotMode === "safe_review" ? "selected" : ""}>Safe Review Mode — Tailor PDF, Autofill 100% &amp; Pause Before Final Submit</option>
@@ -2908,31 +2897,26 @@ function renderAutopilot(c) {
         </div>
         <div class="grid-2 form-row">
           <div>
-            <label class="field-lbl" for="ap-interval">Recurring Schedule</label>
+            <label class="field-lbl">Recurring Schedule</label>
             <select class="select" id="ap-interval">
               <option value="30">Every 30 Minutes</option>
               <option value="60" selected>Every 60 Minutes</option>
               <option value="240">Every 4 Hours</option>
             </select>
           </div>
-          <div style="display:flex;align-items:flex-end;">
+          <div style="display:flex;align-items:flex-end;gap:8px;">
             <button class="btn secondary" id="ap-sched-btn" style="width:100%;">Enable Schedule</button>
           </div>
         </div>
-        <div class="btn-row divider-top">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <button class="btn primary" id="ap-run-now">▶ Run Queued Jobs Now (${queue.filter((q) => q.status === "Queued").length})</button>
           <button class="btn secondary" id="ap-seed-sandbox">+ Queue Local Sandbox Test</button>
-          <button class="btn danger" id="ap-stop" style="margin-left:auto;">■ Stop</button>
+          <button class="btn danger" id="ap-stop">■ Stop</button>
         </div>
       </div>
 
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Add jobs to the queue</div>
-            <div class="card-head-sub">Paste one link, or many at once</div>
-          </div>
-        </div>
+        <div class="card-title">+ Enqueue Single or Bulk Career Portal URLs</div>
         <div class="grid-2 form-row">
           <input class="input" id="ap-comp" placeholder="Company Name" />
           <input class="input" id="ap-title" placeholder="Role Title" />
@@ -2941,56 +2925,44 @@ function renderAutopilot(c) {
           <input class="input" id="ap-url" placeholder="https://boards.greenhouse.io/..." />
           <button class="btn secondary" id="ap-add-url" style="white-space:nowrap;">+ Enqueue URL</button>
         </div>
-        <div class="form-row" style="margin-bottom:10px;">
-          <label class="field-lbl" for="ap-bulk-urls">Bulk Paste Multiple Job URLs (1 per line)</label>
-          <textarea class="textarea mono" id="ap-bulk-urls" style="min-height:84px;font-size:12.5px;" placeholder="https://nvidia.wd5.myworkdayjobs.com/...\nhttps://job-boards.greenhouse.io/anthropic/..."></textarea>
+        <div class="form-row" style="margin-bottom:8px;">
+          <label class="field-lbl">Bulk Paste Multiple Job URLs (1 per line)</label>
+          <textarea class="textarea" id="ap-bulk-urls" style="min-height:76px;font-size:12px;" placeholder="https://nvidia.wd5.myworkdayjobs.com/...\nhttps://job-boards.greenhouse.io/anthropic/..."></textarea>
         </div>
-        <button class="btn emerald" id="ap-add-bulk-btn" type="button">+ Enqueue All Pasted URLs</button>
+        <button class="btn emerald sm" id="ap-add-bulk-btn" type="button">+ Enqueue All Pasted URLs</button>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Queue <span class="chip outline" style="margin-left:4px;">${queue.length}</span></div>
-          <div class="card-head-sub">Jobs waiting to run, and ones that already ran</div>
-        </div>
+      <div class="card-title">
+        <span>Autopilot Queue (${queue.length})</span>
         <button class="btn sm secondary" id="ap-clear-done">Clear Completed</button>
       </div>
       ${
         queue.length === 0
-          ? `<div class="empty-state">
-              <div class="es-icon">📥</div>
-              <div class="es-title">Your queue is empty</div>
-              <div class="es-hint">Add roles from Browse Jobs, paste URLs above, or click "+ Queue Local Sandbox Test".</div>
-            </div>`
-          : `<div class="table-wrap"><table class="table">
+          ? `<p style="font-size:13px;color:var(--jf-muted);">Queue is empty. Add roles from "Live Jobs &amp; Batch Apply", paste URLs above, or click "+ Queue Local Sandbox Test".</p>`
+          : `<table class="table">
               <thead><tr><th>Company</th><th>Role</th><th>Status</th><th>URL</th></tr></thead>
               <tbody>
                 ${queue
                   .map(
                     (q) => `
                   <tr>
-                    <td><span class="cell-title">${esc(q.company)}</span></td>
+                    <td><strong style="color:var(--jf-ink);">${esc(q.company)}</strong></td>
                     <td>${esc(q.title)}</td>
-                    <td><span class="chip status ${q.status === "Queued" ? "amber" : "green"}">${esc(q.status)}</span></td>
-                    <td><a href="${esc(q.url)}" target="_blank" style="font-size:12.5px;font-weight:500;text-decoration:none;">${esc((q.url || "").slice(0, 70))}</a></td>
+                    <td><span class="chip ${q.status === "Queued" ? "amber" : "green"}">${esc(q.status)}</span></td>
+                    <td><a href="${esc(q.url)}" target="_blank" style="color:var(--jf-accent);font-size:12px;font-weight:600;">${esc((q.url || "").slice(0, 70))}</a></td>
                   </tr>`
                   )
                   .join("")}
               </tbody>
-            </table></div>`
+            </table>`
       }
     </div>
 
     <div class="card">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Run log</div>
-          <div class="card-head-sub">What Autopilot did, most recent last</div>
-        </div>
-      </div>
-      <div class="log-box">
+      <div class="card-title">Autopilot Execution Logs</div>
+      <div class="sub-box" style="max-height:200px;overflow-y:auto;font-family:monospace;font-size:12px;color:var(--jf-ink-2);line-height:1.6;">
         ${
           logs.length === 0
             ? "No Autopilot runs recorded yet."
@@ -3010,7 +2982,7 @@ function renderAutopilot(c) {
     toast(
       mode === "full_auto"
         ? "True Full Autopilot enabled — applications will auto-submit!"
-        : "⏸️ Safe Review Mode enabled — will pause before final submit."
+        : "Safe Review Mode enabled — will pause before final submit."
     );
   });
 
@@ -3052,7 +3024,9 @@ function renderAutopilot(c) {
       try {
         hostComp = new URL(url).hostname.replace(/^www\./, "").split(".")[0];
         hostComp = hostComp.charAt(0).toUpperCase() + hostComp.slice(1);
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("dashboard:urls", err);
+}
       const enq = await chrome.runtime.sendMessage({
         type: "ENQUEUE_AUTOPILOT",
         payload: { job: { company: hostComp, title: "AI / Software Engineer", url } }
@@ -3073,14 +3047,16 @@ function renderAutopilot(c) {
     try {
       const health = await fetch(`${companionUrl}/api/health`, { method: "GET" });
       if (health.ok) targetSandboxUrl = `${companionUrl}/sandbox/greenhouse`;
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("dashboard:urls", err);
+}
 
     await chrome.runtime.sendMessage({
       type: "ENQUEUE_AUTOPILOT",
       payload: {
         job: {
           company: "Jobify AI Sandbox",
-          title: "Senior AI Platform Engineer",
+          title: "AI Platform Engineer",
           ats: "Greenhouse",
           url: targetSandboxUrl,
           tailorFirst: false
@@ -3116,34 +3092,24 @@ function renderNetworkCopilot(c) {
   c.innerHTML = `
     <div class="grid-2">
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Find referral paths</div>
-            <div class="card-head-sub">Pick a company and role, then map warm intros or draft outreach</div>
-          </div>
-        </div>
+        <div class="card-title">Find Referral Contacts &amp; Warm Intro Paths</div>
         <div class="form-row">
-          <label class="field-lbl" for="nw-comp">Target Company</label>
+          <label class="field-lbl">Target Company</label>
           <input class="input" id="nw-comp" value="Anthropic" />
         </div>
         <div class="form-row">
-          <label class="field-lbl" for="nw-role">Target Role</label>
+          <label class="field-lbl">Target Role</label>
           <input class="input" id="nw-role" value="AI Platform Engineer" />
         </div>
-        <div class="btn-row">
+        <div style="display:flex;gap:10px;">
           <button class="btn secondary" id="nw-map-btn">Map Referral Pathways</button>
           <button class="btn primary" id="nw-ai-btn">Draft Outreach Notes</button>
         </div>
-        <div id="nw-ai-out" style="margin-top:16px;"></div>
+        <div id="nw-ai-out" style="margin-top:14px;"></div>
       </div>
 
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Search pathways</div>
-            <div class="card-head-sub">Ready-made searches that open in a new tab</div>
-          </div>
-        </div>
+        <div class="card-title">Referral Search Pathways</div>
         <div id="nw-paths"></div>
       </div>
     </div>
@@ -3152,16 +3118,16 @@ function renderNetworkCopilot(c) {
   const renderPaths = () => {
     const comp = c.querySelector("#nw-comp").value.trim();
     const role = c.querySelector("#nw-role").value.trim();
-    const paths = buildNetworkCopilotPathways(comp, role);
+    const paths = buildNetworkCopilotPathways(comp, role, STATE?.profile);
     c.querySelector("#nw-paths").innerHTML = paths
       .map(
         (p) => `
-      <a class="path-link" href="${esc(p.url)}" target="_blank">
-        <div class="path-link-head">
-          <span class="path-link-title">${esc(p.label)}</span>
-          <span class="chip">${esc(p.badge)}</span>
+      <a href="${esc(p.url)}" target="_blank" style="display:block;text-decoration:none;background:var(--jf-surface-2);border:1px solid var(--jf-line);border-radius:10px;padding:12px;margin-bottom:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="color:var(--jf-ink);font-size:13.5px;">${esc(p.label)}</strong>
+          <span class="chip indigo">${esc(p.badge)}</span>
         </div>
-        <div class="path-link-desc">${esc(p.description)}</div>
+        <div style="color:var(--jf-ink-2);font-size:12px;margin-top:4px;">${esc(p.description)}</div>
       </a>`
       )
       .join("");
@@ -3184,13 +3150,13 @@ function renderNetworkCopilot(c) {
     b.textContent = "Draft Outreach Notes";
     if (resp?.ok && resp.outreach) {
       c.querySelector("#nw-ai-out").innerHTML = `
-        <div class="sub-box" style="font-size:13px;line-height:1.6;">
+        <div class="sub-box" style="font-size:12.5px;line-height:1.55;">
           <div class="field-lbl">LinkedIn Connection Note (&lt;300 chars)</div>
-          <p style="margin-bottom:12px;color:var(--text);">${esc(resp.outreach.linkedinNote)}</p>
+          <p style="margin-bottom:10px;color:var(--jf-ink);">${esc(resp.outreach.linkedinNote)}</p>
           <div class="field-lbl">Warm Referral Follow-Up DM</div>
-          <p style="margin-bottom:12px;color:var(--text);">${esc(resp.outreach.referralDm)}</p>
+          <p style="margin-bottom:10px;color:var(--jf-ink);">${esc(resp.outreach.referralDm)}</p>
           <div class="field-lbl">Direct Recruiter Note</div>
-          <p style="color:var(--text);">${esc(resp.outreach.recruiterNote)}</p>
+          <p style="color:var(--jf-ink);">${esc(resp.outreach.recruiterNote)}</p>
         </div>
       `;
     }
@@ -3205,8 +3171,8 @@ function renderVaultAndProfile(c) {
   const resumes = Array.isArray(STATE.profile.resumes) && STATE.profile.resumes.length
     ? STATE.profile.resumes
     : [
-        { id: "one_page", name: "Raviteja_Velanati_Resume_1Page.pdf", label: "1-Page GenAI & Platform Standard Resume" },
-        { id: "master", name: "Raviteja_Velanati_Master_Resume.pdf", label: "2-Page Master Technical Resume" }
+        { id: "one_page", name: "standard_resume_1page.pdf", label: "1-Page GenAI & Platform Standard Resume" },
+        { id: "master", name: "standard_resume_master.pdf", label: "2-Page Master Technical Resume" }
       ];
   const activeResId = set.defaultResumeVariant || "one_page";
   const domainPasswords = Object.entries(creds.domainPasswords || {});
@@ -3215,14 +3181,14 @@ function renderVaultAndProfile(c) {
 
   c.innerHTML = `
     <!-- 1. MY STANDARD RESUME CARD -->
-    <div class="card" id="profile-standard-resume-card">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Standard résumé</div>
-          <div class="card-head-sub">Attached (or used as the base for AI tailoring) whenever you click Apply on any job portal</div>
+    <div class="card" id="profile-standard-resume-card" style="border-color:var(--jf-ok-soft);background:var(--jf-ok-soft);">
+      <div class="card-title" style="flex-wrap:wrap;gap:10px;">
+        <div>
+          <div style="font-size:16px;font-weight: 680;color:var(--jf-ink);">My Standard Resume &amp; Default PDF Attachment</div>
+          <div style="font-size:12px;color:var(--jf-ink-2);font-weight:500;">Automatically attached (or used as the base for 1-page AI tailoring) whenever you click Apply on any job portal</div>
         </div>
-        <div class="card-head-actions">
-          <select class="select select-sm" id="vc-def-res" style="width:250px;" aria-label="Default résumé">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+          <select class="select" id="vc-def-res" style="width:240px;font-size:12.5px;padding:7px 10px;">
             ${resumes
               .map(
                 (r) =>
@@ -3231,7 +3197,7 @@ function renderVaultAndProfile(c) {
               .join("")}
           </select>
           <label class="btn sm emerald" style="cursor:pointer;">
-            📤 Upload Standard Resume PDF
+            Upload Standard Resume PDF
             <input type="file" id="vc-upload-pdf" accept="application/pdf" style="display:none;" />
           </label>
         </div>
@@ -3243,12 +3209,12 @@ function renderVaultAndProfile(c) {
             const isDef = activeResId === r.id;
             return `
             <div class="resume-file-card ${isDef ? "is-default" : ""}" data-resume-card-id="${esc(r.id)}">
-              <div style="min-width:0;">
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:2px;">
-                  <span class="resume-file-name">${esc(r.label || r.name)}</span>
-                  ${isDef ? `<span class="chip green">★ Active Standard Resume</span>` : `<span class="chip">Available</span>`}
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px;">
+                  <strong style="font-size:13.5px;color:var(--jf-ink);">${esc(r.label || r.name)}</strong>
+                  ${isDef ? `<span class="chip green">Active Standard Resume</span>` : `<span class="chip slate">Available</span>`}
                 </div>
-                <div class="resume-file-path">${esc(r.name)}</div>
+                <div style="font-size:11.5px;color:var(--jf-muted);font-family:monospace;">${esc(r.name)}</div>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 <button type="button" class="btn sm secondary pf-preview-res" data-res-id="${esc(r.id)}">Preview</button>
@@ -3266,17 +3232,14 @@ function renderVaultAndProfile(c) {
     </div>
 
     <!-- 2. COMPLETE CANDIDATE PROFILE + PORTAL VAULT -->
-    <div class="grid-2 grid-top">
+    <div class="grid-2">
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Candidate profile</div>
-            <div class="card-head-sub">Contact details, work authorization and screening answers used to fill every form</div>
-          </div>
-          <span class="chip outline">Auto-filled everywhere</span>
+        <div class="card-title">
+          <span>Complete Candidate Profile, Work Auth &amp; Workday Yes/No Defaults</span>
+          <span class="chip indigo">Auto-Filled Everywhere</span>
         </div>
 
-        <div class="section-label first"><span class="num">1</span>Identity, contact &amp; address</div>
+        <div style="font-size:12px;font-weight: 680;color:var(--jf-accent);text-transform:uppercase;letter-spacing:0.4px;margin-bottom:8px;">1. Identity, Contact &amp; Address</div>
         <div class="grid-3 form-row">
           <div><label class="field-lbl">First Name</label><input class="input" id="pf-fname" value="${esc(p.firstName)}" /></div>
           <div><label class="field-lbl">Middle Name</label><input class="input" id="pf-mname" value="${esc(p.middleName || "")}" placeholder="Optional" /></div>
@@ -3292,7 +3255,7 @@ function renderVaultAndProfile(c) {
         </div>
         <div class="form-row">
           <label class="field-lbl">Street Address</label>
-          <input class="input" id="pf-street" value="${esc(p.streetAddress || "")}" placeholder="39861 Potrero Dr" />
+          <input class="input" id="pf-street" value="${esc(p.streetAddress || "")}" placeholder="Street address" />
         </div>
         <div class="grid-2 form-row">
           <div class="grid-2" style="gap:8px;">
@@ -3310,13 +3273,13 @@ function renderVaultAndProfile(c) {
           <div><label class="field-lbl">Portfolio Website</label><input class="input" id="pf-port" value="${esc(p.portfolio || "")}" /></div>
         </div>
 
-        <div class="section-label"><span class="num">2</span>Role, degree, summary &amp; skills</div>
+        <div style="font-size:12px;font-weight: 680;color:var(--jf-accent);text-transform:uppercase;letter-spacing:0.4px;margin:14px 0 8px;">2. Role, Degree, Summary &amp; Skills</div>
         <div class="grid-2 form-row">
           <div><label class="field-lbl">Current Title</label><input class="input" id="pf-cur-title" value="${esc(p.currentTitle || "")}" /></div>
           <div><label class="field-lbl">Current Company</label><input class="input" id="pf-cur-comp" value="${esc(p.currentCompany || "")}" /></div>
         </div>
         <div class="grid-3 form-row">
-          <div><label class="field-lbl">Years of Experience</label><input class="input" id="pf-yoe" value="${esc(p.yearsOfExperience || "3.5")}" /></div>
+          <div><label class="field-lbl">Years of Experience</label><input class="input" id="pf-yoe" value="${esc(p.yearsOfExperience || "3")}" /></div>
           <div>
             <label class="field-lbl">Highest Degree Level</label>
             <select class="select" id="pf-degree">
@@ -3342,18 +3305,18 @@ function renderVaultAndProfile(c) {
         ${
           eduList.length
             ? `<div class="sub-box form-row" style="padding:10px 12px;font-size:12px;">
-                <div style="font-weight:700;color:#0f172a;margin-bottom:4px;">🎓 Verified Education History (${eduList.length})</div>
+                <div style="font-weight:700;color:var(--jf-ink);margin-bottom:4px;">Verified Education History (${eduList.length})</div>
                 ${eduList
                   .map(
                     (ed) =>
-                      `<div style="color:#475569;">• <strong>${esc(ed.degree)} in ${esc(ed.fieldOfStudy || ed.major || "Computer Science")}</strong> — ${esc(ed.school)} (${esc(ed.gpa ? `GPA ${ed.gpa}` : ed.endDate || "")})</div>`
+                      `<div style="color:var(--jf-ink-2);">• <strong>${esc(ed.degree)} in ${esc(ed.fieldOfStudy || ed.major || "Computer Science")}</strong> — ${esc(ed.school)} (${esc(ed.gpa ? `GPA ${ed.gpa}` : ed.endDate || "")})</div>`
                   )
                   .join("")}
               </div>`
             : ""
         }
 
-        <div class="section-label"><span class="num">3</span>Work authorization &amp; compensation</div>
+        <div style="font-size:12px;font-weight: 680;color:var(--jf-accent);text-transform:uppercase;letter-spacing:0.4px;margin:14px 0 8px;">3. Work Authorization &amp; Compensation</div>
         <div class="grid-3 form-row">
           <div>
             <label class="field-lbl">Authorized to Work in US?</label>
@@ -3391,7 +3354,7 @@ function renderVaultAndProfile(c) {
           <div><label class="field-lbl">Target Hourly Rate ($/hr)</label><input class="input" type="number" id="pf-hourly" value="${esc(eeo.desiredHourlyTarget || 55)}" /></div>
         </div>
 
-        <div class="section-label"><span class="num">4</span>Workday &amp; ATS yes/no screening answers</div>
+        <div style="font-size:12px;font-weight: 680;color:var(--jf-ok);text-transform:uppercase;letter-spacing:0.4px;margin:14px 0 8px;">4. Workday &amp; ATS Automatic Yes/No Screening Answers</div>
         <div class="grid-3 form-row">
           <div>
             <label class="field-lbl">At Least 18 Years Old?</label>
@@ -3403,8 +3366,9 @@ function renderVaultAndProfile(c) {
           <div>
             <label class="field-lbl">Background Check Consent?</label>
             <select class="select" id="pf-yn-bg">
-              <option value="Yes" ${eeo.backgroundCheckConsent !== "No" ? "selected" : ""}>Yes</option>
-              <option value="No" ${eeo.backgroundCheckConsent === "No" ? "selected" : ""}>No</option>
+              <option value="" ${!eeo.backgroundCheckConfirmed || !eeo.backgroundCheckConsent ? "selected" : ""}>Not confirmed (Hold)</option>
+              <option value="Yes" ${eeo.backgroundCheckConfirmed && eeo.backgroundCheckConsent === "Yes" ? "selected" : ""}>Yes</option>
+              <option value="No" ${eeo.backgroundCheckConfirmed && eeo.backgroundCheckConsent === "No" ? "selected" : ""}>No</option>
             </select>
           </div>
           <div>
@@ -3439,7 +3403,7 @@ function renderVaultAndProfile(c) {
           </div>
         </div>
 
-        <div class="section-label"><span class="num">5</span>Voluntary EEO self-identification</div>
+        <div style="font-size:12px;font-weight: 680;color:var(--jf-accent);text-transform:uppercase;letter-spacing:0.4px;margin:14px 0 8px;">5. Voluntary EEO Self-Identification</div>
         <div class="grid-2 form-row">
           <div><label class="field-lbl">Gender</label><input class="input" id="pf-eeo-gender" value="${esc(eeo.gender || "Male")}" /></div>
           <div><label class="field-lbl">Race / Ethnicity</label><input class="input" id="pf-eeo-race" value="${esc(eeo.raceEthnicity || "Asian")}" /></div>
@@ -3449,64 +3413,65 @@ function renderVaultAndProfile(c) {
           <div><label class="field-lbl">Disability Status</label><input class="input" id="pf-eeo-dis" value="${esc(eeo.disabilityStatus || "No, I do not have a disability")}" /></div>
         </div>
 
-        <button class="btn emerald" id="pf-save-btn" style="width:100%;margin-top:4px;">Save All Candidate Profile &amp; Workday Defaults</button>
+        <button class="btn emerald" id="pf-save-btn" style="width:100%;justify-content:center;">Save All Candidate Profile &amp; Workday Defaults</button>
       </div>
 
       <div class="card">
-        <div class="card-head">
-          <div class="card-head-main">
-            <div class="card-head-title">Portal logins &amp; automation</div>
-            <div class="card-head-sub">Credentials and switches Jobify uses while applying for you</div>
-          </div>
+        <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
+          <span>Portal login and automation settings</span>
           <button class="btn sm secondary" id="vc-toggle-secrets" type="button">Show Secrets</button>
         </div>
         <div class="form-row">
-          <label class="field-lbl" for="vc-email">Portal Signup / Login Email (Workday, iCIMS, Oracle, SAP, SmartRecruiters)</label>
+          <label class="field-lbl">Portal Signup / Login Email (Workday, iCIMS, Oracle, SAP, SmartRecruiters)</label>
           <input class="input" id="vc-email" value="${esc(creds.portalEmail)}" />
         </div>
         <div class="grid-2 form-row">
           <div>
-            <label class="field-lbl" for="vc-pass">Portal Account Password</label>
+            <label class="field-lbl">Portal Account Password</label>
             <input class="input" type="password" id="vc-pass" value="${esc(creds.portalPassword)}" autocomplete="off" />
           </div>
           <div>
-            <label class="field-lbl" for="vc-app-pass">Gmail App Password (Optional)</label>
+            <label class="field-lbl">Gmail App Password (Optional — Chrome Gmail OTP Also Active)</label>
             <input class="input" type="password" id="vc-app-pass" value="${esc(creds.gmailAppPassword)}" autocomplete="off" />
           </div>
         </div>
         <div class="form-row">
-          <label class="field-lbl" for="vc-api-key">Gemini API Key</label>
+          <label class="field-lbl">Gemini API Key</label>
           <input class="input" type="password" id="vc-api-key" value="${esc(set.geminiApiKey)}" autocomplete="off" />
-          <div style="display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
             <button type="button" class="btn sm secondary" id="vc-test-key">Test Key</button>
-            <span id="vc-key-status" style="font-size:12px;">${geminiKeyStatusHtml(STATE.geminiKeyHealth)}</span>
+            <span id="vc-key-status" style="font-size:11.5px;">${geminiKeyStatusHtml(STATE.geminiKeyHealth)}</span>
           </div>
         </div>
         <div class="form-row" style="display:grid;gap:8px;">
           <label class="toggle-row">
-            <span>🎯 <strong>Auto-Submit Applications When Ready</strong> (click final Submit automatically)</span>
-            <input type="checkbox" id="vc-auto-sub" ${set.autoSubmitEnabled !== false ? "checked" : ""} />
+            <span style="font-size:12.5px;color:var(--jf-ink);"><strong>Dry-Run Tailoring Mode</strong> (prepare verified resume &amp; answers, hold before final submit)</span>
+            <input type="checkbox" id="vc-dry-run" ${set.tailoringDryRun !== false ? "checked" : ""} style="accent-color:var(--jf-warn);width:16px;height:16px;cursor:pointer;" />
           </label>
           <label class="toggle-row">
-            <span>🤖 <strong>Hands-Free Career Portal Auto-Pilot</strong> (auto-run when opening ATS application forms)</span>
-            <input type="checkbox" id="vc-hands-free" ${set.handsFreePortalAutoApply === true ? "checked" : ""} />
+            <span style="font-size:12.5px;color:var(--jf-ink);"><strong>Auto-Submit Applications When Ready</strong> (click final Submit automatically when Dry-Run is OFF)</span>
+            <input type="checkbox" id="vc-auto-sub" ${set.autoSubmitEnabled !== false ? "checked" : ""} style="accent-color:var(--jf-ok);width:16px;height:16px;cursor:pointer;" />
           </label>
           <label class="toggle-row">
-            <span>🛡️ <strong>Duplicate-Application Guard</strong> (badge &amp; block accidental double-apply)</span>
-            <input type="checkbox" id="vc-dup-guard" ${set.duplicateApplyGuard !== false ? "checked" : ""} />
+            <span style="font-size:12.5px;color:var(--jf-ink);"><strong>Hands-Free Career Portal Auto-Pilot</strong> (auto-run when opening ATS application forms)</span>
+            <input type="checkbox" id="vc-hands-free" ${set.handsFreePortalAutoApply === true ? "checked" : ""} style="accent-color:var(--jf-accent);width:16px;height:16px;cursor:pointer;" />
+          </label>
+          <label class="toggle-row">
+            <span style="font-size:12.5px;color:var(--jf-ink);"><strong>Duplicate-Application Guard</strong> (badge &amp; block accidental double-apply)</span>
+            <input type="checkbox" id="vc-dup-guard" ${set.duplicateApplyGuard !== false ? "checked" : ""} style="accent-color:var(--jf-ok);width:16px;height:16px;cursor:pointer;" />
           </label>
         </div>
-        <div class="btn-row">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <button class="btn primary" id="vc-save-btn">Save Vault &amp; API Settings</button>
           <button class="btn secondary" id="vc-test-imap">Test Gmail OTP Reader</button>
         </div>
 
-        <div class="divider-top inline-split">
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--jf-line);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
           <div>
-            <div class="cell-title">Backup &amp; restore</div>
-            <div class="cell-meta" style="margin:2px 0 0;">Export or restore profile, applications, tailored resumes, interview preps &amp; saved answers (.json)</div>
+            <div style="font-size:13px;font-weight:700;color:var(--jf-ink);">Full Vault Backup &amp; Restore (.json)</div>
+            <div style="font-size:11.5px;color:var(--jf-muted);">Export or restore profile, applications, tailored resumes, interview preps &amp; saved answers</div>
           </div>
-          <div class="btn-row">
+          <div style="display:flex;gap:8px;">
             <button type="button" class="btn sm secondary" id="btn-export-backup">Export Backup</button>
             <button type="button" class="btn sm secondary" id="btn-import-backup">Import Backup</button>
             <input type="file" id="file-import-backup" accept="application/json,.json" style="display:none;" />
@@ -3515,14 +3480,14 @@ function renderVaultAndProfile(c) {
 
         ${
           domainPasswords.length > 0
-            ? `<div class="divider-top">
-                <div class="field-lbl">🔑 Auto-Upgraded Domain Passwords (${domainPasswords.length})</div>
+            ? `<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--jf-line);">
+                <div class="field-lbl">Auto-Upgraded Domain Passwords (${domainPasswords.length})</div>
                 <div style="display:grid;gap:6px;">
                   ${domainPasswords
                     .map(
                       ([dom, pw]) => `
-                    <div class="sub-box inline-split" style="padding:8px 12px;font-size:12.5px;">
-                      <span class="cell-title">${esc(dom)}</span>
+                    <div class="sub-box" style="padding:7px 10px;display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+                      <strong style="color:var(--jf-ink);">${esc(dom)}</strong>
                       <button type="button" class="btn sm secondary vc-copy-dom-pw" data-pw="${esc(pw)}">Copy Domain Password</button>
                     </div>`
                     )
@@ -3535,34 +3500,27 @@ function renderVaultAndProfile(c) {
     </div>
 
     <div class="card">
-      <div class="card-head">
-        <div class="card-head-main">
-          <div class="card-head-title">Saved answers <span class="chip outline" style="margin-left:4px;">${(STATE.savedAnswers || []).length}</span></div>
-          <div class="card-head-sub">Reusable answers for common application questions</div>
-        </div>
-      </div>
-      <div class="add-grid form-row">
+      <div class="card-title">Saved Common Answers Bank (${(STATE.savedAnswers || []).length})</div>
+      <div class="grid-3 form-row">
         <input class="input" id="sa-new-q" placeholder="Question (e.g., Why do you want to join our team?)" />
         <input class="input" id="sa-new-a" placeholder="Reusable answer..." />
         <button class="btn secondary" id="sa-add-btn">+ Save Reusable Answer</button>
       </div>
-      <div class="table-wrap">
-        <table class="table">
-          <thead><tr><th>Question</th><th>Saved Answer</th><th class="th-right">Action</th></tr></thead>
-          <tbody>
-            ${(STATE.savedAnswers || [])
-              .map(
-                (sa) => `
-              <tr>
-                <td style="width:28%;"><span class="cell-title">${esc(sa.questionLabel)}</span></td>
-                <td style="line-height:1.55;">${esc(sa.answer)}</td>
-                <td style="width:96px;text-align:right;"><button class="btn sm danger sa-del-btn" data-id="${esc(sa.id)}">Delete</button></td>
-              </tr>`
-              )
-              .join("")}
-          </tbody>
-        </table>
-      </div>
+      <table class="table">
+        <thead><tr><th>Question</th><th>Saved Answer</th><th>Action</th></tr></thead>
+        <tbody>
+          ${(STATE.savedAnswers || [])
+            .map(
+              (sa) => `
+            <tr>
+              <td style="width:28%;"><strong style="color:var(--jf-ink);">${esc(sa.questionLabel)}</strong></td>
+              <td>${esc(sa.answer)}</td>
+              <td style="width:90px;"><button class="btn sm danger sa-del-btn" data-id="${esc(sa.id)}">Delete</button></td>
+            </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>
     </div>
   `;
 
@@ -3588,7 +3546,7 @@ function renderVaultAndProfile(c) {
         payload: { variantOrId: btn.dataset.resId }
       });
       if (resp?.ok && resp.base64) {
-        downloadBase64(resp.base64, resp.fileName || "Raviteja_Velanati_Standard_Resume.pdf");
+        downloadBase64(resp.base64, resp.fileName || "Standard_Resume.pdf");
       } else {
         toast("Unable to download PDF.");
       }
@@ -3604,7 +3562,7 @@ function renderVaultAndProfile(c) {
       });
       await reloadState();
       renderVaultAndProfile(c);
-      toast("★ Updated active Standard Resume!");
+      toast("Updated active Standard Resume!");
     });
   });
 
@@ -3615,7 +3573,7 @@ function renderVaultAndProfile(c) {
     });
     await reloadState();
     renderVaultAndProfile(c);
-    toast("★ Updated active Standard Resume!");
+    toast("Updated active Standard Resume!");
   });
 
   c.querySelector("#pf-save-btn").addEventListener("click", async () => {
@@ -3667,6 +3625,7 @@ function renderVaultAndProfile(c) {
     // Workday & ATS Automatic Yes/No Screening Defaults
     next.workAuthAndEEO.over18 = c.querySelector("#pf-yn-18").value;
     next.workAuthAndEEO.backgroundCheckConsent = c.querySelector("#pf-yn-bg").value;
+    next.workAuthAndEEO.backgroundCheckConfirmed = Boolean(next.workAuthAndEEO.backgroundCheckConsent);
     next.workAuthAndEEO.previouslyEmployedAtCompany = c.querySelector("#pf-yn-prev-emp").value;
     next.workAuthAndEEO.relativesAtCompany = c.querySelector("#pf-yn-relatives").value;
     next.workAuthAndEEO.nonCompeteRestriction = c.querySelector("#pf-yn-noncompete").value;
@@ -3681,7 +3640,7 @@ function renderVaultAndProfile(c) {
 
     await chrome.runtime.sendMessage({ type: "UPDATE_PROFILE", payload: { profile: next } });
     await reloadState();
-    toast("✅ Saved complete Candidate Profile & Workday Yes/No defaults!");
+    toast("Saved complete Candidate Profile & Workday Yes/No defaults!");
   });
 
   c.querySelector("#vc-toggle-secrets")?.addEventListener("click", (e) => {
@@ -3691,10 +3650,11 @@ function renderVaultAndProfile(c) {
     inputs.forEach((inp) => {
       inp.type = show ? "text" : "password";
     });
-    btn.textContent = show ? "🙈 Hide Secrets" : "Show Secrets";
+    btn.textContent = show ? "Hide Secrets" : "Show Secrets";
   });
 
   c.querySelector("#vc-save-btn").addEventListener("click", async () => {
+    const dryRunEnabled = c.querySelector("#vc-dry-run") ? Boolean(c.querySelector("#vc-dry-run").checked) : true;
     const autoSubEnabled = Boolean(c.querySelector("#vc-auto-sub")?.checked);
     const handsFreeEnabled = Boolean(c.querySelector("#vc-hands-free")?.checked);
     const dupGuardEnabled = Boolean(c.querySelector("#vc-dup-guard")?.checked);
@@ -3714,6 +3674,7 @@ function renderVaultAndProfile(c) {
         settings: {
           geminiApiKey: c.querySelector("#vc-api-key").value.trim(),
           defaultResumeVariant: c.querySelector("#vc-def-res").value,
+          tailoringDryRun: dryRunEnabled,
           autoSubmitEnabled: autoSubEnabled,
           autopilotMode: autoSubEnabled ? "full_auto" : "safe_review",
           handsFreePortalAutoApply: handsFreeEnabled,
@@ -3722,7 +3683,7 @@ function renderVaultAndProfile(c) {
       }
     });
     await reloadState();
-    toast("Vault & Zero-Touch settings saved!");
+    toast("Settings saved.");
   });
 
   c.querySelector("#vc-test-key")?.addEventListener("click", async (ev) => {
@@ -3741,7 +3702,8 @@ function renderVaultAndProfile(c) {
 
   c.querySelectorAll(".vc-copy-dom-pw").forEach((btn) => {
     btn.addEventListener("click", () => {
-      copyToClipboard(btn.dataset.pw || "", "Copied domain password!");
+      navigator.clipboard.writeText(btn.dataset.pw || "");
+      toast("Copied domain password!");
     });
   });
 
@@ -3777,7 +3739,7 @@ function renderVaultAndProfile(c) {
       if (resp?.ok) {
         await reloadState();
         renderVaultAndProfile(c);
-        toast("✅ Vault backup restored!");
+        toast("Vault backup restored!");
       } else {
         toast(`Error: ${resp?.error || "Restore failed"}`);
       }
@@ -3820,7 +3782,7 @@ function renderVaultAndProfile(c) {
     if (resp?.ok) {
       toast(`IMAP connected! Latest OTP: ${resp.otp || "None in recent messages"}`);
     } else {
-      toast(`⚠️ IMAP check: ${resp?.error || "Start backend/server.py or verify Gmail App Password"}`);
+      toast(`IMAP check: ${resp?.error || "Start backend/server.py or verify Gmail App Password"}`);
     }
   });
 
@@ -3834,7 +3796,7 @@ function renderVaultAndProfile(c) {
     });
     await reloadState();
     renderVaultAndProfile(c);
-    toast("💬 Saved reusable answer!");
+    toast("Saved reusable answer!");
   });
 
   c.querySelectorAll(".sa-del-btn").forEach((b) => {
@@ -3874,7 +3836,7 @@ setInterval(() => {
   document.querySelectorAll("[data-rel-time-app]").forEach((el) => {
     const app = byId.get(el.getAttribute("data-rel-time-app"));
     if (app) {
-      el.textContent = `${formatApplicationRelativeTime(app)}`;
+      el.textContent = formatApplicationRelativeTime(app);
     }
   });
 }, 30000);

@@ -1,7 +1,18 @@
-// Jobify In-Page Copilot — Simplify-Inspired Minimal Edge Pill, Compact 3-Tab Panel & Autonomous Take-Control HUD
+// Jobify in-page panel: edge pill, compact tabs Panel & Autonomous Take-Control HUD
 (function initJobifyCopilotWidget() {
   if (window.__JOBIFY_WIDGET_LOADED__) return;
   window.__JOBIFY_WIDGET_LOADED__ = true;
+
+  const ignoredErrors = [];
+  function noteIgnoredError(scope, error) {
+    const message = String(error?.message || error || "Unknown error")
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+      .replace(/\+?\d[\d ().-]{7,}\d/g, "[number]")
+      .slice(0, 240);
+    ignoredErrors.push({ at: new Date().toISOString(), scope, message });
+    if (ignoredErrors.length > 40) ignoredErrors.shift();
+  }
+
 
   const IS_TOP_FRAME = (() => {
     try {
@@ -102,7 +113,9 @@
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch (_) {}
+    } catch (err) {
+      noteIgnoredError("widget:copyText", err);
+    }
     const ta = document.createElement("textarea");
     ta.value = text;
     ta.setAttribute("readonly", "");
@@ -112,7 +125,8 @@
     let ok = false;
     try {
       ok = document.execCommand("copy");
-    } catch (_) {
+    } catch (err) {
+      noteIgnoredError("widget:copyText", err);
       ok = false;
     }
     ta.remove();
@@ -128,7 +142,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = fileName || "Raviteja_Velanati_Tailored_Resume.pdf";
+    a.download = fileName || "Tailored_Resume.pdf";
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
@@ -153,18 +167,16 @@
         gap: "4px",
         marginTop: "5px",
         marginBottom: "4px",
-        padding: "3px 9px",
+        padding: "4px 10px",
         fontSize: "11.5px",
-        fontWeight: "600",
-        fontFamily:
-          'ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", Roboto, "Helvetica Neue", Arial, sans-serif',
-        lineHeight: "1.4",
-        color: "#4338ca",
-        background: "#eef2ff",
-        border: "1px solid #c7d2fe",
+        fontWeight: "650",
+        fontFamily: "Inter, -apple-system, BlinkMacSystemFont, sans-serif",
+        color: "#0f766e",
+        background: "#e6f7f5",
+        border: "1px solid #99f6e4",
         borderRadius: "999px",
         cursor: "pointer",
-        boxShadow: "0 1px 2px rgba(15, 23, 42, 0.05)"
+        boxShadow: "0 1px 2px rgba(15, 23, 42, 0.06)"
       });
 
       badge.addEventListener("click", async (e) => {
@@ -188,12 +200,12 @@
           });
           if (resp?.ok && resp.answer) {
             window.__JOBIFY_ADAPTERS__.setNativeValue(el, resp.answer);
-            badge.textContent = "✅ Filled";
+            badge.textContent = "Filled";
             setTimeout(() => {
               badge.textContent = orig;
             }, 2000);
           } else {
-            badge.textContent = "⚠️ Retry";
+            badge.textContent = "Retry";
           }
         } catch (_) {
           badge.textContent = orig;
@@ -233,7 +245,7 @@
         const snapshotLocation = preMeta.location;
         const snapshotAts = preMeta.ats;
         const snapshotUrl = location.href;
-        const snapshotScore = analysis?.match?.matchScore || 88;
+        const snapshotScore = analysis?.match?.matchScore ?? 0;
 
         setTimeout(() => {
           const explicitConfirm = Boolean(adapters.detectSubmissionConfirmation?.(document));
@@ -349,7 +361,7 @@
     await refreshStateAndAnalyze();
 
     if (filledCount > 0) {
-      showToast(`⚡ Autofilled ${filledCount} field(s)!`, "success");
+      showToast(`Autofilled ${filledCount} field(s)!`, "success");
     } else if (gateRes?.navigatingHref) {
       showToast("↗ Opening application form...", "info");
     } else {
@@ -358,107 +370,69 @@
     return { filledCount };
   }
 
+  function canonicalWidgetUrl(raw = "") {
+    try {
+      const u = new URL(raw);
+      const host = u.hostname.toLowerCase().replace(/^www\./, "").replace(/^boards\.greenhouse\.io$/, "job-boards.greenhouse.io");
+      const jid = u.searchParams.get("gh_jid");
+      const p = u.pathname.replace(/\/+$/, "").replace(/\/(?:apply|application|job-application)$/i, "");
+      return jid ? `${host}${p}#gh_jid=${jid}` : `${host}${p}`;
+    } catch (_) {
+      return String(raw || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
+    }
+  }
+
   function getTrackedStatusForPage() {
     if (!appState?.applications?.length) return null;
-    const cleanUrl = location.href.split("#")[0];
-    const match = appState.applications.find((a) => a.url && a.url.split("#")[0] === cleanUrl);
+    const cleanUrl = canonicalWidgetUrl(location.href);
+    const match = appState.applications.find((a) => a.url && canonicalWidgetUrl(a.url) === cleanUrl);
     return match?.status || null;
   }
 
   function buildStyles() {
     return `
       :host {
+        --jf-font: "Inter", "Avenir Next", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+        --jf-bg: #f8fafc; --jf-surface: #ffffff; --jf-surface-2: #eef2f6; --jf-surface-3: #e2e8f0;
+        --jf-ink: #0f172a; --jf-ink-2: #334155; --jf-muted: #4b5563; --jf-line: #e2e8f0; --jf-line-strong: #cbd5e1;
+        --jf-accent: #0f766e; --jf-accent-soft: #e6f7f5; --jf-on-accent: #ffffff;
+        --jf-ok: #15803d; --jf-ok-soft: #dcfce7; --jf-warn: #92400e; --jf-warn-soft: #fef3c7;
+        --jf-danger: #b91c1c; --jf-danger-soft: #fee2e2; --jf-info: #1d4ed8; --jf-info-soft: #dbeafe;
         all: initial;
+        font-family: var(--jf-font);
+        color: var(--jf-ink);
       }
+      @media (prefers-color-scheme: dark) {
+        :host {
+          --jf-bg: #090d12; --jf-surface: #11161f; --jf-surface-2: #18202c; --jf-surface-3: #243041;
+          --jf-ink: #f8fafc; --jf-ink-2: #cbd5e1; --jf-muted: #94a3b8; --jf-line: #1f2937; --jf-line-strong: #334155;
+          --jf-accent: #2dd4bf; --jf-accent-soft: #113433; --jf-on-accent: #042f2e;
+          --jf-ok: #4ade80; --jf-ok-soft: #113022; --jf-warn: #fbbf24; --jf-warn-soft: #36250b;
+          --jf-danger: #f87171; --jf-danger-soft: #3b1719; --jf-info: #60a5fa; --jf-info-soft: #152847;
+        }
+      }
+      * { box-sizing: border-box; }
+      /* The host element carries an inline all:initial, which beats :host, so font and color
+         would fall back to the browser default (serif, black). Set them on each top-level
+         surface instead, and let form controls inherit them. */
+      :host > * { font-family: var(--jf-font); color: var(--jf-ink); }
+      button, input, select, textarea { font-family: inherit; }
 
-      /* Design System v2 tokens + page-style reset. The host element carries an inline
-         all:initial, so fonts and colors are re-established on every top-level surface. */
-      .jb-control-frame,
-      .jb-toast,
-      .jb-edge-pill,
-      .jb-hud,
-      .jb-drawer {
-        --jb-brand: #4f46e5;
-        --jb-brand-hover: #4338ca;
-        --jb-brand-soft: #eef2ff;
-        --jb-brand-border: #c7d2fe;
-        --jb-brand-ring: rgba(79, 70, 229, 0.18);
-        --jb-brand-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #06b6d4 100%);
-        --jb-surface: #ffffff;
-        --jb-surface-2: #f9fafb;
-        --jb-surface-3: #f3f4f6;
-        --jb-border: #e5e7eb;
-        --jb-border-strong: #d1d5db;
-        --jb-text: #0b1220;
-        --jb-text-2: #374151;
-        --jb-muted: #6b7280;
-        --jb-faint: #9ca3af;
-        --jb-success: #047857;
-        --jb-success-soft: #ecfdf5;
-        --jb-success-border: #a7f3d0;
-        --jb-warning: #b45309;
-        --jb-warning-soft: #fffbeb;
-        --jb-warning-border: #fde68a;
-        --jb-shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
-        --jb-shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
-        --jb-shadow-md: 0 8px 24px -6px rgba(16, 24, 40, 0.12), 0 2px 6px rgba(16, 24, 40, 0.05);
-        --jb-shadow-lg: 0 24px 48px -12px rgba(16, 24, 40, 0.22);
-        --jb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-        color: #374151;
-        font-size: 13px;
-        font-weight: 400;
-        font-style: normal;
-        line-height: 1.5;
-        letter-spacing: normal;
-        word-spacing: normal;
-        text-align: left;
-        text-transform: none;
-        text-decoration: none;
-        text-shadow: none;
-        white-space: normal;
-        -webkit-font-smoothing: antialiased;
-        -moz-osx-font-smoothing: grayscale;
-        text-rendering: optimizeLegibility;
-      }
-      *,
-      *::before,
-      *::after {
-        box-sizing: border-box;
-        font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", "Adwaita Sans",
-          Roboto, "Helvetica Neue", Arial, "Noto Sans", system-ui, sans-serif;
-      }
-      button,
-      input,
-      select,
-      textarea {
-        margin: 0;
-        font-size: inherit;
-        line-height: inherit;
-        letter-spacing: inherit;
-        color: inherit;
-      }
-      button:focus-visible,
-      select:focus-visible,
-      input:focus-visible {
-        outline: 2px solid rgba(79, 70, 229, 0.55);
-        outline-offset: 2px;
-      }
-
-      /* Subtle take-control viewport frame during active auto-apply */
+      /* Subtle Take-Control Viewport Glow During Active Auto-Apply */
       .jb-control-frame {
         position: fixed;
         inset: 0;
         pointer-events: none;
         z-index: 2147483644;
-        border: 3px solid rgba(79, 70, 229, 0.7);
-        box-shadow: inset 0 0 24px rgba(79, 70, 229, 0.16);
+        border: 3px solid rgba(13, 148, 136, 0.8);
+        box-shadow: inset 0 0 20px rgba(13, 148, 136, 0.16);
         display: none;
       }
       .jb-control-frame.active {
         display: block;
       }
 
-      /* Right-edge docked pill (small, always reachable, never blocks the page) */
+      /* Right-Edge Docked Pill (Always Accessible, Never Blocks Page) */
       .jb-edge-pill {
         position: fixed;
         right: 0;
@@ -466,90 +440,75 @@
         z-index: 2147483645;
         display: flex;
         align-items: center;
-        gap: 8px;
-        height: 38px;
-        padding: 0 12px 0 7px;
-        background: rgba(255, 255, 255, 0.96);
-        -webkit-backdrop-filter: saturate(180%) blur(12px);
-        backdrop-filter: saturate(180%) blur(12px);
-        color: var(--jb-text);
-        border: 1px solid var(--jb-border);
+        gap: 7px;
+        background: var(--jf-ink);
+        color: var(--jf-surface-2);
+        border: 1px solid rgba(20, 184, 166, 0.45);
         border-right: none;
         border-radius: 999px 0 0 999px;
-        box-shadow: var(--jb-shadow-md);
+        padding: 7px 11px 7px 9px;
+        box-shadow: -4px 6px 20px rgba(15, 23, 42, 0.22);
         cursor: pointer;
         user-select: none;
-        transition: padding-right 0.18s var(--jb-ease), border-color 0.18s var(--jb-ease), box-shadow 0.18s var(--jb-ease);
+        transition: transform 0.16s ease, background 0.16s ease, padding-right 0.16s ease;
       }
       .jb-edge-pill:hover {
+        background: var(--jf-ink);
         padding-right: 14px;
-        border-color: var(--jb-brand-border);
-        box-shadow: 0 12px 28px -8px rgba(79, 70, 229, 0.3), 0 2px 6px rgba(16, 24, 40, 0.06);
       }
       .jb-edge-logo {
-        width: 24px;
-        height: 24px;
-        flex-shrink: 0;
-        border-radius: 8px;
-        background: var(--jb-brand-gradient);
-        color: #ffffff;
-        font-size: 12.5px;
-        font-weight: 750;
-        line-height: 1;
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: var(--jf-accent);
+        color: var(--jf-on-accent);
+        font-weight: 680;
+        font-size: 12px;
         display: flex;
         align-items: center;
         justify-content: center;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(79, 70, 229, 0.3);
+        flex-shrink: 0;
       }
       .jb-edge-score {
-        font-size: 12.5px;
-        font-weight: 650;
-        color: var(--jb-text);
+        font-size: 12px;
+        font-weight: 700;
+        color: #5eead4;
         letter-spacing: -0.01em;
         white-space: nowrap;
-        font-variant-numeric: tabular-nums;
       }
       .jb-edge-hide {
         display: none;
-        width: 18px;
-        height: 18px;
-        margin-left: -2px;
-        padding: 0;
-        border: none;
-        border-radius: 50%;
         background: transparent;
-        color: var(--jb-faint);
-        font-size: 10.5px;
-        line-height: 18px;
-        text-align: center;
+        border: none;
+        color: var(--jf-muted);
+        font-size: 12px;
+        padding: 0 2px;
+        margin-left: 2px;
         cursor: pointer;
+        line-height: 1;
       }
       .jb-edge-pill:hover .jb-edge-hide {
         display: inline-block;
       }
       .jb-edge-hide:hover {
-        background: #fef2f2;
-        color: #dc2626;
+        color: #f87171;
       }
 
-      /* Floating progress HUD during autonomous auto-apply */
+      /* Floating Progress HUD During Autonomous Auto-Apply */
       .jb-hud {
         position: fixed;
-        top: 16px;
+        top: 14px;
         right: 16px;
         z-index: 2147483647;
-        width: 360px;
-        max-width: calc(100vw - 24px);
-        padding: 12px 14px;
-        background: rgba(17, 24, 39, 0.96);
-        -webkit-backdrop-filter: blur(12px);
-        backdrop-filter: blur(12px);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 14px;
-        color: #f9fafb;
-        box-shadow: 0 24px 48px -12px rgba(16, 24, 40, 0.45), 0 0 0 1px rgba(99, 102, 241, 0.22);
+        width: 344px;
+        background: rgba(15, 23, 42, 0.97);
+        border: 1px solid rgba(20, 184, 166, 0.55);
+        border-radius: 12px;
+        padding: 11px 13px;
+        color: var(--jf-surface-2);
+        box-shadow: 0 16px 38px rgba(15, 23, 42, 0.35);
         display: none;
-        transition: opacity 0.22s var(--jb-ease), transform 0.22s var(--jb-ease);
+        transition: opacity 0.22s ease, transform 0.22s ease;
       }
       .jb-hud.returning {
         opacity: 0;
@@ -560,770 +519,403 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        margin-bottom: 6px;
+        margin-bottom: 4px;
       }
       .jb-hud-badge {
         display: inline-flex;
         align-items: center;
-        gap: 7px;
-        min-width: 0;
-        font-size: 11px;
-        font-weight: 650;
-        color: #a5b4fc;
+        gap: 6px;
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #5eead4;
         text-transform: uppercase;
-        letter-spacing: 0.05em;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        letter-spacing: 0.04em;
       }
       .jb-pulse-dot {
         width: 7px;
         height: 7px;
-        flex-shrink: 0;
         border-radius: 50%;
-        background: #818cf8;
-        box-shadow: 0 0 0 0 rgba(129, 140, 248, 0.55);
-        animation: jbPulse 1.6s var(--jb-ease) infinite;
-      }
-      @keyframes jbPulse {
-        0% { box-shadow: 0 0 0 0 rgba(129, 140, 248, 0.55); }
-        70% { box-shadow: 0 0 0 6px rgba(129, 140, 248, 0); }
-        100% { box-shadow: 0 0 0 0 rgba(129, 140, 248, 0); }
+        background: #14b8a6;
+        box-shadow: 0 0 8px #14b8a6;
       }
       .jb-hud-step {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--jf-on-accent);
         margin-bottom: 2px;
-        font-size: 13.5px;
-        font-weight: 650;
-        line-height: 1.35;
-        color: #ffffff;
       }
       .jb-hud-detail {
-        font-size: 12px;
-        line-height: 1.45;
-        color: #d1d5db;
+        font-size: 11px;
+        color: var(--jf-line-strong);
+        line-height: 1.35;
       }
       .jb-hud-stop {
-        flex-shrink: 0;
-        height: 24px;
-        padding: 0 9px;
-        background: rgba(248, 113, 113, 0.12);
+        background: rgba(239, 68, 68, 0.16);
         color: #fca5a5;
-        border: 1px solid rgba(248, 113, 113, 0.35);
-        border-radius: 7px;
-        font-size: 11.5px;
-        font-weight: 600;
-        line-height: 22px;
+        border: 1px solid rgba(239, 68, 68, 0.4);
+        border-radius: 6px;
+        padding: 3px 8px;
+        font-size: 10.5px;
+        font-weight: 700;
         cursor: pointer;
-        transition: background-color 0.15s var(--jb-ease);
       }
-      .jb-hud-stop:hover {
-        background: rgba(248, 113, 113, 0.24);
-      }
-      .jb-hud-actions {
-        gap: 8px;
-        margin-top: 10px;
-      }
-      .jb-hud-btn {
-        height: 32px;
-        padding: 0 12px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 6px;
-        border-radius: 8px;
-        font-size: 12px;
-        font-weight: 600;
-        white-space: nowrap;
-        cursor: pointer;
-        transition: background-color 0.15s var(--jb-ease), border-color 0.15s var(--jb-ease);
-      }
-      .jb-hud-btn.warn {
-        flex: 1;
-        border: 1px solid rgba(251, 191, 36, 0.4);
-        background: rgba(251, 191, 36, 0.12);
-        color: #fde68a;
-      }
-      .jb-hud-btn.warn:hover {
-        background: rgba(251, 191, 36, 0.2);
-      }
-      .jb-hud-btn.primary {
-        border: 1px solid transparent;
-        background: #4f46e5;
-        color: #ffffff;
-      }
-      .jb-hud-btn.primary:hover {
-        background: #6366f1;
-      }
+      .jb-hud-stop:hover { background: rgba(239, 68, 68, 0.3); }
 
-      /* Compact copilot panel */
+      /* Clean Compact Panel */
       .jb-drawer {
         position: fixed;
         top: 16px;
         right: 16px;
         z-index: 2147483646;
-        width: 360px;
-        max-width: calc(100vw - 24px);
-        max-height: min(620px, calc(100vh - 32px));
-        background: var(--jb-surface);
-        color: var(--jb-text-2);
-        border: 1px solid var(--jb-border);
-        border-radius: 16px;
-        box-shadow: var(--jb-shadow-lg), 0 2px 6px rgba(16, 24, 40, 0.05);
+        width: 344px;
+        max-height: min(560px, calc(100vh - 32px));
+        background: var(--jf-surface);
+        color: var(--jf-ink);
+        border: 1px solid var(--jf-line);
+        border-radius: 14px;
+        box-shadow: 0 20px 45px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.06);
         display: none;
         flex-direction: column;
         overflow: hidden;
-        animation: jbDrawerIn 0.2s var(--jb-ease);
       }
-      .jb-drawer.open {
-        display: flex;
-      }
-      @keyframes jbDrawerIn {
-        from { opacity: 0; transform: translateY(-6px); }
-        to { opacity: 1; transform: translateY(0); }
-      }
+      .jb-drawer.open { display: flex; }
 
       .jb-header {
+        padding: 10px 12px;
+        background: var(--jf-surface-2);
+        border-bottom: 1px solid var(--jf-line);
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 8px;
-        padding: 12px 14px 10px;
-        background: var(--jb-surface);
       }
       .jb-brand {
         display: flex;
         align-items: center;
-        gap: 9px;
-        min-width: 0;
+        gap: 8px;
       }
       .jb-brand-logo {
-        width: 26px;
-        height: 26px;
-        flex-shrink: 0;
-        border-radius: 8px;
-        background: var(--jb-brand-gradient);
-        color: #ffffff;
-        font-size: 13px;
-        font-weight: 750;
-        line-height: 1;
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        background: var(--jf-accent);
         display: flex;
         align-items: center;
         justify-content: center;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(79, 70, 229, 0.25);
+        font-weight: 680;
+        font-size: 13px;
+        color: var(--jf-on-accent);
       }
       .jb-brand-title {
-        font-size: 14px;
-        font-weight: 700;
+        font-size: 13.5px;
+        font-weight: 680;
+        color: var(--jf-ink);
         letter-spacing: -0.01em;
-        color: var(--jb-text);
       }
       .jb-hdr-actions {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 4px;
       }
       .jb-icon-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 4px;
-        height: 28px;
-        min-width: 28px;
-        padding: 0 9px;
-        background: var(--jb-surface);
-        color: var(--jb-text-2);
-        border: 1px solid var(--jb-border);
-        border-radius: 8px;
-        font-size: 12px;
+        background: var(--jf-surface);
+        border: 1px solid var(--jf-line);
+        color: var(--jf-ink-2);
+        border-radius: 7px;
+        padding: 4px 7px;
+        font-size: 11.5px;
         font-weight: 600;
-        line-height: 1;
-        white-space: nowrap;
         cursor: pointer;
-        transition: background-color 0.15s var(--jb-ease), border-color 0.15s var(--jb-ease), color 0.15s var(--jb-ease);
+        transition: background 0.12s, color 0.12s;
       }
-      .jb-icon-btn:hover {
-        background: var(--jb-surface-2);
-        border-color: var(--jb-border-strong);
-        color: var(--jb-text);
-      }
-      #jb-close {
-        width: 28px;
-        padding: 0;
-        color: var(--jb-muted);
-      }
+      .jb-icon-btn:hover { background: var(--jf-surface-2); color: var(--jf-ink); }
 
       .jb-tabs {
         display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 2px;
-        margin: 0 14px;
-        padding: 3px;
-        background: var(--jb-surface-3);
-        border-radius: 10px;
+        grid-template-columns: repeat(3, 1fr);
+        background: var(--jf-surface-2);
+        border-bottom: 1px solid var(--jf-line);
+        padding: 0 8px;
       }
       .jb-tab {
-        height: 30px;
-        padding: 0 6px;
         background: transparent;
         border: none;
-        border-radius: 8px;
-        color: var(--jb-muted);
-        font-size: 12.5px;
+        border-bottom: 2px solid transparent;
+        color: var(--jf-muted);
+        padding: 8px 4px;
+        font-size: 12px;
         font-weight: 600;
-        line-height: 1;
-        white-space: nowrap;
         cursor: pointer;
-        transition: background-color 0.15s var(--jb-ease), color 0.15s var(--jb-ease), box-shadow 0.15s var(--jb-ease);
+        transition: color 0.12s;
       }
-      .jb-tab:hover {
-        color: var(--jb-text);
-      }
+      .jb-tab:hover { color: var(--jf-ink); }
       .jb-tab.active {
-        background: var(--jb-surface);
-        color: var(--jb-text);
-        box-shadow: var(--jb-shadow-sm);
+        color: var(--jf-accent);
+        border-bottom-color: var(--jf-accent);
+        font-weight: 700;
       }
 
       .jb-body {
-        flex: 1;
-        min-height: 0;
+        padding: 12px;
         overflow-y: auto;
-        padding: 12px 14px 14px;
-        font-size: 13px;
-        line-height: 1.5;
-        scrollbar-width: thin;
-        scrollbar-color: #d1d5db transparent;
+        flex: 1;
+        font-size: 12.5px;
+        line-height: 1.45;
       }
 
       .jb-job-box {
-        margin-bottom: 12px;
-        padding: 12px;
-        background: var(--jb-surface-2);
-        border: 1px solid var(--jb-border);
-        border-radius: 12px;
+        background: var(--jf-surface-2);
+        border: 1px solid var(--jf-line);
+        border-radius: 10px;
+        padding: 10px 11px;
+        margin-bottom: 10px;
       }
       .jb-job-top {
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 10px;
-      }
-      .jb-job-main {
-        min-width: 0;
+        gap: 8px;
       }
       .jb-job-title {
-        font-size: 14px;
-        font-weight: 650;
-        line-height: 1.35;
-        letter-spacing: -0.01em;
-        color: var(--jb-text);
+        font-weight: 700;
+        font-size: 13px;
+        color: var(--jf-ink);
+        line-height: 1.3;
       }
       .jb-job-sub {
+        font-size: 11.5px;
+        color: var(--jf-muted);
         margin-top: 2px;
-        font-size: 12px;
-        line-height: 1.4;
-        color: var(--jb-muted);
       }
       .jb-match-pill {
         flex-shrink: 0;
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        height: 22px;
-        padding: 0 8px;
+        background: var(--jf-accent-soft);
+        color: var(--jf-accent);
+        border: 1px solid var(--jf-accent-soft);
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
         border-radius: 999px;
-        background: var(--jb-success-soft);
-        color: var(--jb-success);
-        border: 1px solid var(--jb-success-border);
-        font-size: 11.5px;
-        font-weight: 650;
-        white-space: nowrap;
-        font-variant-numeric: tabular-nums;
-      }
-      .jb-match-pill::before {
-        content: "";
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: #10b981;
       }
       .jb-meta-chips {
         display: flex;
         flex-wrap: wrap;
-        gap: 6px;
-        margin-top: 10px;
+        gap: 5px;
+        margin-top: 7px;
       }
       .jb-mini-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        height: 22px;
-        padding: 0 8px;
-        border-radius: 999px;
-        background: var(--jb-surface);
-        border: 1px solid var(--jb-border);
-        color: var(--jb-text-2);
-        font-size: 11.5px;
+        font-size: 10.5px;
         font-weight: 600;
-        white-space: nowrap;
-      }
-      .jb-job-top > .jb-mini-chip {
-        flex-shrink: 0;
+        padding: 2px 7px;
+        border-radius: 6px;
+        background: var(--jf-surface-2);
+        color: var(--jf-ink-2);
       }
       .jb-mini-chip.comp {
-        background: var(--jb-success-soft);
-        border-color: var(--jb-success-border);
-        color: var(--jb-success);
+        background: var(--jf-ok-soft);
+        color: var(--jf-ok);
+        border: 1px solid var(--jf-ok-soft);
       }
       .jb-mini-chip.warn {
-        background: var(--jb-warning-soft);
-        border-color: var(--jb-warning-border);
-        color: var(--jb-warning);
-        cursor: pointer;
-      }
-      .jb-mini-chip.warn:hover {
-        border-color: #fcd34d;
+        background: var(--jf-warn-soft);
+        color: var(--jf-warn);
       }
 
       .jb-btn {
         width: 100%;
-        min-height: 36px;
-        padding: 0 12px;
+        padding: 9px 12px;
+        border-radius: 9px;
+        border: none;
+        font-weight: 700;
+        font-size: 12.5px;
+        cursor: pointer;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 6px;
-        border: 1px solid transparent;
-        border-radius: 10px;
-        font-size: 13px;
-        font-weight: 600;
-        line-height: 1.25;
-        text-align: center;
-        cursor: pointer;
-        transition: background-color 0.16s var(--jb-ease), border-color 0.16s var(--jb-ease), color 0.16s var(--jb-ease),
-          box-shadow 0.16s var(--jb-ease), transform 0.16s var(--jb-ease);
+        transition: filter 0.14s, background 0.14s;
       }
-      .jb-btn:disabled {
-        opacity: 0.55;
-        cursor: wait;
-        transform: none;
-        box-shadow: none;
-      }
+      .jb-btn:disabled { opacity: 0.6; cursor: wait; }
       .jb-btn.hero {
-        min-height: 40px;
-        background: var(--jb-brand);
-        color: #ffffff;
-        font-size: 13.5px;
-        box-shadow: var(--jb-shadow-xs);
+        background: var(--jf-accent);
+        color: var(--jf-on-accent);
+        padding: 10px 12px;
+        font-size: 13px;
+        box-shadow: 0 3px 10px rgba(13, 148, 136, 0.25);
       }
-      .jb-btn.hero:hover:not(:disabled) {
-        background: var(--jb-brand-hover);
-        transform: translateY(-1px);
-        box-shadow: 0 6px 16px -6px rgba(79, 70, 229, 0.55);
-      }
+      .jb-btn.hero:hover { filter: brightness(1.06); }
       .jb-btn.primary-soft {
-        background: var(--jb-brand-soft);
-        color: var(--jb-brand-hover);
-        border-color: var(--jb-brand-border);
+        background: var(--jf-accent-soft);
+        color: var(--jf-accent);
+        border: 1px solid var(--jf-accent-soft);
       }
-      .jb-btn.primary-soft:hover:not(:disabled) {
-        background: #e0e7ff;
-      }
+      .jb-btn.primary-soft:hover { background: var(--jf-accent-soft); }
       .jb-btn.secondary {
-        background: var(--jb-surface);
-        color: var(--jb-text-2);
-        border-color: var(--jb-border-strong);
+        background: var(--jf-surface);
+        color: var(--jf-ink-2);
+        border: 1px solid var(--jf-line-strong);
       }
-      .jb-btn.secondary:hover:not(:disabled) {
-        background: var(--jb-surface-2);
-        color: var(--jb-text);
-      }
-      .jb-btn.sm {
-        min-height: 32px;
-        padding: 0 10px;
-        border-radius: 9px;
-        font-size: 12px;
-      }
+      .jb-btn.secondary:hover { background: var(--jf-surface-2); color: var(--jf-ink); }
 
       .jb-row {
         display: flex;
-        gap: 8px;
-        margin-top: 8px;
-      }
-      .jb-row > .jb-btn {
-        flex: 1 1 0;
-        min-width: 0;
-      }
-      #jb-run-tailor {
-        margin-bottom: 8px;
-      }
-      #jb-open-vault {
-        margin-top: 12px;
+        gap: 7px;
+        margin-top: 7px;
       }
 
       .jb-resume-bar {
         display: flex;
         align-items: center;
         gap: 6px;
-        margin-top: 12px;
-        padding-top: 12px;
-        border-top: 1px solid var(--jb-border);
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid var(--jf-surface-2);
       }
       .jb-select {
         flex: 1;
         min-width: 0;
-        height: 34px;
-        padding: 0 30px 0 10px;
-        background: var(--jb-surface)
-          url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
-          no-repeat right 10px center / 14px 14px;
-        color: var(--jb-text);
-        border: 1px solid var(--jb-border-strong);
-        border-radius: 9px;
-        font-size: 12.5px;
+        background: var(--jf-surface-2);
+        color: var(--jf-ink);
+        border: 1px solid var(--jf-line-strong);
+        border-radius: 8px;
+        padding: 6px 8px;
+        font-size: 11.5px;
         font-weight: 500;
-        -webkit-appearance: none;
-        appearance: none;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        cursor: pointer;
-        transition: border-color 0.15s var(--jb-ease), box-shadow 0.15s var(--jb-ease);
-      }
-      .jb-select:hover {
-        border-color: var(--jb-faint);
-      }
-      .jb-select:focus {
-        outline: none;
-        border-color: var(--jb-brand);
-        box-shadow: 0 0 0 3px var(--jb-brand-ring);
       }
       .jb-sm-btn {
-        flex-shrink: 0;
-        height: 34px;
-        padding: 0 11px;
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        background: var(--jb-brand-soft);
-        color: var(--jb-brand-hover);
-        border: 1px solid var(--jb-brand-border);
-        border-radius: 9px;
-        font-size: 12.5px;
-        font-weight: 600;
-        white-space: nowrap;
+        background: var(--jf-surface-2);
+        color: var(--jf-accent);
+        border: 1px solid var(--jf-accent-soft);
+        border-radius: 8px;
+        padding: 6px 9px;
+        font-size: 11.5px;
+        font-weight: 700;
         cursor: pointer;
-        transition: background-color 0.15s var(--jb-ease);
+        white-space: nowrap;
       }
-      .jb-sm-btn:hover:not(:disabled) {
-        background: #e0e7ff;
-      }
-      .jb-sm-btn:disabled {
-        opacity: 0.55;
-        cursor: wait;
-      }
-      .jb-resume-bar .jb-icon-btn {
-        width: 34px;
-        height: 34px;
-        padding: 0;
-        flex-shrink: 0;
-      }
+      .jb-sm-btn:hover { background: var(--jf-accent-soft); }
+      .jb-sm-btn:disabled { opacity: 0.6; cursor: wait; }
 
       .jb-footer-strip {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        margin-top: 12px;
-        padding-top: 12px;
-        border-top: 1px solid var(--jb-border);
-      }
-      .jb-footer-actions {
-        display: flex;
-        align-items: center;
-        gap: 6px;
+        margin-top: 10px;
+        padding-top: 9px;
+        border-top: 1px solid var(--jf-surface-2);
       }
       .jb-toggle-lbl {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        font-size: 12.5px;
-        font-weight: 560;
-        color: var(--jb-text-2);
+        gap: 6px;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--jf-ink-2);
         cursor: pointer;
         user-select: none;
       }
-      .jb-toggle-lbl input[type="checkbox"] {
-        -webkit-appearance: none;
-        appearance: none;
-        position: relative;
-        flex-shrink: 0;
-        width: 30px;
-        height: 18px;
-        border-radius: 999px;
-        background: var(--jb-border-strong);
-        cursor: pointer;
-        transition: background-color 0.18s var(--jb-ease);
-      }
-      .jb-toggle-lbl input[type="checkbox"]::before {
-        content: "";
-        position: absolute;
-        top: 2px;
-        left: 2px;
-        width: 14px;
-        height: 14px;
-        border-radius: 50%;
-        background: #ffffff;
-        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.2);
-        transition: transform 0.18s var(--jb-ease);
-      }
-      .jb-toggle-lbl input[type="checkbox"]:checked {
-        background: var(--jb-brand);
-      }
-      .jb-toggle-lbl input[type="checkbox"]:checked::before {
-        transform: translateX(12px);
-      }
       .jb-save-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        height: 28px;
-        padding: 0 10px;
-        background: var(--jb-surface);
-        color: var(--jb-text-2);
-        border: 1px solid var(--jb-border);
-        border-radius: 8px;
-        font-size: 12px;
-        font-weight: 600;
-        white-space: nowrap;
+        background: var(--jf-surface-2);
+        color: var(--jf-ink-2);
+        border: 1px solid var(--jf-line-strong);
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 700;
         cursor: pointer;
-        transition: background-color 0.15s var(--jb-ease), border-color 0.15s var(--jb-ease), color 0.15s var(--jb-ease);
-      }
-      .jb-save-chip:hover {
-        background: var(--jb-surface-2);
-        border-color: var(--jb-border-strong);
-        color: var(--jb-text);
       }
       .jb-save-chip.saved {
-        background: var(--jb-success-soft);
-        color: var(--jb-success);
-        border-color: var(--jb-success-border);
+        background: var(--jf-ok-soft);
+        color: var(--jf-ok);
+        border-color: var(--jf-ok-soft);
       }
 
-      /* Keywords tab */
+      /* Keywords Tab */
       .jb-score-box {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
-        margin-bottom: 12px;
-        padding: 12px;
-        background: var(--jb-surface-2);
-        border: 1px solid var(--jb-border);
-        border-radius: 12px;
-      }
-      .jb-score-title {
-        font-size: 13px;
-        font-weight: 650;
-        color: var(--jb-text);
-      }
-      .jb-score-sub {
-        margin-top: 1px;
-        font-size: 12px;
-        color: var(--jb-muted);
+        background: var(--jf-surface-2);
+        border: 1px solid var(--jf-line);
+        border-radius: 10px;
+        padding: 10px 12px;
+        margin-bottom: 10px;
       }
       .jb-score-big {
-        flex-shrink: 0;
-        font-size: 22px;
-        font-weight: 700;
-        letter-spacing: -0.02em;
-        color: var(--jb-brand);
-        font-variant-numeric: tabular-nums;
+        font-size: 20px;
+        font-weight: 680;
+        color: var(--jf-accent);
       }
       .jb-sec-lbl {
-        margin: 16px 0 8px;
         font-size: 11px;
-        font-weight: 600;
-        letter-spacing: 0.05em;
+        font-weight: 700;
+        color: var(--jf-muted);
         text-transform: uppercase;
-        color: var(--jb-muted);
-      }
-      .jb-sec-lbl.first {
-        margin-top: 0;
+        letter-spacing: 0.04em;
+        margin: 10px 0 6px;
       }
       .jb-chip {
-        display: inline-flex;
-        align-items: center;
-        height: 22px;
-        margin: 0 4px 6px 0;
-        padding: 0 8px;
+        display: inline-block;
+        padding: 3px 8px;
         border-radius: 999px;
-        font-size: 11.5px;
+        font-size: 11px;
         font-weight: 600;
-        white-space: nowrap;
+        margin: 2px 3px 2px 0;
       }
-      .jb-chip.match {
-        background: var(--jb-success-soft);
-        color: var(--jb-success);
-        border: 1px solid var(--jb-success-border);
-      }
-      .jb-chip.miss {
-        background: var(--jb-warning-soft);
-        color: var(--jb-warning);
-        border: 1px solid var(--jb-warning-border);
-      }
-      .jb-empty-note {
-        font-size: 12.5px;
-        color: var(--jb-muted);
-      }
+      .jb-chip.match { background: var(--jf-ok-soft); color: var(--jf-ok); border: 1px solid var(--jf-ok-soft); }
+      .jb-chip.miss { background: var(--jf-warn-soft); color: var(--jf-warn); border: 1px solid var(--jf-warn-soft); }
 
-      /* Profile quick-copy tab */
+      /* Profile Quick-Copy Tab */
       .jb-copy-grid {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: 1fr 1fr;
         gap: 6px;
       }
       .jb-copy-item {
-        position: relative;
-        display: block;
-        width: 100%;
-        min-width: 0;
-        padding: 7px 10px;
-        background: var(--jb-surface);
-        border: 1px solid var(--jb-border);
-        border-radius: 10px;
+        background: var(--jf-surface-2);
+        border: 1px solid var(--jf-line);
+        border-radius: 8px;
+        padding: 6px 8px;
+        cursor: pointer;
         text-align: left;
         overflow: hidden;
-        cursor: pointer;
-        transition: border-color 0.15s var(--jb-ease), background-color 0.15s var(--jb-ease);
+        transition: border-color 0.12s, background 0.12s;
       }
-      .jb-copy-item::after {
-        content: "";
-        position: absolute;
-        top: 8px;
-        right: 8px;
-        width: 12px;
-        height: 12px;
-        background: var(--jb-brand);
-        -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'/%3E%3C/svg%3E") center / contain no-repeat;
-        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'/%3E%3C/svg%3E") center / contain no-repeat;
-        opacity: 0;
-        transition: opacity 0.15s var(--jb-ease);
-      }
-      .jb-copy-item:hover {
-        border-color: var(--jb-brand-border);
-        background: #f8f9ff;
-      }
-      .jb-copy-item:hover::after {
-        opacity: 1;
-      }
-      .jb-copy-item:active {
-        background: var(--jb-brand-soft);
-      }
-      .jb-copy-k {
-        display: block;
-        padding-right: 14px;
-        font-size: 10.5px;
-        font-weight: 600;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-        color: var(--jb-muted);
-      }
-      .jb-copy-v {
-        display: block;
-        margin-top: 1px;
-        font-size: 12.5px;
-        font-weight: 600;
-        color: var(--jb-text);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
+      .jb-copy-item:hover { border-color: #14b8a6; background: var(--jf-accent-soft); }
+      .jb-copy-k { font-size: 10px; color: var(--jf-muted); font-weight: 600; display: block; }
+      .jb-copy-v { font-size: 11.5px; color: var(--jf-ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+
       .jb-sa-card {
+        background: var(--jf-surface-2);
+        border: 1px solid var(--jf-line);
+        border-radius: 8px;
+        padding: 7px 9px;
         margin-bottom: 6px;
-        padding: 9px 11px;
-        background: var(--jb-surface);
-        border: 1px solid var(--jb-border);
-        border-radius: 10px;
         cursor: pointer;
-        transition: border-color 0.15s var(--jb-ease), background-color 0.15s var(--jb-ease);
       }
-      .jb-sa-card:hover {
-        border-color: var(--jb-brand-border);
-        background: #f8f9ff;
-      }
-      .jb-sa-q {
-        margin-bottom: 2px;
-        font-size: 12.5px;
-        font-weight: 650;
-        color: var(--jb-text);
-      }
-      .jb-sa-a {
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        line-clamp: 2;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
-        font-size: 12px;
-        line-height: 1.45;
-        color: var(--jb-muted);
-      }
+      .jb-sa-card:hover { border-color: #14b8a6; background: var(--jf-accent-soft); }
 
       .jb-toast {
         position: fixed;
         top: 16px;
-        right: 388px;
+        right: 370px;
         z-index: 2147483647;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        max-width: 340px;
-        padding: 9px 14px;
-        background: #111827;
-        color: #ffffff;
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 12px;
-        font-size: 12.5px;
+        background: var(--jf-ink);
+        color: var(--jf-surface-2);
+        border: 1px solid var(--jf-ink-2);
+        padding: 8px 12px;
+        border-radius: 9px;
+        font-size: 12px;
         font-weight: 600;
-        line-height: 1.4;
-        box-shadow: var(--jb-shadow-lg);
+        box-shadow: 0 8px 22px rgba(15, 23, 42, 0.25);
         opacity: 0;
         transform: translateY(-6px);
         pointer-events: none;
-        transition: opacity 0.18s var(--jb-ease), transform 0.18s var(--jb-ease);
+        transition: all 0.18s ease;
       }
-      .jb-toast::before {
-        content: "";
-        width: 7px;
-        height: 7px;
-        flex-shrink: 0;
-        border-radius: 50%;
-        background: #a5b4fc;
-      }
-      .jb-toast.show {
-        opacity: 1;
-        transform: translateY(0);
-      }
-      .jb-toast.success::before {
-        background: #34d399;
-      }
-      .jb-toast.warn::before {
-        background: #fbbf24;
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        .jb-drawer,
-        .jb-pulse-dot {
-          animation: none;
-        }
-        .jb-edge-pill,
-        .jb-hud,
-        .jb-btn,
-        .jb-tab,
-        .jb-toast {
-          transition: none;
-        }
-      }
+      .jb-toast.show { opacity: 1; transform: translateY(0); }
+      .jb-toast.success { border-color: #14b8a6; color: #5eead4; }
+      .jb-toast.warn { border-color: #f59e0b; color: var(--jf-warn-soft); }
     `;
   }
 
@@ -1364,8 +956,10 @@
       scoreEl.textContent = "✓ Applied";
     } else if (pageMeta.pageType === "job_board") {
       scoreEl.textContent = "Copilot";
+    } else if (analysis?.match?.holdReason) {
+      scoreEl.textContent = "Hold";
     } else {
-      const sc = analysis?.match?.matchScore || 88;
+      const sc = analysis?.match?.matchScore ?? 0;
       scoreEl.textContent = `${sc}%`;
     }
   }
@@ -1452,8 +1046,9 @@
 
     const p = appState.profile?.personal || {};
     const creds = appState.credentials || {};
-    const matchScore = analysis?.match?.matchScore || 88;
-    const atsTotal = analysis?.atsScore?.totalScore || 85;
+    const matchScore = analysis?.match?.matchScore ?? 0;
+    const atsTotal = analysis?.atsScore?.totalScore ?? 0;
+    const holdReason = analysis?.match?.holdReason || null;
     const missingKw = analysis?.atsScore?.keywords?.missing || [];
     const matchedKw = analysis?.atsScore?.keywords?.matched || [];
     const isBoard = pageMeta?.pageType === "job_board";
@@ -1468,16 +1063,16 @@
       body.innerHTML = `
         <div class="jb-job-box">
           <div class="jb-job-top">
-            <div class="jb-job-main">
+            <div style="min-width:0;">
               <div class="jb-job-title">${escapeHtml(isBoard ? `${pageMeta?.company || "Career"} Job Board` : pageMeta?.title || "Active Job Page")}</div>
               <div class="jb-job-sub">${escapeHtml([pageMeta?.company, pageMeta?.location].filter(Boolean).join(" • ") || pageMeta?.ats || "Career Portal")}</div>
             </div>
-            ${!isBoard ? `<span class="jb-match-pill">${matchScore}% Match</span>` : `<span class="jb-mini-chip">${escapeHtml(pageMeta?.ats || "Jobs")}</span>`}
+            ${!isBoard ? `<span class="jb-match-pill">${holdReason ? `Hold (${escapeHtml(holdReason)})` : `${matchScore}% Match`}</span>` : `<span class="jb-mini-chip">${escapeHtml(pageMeta?.ats || "Jobs")}</span>`}
           </div>
           <div class="jb-meta-chips">
             <span class="jb-mini-chip">${escapeHtml(pageMeta?.ats || "Portal")}</span>
             ${compRaw ? `<span class="jb-mini-chip comp">${escapeHtml(compRaw)}</span>` : ""}
-            ${!hasApiKey ? `<span class="jb-mini-chip warn" id="jb-warn-apikey">🔑 Set Gemini Key in Hub ↗</span>` : ""}
+            ${!hasApiKey ? `<span class="jb-mini-chip warn" id="jb-warn-apikey" style="cursor:pointer;">Set Gemini Key in Hub ↗</span>` : ""}
           </div>
         </div>
 
@@ -1486,11 +1081,11 @@
         </button>
 
         <div class="jb-row">
-          <button class="jb-btn primary-soft" id="jb-btn-autofill">
-            ⚡ Autofill Page
+          <button class="jb-btn primary-soft" id="jb-btn-autofill" style="flex:1.15;">
+            Autofill Page
           </button>
-          <button class="jb-btn secondary" id="jb-btn-fast-auto">
-            ⚡ Fast Apply
+          <button class="jb-btn secondary" id="jb-btn-fast-auto" style="flex:1;">
+            Fast Apply
           </button>
         </div>
 
@@ -1520,21 +1115,21 @@
           }
         </div>
 
-        <div class="jb-row">
-          <button class="jb-btn secondary sm" id="jb-btn-cover-inline" title="Generate & copy/download tailored Cover Letter PDF">
+        <div class="jb-row" style="margin-top:8px;">
+          <button class="jb-btn secondary" id="jb-btn-cover-inline" style="flex:1;padding:6px 8px;font-size:11px;" title="Generate & copy/download tailored Cover Letter PDF">
             Cover Letter
           </button>
-          <button class="jb-btn secondary sm" id="jb-btn-prep-inline" title="Generate role-specific Interview Prep Cheat-Sheet in Hub">
+          <button class="jb-btn secondary" id="jb-btn-prep-inline" style="flex:1;padding:6px 8px;font-size:11px;" title="Generate role-specific Interview Prep Cheat-Sheet in Hub">
             Interview Prep
           </button>
         </div>
 
         <div class="jb-footer-strip">
           <label class="jb-toggle-lbl" title="Click final Submit automatically when all fields pass validation">
-            <input type="checkbox" id="jb-chk-autosubmit" ${autoSubOn ? "checked" : ""} />
+            <input type="checkbox" id="jb-chk-autosubmit" ${autoSubOn ? "checked" : ""} style="accent-color:var(--jf-accent);cursor:pointer;" />
             <span>Auto-submit</span>
           </label>
-          <div class="jb-footer-actions">
+          <div style="display:flex;align-items:center;gap:5px;">
             ${
               pageMeta?.isAuthWall
                 ? `<button class="jb-save-chip" id="jb-btn-auth" title="Fill portal email & password">Login</button>`
@@ -1585,7 +1180,7 @@
         if (r && !r.ok) {
           drawerOpen = true;
           renderDrawer();
-          showToast(`⚠️ ${r.error || "Could not start Auto-Apply"}`, "warn");
+          showToast(`${r.error || "Could not start Auto-Apply"}`, "warn");
         }
       };
 
@@ -1600,7 +1195,7 @@
           await executeAutofillFromUI({ resumeChoice: chosenResume, fillOpenEndedWithAI: true, buttonEl: b });
         } finally {
           b.disabled = false;
-          b.textContent = "⚡ Autofill Page";
+          b.textContent = "Autofill Page";
         }
       });
 
@@ -1620,7 +1215,7 @@
           renderTabContent();
           showToast(`Tailored ${resp.record.fileName} (${resp.record.atsScore}/100)!`, "success");
         } else {
-          showToast(`⚠️ ${resp?.error || "Tailoring failed"}`, "warn");
+          showToast(`${resp?.error || "Tailoring failed"}`, "warn");
         }
       });
 
@@ -1652,7 +1247,7 @@
             done ? "success" : "info"
           );
         } else {
-          showToast(`⚠️ ${resp?.error || "Cover letter failed"}`, "warn");
+          showToast(`${resp?.error || "Cover letter failed"}`, "warn");
         }
       });
 
@@ -1670,7 +1265,7 @@
           showToast(`Interview Prep ready — opening Hub!`, "success");
           safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "interview" } });
         } else {
-          showToast(`⚠️ ${resp?.error || "Interview prep failed"}`, "warn");
+          showToast(`${resp?.error || "Interview prep failed"}`, "warn");
         }
       });
 
@@ -1742,7 +1337,7 @@
         await refreshStateAndAnalyze();
         renderTabContent();
         renderPill();
-        showToast(nextStatus === "Applied" ? "✅ Marked as Applied!" : "Saved to Tracker!", "success");
+        showToast(nextStatus === "Applied" ? "Marked as Applied!" : "Saved to Tracker!", "success");
       });
       return;
     }
@@ -1752,13 +1347,13 @@
       body.innerHTML = `
         <div class="jb-score-box">
           <div>
-            <div class="jb-score-title">ATS Keyword Match</div>
-            <div class="jb-score-sub">Coverage: ${covPct}% (${matchedKw.length} matched, ${missingKw.length} missing)</div>
+            <div style="font-weight:700;color:var(--jf-ink);font-size:12.5px;">ATS Keyword Match</div>
+            <div style="font-size:11px;color:var(--jf-muted);">Coverage: ${covPct}% (${matchedKw.length} matched, ${missingKw.length} missing)</div>
           </div>
           <div class="jb-score-big">${atsTotal}/100</div>
         </div>
 
-        <button class="jb-btn hero" id="jb-run-tailor">
+        <button class="jb-btn hero" id="jb-run-tailor" style="margin-bottom:6px;">
           Tailor &amp; Auto-Apply
         </button>
 
@@ -1788,7 +1383,7 @@
         <div>
           ${
             matchedKw.length === 0
-              ? `<span class="jb-empty-note">Open a specific job description to scan keywords.</span>`
+              ? `<span style="font-size:11.5px;color:var(--jf-muted);">Open a specific job description to scan keywords.</span>`
               : matchedKw.map((k) => `<span class="jb-chip match">✓ ${escapeHtml(k.keyword)}</span>`).join("")
           }
         </div>
@@ -1812,7 +1407,7 @@
         if (r && !r.ok) {
           drawerOpen = true;
           renderDrawer();
-          showToast(`⚠️ ${r.error || "Could not start Auto-Apply"}`, "warn");
+          showToast(`${r.error || "Could not start Auto-Apply"}`, "warn");
         }
       });
 
@@ -1832,7 +1427,7 @@
           showToast(`Tailored ${resp.record.fileName} (${resp.record.atsScore}/100)!`, "success");
         } else {
           b.textContent = "Tailor 1-Page PDF Only";
-          showToast(`⚠️ ${resp?.error || "Tailoring failed"}`, "warn");
+          showToast(`${resp?.error || "Tailoring failed"}`, "warn");
         }
       });
 
@@ -1872,7 +1467,7 @@
       ];
 
       body.innerHTML = `
-        <div class="jb-sec-lbl first">1-Click Copy Profile</div>
+        <div class="jb-sec-lbl" style="margin-top:0;">Copy profile details</div>
         <div class="jb-copy-grid">
           ${copyPairs
             .map(
@@ -1892,14 +1487,14 @@
           .map(
             (sa, idx) => `
           <div class="jb-sa-card" data-sa-idx="${idx}" title="Click to copy answer">
-            <div class="jb-sa-q">${escapeHtml(sa.questionLabel)}</div>
-            <div class="jb-sa-a">${escapeHtml(sa.answer)}</div>
+            <div style="font-weight:700;font-size:11px;color:var(--jf-accent);margin-bottom:2px;">${escapeHtml(sa.questionLabel)}</div>
+            <div style="font-size:11px;color:var(--jf-ink-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${escapeHtml(sa.answer)}</div>
           </div>
         `
           )
           .join("")}
 
-        <button class="jb-btn secondary" id="jb-open-vault">
+        <button class="jb-btn secondary" id="jb-open-vault" style="margin-top:6px;">
           Edit Profile, Cover Letters &amp; Vault in Hub ↗
         </button>
       `;
@@ -1912,7 +1507,7 @@
             return;
           }
           copyText(rawVal).then((ok) =>
-            showToast(ok ? `Copied ${k}!` : `⚠️ Couldn't copy ${k}. Click the page and try again.`, ok ? "success" : "warn")
+            showToast(ok ? `Copied ${k}!` : `Couldn't copy ${k}. Click the page and try again.`, ok ? "success" : "warn")
           );
         });
       });
@@ -1922,7 +1517,7 @@
           const sa = appState.savedAnswers[Number(card.dataset.saIdx)];
           if (!sa?.answer) return;
           copyText(sa.answer).then((ok) =>
-            showToast(ok ? `Copied "${sa.questionLabel}"!` : "⚠️ Couldn't copy. Click the page and try again.", ok ? "success" : "warn")
+            showToast(ok ? `Copied "${sa.questionLabel}"!` : "Couldn't copy. Click the page and try again.", ok ? "success" : "warn")
           );
         });
       });
@@ -1963,7 +1558,7 @@
       <div class="jb-control-frame" id="jb-control-frame"></div>
       <div class="jb-toast" id="jb-toast"></div>
 
-      <!-- Simplify-Style Docked Right-Edge Pill -->
+      <!-- Docked Right-Edge Pill -->
       <div class="jb-edge-pill" id="jb-pill" title="Open Jobify Copilot (drag vertically to reposition)">
         <span class="jb-edge-logo">J</span>
         <span class="jb-edge-score" id="jb-pill-score">88%</span>
@@ -1977,17 +1572,17 @@
             <span class="jb-pulse-dot"></span>
             <span id="jb-hud-badge-txt">Jobify Auto-Apply Active</span>
           </span>
-          <button class="jb-hud-stop" id="jb-hud-stop">⏹ Stop</button>
+          <button class="jb-hud-stop" id="jb-hud-stop">Stop</button>
         </div>
         <div class="jb-hud-step" id="jb-hud-step">Preparing...</div>
         <div class="jb-hud-detail" id="jb-hud-detail"></div>
-        <div class="jb-hud-actions" id="jb-hud-assist-actions" style="display:none;">
-          <button type="button" class="jb-hud-btn warn" id="jb-hud-focus-err">Focus Error Field</button>
-          <button type="button" class="jb-hud-btn primary" id="jb-hud-resume-submit">Submit Now</button>
+        <div id="jb-hud-assist-actions" style="display:none;gap:8px;margin-top:10px;">
+          <button type="button" id="jb-hud-focus-err" style="flex:1;padding:6px 10px;border-radius:8px;border:1px solid rgba(251,191,36,0.45);background:rgba(251,191,36,0.16);color:#fde68a;font-size:11.5px;font-weight:700;cursor:pointer;">Focus Error Field</button>
+          <button type="button" id="jb-hud-resume-submit" style="padding:6px 12px;border-radius:8px;border:none;background:linear-gradient(135deg,#2563eb,#0ea5e9);color:#fff;font-size:11.5px;font-weight:700;cursor:pointer;">Submit Now</button>
         </div>
       </div>
 
-      <!-- Compact 3-Tab Simplify-Inspired Panel -->
+      <!-- Compact 3-Tab Panel -->
       <div class="jb-drawer ${drawerOpen ? "open" : ""}" id="jb-drawer">
         <div class="jb-header">
           <div class="jb-brand">
@@ -2000,7 +1595,7 @@
           </div>
         </div>
         <div class="jb-tabs">
-          <button class="jb-tab active" data-tab="autofill">⚡ Autofill</button>
+          <button class="jb-tab active" data-tab="autofill">Autofill</button>
           <button class="jb-tab" data-tab="keywords">Keywords</button>
           <button class="jb-tab" data-tab="profile">Profile</button>
         </div>
@@ -2056,7 +1651,7 @@
       autoApplyStatus = null;
       drawerOpen = true;
       renderDrawer();
-      showToast("⏹ Stopped Auto-Apply.", "warn");
+      showToast("Stopped Auto-Apply.", "warn");
     });
 
     shadowRoot.getElementById("jb-hud-focus-err")?.addEventListener("click", () => {
@@ -2099,8 +1694,7 @@
     "GET_PAGE_CONTEXT",
     "TOGGLE_COPILOT_DRAWER",
     "TRIGGER_LOCAL_AUTOFILL",
-    "TRIGGER_AUTOFILL",
-    "EXECUTE_AUTOPILOT_STEP"
+    "TRIGGER_AUTOFILL"
   ]);
 
   function applyAutoApplyProgressUpdate(payload) {
@@ -2194,7 +1788,7 @@
         const res = await executeLocalAutofill(msg.payload || {});
         injectInlineAiButtons();
         if ((res?.filledCount || 0) > 0) {
-          showToast(`⚡ Autofilled ${res.filledCount} field(s)!`, "success");
+          showToast(`Autofilled ${res.filledCount} field(s)!`, "success");
         }
         return { ok: true, ...res };
       }
@@ -2203,32 +1797,6 @@
         if (!document.getElementById("jobify-copilot-host")) mountWidget();
         const res = await executeAutofillFromUI(msg.payload || {});
         return { ok: true, ...res };
-      }
-      if (msg.type === "EXECUTE_AUTOPILOT_STEP") {
-        await refreshStateAndAnalyze();
-        if (!document.getElementById("jobify-copilot-host")) mountWidget();
-        if (msg.payload?.tailorFirst && pageMeta?.description?.length > 200) {
-          const tResp = await safeSendMessage({ type: "TAILOR_RESUME", payload: { jobMeta: pageMeta } });
-          if (tResp?.ok) latestTailoredRecord = tResp.record;
-        }
-        const res = await executeAutofillFromUI({
-          resumeChoice: latestTailoredRecord?.id,
-          fillOpenEndedWithAI: true
-        });
-        let submitted = false;
-        if (msg.payload?.autoSubmit && res.filledCount > 0) {
-          const navAct = await window.__JOBIFY_ADAPTERS__?.clickWizardNextOrSubmit?.({ allowFinalSubmit: true });
-          submitted = navAct?.action === "submit";
-        }
-        return {
-          ok: true,
-          filledCount: res.filledCount,
-          submitted,
-          company: pageMeta?.company,
-          role: pageMeta?.title,
-          ats: pageMeta?.ats,
-          matchScore: analysis?.match?.matchScore || 88
-        };
       }
     })()
       .then(sendResponse)
@@ -2240,7 +1808,8 @@
   // data-jobify-webapp attribute) must never count: any website could set it
   // and then read saved state, launch auto-apply or receive progress updates.
   function isJobifyWebAppPage() {
-    const onAppPath = location.pathname === "/" || location.pathname.startsWith("/app");
+    const p = location.pathname;
+    const onAppPath = p === "/legacy" || p === "/" || p.startsWith("/app");
     return (
       IS_TOP_FRAME &&
       (location.hostname === "127.0.0.1" || location.hostname === "localhost") &&
@@ -2459,6 +2028,19 @@
           reply(res);
           return;
         }
+        if (data.type === "JOBIFY_WEB_GET_SCORES") {
+          const res = await safeSendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 2000 } });
+          const scores = (res?.jobs || [])
+            .filter((j) => j?.match)
+            .map((j) => [j.id, j.match]);
+          reply({ ok: Boolean(res?.ok), scores });
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_COMPILE_COVER_LETTER_PDF") {
+          const res = await safeSendMessage({ type: "COMPILE_COVER_LETTER_PDF", payload: data.payload || {} });
+          reply(res);
+          return;
+        }
         if (data.type === "JOBIFY_WEB_UPDATE_SETTINGS") {
           const res = await safeSendMessage({
             type: "UPDATE_SETTINGS",
@@ -2479,7 +2061,7 @@
     if (!meta?.isRelevantPage || hiddenForTab || userMinimized) return false;
     if (autoApplyStatus?.running) return false;
     if (window.__JOBIFY_ADAPTERS__?.detectSubmissionConfirmation?.(document)) return false;
-    // Simplify pattern: Auto-open compact panel ONLY on active application forms / auth walls, stay as sleek edge pill on postings & search boards!
+    // Auto-open compact panel ONLY on active application forms / auth walls, stay as sleek edge pill on postings & search boards!
     return meta.pageType === "application_form" || meta.pageType === "auth_wall";
   }
 
@@ -2559,7 +2141,9 @@
             }
           });
           domObserver.observe(document.documentElement, { childList: true, subtree: true });
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("widget:lastHeadingSig", err);
+}
       }
 
       const pollTimer = setInterval(async () => {
@@ -2655,8 +2239,10 @@
               }
             }
           }
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("widget:curHeading", err);
+}
       }, 900);
     }
-  })().catch(() => {});
+  })().catch((err) => noteIgnoredError("widget:curHeading", err));
 })();

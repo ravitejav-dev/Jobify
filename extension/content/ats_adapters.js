@@ -6,6 +6,17 @@
   if (window.__JOBIFY_ADAPTERS_LOADED__) return;
   window.__JOBIFY_ADAPTERS_LOADED__ = true;
 
+  const ignoredErrors = [];
+  function noteIgnoredError(scope, error) {
+    const message = String(error?.message || error || "Unknown error")
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+      .replace(/\+?\d[\d ().-]{7,}\d/g, "[number]")
+      .slice(0, 240);
+    ignoredErrors.push({ at: new Date().toISOString(), scope, message });
+    if (ignoredErrors.length > 40) ignoredErrors.shift();
+  }
+
+
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function detectATSPlatform(url = location.href, doc = document) {
@@ -78,53 +89,327 @@
     return "Career Portal";
   }
 
-  function extractJobPostingJsonLd(doc = document) {
+  const US_STATE_ABBR = {
+    alabama: "AL", alaska: "AK", arizona: "AZ", arkansas: "AR", california: "CA", colorado: "CO",
+    connecticut: "CT", delaware: "DE", florida: "FL", georgia: "GA", hawaii: "HI", idaho: "ID",
+    illinois: "IL", indiana: "IN", iowa: "IA", kansas: "KS", kentucky: "KY", louisiana: "LA",
+    maine: "ME", maryland: "MD", massachusetts: "MA", michigan: "MI", minnesota: "MN", mississippi: "MS",
+    missouri: "MO", montana: "MT", nebraska: "NE", nevada: "NV", "new hampshire": "NH", "new jersey": "NJ",
+    "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND", ohio: "OH",
+    oklahoma: "OK", oregon: "OR", pennsylvania: "PA", "rhode island": "RI", "south carolina": "SC",
+    "south dakota": "SD", tennessee: "TN", texas: "TX", utah: "UT", vermont: "VT", virginia: "VA",
+    washington: "WA", "west virginia": "WV", wisconsin: "WI", wyoming: "WY", "district of columbia": "DC"
+  };
+
+  const INVALID_COMPANY_RE =
+    /^(|company|target\s+company|unknown(?:\s+company)?|united\s+states|usa|u\.?s\.?a?\.?|americas|north\s+america|california|san\s+francisco|remote|hybrid|careers?|jobs?|talent\s+community|career\s+portal|job\s+portal|icims|workday|greenhouse|lever|ashby|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|privacy\s+policy|data\s+privacy)$/i;
+
+  const INVALID_TITLE_RE =
+    /^(|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|enter\s+your\s+information|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|talent\s+community|privacy\s+policy|join\s+our\s+talent\s+community)$/i;
+
+  function cleanExtractedCompany(raw) {
+    return String(raw || "")
+      .replace(/^(?:careers?|jobs?|working)\s+(?:at|with)\s+/i, "")
+      .replace(/\s+(?:careers?|jobs?)$/i, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function isValidExtractedCompany(raw) {
+    const cleaned = cleanExtractedCompany(raw);
+    if (!cleaned || cleaned.length < 2) return false;
+    return !INVALID_COMPANY_RE.test(cleaned);
+  }
+
+  function normalizeLocationString(raw) {
+    let s = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!s) return "";
+    s = s.replace(/,\s*(?:united\s+states|u\.?s\.?a?\.?)$/i, "").trim();
+    const parts = s.split(",").map((x) => x.trim()).filter(Boolean);
+    if (parts.length === 2) {
+      const abbr = US_STATE_ABBR[parts[1].toLowerCase()];
+      if (abbr) return `${parts[0]}, ${abbr}`;
+    }
+    return s;
+  }
+
+  function collectAccessibleSameOriginDocs(rootDoc = document, visited = new Set()) {
+    const docs = [];
+    if (!rootDoc || visited.has(rootDoc)) return docs;
+    visited.add(rootDoc);
+    docs.push(rootDoc);
     try {
-      const scripts = Array.from(doc.querySelectorAll("script[type='application/ld+json']"));
-      for (const s of scripts) {
-        const raw = (s.textContent || "").trim();
-        if (!raw || !/JobPosting/i.test(raw)) continue;
-        let parsed = null;
+      const frames = Array.from(
+        rootDoc.querySelectorAll?.("#icims_content_iframe, #grnhse_iframe, iframe[src*='icims' i], iframe") || []
+      );
+      for (const frame of frames) {
         try {
-          parsed = JSON.parse(raw);
-        } catch (_) {
-          continue;
-        }
-        const queue = Array.isArray(parsed) ? [...parsed] : [parsed];
-        while (queue.length > 0) {
-          const item = queue.shift();
-          if (!item || typeof item !== "object") continue;
-          if (Array.isArray(item["@graph"])) queue.push(...item["@graph"]);
-          const t = item["@type"];
-          const isJob = Array.isArray(t) ? t.some((x) => /JobPosting/i.test(String(x))) : /JobPosting/i.test(String(t || ""));
-          if (!isJob) continue;
-          const orgName =
-            typeof item.hiringOrganization === "string"
-              ? item.hiringOrganization
-              : item.hiringOrganization?.name || "";
-          const locObj = Array.isArray(item.jobLocation) ? item.jobLocation[0] : item.jobLocation;
-          const addr = locObj?.address || {};
-          const locStr = [addr.addressLocality, addr.addressRegion, addr.addressCountry]
-            .filter((x) => typeof x === "string" && x.trim())
-            .join(", ");
-          const rawDesc = String(item.description || "")
-            .replace(/<br\s*\/?>/gi, "\n")
-            .replace(/<\/(p|li|div|h[1-6])>/gi, "\n")
-            .replace(/<[^>]+>/g, " ")
-            .replace(/&nbsp;/gi, " ")
-            .replace(/&amp;/gi, "&")
-            .replace(/\s+\n/g, "\n")
-            .replace(/\n{3,}/g, "\n\n")
-            .trim();
-          return {
-            title: String(item.title || "").trim(),
-            company: String(orgName || "").trim(),
-            location: locStr || ( /TELECOMMUTE/i.test(String(item.jobLocationType || "")) ? "Remote" : "" ),
-            description: rawDesc
-          };
+          const childDoc = frame.contentDocument || frame.contentWindow?.document;
+          if (childDoc && (childDoc.body || childDoc.documentElement) && !visited.has(childDoc)) {
+            docs.push(...collectAccessibleSameOriginDocs(childDoc, visited));
+          }
+        } catch (err) {
+  noteIgnoredError("adapters:collectAccessibleSameOriginDocs", err);
+}
+      }
+    } catch (err) {
+  noteIgnoredError("adapters:collectAccessibleSameOriginDocs", err);
+}
+    return docs;
+  }
+
+  // Any control whose label agrees, accepts, consents or acknowledges needs the user, whatever else it says
+  // ("I agree and submit", a bare "Accept" on a Next-styled footer button). Cookie banners are handled separately.
+  const AGREEMENT_OR_TERMS_BUTTON_RE = /\b(?:agree|accept|consent|acknowledge)\b/i;
+  const COOKIE_BUTTON_TEXT_RE = /\bcookies?\b/i;
+
+  function isAgreementOrTermsButtonText(text = "") {
+    const clean = String(text).replace(/\s+/g, " ").trim();
+    return Boolean(clean) && AGREEMENT_OR_TERMS_BUTTON_RE.test(clean) && !COOKIE_BUTTON_TEXT_RE.test(clean);
+  }
+
+  // Button-shaped checkboxes and radios are form fields, so only a bare agreement label blocks on them.
+  const BARE_AGREEMENT_TEXT_RE = /^(?:i\s+)?(?:agree|accept|consent)(?:\s+(?:to\s+)?(?:the\s+)?terms)?$/i;
+
+  function isAgreementOrTermsButton(button, text = "") {
+    if (!isAgreementOrTermsButtonText(text)) return false;
+    const role = (button?.getAttribute?.("role") || "").toLowerCase();
+    if (!["checkbox", "radio", "switch"].includes(role)) return true;
+    return BARE_AGREEMENT_TEXT_RE.test(String(text).replace(/\s+/g, " ").trim());
+  }
+
+  const ADAPTER_SCHEMA_VERSION = "2026.11";
+  const ADAPTER_VERSIONS = {
+    workday: "workday-2",
+    greenhouse: "greenhouse-2",
+    lever: "lever-2",
+    ashby: "ashby-2",
+    icims: "icims-2",
+    smartrecruiters: "smartrecruiters-1",
+    generic: "generic-2"
+  };
+
+  let confirmedConsentKeys = new Set();
+  let lastKnownPersonal = null;
+
+  function consentKey(label = "", host = location.hostname) {
+    const clean = String(label).replace(/[*\s]+/g, " ").trim().toLowerCase().slice(0, 220);
+    return `${String(host).toLowerCase()}|${clean}`;
+  }
+
+  function setConsentConfirmations(keys = []) {
+    confirmedConsentKeys = new Set((Array.isArray(keys) ? keys : []).map(String));
+    return confirmedConsentKeys.size;
+  }
+
+  async function refreshConsentConfirmations() {
+    try {
+      const stored = await chrome.storage?.local?.get?.("jobify_consent_confirmations");
+      if (Array.isArray(stored?.jobify_consent_confirmations)) setConsentConfirmations(stored.jobify_consent_confirmations);
+    } catch (err) {
+      noteIgnoredError("adapters:refreshConsentConfirmations", err);
+    }
+  }
+
+  function isMarketingOptIn(text = "") {
+    return /marketing|newsletter|promotional|job alerts?|text messages?|\bsms\b|future (?:roles|opportunities)/i.test(text);
+  }
+
+  function isConsentText(text = "") {
+    return CONSENT_CHECKBOX_REGEX.test(text) && !NEGATIVE_CHECKBOX_REGEX.test(text);
+  }
+
+  function consentControlLabel(el) {
+    const ctx = getFieldContext(el);
+    const ownText = el.tagName === "INPUT" ? "" : el.getAttribute("aria-label") || el.innerText || el.textContent || "";
+    return String(ownText || getChoiceOptionLabel(el) || ctx.primaryLabel || ctx.fullLabel || "").replace(/\s+/g, " ").trim();
+  }
+
+  function mayAutoCheckControl(el, text = "") {
+    if (!isConsentText(text)) return true;
+    return confirmedConsentKeys.has(consentKey(consentControlLabel(el)));
+  }
+
+  function detectUnconfirmedConsentItems(doc = document) {
+    const items = [];
+    for (const d of collectAccessibleSameOriginDocs(doc)) {
+      const controls = queryAllDeep(d, "input[type='checkbox'], [role='checkbox'], [role='switch']").filter(
+        (el) => !el.disabled && el.getAttribute("aria-disabled") !== "true" && !isTrapOrSystemInput(el) && !isInHiddenAncestor(el)
+      );
+      for (const el of controls) {
+        const checked = el.tagName === "INPUT" ? el.checked : isCustomOptionSelected(el);
+        if (checked) continue;
+        const ctx = getFieldContext(el);
+        const label = consentControlLabel(el);
+        const text = `${label} ${ctx.fullLabel || ""}`;
+        if (!isConsentText(text) || isMarketingOptIn(text)) continue;
+        const key = consentKey(label);
+        if (!confirmedConsentKeys.has(key) && !items.some((item) => item.key === key)) {
+          items.push({ key, host: location.hostname, label: label.slice(0, 220) });
         }
       }
-    } catch (_) {}
+    }
+    return items;
+  }
+
+  const NON_RESUME_UPLOAD_RE =
+    /cover\s*letter|cover[_-]letter|transcript|portfolio|writing[\s_-]*sample|work[\s_-]*sample|certificat|diploma|references?\b|recommendation|photo|headshot|passport|additional\s+(?:document|file)|other\s+(?:document|file)/i;
+  const EXPLICIT_RESUME_UPLOAD_RE = /resume|résumé|\bcv\b|curriculum/i;
+
+  function isResumeUploadLabel(label = "", fileInputCount = 0) {
+    if (EXPLICIT_RESUME_UPLOAD_RE.test(label)) return true;
+    if (NON_RESUME_UPLOAD_RE.test(label)) return false;
+    return /attach/i.test(label) || fileInputCount === 1;
+  }
+
+  // Generic upload widgets ("File Upload", "Choose a file or drop it here", "Attach").
+  const GENERIC_UPLOAD_RE =
+    /file\s*upload|upload\s*(?:a\s*|your\s*)?file|choose\s*(?:a\s*)?file|drop\s*(?:it|files?|here)|drag\s*(?:and|&|n)\s*drop|browse|\battach/i;
+
+  // Pick the inputs that should receive the resume. Explicitly labelled resume inputs win;
+  // when a form only has generic upload widgets, the first one that is not a cover
+  // letter / transcript / other document is the resume (the ATS lists resume first).
+  function selectResumeFileInputs(fileInputs = [], labelOf = (fi) => getFieldContext(fi).fullLabel) {
+    const labels = fileInputs.map((fi) => String(labelOf(fi) || "").toLowerCase());
+    const chosen = fileInputs.filter((_, i) => isResumeUploadLabel(labels[i], fileInputs.length));
+    if (chosen.length) return chosen;
+    const idx = labels.findIndex((l) => GENERIC_UPLOAD_RE.test(l) && !NON_RESUME_UPLOAD_RE.test(l));
+    return idx >= 0 ? [fileInputs[idx]] : [];
+  }
+
+  function looksLikeNonResumeUpload(text = "") {
+    return NON_RESUME_UPLOAD_RE.test(text) && !EXPLICIT_RESUME_UPLOAD_RE.test(text);
+  }
+
+  function findAgreementOrTermsButton(doc = document) {
+    for (const d of collectAccessibleSameOriginDocs(doc)) {
+      const btns = queryAllDeep(
+        d,
+        "button, input[type='submit'], input[type='button'], a[role='button'], [role='button']"
+      ).filter(
+        (b) =>
+          !isButtonDisabledState(b) &&
+          isElementVisible(b) &&
+          !isHeaderOrNavButton(b) &&
+          !b.closest(COOKIE_CONSENT_SELECTOR) &&
+          !b.closest("#jobify-copilot-host")
+      );
+      for (const b of btns) {
+        const rawTxt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
+          .replace(/[→›»↗⟶▶]+/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (isAgreementOrTermsButton(b, rawTxt)) {
+          return { button: b, buttonText: rawTxt };
+        }
+      }
+    }
+    return null;
+  }
+
+  function detectGdprConsentRequirement(doc = document) {
+    const docs = collectAccessibleSameOriginDocs(doc);
+    for (const d of docs) {
+      const controls = Array.from(d.querySelectorAll?.("select, input[type='checkbox']") || []).filter((el) => {
+        if (el.disabled || isTrapOrSystemInput(el)) return false;
+        return !isInHiddenAncestor(el);
+      });
+      for (const el of controls) {
+        const ctx = getFieldContext(el);
+        const surround = (
+          el.closest("div, fieldset, form, section, li, tr")?.innerText ||
+          el.parentElement?.innerText ||
+          ""
+        ).slice(0, 600);
+        const sig = `${ctx.fullLabel || ""} ${el.id || ""} ${el.name || ""} ${surround} ${d.title || ""}`;
+        if (
+          /general\s+data\s+protection\s+regulation|\bgdpr\b|data\s+protection\s+regulation|consent\s+to\s+(?:the\s+)?processing\s+of\s+my\s+personal\s+data/i.test(
+            sig
+          )
+        ) {
+          if (el.tagName === "SELECT") {
+            const val = String(el.value || "").trim().toLowerCase();
+            const optText = String(el.options?.[el.selectedIndex]?.textContent || "").trim().toLowerCase();
+            if (
+              !val ||
+              val === "-1" ||
+              val === "0" ||
+              /select|selection|choose|--|\u2014/i.test(val) ||
+              !optText ||
+              /select|selection|choose|--|\u2014/i.test(optText)
+            ) {
+              return { required: true, reason: "GDPR consent dropdown requires explicit user selection." };
+            }
+          } else if (el.type === "checkbox" && !el.checked) {
+            return { required: true, reason: "GDPR consent checkbox requires explicit user confirmation." };
+          }
+        }
+      }
+    }
+    const agreeBtn = findAgreementOrTermsButton(doc);
+    if (agreeBtn) {
+      return {
+        required: true,
+        buttonText: agreeBtn.buttonText,
+        reason: `Agreement or terms button "${agreeBtn.buttonText}" requires explicit user consent.`
+      };
+    }
+    return { required: false, reason: null };
+  }
+
+  function extractJobPostingJsonLd(doc = document) {
+    try {
+      for (const targetDoc of collectAccessibleSameOriginDocs(doc)) {
+        const scripts = Array.from(targetDoc.querySelectorAll?.("script[type='application/ld+json']") || []);
+        for (const s of scripts) {
+          const raw = (s.textContent || "").trim();
+          if (!raw || !/JobPosting/i.test(raw)) continue;
+          let parsed = null;
+          try {
+            parsed = JSON.parse(raw);
+          } catch (_) {
+            continue;
+          }
+          const queue = Array.isArray(parsed) ? [...parsed] : [parsed];
+          while (queue.length > 0) {
+            const item = queue.shift();
+            if (!item || typeof item !== "object") continue;
+            if (Array.isArray(item["@graph"])) queue.push(...item["@graph"]);
+            const t = item["@type"];
+            const isJob = Array.isArray(t) ? t.some((x) => /JobPosting/i.test(String(x))) : /JobPosting/i.test(String(t || ""));
+            if (!isJob) continue;
+            const orgName =
+              typeof item.hiringOrganization === "string"
+                ? item.hiringOrganization
+                : item.hiringOrganization?.name || "";
+            const locObj = Array.isArray(item.jobLocation) ? item.jobLocation[0] : item.jobLocation;
+            const addr = locObj?.address || {};
+            const rawLocParts = [addr.addressLocality, addr.addressRegion];
+            if (!addr.addressLocality || !addr.addressRegion) rawLocParts.push(addr.addressCountry);
+            const locStr = normalizeLocationString(
+              rawLocParts.filter((x) => typeof x === "string" && x.trim()).join(", ")
+            );
+            const rawDesc = String(item.description || "")
+              .replace(/<br\s*\/?>/gi, "\n")
+              .replace(/<\/(p|li|div|h[1-6])>/gi, "\n")
+              .replace(/<[^>]+>/g, " ")
+              .replace(/&nbsp;/gi, " ")
+              .replace(/&amp;/gi, "&")
+              .replace(/\s+\n/g, "\n")
+              .replace(/\n{3,}/g, "\n\n")
+              .trim();
+            return {
+              title: String(item.title || "").trim(),
+              company: cleanExtractedCompany(orgName),
+              location: locStr || (/TELECOMMUTE/i.test(String(item.jobLocationType || "")) ? "Remote" : ""),
+              description: rawDesc
+            };
+          }
+        }
+      }
+    } catch (err) {
+  noteIgnoredError("adapters:raw", err);
+}
     return null;
   }
 
@@ -256,7 +541,46 @@
           .replace(/[^a-zA-Z0-9]+/g, "_")
           .replace(/^_+|_+$/g, "")
           .slice(0, 32);
-    return `Raviteja_velanati_${cleanComp || fallbackSuffix}.pdf`;
+    const first = String(lastKnownPersonal?.firstName || "").replace(/[^a-zA-Z0-9]+/g, "");
+    const last = String(lastKnownPersonal?.lastName || "").replace(/[^a-zA-Z0-9]+/g, "");
+    const prefix = first && last ? `${first}_${last.toLowerCase()}` : first || "Candidate";
+    return `${prefix}_${cleanComp || fallbackSuffix}.pdf`;
+  }
+
+  function readCachedJobContext(host = "") {
+    try {
+      const raw = window.sessionStorage?.getItem?.("jobify_last_job_context");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && (!host || parsed.host === host) && isValidExtractedCompany(parsed.company)) {
+        return parsed;
+      }
+    } catch (err) {
+  noteIgnoredError("adapters:readCachedJobContext", err);
+}
+    return null;
+  }
+
+  function writeCachedJobContext(ctx) {
+    try {
+      if (!ctx || !isValidExtractedCompany(ctx.company) || INVALID_TITLE_RE.test(ctx.title || "")) return;
+      const desc = String(ctx.description || "");
+      if (desc.length < 120) return;
+      window.sessionStorage?.setItem?.(
+        "jobify_last_job_context",
+        JSON.stringify({
+          host: location.hostname,
+          company: ctx.company,
+          title: ctx.title,
+          location: ctx.location || "",
+          description: desc.slice(0, 14000),
+          url: ctx.url || location.href,
+          ts: Date.now()
+        })
+      );
+    } catch (err) {
+  noteIgnoredError("adapters:writeCachedJobContext", err);
+}
   }
 
   function extractJobMetadata(doc = document) {
@@ -268,6 +592,8 @@
         hasCandidateForm: false,
         isAuthWall: false,
         hasEmbeddedAtsIframe: false,
+        consentRequired: false,
+        captchaPresent: false,
         ats: "Web",
         company: "",
         title: "",
@@ -279,21 +605,40 @@
       };
     }
 
+    const docs = collectAccessibleSameOriginDocs(doc);
+    const childDocs = docs.slice(1);
+    const hasAccessibleSameOriginChild = childDocs.length > 0;
     const ats = detectATSPlatform(url, doc);
     const jsonLdJob = extractJobPostingJsonLd(doc);
+    const cachedCtx = readCachedJobContext(location.hostname);
 
     let company = "";
-    const metaSite = doc.querySelector("meta[property='og:site_name']")?.content?.trim();
-    const companyEl = doc.querySelector(
-      "[data-company-name], .company-name, .app-title + .company-name, [data-automation-id='companyName'], .posting-categories .company, [data-jobify-company]"
-    );
-    if (companyEl?.textContent?.trim()) {
-      company = companyEl.textContent.trim();
-    } else if (jsonLdJob?.company) {
-      company = jsonLdJob.company;
-    } else if (metaSite && !/greenhouse|lever|workday|ashby|linkedin|smartrecruiters|icims|workable/i.test(metaSite)) {
-      company = metaSite;
-    } else {
+    for (const d of docs) {
+      const companyEl = d.querySelector?.(
+        "[data-company-name], [data-jobify-company], .company-name, .app-title + .company-name, [data-automation-id='companyName'], .posting-categories .company"
+      );
+      if (companyEl?.textContent?.trim() && isValidExtractedCompany(companyEl.textContent)) {
+        company = cleanExtractedCompany(companyEl.textContent);
+        break;
+      }
+    }
+    if (!company && jsonLdJob?.company && isValidExtractedCompany(jsonLdJob.company)) {
+      company = cleanExtractedCompany(jsonLdJob.company);
+    }
+    if (!company) {
+      for (const d of docs) {
+        const metaSite = d.querySelector?.("meta[property='og:site_name']")?.content?.trim();
+        if (
+          metaSite &&
+          !/greenhouse|lever|workday|ashby|linkedin|smartrecruiters|icims|workable/i.test(metaSite) &&
+          isValidExtractedCompany(metaSite)
+        ) {
+          company = cleanExtractedCompany(metaSite);
+          break;
+        }
+      }
+    }
+    if (!company) {
       const ghForMatch = url.match(/[?&]for=([^&#]+)/i);
       const ghMatch = url.match(/greenhouse\.io\/([^/?#]+)/i);
       const levMatch = url.match(/jobs\.lever\.co\/([^/?#]+)/i);
@@ -312,38 +657,86 @@
         "";
       if (rawSlug) {
         const cleanKey = decodeURIComponent(rawSlug).toLowerCase().replace(/[^a-z0-9]/g, "");
-        company =
+        const slugCompany =
           BRAND_CASING_MAP[cleanKey] ||
           decodeURIComponent(rawSlug)
             .replace(/[-_]+/g, " ")
             .replace(/\b\w/g, (c) => c.toUpperCase());
+        if (isValidExtractedCompany(slugCompany)) company = cleanExtractedCompany(slugCompany);
       }
     }
     if (!company) {
-      const titleParts = (doc.title || "").split(/\s(?:[-|–—]|at|@)\s/i);
-      if (titleParts.length >= 2) company = titleParts[titleParts.length - 1].trim();
+      for (const d of [...childDocs, doc]) {
+        const titleParts = (d.title || "").split(/\s(?:[-|–—]|at|@)\s/i);
+        if (titleParts.length >= 2) {
+          const cand = cleanExtractedCompany(titleParts[titleParts.length - 1]);
+          if (isValidExtractedCompany(cand)) {
+            company = cand;
+            break;
+          }
+        }
+      }
     }
 
-    const titleEl = doc.querySelector(
-      "[data-jobify-title], h1.app-title, .job__title h1, .posting-headline h2, [data-automation-id='jobPostingHeader'], .job-details-jobs-unified-top-card__job-title, [data-ph-at-id='job-title'], h1"
-    );
-    let title =
-      titleEl?.textContent?.trim() ||
-      jsonLdJob?.title ||
-      doc.title.split(/\s(?:[-|–—]|@)\s/)[0]?.trim() ||
-      "Software / AI Engineer";
-    title = title.replace(/\s+/g, " ").slice(0, 140);
+    let rawTitle = "";
+    if (jsonLdJob?.title && !INVALID_TITLE_RE.test(jsonLdJob.title.trim())) {
+      rawTitle = jsonLdJob.title.trim();
+    } else {
+      for (const d of [...childDocs, doc]) {
+        const titleCandidates = Array.from(
+          d.querySelectorAll?.(
+            "[data-jobify-title], h1.app-title, .job__title h1, .iCIMS_Header, .posting-headline h2, [data-automation-id='jobPostingHeader'], .job-details-jobs-unified-top-card__job-title, [data-ph-at-id='job-title'], h1"
+          ) || []
+        );
+        const pickedEl = titleCandidates.find((el) => {
+          const t = (el.textContent || "").replace(/\s+/g, " ").trim();
+          return t && !INVALID_TITLE_RE.test(t);
+        });
+        if (pickedEl) {
+          rawTitle = pickedEl.textContent.trim();
+          break;
+        }
+      }
+      if (!rawTitle) {
+        for (const d of [...childDocs, doc]) {
+          const seg = (d.title || "").split(/\s(?:[-|–—]|@)\s/)[0]?.trim();
+          if (seg && !INVALID_TITLE_RE.test(seg)) {
+            rawTitle = seg;
+            break;
+          }
+        }
+      }
+    }
 
-    const locEl = doc.querySelector(
-      "[data-jobify-location], .job__location, .location, .posting-categories .location, [data-automation-id='locations'], [data-ph-at-id='job-location'], [class*='location']"
-    );
-    const locationStr = (locEl?.textContent?.replace(/\s+/g, " ").trim() || jsonLdJob?.location || "").slice(0, 100);
+    let title = rawTitle.replace(/\s+/g, " ").slice(0, 140);
+    let inferredLocFromTitle = "";
+    const inLocMatch = title.match(/^(.+?)\s+in\s+([A-Z][A-Za-z .]+,\s*(?:[A-Z]{2}|[A-Za-z ]+))$/);
+    if (inLocMatch) {
+      title = inLocMatch[1].trim();
+      inferredLocFromTitle = normalizeLocationString(inLocMatch[2]);
+    }
+
+    let domLoc = "";
+    for (const d of [...childDocs, doc]) {
+      const locEl = d.querySelector?.(
+        "[data-jobify-location], .job__location, .location, .posting-categories .location, [data-automation-id='locations'], [data-ph-at-id='job-location'], .iCIMS_JobHeaderData, [class*='location']"
+      );
+      const t = locEl?.textContent?.replace(/\s+/g, " ").trim();
+      if (t) {
+        domLoc = normalizeLocationString(t);
+        break;
+      }
+    }
+    const locationStr = (jsonLdJob?.location || domLoc || inferredLocFromTitle || "").slice(0, 100);
 
     const jdSelectors = [
       "[data-jobify-jd]",
       ".job__description",
       "#content .content",
       "#grnhse_app",
+      ".iCIMS_JobContent",
+      "[class*='iCIMS_Job']",
+      ".iCIMS_MainWrapper .iCIMS_InfoMsg_Job",
       "[data-automation-id='jobPostingDescription']",
       ".posting-page .section-wrapper",
       ".jobs-description__content",
@@ -353,54 +746,106 @@
       "main",
       "article"
     ];
-    let description = "";
-    for (const sel of jdSelectors) {
-      const el = doc.querySelector(sel);
-      if (el && el.innerText && el.innerText.trim().length > 180) {
-        description = el.innerText.trim();
-        break;
+    const descCandidates = [];
+    for (const d of [...childDocs, doc]) {
+      for (const sel of jdSelectors) {
+        const el = d.querySelector?.(sel);
+        const txt = (el?.innerText || el?.textContent || "").trim();
+        if (txt.length > 120) descCandidates.push(txt);
       }
     }
-    if (!description && jsonLdJob?.description?.length > 120) {
-      description = jsonLdJob.description;
+    if (jsonLdJob?.description?.length > 120) {
+      descCandidates.push(jsonLdJob.description);
     }
+    // Prefer rich job descriptions over short Talent Community / GDPR shells
+    const nonBoilerplate = descCandidates.filter(
+      (txt) => txt.length > 220 || !/talent\s+community|general\s+data\s+protection|returning\s+candidate/i.test(txt)
+    );
+    const hasExplicitJdOnPage = Boolean(nonBoilerplate.length || descCandidates.length);
+    let description =
+      [...nonBoilerplate].sort((a, b) => b.length - a.length)[0] ||
+      [...descCandidates].sort((a, b) => b.length - a.length)[0] ||
+      "";
     if (!description) {
-      description = (doc.body?.innerText || "").slice(0, 12000);
+      const richestBody = [...childDocs, doc]
+        .map((d) => (d.body?.innerText || d.body?.textContent || "").trim())
+        .sort((a, b) => b.length - a.length)[0];
+      description = (richestBody || "").slice(0, 12000);
+    }
+
+    const uLow = url.toLowerCase();
+    const consentCheck = detectGdprConsentRequirement(doc);
+    const hardBlocker = detectHardBlockerChallenge(doc);
+    const hasPasswordInput = docs.some((d) =>
+      queryAllDeep(d, "input[type='password']").some(isVisibleAndEditable)
+    );
+    const hasEmailFirst = docs.some((d) => Boolean(detectEmailFirstAuthStep(d)));
+    const hasFileUpload = docs.some((d) => queryAllDeep(d, "input[type='file']").some(isActionableFileInput));
+    const hasCrossOriginEmbed = Boolean(doc.querySelector("#grnhse_iframe")) && !hasAccessibleSameOriginChild;
+    const hasEmbeddedAtsIframe = Boolean(
+      doc.querySelector(
+        "iframe[src*='greenhouse.io'], iframe[src*='ashbyhq.com'], iframe[src*='lever.co'], iframe[src*='workday'], iframe[src*='icims.com'], iframe[src*='smartrecruiters.com'], #icims_content_iframe, #grnhse_iframe"
+      )
+    );
+    const hasRealForm = docs.some((d) => hasRealCandidateFormFields(d));
+    const hasCandidateForm = hasFileUpload || hasCrossOriginEmbed || hasRealForm;
+    const isCareerUrl =
+      ats !== "Career Portal" ||
+      Boolean(jsonLdJob) ||
+      hasAccessibleSameOriginChild ||
+      /\/(jobs?|careers?|apply|application|positions?|openings?|postings?|requisitions?|opportunities|talent|sandbox|login|signin|sign-in|register|signup|auth|oauth)\b/i.test(uLow);
+    const hasApplyElements =
+      hasCandidateForm ||
+      Boolean(jsonLdJob) ||
+      docs.some((d) =>
+        Boolean(d.querySelector?.("[data-jobify-apply-btn], [data-automation-id='adventureButton'], [data-automation-id='jobPostingHeader']"))
+      );
+    const hasNonPasswordAuthGate =
+      !hasFileUpload &&
+      !hasRealForm &&
+      docs.some(
+        (d) =>
+          isOAuthProviderScreen(d) ||
+          Boolean(findEmailAuthChoiceButton(d)) ||
+          Boolean(detectEmailFirstAuthStep(d)) ||
+          Boolean(findSsoProviderChoiceButton(d))
+      );
+    const isAuthWall =
+      ((hasPasswordInput &&
+        (isCareerUrl ||
+          docs.some((d) => Boolean(d.querySelector?.("[data-automation-id*='password'], [data-automation-id*='signIn'], [data-jobify-auth]"))))) ||
+        hasNonPasswordAuthGate ||
+        (/\/(login|signin|sign-in|candidate-login)\b/i.test(uLow) && !hasFileUpload && !hasRealForm));
+
+    if (
+      !isAuthWall &&
+      !consentCheck.required &&
+      (!hasCandidateForm || hasExplicitJdOnPage) &&
+      isValidExtractedCompany(company) &&
+      !INVALID_TITLE_RE.test(title) &&
+      description.length >= 120
+    ) {
+      writeCachedJobContext({ company, title, location: locationStr, description, url });
+    } else if (cachedCtx && (isAuthWall || consentCheck.required || (hasCandidateForm && !hasExplicitJdOnPage))) {
+      if (!isValidExtractedCompany(company)) company = cachedCtx.company;
+      if (!title || INVALID_TITLE_RE.test(title)) title = cachedCtx.title || title;
+      const sameCompanyCtx =
+        !isValidExtractedCompany(company) ||
+        !cachedCtx.company ||
+        cachedCtx.company.toLowerCase() === company.toLowerCase();
+      if (
+        cachedCtx.description &&
+        (description.length < 120 || ((consentCheck.required || (hasCandidateForm && !hasExplicitJdOnPage)) && sameCompanyCtx))
+      ) {
+        description = cachedCtx.description;
+      }
     }
 
     const combinedJobText = `${title}\n${locationStr}\n${description}`;
     const compensation = extractCompensationFromJob(combinedJobText);
     const mentionsCoverLetter = doesJobMentionCoverLetter(description);
 
-    const uLow = url.toLowerCase();
-    const hasPasswordInput = queryAllDeep(doc, "input[type='password']").some(isVisibleAndEditable);
-    const hasFileUpload = queryAllDeep(doc, "input[type='file']").some(isActionableFileInput);
-    const hasEmbeddedAtsIframe = Boolean(
-      doc.querySelector("iframe[src*='greenhouse.io'], iframe[src*='ashbyhq.com'], iframe[src*='lever.co'], iframe[src*='workday'], iframe[src*='icims.com'], iframe[src*='smartrecruiters.com'], #icims_content_iframe, #grnhse_iframe")
-    );
-    const hasCandidateForm = hasFileUpload || hasEmbeddedAtsIframe || hasRealCandidateFormFields(doc);
-    const isCareerUrl =
-      ats !== "Career Portal" ||
-      Boolean(jsonLdJob) ||
-      /\/(jobs?|careers?|apply|application|positions?|openings?|postings?|requisitions?|opportunities|talent|sandbox|login|signin|sign-in|register|signup|auth|oauth)\b/i.test(uLow);
-    const hasApplyElements =
-      hasCandidateForm ||
-      Boolean(jsonLdJob) ||
-      Boolean(doc.querySelector("[data-jobify-apply-btn], [data-automation-id='adventureButton'], [data-automation-id='jobPostingHeader']"));
-    const hasNonPasswordAuthGate =
-      !hasFileUpload &&
-      !hasCandidateForm &&
-      (isOAuthProviderScreen(doc) ||
-        Boolean(findEmailAuthChoiceButton(doc)) ||
-        Boolean(detectEmailFirstAuthStep(doc)) ||
-        Boolean(findSsoProviderChoiceButton(doc)));
-    const isAuthWall =
-      (hasPasswordInput &&
-        (isCareerUrl ||
-          Boolean(doc.querySelector("[data-automation-id*='password'], [data-automation-id*='signIn'], [data-jobify-auth]")))) ||
-      hasNonPasswordAuthGate;
-
-    // Distinguish directory/search boards from specific job postings & active forms (Simplify Copilot pattern)
+    // Distinguish directory/search boards from specific job postings & active forms
     const isRootBoardUrl =
       /^https?:\/\/(boards|job-boards)\.greenhouse\.io\/[^/?#]+\/?(\?.*)?$/i.test(url) ||
       /^https?:\/\/jobs\.lever\.co\/[^/?#]+\/?(\?.*)?$/i.test(url) ||
@@ -435,8 +880,10 @@
       hasCandidateForm,
       isAuthWall,
       hasEmbeddedAtsIframe,
+      consentRequired: consentCheck.required,
+      captchaPresent: Boolean(hardBlocker.captchaPresent || hardBlocker.blocked),
       ats,
-      company: company || "Company",
+      company: isValidExtractedCompany(company) ? cleanExtractedCompany(company) : "",
       title,
       location: locationStr,
       compensation,
@@ -462,7 +909,9 @@
         target.style.outline = origOutline;
         target.style.transition = origTransition;
       }, 2400);
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:highlightFilledElement", err);
+}
   }
 
   // React 16-19 / Angular / Vue native value setter (MV3 Isolated-World safe + React 17/18/19 focusout blur validation)
@@ -472,7 +921,9 @@
     try {
       el.focus();
       el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:setNativeValue", err);
+}
 
     const proto =
       el instanceof HTMLTextAreaElement
@@ -518,7 +969,9 @@
     el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     try {
       el.blur();
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:setNativeValue", err);
+}
     highlightFilledElement(el);
     return true;
   }
@@ -536,7 +989,9 @@
         clientX = Math.round(r.left + r.width / 2);
         clientY = Math.round(r.top + r.height / 2);
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:dispatchRealClick", err);
+}
     const opts = { bubbles: true, cancelable: true, view: window, button: 0, clientX, clientY };
     el.dispatchEvent(new PointerEvent("pointerdown", opts));
     el.dispatchEvent(new MouseEvent("mousedown", opts));
@@ -556,7 +1011,9 @@
     // Step 1: Single native .click() first (avoids mousedown + click double-toggling custom React/MUI wrappers)
     try {
       el.click();
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:clickCheckboxOrRadioReliably", err);
+}
     if (isCheckboxOrRadioChecked(el)) return true;
 
     // Step 2: Click explicit <label for="...">
@@ -587,7 +1044,9 @@
     if (customBox && customBox !== el) {
       try {
         customBox.click();
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:clickCheckboxOrRadioReliably", err);
+}
     }
     if (isCheckboxOrRadioChecked(el)) return true;
 
@@ -639,7 +1098,9 @@
       }
       const wrapLbl = el.closest?.("label");
       if (wrapLbl) lblTxt += ` ${wrapLbl.textContent || ""}`;
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:isTrapOrSystemInput", err);
+}
     if (
       lblTxt &&
       /for\s+robots\s+only|do\s+not\s+(enter|fill|complete)(\s+if\s+you'?re\s+human)?|if\s+you('?re|\s+are)\s+human|leave\s+this\s+(field\s+)?(blank|empty)|bot\s+trap|honeypot/i.test(
@@ -701,7 +1162,9 @@
       return root && root instanceof ShadowRoot ? root.host : null;
     };
     let cur = nextAncestor(el);
-    while (cur && cur !== document.documentElement) {
+    const ownerDocEl = el.ownerDocument?.documentElement || null;
+    const ownerWin = el.ownerDocument?.defaultView || window;
+    while (cur && cur !== document.documentElement && cur !== ownerDocEl) {
       // Allow localized hidden dropzone wrappers around <input type="file"> (e.g. React-Dropzone, Workday, Lever, Rippling)
       // while still rejecting hidden modals, hidden wizard steps/forms, or collapsed tabpanels containing other inputs.
       const isLocalizedFileWrapper =
@@ -713,7 +1176,7 @@
         if (cur.getAttribute?.("aria-hidden") === "true" && cur.matches?.("[role='dialog'], [role='tabpanel']")) {
           return true;
         }
-        const cs = window.getComputedStyle(cur);
+        const cs = ownerWin.getComputedStyle(cur);
         if (cs.display === "none" || cs.visibility === "hidden") return true;
       }
       cur = nextAncestor(cur);
@@ -1001,7 +1464,9 @@
       const afterContent = window.getComputedStyle(node, "::after")?.content || "";
       const beforeContent = window.getComputedStyle(node, "::before")?.content || "";
       if (afterContent.includes("*") || beforeContent.includes("*")) return true;
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:hasCssRequiredMarker", err);
+}
     return false;
   }
 
@@ -1096,7 +1561,7 @@
       for (const grp of [...ariaRadioGroups, ...buttonChoiceGroups]) {
         if (cleanYesNoLabel(grp.label) === label) return grp.container;
       }
-    } catch (_) {}
+    } catch (err) { noteIgnoredError("adapters:merged", err); }
     return null;
   }
 
@@ -1141,32 +1606,218 @@
     return true;
   }
 
-  // Deterministic binary Yes/No polarity classifier when options are strictly ["Yes", "No"] and AI is offline or timed out
-  function resolveBinaryYesNoFallback(labelRaw, profile = {}, anchorEl = null) {
-    const q = String(labelRaw || "").toLowerCase();
-    const eeo = profile?.workAuthAndEEO || {};
-    if (!q) return null;
-    if (/sponsorship|require.*visa|need.*visa|future.*visa/i.test(q)) {
-      return [eeo.requireSponsorship || "Yes"];
+  // Records a Yes/No question left for the user. askAiToPickOption reports labels without
+  // an element; an anchored entry is never replaced by an unanchored one.
+  function noteUnresolvedYesNo(cleanLabel, anchorEl = null) {
+    if (!cleanLabel) return;
+    UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+    if (anchorEl || !UNRESOLVED_YESNO_ANCHORS.has(cleanLabel)) UNRESOLVED_YESNO_ANCHORS.set(cleanLabel, anchorEl || null);
+  }
+
+  function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, opts = {}) {
+    if (typeof window !== "undefined" && typeof window.__JOBIFY_WORK_AUTH_CLASSIFIER__ === "function") {
+      return window.__JOBIFY_WORK_AUTH_CLASSIFIER__(labelRaw, workAuth, opts);
     }
-    if (/authorized\s*to\s*work|legally\s*authorized|eligible\s*to\s*work|right\s*to\s*work/i.test(q)) {
-      return [eeo.authorizedUS || "Yes"];
+    const label = String(labelRaw || "").replace(/\s+/g, " ").trim();
+    if (!label) return { matched: false };
+
+    const isQuestion =
+      /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\s+(?:visa|authori[sz]ation))\w*|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+        label
+      );
+    if (!isQuestion) return { matched: false };
+
+    const wa = workAuth && typeof workAuth === "object" ? workAuth : {};
+    const confirmed = wa.status === "confirmed" || wa.workAuthConfirmed === true;
+    if (!confirmed) {
+      return {
+        matched: true,
+        action: "hold",
+        holdReason: "work_authorization_unconfirmed",
+        answer: null,
+        candidates: null
+      };
     }
+
+    const visaStatus = String(wa.currentVisaStatus || wa.visaStatus || "").trim();
+    const isH1b = /^h-?1b$/i.test(visaStatus);
+    const requiresSponsorship =
+      wa.requiresSponsorship === true ||
+      wa.requireSponsorship === "Yes" ||
+      wa.requiresVisaSponsorship === "Yes" ||
+      isH1b;
+    const authorizedUS = wa.authorizedToWorkInUS === true || wa.authorizedUS === "Yes" || isH1b;
+    const citizenship = String(wa.citizenship || "India").trim();
+
     if (
-      /previously\s*(worked|employed|contracted|interned)|former\s*(employee|contractor|intern|worker)|currently\s*(employed|working)\s*(at|by|for)|relativ|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor|\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student|hispanic|latino|transgender|disabil|veteran/i.test(
+      requiresSponsorship &&
+      /\b(unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|(?:authori[sz]\w*|eligible|permitted|able)\s+to\s+work\s+for\s+any\s+employer|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+        label
+      )
+    ) {
+      return {
+        matched: true,
+        action: "hold",
+        holdReason: "employer_restricted_work_authorization",
+        answer: null,
+        candidates: null
+      };
+    }
+
+    if (
+      requiresSponsorship &&
+      ((!/\bwith\s+or\s+without\b/i.test(label) &&
+        /\bwithout\b[^?.;]{0,60}\b(?:sponsorship|visa|petition|transfer)\b/i.test(label)) ||
+        /\b(are\s+you\s+a\s+(?:u\.?s\.?\s*|united\s+states\s*)?(?:citizen|permanent\s+resident|national|green\s+card(?:\s+holder)?)|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee))\b/i.test(
+          label
+        ))
+    ) {
+      return { matched: true, action: "answer", category: "without_sponsorship_or_citizen", answer: "No", candidates: ["No"] };
+    }
+
+    if (
+      /\b(country\s+of\s+(?:citizenship|origin|nationality)|what\s+is\s+your\s+(?:citizenship|nationality)|citizenship|citizen\s+of|nationality)\b/i.test(
+        label
+      ) &&
+      !/\b(are\s+you\s+a|u\.?s\.?\s*citizen|united\s+states\s+citizen)\b/i.test(label)
+    ) {
+      return {
+        matched: true,
+        action: "answer",
+        category: "citizenship_country",
+        answer: citizenship || "India",
+        candidates: [citizenship || "India", "India", "Indian"]
+      };
+    }
+
+    if (
+      /\b(what\s*is\s*your\s*(?:current\s*)?(?:u\.?s\.?\s*)?(?:visa|immigration|work\s*authorization)\s*(?:type|status|classification|category)|current\s*(?:u\.?s\.?\s*)?visa|visa\s*(?:type|category|classification|status)|select\s*your\s*(?:current\s*)?visa|immigration\s*status)\b/i.test(
+        label
+      ) &&
+      !/\b(sponsorship|require|need|future|will\s*you)\b/i.test(label)
+    ) {
+      const v = visaStatus || "H-1B";
+      return {
+        matched: true,
+        action: "answer",
+        category: "visa_status",
+        answer: v,
+        candidates: [v, "H-1B", "H1B", "H-1B Visa", "H-1B Specialty Occupation"]
+      };
+    }
+
+    if (/\b(sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work|employment)\w*|immigration\s+(?:case|petition|sponsorship|benefit)|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status)\b/i.test(label)) {
+      const ans = requiresSponsorship ? "Yes" : "No";
+      return {
+        matched: true,
+        action: "answer",
+        category: "requires_sponsorship",
+        answer: ans,
+        candidates: requiresSponsorship ? ["Yes", visaStatus || "H-1B"] : ["No"]
+      };
+    }
+
+    if (
+      /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|right\s+to\s+work)\b/i.test(
+        label
+      )
+    ) {
+      const ans = authorizedUS ? "Yes" : "No";
+      return { matched: true, action: "answer", category: "work_authorized", answer: ans, candidates: [ans] };
+    }
+
+    return { matched: true, action: "hold", holdReason: "ambiguous_work_authorization_question", answer: null, candidates: null };
+  }
+
+  function findUserConfirmedSavedAnswer(labelRaw, savedAnswers = []) {
+    const label = String(labelRaw || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!label || !Array.isArray(savedAnswers)) return null;
+    for (const sa of savedAnswers) {
+      if (!sa?.questionPattern || !sa?.answer) continue;
+      if (!(sa.userConfirmed === true || !String(sa.id || "").startsWith("sa_"))) continue;
+      try {
+        if (new RegExp(sa.questionPattern, "i").test(label)) {
+          return String(sa.answer).trim();
+        }
+      } catch (err) {
+  noteIgnoredError("adapters:findUserConfirmedSavedAnswer", err);
+}
+    }
+    return null;
+  }
+
+  function resolveBinaryYesNoFallback(labelRaw, profile = {}, jobMeta = null, savedAnswers = [], anchorEl = null) {
+    const q = String(labelRaw || "").toLowerCase();
+    const cleanLabel = cleanYesNoLabel(labelRaw);
+    const eeo = profile?.workAuthAndEEO || {};
+    const listSaved = savedAnswers?.length ? savedAnswers : profile?.savedAnswers || [];
+    if (!q) return null;
+
+    // In-office / anchor-day attendance: answer only from the saved work arrangement.
+    if (
+      !/sponsor|visa|authori[sz]|citizen|immigration|h-?1b|green\s*card|legally/i.test(q) &&
+      /\banchor\s+days?\b|work\s+from\s+(?:our|the)\s+offices?|in[- ]?office|on[- ]?site|come\s+(?:in)?to\s+the\s+office|days?\s+(?:per|a)\s+week\s+in|\bhybrid\b/i.test(q)
+    ) {
+      const arr = String(eeo.workArrangement || "").toLowerCase();
+      if (/hybrid|on-?site|in-?office|office|flexible|any/.test(arr)) return ["Yes"];
+      if (/^remote(?:\s+only)?$/.test(arr)) return ["No"];
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    const waClass = classifyWorkAuthorizationQuestion(cleanLabel || labelRaw, eeo, { hasOptions: true });
+    if (waClass.matched) {
+      if (waClass.action === "hold") {
+        noteUnresolvedYesNo(cleanLabel, anchorEl);
+        return null;
+      }
+      return waClass.candidates || (waClass.answer ? [waClass.answer] : null);
+    }
+
+    if (
+      /\b(background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen|essential\s*functions|perform\s+the\s+(?:duties|responsibilities|essential)|able\s+to\s+perform.*?(?:with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation|arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(?:ood|and)|certify\s+that.*?(?:true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(?:notice|policy|statement)|consent\s+to\s+(?:electronic|receive|processing|data)|\bai\s+policy\b)\b/i.test(
+        q
+      )
+    ) {
+      if (/background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen/i.test(q)) {
+        if (eeo.backgroundCheckConfirmed === true && eeo.backgroundCheckConsent) {
+          return [eeo.backgroundCheckConsent];
+        }
+      }
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+
+    if (/\bmeet\s*(?:all\s*)?(?:the\s*)?(?:minimum|basic|required)\s*(?:qualifications?|requirements?)\b/i.test(q)) {
+      if (jobMeta?.eligible === true || profile?.eligibility?.eligible === true) {
+        return ["Yes"];
+      }
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+
+    if (
+      /previously\s*(?:been\s+)?(worked|employed|contracted|interned)|ever\s+been\s+employed\s+by|former\s*(employee|contractor|intern|worker)|currently\s*(employed|working)\s*(at|by|for)|relativ|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor|\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student|hispanic|latino|transgender|disabil|veteran/i.test(
         q
       )
     ) {
       return ["No"];
     }
+    // "Are you currently located in the US?" -> from the profile's saved country only.
+    if (/\b(?:currently\s+)?(?:located|based|living|residing|reside)\s+in\s+the\s+(?:u\.?s\.?a?|united\s+states)\b/i.test(q)) {
+      const country = String(profile?.personal?.country || "").trim();
+      if (country) {
+        return [/^(?:us|usa|u\.s\.a?\.?|united\s+states(?:\s+of\s+america)?)$/i.test(country) ? "Yes" : "No"];
+      }
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
     // Unknown question (e.g. "Do you have a PhD?", "Willing to relocate?"): guessing
     // "Yes" could submit a false attestation. Leave it for the user instead.
-    const cleanLabel = cleanYesNoLabel(labelRaw);
-    if (cleanLabel) {
-      UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
-      // askAiToPickOption reports the same label without an element; keep the anchored one.
-      if (anchorEl || !UNRESOLVED_YESNO_ANCHORS.has(cleanLabel)) UNRESOLVED_YESNO_ANCHORS.set(cleanLabel, anchorEl);
-    }
+    noteUnresolvedYesNo(cleanLabel, anchorEl);
     return null;
   }
 
@@ -1195,7 +1846,7 @@
   }
 
   // Order-safe label resolver verified against real Greenhouse, Ashby, Workday & Lever questions
-  function resolveDesiredValueForField(ctxOrLabel, profile, el = null, jobMeta = null) {
+  function resolveDesiredValueForField(ctxOrLabel, profile, el = null, jobMeta = null, savedAnswers = []) {
     const ctx =
       typeof ctxOrLabel === "string"
         ? { primaryLabel: ctxOrLabel, helperText: "", fullLabel: ctxOrLabel }
@@ -1205,11 +1856,13 @@
     const hLow = (ctx.helperText || "").toLowerCase();
     const idNameLow = `${el?.id || ""} ${el?.name || ""} ${el?.dataset?.automationId || ""} ${el?.autocomplete || ""}`.toLowerCase();
     const combinedLow = `${pLow} | ${idNameLow}`;
+    const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
 
     const p = profile?.personal || {};
     const eeo = profile?.workAuthAndEEO || {};
     const exp0 = (profile?.workExperience || [])[0] || {};
     const edu0 = (profile?.education || [])[0] || {};
+    const listSaved = savedAnswers?.length ? savedAnswers : profile?.savedAnswers || [];
 
     // 0. Guard against passwords, OTP boxes, human-only verification PINs/IDs, site search, take-home URLs, and conditional follow-ups
     if (/password|search\s*jobs|keyword\s*search|filter\s*by/i.test(combinedLow)) return null;
@@ -1234,23 +1887,16 @@
       return [p.linkedin, p.github || p.portfolio].filter(Boolean);
     }
 
-    // 1. Legal / Arbitration / Consent / AI Policy / Sanctions / Export Control / Government / Auditor / Clearance / Non-Compete / Age / Background Check
+    // 1. Legal / Arbitration / Consent / AI Policy / Background Check (require user-confirmed saved answer)
     if (
-      /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(ood|and)|certify\s+that.*?(true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(notice|policy|statement)|consent\s+to\s+(electronic|receive|processing|data)/i.test(
+      /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(ood|and)|certify\s+that.*?(true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(notice|policy|statement)|consent\s+to\s+(electronic|receive|processing|data)|\bai\s+policy\b/i.test(
         pLow
       )
     ) {
-      return [
-        "I understand and agree",
-        "I will read the arbitration agreement",
-        "I confirm",
-        "I agree",
-        "I acknowledge",
-        "Yes"
-      ];
-    }
-    if (/\bai\s+policy\b/i.test(pLow)) {
-      return ["Yes", "I agree", "I acknowledge"];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (
       /sanctions|embargo|cuba|iran|north\s*korea|syria|crimea|citizen\s+or\s+resident\s+of\s+any\s+country\s+subject/i.test(
@@ -1259,10 +1905,7 @@
     ) {
       return ["None of the above", "No"];
     }
-    if (/\bu\.?s\.?\s*person\b|export\s+control.*?(citizen|permanent\s*resident|asylee|refugee)/i.test(`${pLow} ${hLow}`)) {
-      return [eeo.requireSponsorship === "Yes" ? "No" : "Yes", "No"];
-    }
-    if (/export\s+controls?/i.test(`${pLow} ${hLow}`)) {
+    if (/export\s+controls?/i.test(`${pLow} ${hLow}`) && !/\bu\.?s\.?\s*person\b|citizen|permanent\s*resident|asylee|refugee/i.test(`${pLow} ${hLow}`)) {
       return ["None of the above", "No"];
     }
     if (
@@ -1300,40 +1943,44 @@
       return [eeo.over18 || "Yes", "Yes"];
     }
     if (/background\s*(check|screen|investig)|drug\s*(test|screen)|reference\s*check|pre-?employment\s*screen/i.test(pLow)) {
-      return [eeo.backgroundCheckConsent || "Yes", "Yes", "I consent"];
+      if (eeo.backgroundCheckConfirmed === true && eeo.backgroundCheckConsent) {
+        return [eeo.backgroundCheckConsent];
+      }
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
+    }
+    if (/meet\s*(all\s*)?(the\s*)?(minimum|basic|required)\s*(qualifications?|requirements?)/i.test(pLow)) {
+      if (jobMeta?.eligible === true || profile?.eligibility?.eligible === true) {
+        return ["Yes"];
+      }
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (
-      /meet\s*(all\s*)?(the\s*)?(minimum|basic|required)\s*(qualifications?|requirements?)|essential\s*functions|perform\s+the\s+(duties|responsibilities|essential)|able\s+to\s+perform.*?(with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation/i.test(
+      /essential\s*functions|perform\s+the\s+(duties|responsibilities|essential)|able\s+to\s+perform.*?(with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation/i.test(
         pLow
       )
     ) {
-      return ["Yes"];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
 
-    // 2. Work Authorization, Visa Status, Citizenship, Sponsorship, Prior Employment, Relocation, Hybrid, Salary, Start Date
-    // (MUST run BEFORE geographic country/state/city matchers because work-auth labels contain "in the country where...")
-    if (
-      /what\s*is\s*your\s*(current\s*)?(u\.?s\.?\s*)?(visa|immigration|work\s*authorization)\s*(type|status|classification|category)|current\s*(u\.?s\.?\s*)?visa|visa\s*(type|category|classification|status)|select\s*your\s*(current\s*)?visa/i.test(
-        pLow
-      ) &&
-      !/require|need|future|will\s*you/i.test(pLow)
-    ) {
-      return [eeo.visaStatus || "H-1B", "H-1B", "H1B", "H-1B Visa", "H-1B Specialty Occupation"];
-    }
-    if (/are\s+you\s+a\s+(u\.?s\.?\s*|united\s+states\s*)?(citizen|permanent\s+resident|national|green\s+card)/i.test(pLow)) {
-      return ["No"];
-    }
-    if (/citizenship|citizen\s*of|nationality|country\s*of\s*(citizenship|origin|nationality)/i.test(combinedLow)) {
-      return [eeo.citizenship || "India", "India", "Indian"];
-    }
-    if (/authorized\s*to\s*work|legally\s*authorized|eligible\s*to\s*work|right\s*to\s*work|legally\s*permitted\s*to\s*work/i.test(pLow)) {
-      return [eeo.authorizedUS || "Yes", "Yes"];
-    }
-    if (/sponsorship|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status/i.test(pLow)) {
-      return [eeo.requireSponsorship || "Yes", "Yes", eeo.visaStatus || "H-1B"];
+    // 2. Work Authorization, Visa Status, Citizenship, Sponsorship (via single shared classifier)
+    const waLabel = /citizenship|nationality/i.test(idNameLow) && !pLow ? idNameLow : ctx.primaryLabel || idNameLow;
+    const waClass = classifyWorkAuthorizationQuestion(waLabel, eeo, { hasOptions: true });
+    if (waClass.matched) {
+      if (waClass.action === "hold") {
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
+      return waClass.candidates || (waClass.answer ? [waClass.answer] : { skip: true });
     }
     if (
-      /previously\s*(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i.test(
+      /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i.test(
         pLow
       )
     ) {
@@ -1347,7 +1994,10 @@
       ];
     }
     if (/\brelocat(e|ing|ion)\b/i.test(pLow)) {
-      return [eeo.willingToRelocate || "Yes", "Yes"];
+      if (eeo.willingToRelocate) return [eeo.willingToRelocate];
+      // Not saved: ask the user instead of inventing an answer.
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (
       /working\s*in[- ]?person|come\s*into\s*the\s*office|days?\s*(per|a)\s*week|\bhybrid\b|on-?site|in-?office|work\s*arrangement|business\s*trips|willing\s*to\s*travel|commut(e|ing)\s+distance|able\s+to\s+commute/i.test(
@@ -1357,7 +2007,10 @@
       return ["Yes", eeo.workArrangement || "Hybrid"];
     }
     if (/notice\s*period|earliest.*start|when\s*can\s*you\s*start|start\s*date|available\s*to\s*start/i.test(pLow)) {
-      return [eeo.earliestStartDate || "2 weeks notice", "2 weeks"];
+      if (eeo.earliestStartDate) return [eeo.earliestStartDate];
+      // Not saved: ask the user instead of inventing an answer.
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/deadlines?\s+or\s+timeline|timeline\s+considerations/i.test(pLow)) {
       return ["No immediate deadlines; flexible to align with your interview timeline."];
@@ -1525,12 +2178,13 @@
     if (
       /candidate[_ -]?location|current\s*location|location\s*\(city\)|where\s*are\s*you\s*(currently\s*)?(based|located)|^location\s*\*?$/i.test(
         combinedLow
-      )
+      ) ||
+      /^\s*(?:current\s+)?location\s*\*?\s*$/i.test(pLow)
     ) {
       return [`${p.city}, ${p.state}`, p.locationDisplay, `${p.city}, ${p.stateCode}`];
     }
     if (/street|address\s*line\s*1|addresssection_addressline1|address1|^address\s*\*?$/i.test(combinedLow)) {
-      return [p.streetAddress || "39861 Potrero Dr"];
+      return p.streetAddress ? [p.streetAddress] : null;
     }
     if ((/\bcity\b|\btown\b/i.test(combinedLow)) && !/\?|capacity|velocity|ethnicity/i.test(pLow)) {
       return [p.city];
@@ -1571,21 +2225,19 @@
         /whole\s*number|integer/i.test(`${pLow} ${hLow}`);
       if (isDropdown) {
         return [
-          p.yearsOfExperienceRange || "3-4 years",
+          p.yearsOfExperienceRange || p.yearsOfExperience || "",
+          "3-4 years",
           "3 - 4 years",
-          "3-5 years",
-          "3 - 5 years",
-          "3+ years",
-          "3.5",
-          "3",
           "2-4 years",
-          "2-5 years"
+          "2-5 years",
+          "3+ years",
+          "3"
         ];
       }
       if (isIntegerOnly) {
         return [p.yearsOfExperienceInt || "3", "3"];
       }
-      return [p.yearsOfExperience || "3.5", p.yearsOfExperienceInt || "3", p.yearsOfExperienceRange || "3-4 years"];
+      return [p.yearsOfExperience, p.yearsOfExperienceInt, p.yearsOfExperienceRange].filter(Boolean);
     }
     if ((/\bschool\b|university|college|institution|alma\s*mater/i.test(pLow)) && !/\?/i.test(pLow)) {
       return [edu0.school];
@@ -1618,9 +2270,6 @@
     }
     if (/currently\s*enrolled.*student|are\s+you\s+currently\s+a\s+(full[- ]time\s+)?student/i.test(combinedLow)) {
       return ["No", "False"];
-    }
-    if (/willing\s+to\s+(undergo|submit\s+to|complete)\s+.*?(background\s*check|drug\s*(test|screen))/i.test(combinedLow)) {
-      return ["Yes", "I consent", "True"];
     }
 
     return null;
@@ -1712,7 +2361,9 @@
     let inserted = false;
     try {
       inserted = document.execCommand("insertText", false, queryText);
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:typeIntoAutocompleteInput", err);
+}
     if (!inserted || inp.value !== queryText) {
       const p2 = inp.value;
       if (setter) setter.call(inp, queryText);
@@ -1734,7 +2385,9 @@
 
     try {
       comboEl.scrollIntoView({ block: "nearest" });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:fillComboboxControl", err);
+}
 
     // Step 1: Open menu cleanly & poll up to 5 ticks for async Workday wd-popup portals
     comboEl.focus();
@@ -1755,7 +2408,9 @@
       if (waitTick === 1 && comboEl.tagName === "BUTTON") {
         try {
           comboEl.click();
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:fillComboboxControl", err);
+}
         comboEl.dispatchEvent(
           new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true })
         );
@@ -1790,11 +2445,13 @@
           if (resp?.ok && resp.answer) {
             candidates = [resp.answer];
           }
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:fillComboboxControl", err);
+}
       }
 
       if (!candidates && isBinaryYesNoOptionList(optionLabels)) {
-        candidates = resolveBinaryYesNoFallback(ctx.primaryLabel || ctx.fullLabel, profile || {}, comboEl);
+        candidates = resolveBinaryYesNoFallback(ctx.primaryLabel || ctx.fullLabel, profile || {}, jobMeta || null, profile?.savedAnswers || [], comboEl);
       }
 
       const chosen = findMatchingOptionElement(optionEls, candidates);
@@ -1808,7 +2465,9 @@
             chosen.dispatchEvent(
               new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true })
             );
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:fillComboboxControl", err);
+}
           await sleep(60);
         }
         highlightFilledElement(comboEl);
@@ -1904,31 +2563,80 @@
   }
 
   async function attachBase64PdfToInput(fileInput, base64, fileName) {
-    if (!fileInput || !base64) return false;
-    const bin = atob(base64);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const file = new File([bytes], fileName, {
-      type: "application/pdf",
-      lastModified: Date.now()
-    });
-    const dt = new DataTransfer();
-    dt.items.add(file);
+    if (!fileInput || !base64 || !fileName) return false;
     try {
-      const nativeFilesSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files")?.set;
-      if (nativeFilesSetter) {
-        nativeFilesSetter.call(fileInput, dt.files);
-      } else {
+      const bin = atob(base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      if (bytes.byteLength === 0) return false;
+      const file = new File([bytes], fileName, {
+        type: "application/pdf",
+        lastModified: Date.now()
+      });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      try {
+        const nativeFilesSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files")?.set;
+        if (nativeFilesSetter) {
+          nativeFilesSetter.call(fileInput, dt.files);
+        } else {
+          fileInput.files = dt.files;
+        }
+      } catch (_) {
         fileInput.files = dt.files;
       }
+      fileInput.dispatchEvent(new Event("input", { bubbles: true }));
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+      fileInput.dispatchEvent(new Event("blur", { bubbles: true }));
+
+      const attachedFile = fileInput.files?.[0];
+      const verified = Boolean(
+        attachedFile &&
+          attachedFile.name === fileName &&
+          Number(attachedFile.size) === bytes.byteLength &&
+          bytes.byteLength > 0
+      );
+      if (verified) highlightFilledElement(fileInput.parentElement || fileInput);
+      return verified;
     } catch (_) {
-      fileInput.files = dt.files;
+      return false;
     }
-    fileInput.dispatchEvent(new Event("input", { bubbles: true }));
-    fileInput.dispatchEvent(new Event("change", { bubbles: true }));
-    fileInput.dispatchEvent(new Event("blur", { bubbles: true }));
-    highlightFilledElement(fileInput.parentElement || fileInput);
-    return true;
+  }
+
+  function detectResumeAttachmentState(doc = document, expectedFileName = "") {
+    const docs = collectAccessibleSameOriginDocs(doc);
+    let hasResumeInput = false;
+    for (const d of docs) {
+      const fileInputs = queryAllDeep(d, "input[type='file']").filter(isActionableFileInput);
+      const resumeInputs = selectResumeFileInputs(fileInputs);
+      if (resumeInputs.length > 0) {
+        hasResumeInput = true;
+        for (const fi of resumeInputs) {
+          const attached = fi.files?.[0];
+          const nameMatches = expectedFileName
+            ? attached?.name === expectedFileName
+            : !looksLikeNonResumeUpload(attached?.name || "");
+          if (attached && Number(attached.size) > 0 && nameMatches) {
+            return { hasResumeInput: true, resumeUploaded: true, fileName: attached.name, size: Number(attached.size) };
+          }
+        }
+      }
+      const uploadedBadges = Array.from(
+        d.querySelectorAll?.(
+          "[data-automation-id='file-upload-item-name'], [data-automation-id='file-upload-successful'], [data-jobify-resume-attached='true'], .ashby-application-form-file-upload-filename, .uploaded-file-name, .file-upload__filename"
+        ) || []
+      );
+      for (const badge of uploadedBadges) {
+        const badgeText = (badge.innerText || badge.textContent || "").trim();
+        if (badgeText.length <= 2 || looksLikeNonResumeUpload(badgeText)) continue;
+        const fieldText = (
+          badge.closest?.("[data-automation-id*='formField' i], .field, .form-group, fieldset")?.innerText || ""
+        ).slice(0, 300);
+        if (looksLikeNonResumeUpload(fieldText)) continue;
+        return { hasResumeInput, resumeUploaded: true, fileName: badgeText, size: null };
+      }
+    }
+    return { hasResumeInput, resumeUploaded: false, fileName: "", size: 0 };
   }
 
   function isElementVisible(el) {
@@ -1949,13 +2657,17 @@
       try {
         const matches = node.querySelectorAll?.(selector) || [];
         for (const m of matches) out.push(m);
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:visit", err);
+}
       try {
         const allNodes = node.querySelectorAll?.("*") || [];
         for (const el of allNodes) {
           if (el.shadowRoot) visit(el.shadowRoot);
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:visit", err);
+}
     };
     visit(root);
     return out;
@@ -1972,7 +2684,7 @@
       candidates.find((el) => {
         if (el.hasAttribute("data-jobify-guest-apply")) return true;
         const txt = (el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "")
-          .replace(/[→›»↗⟶➔▶]+/g, "")
+          .replace(/[→›»↗⟶▶]+/g, "")
           .replace(/\s+/g, " ")
           .trim();
         if (!txt || txt.length > 80) return false;
@@ -1996,7 +2708,7 @@
           return true;
         }
         const txt = (el.innerText || el.textContent || el.getAttribute("aria-label") || "")
-          .replace(/[→›»↗⟶➔▶]+/g, "")
+          .replace(/[→›»↗⟶▶]+/g, "")
           .replace(/\s+/g, " ")
           .trim();
         return /^(sign\s*(in|up)\s*(with|using)\s*email|continue\s*(with|using)\s*email|use\s*(my\s*|an?\s*)?email(\s*address|\s*instead)?|log\s*in\s*(with|using)\s*email|register\s*(with|using)\s*email|apply\s*(with|using)\s*email|email\s*(and|&)\s*password|sign\s*in\s*with\s*credentials)$/i.test(
@@ -2012,7 +2724,7 @@
     if (hasRealCandidateFormFields(doc)) return null;
 
     const now = Date.now();
-    const emailLow = String(preferredEmail || "ravitejavelanati11@gmail.com").toLowerCase();
+    const emailLow = String(preferredEmail || "").toLowerCase();
     const prefersMicrosoft = /@(outlook|hotmail|live|msn|microsoft)\.com$/i.test(emailLow);
 
     const authDialogs = queryAllDeep(
@@ -2058,7 +2770,7 @@
 
     for (const el of candidates) {
       const rawTxt = (el.innerText || el.textContent || el.value || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       const aria = (el.getAttribute("aria-label") || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
@@ -2196,9 +2908,7 @@
 
   // Execute Google / Microsoft / Generic OAuth Account Chooser, Identifier/Password Login & Consent Approval
   async function performOAuthProviderStep(credentials, profile = null, doc = document) {
-    const targetEmail = String(
-      credentials?.portalEmail || profile?.personal?.email || "ravitejavelanati11@gmail.com"
-    )
+    const targetEmail = String(credentials?.portalEmail || profile?.personal?.email || "")
       .toLowerCase()
       .trim();
     const targetPassword = resolvePortalPasswordForHost(credentials).trim();
@@ -2211,7 +2921,7 @@
         "[data-jobify-oauth-account], [data-identifier], [data-email], [data-test-id], #tilesHolder [role='button'], #tilesHolder .table, li [role='link'], div[role='link'], div[role='button'], button, a"
       ).filter((el) => !el.disabled && isElementVisible(el) && !el.closest("#jobify-copilot-host"));
 
-      // Pass A: Exact match on user's email (e.g. ravitejavelanati11@gmail.com)
+      // Pass A: Exact match on user's configured email
       const exactTile = tileCandidates.find((el) => {
         const idAttr = (
           el.getAttribute("data-identifier") ||
@@ -2261,14 +2971,15 @@
 
       return (
         btns.find((b) => {
+          const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
+            .replace(/[→›»↗⟶▶]+/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (isAgreementOrTermsButtonText(txt)) return false;
           if (b.id === "submit_approve_access" || b.id === "acceptButton" || b.hasAttribute("data-jobify-oauth-consent")) {
             return true;
           }
-          const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-            .replace(/[→›»↗⟶➔▶]+/g, "")
-            .replace(/\s+/g, " ")
-            .trim();
-          return /^(continue(\s+as\s+.+)?|allow(\s+access)?|accept(\s*(&|and)\s*continue)?|authorize(\s+app)?|confirm|yes,?\s*i'?m\s*in|yes|agree(\s*(&|and)\s*continue)?)$/i.test(
+          return /^(continue(\s+as\s+.+)?|allow(\s+access)?|authorize(\s+app)?|confirm|yes,?\s*i'?m\s*in|yes)$/i.test(
             txt
           );
         }) || null
@@ -2437,12 +3148,15 @@
       .map((h) => (h.innerText || h.textContent || "").trim())
       .join(" ")
       .slice(0, 1100);
+    const docUrl = String(doc.location?.href || location.href || "");
     const urlAuthHint = /login|signin|sign-in|register|signup|sign-up|auth|account|candidate|icims|oraclecloud|eightfold|successfactors|ultipro|taleo/i.test(
-      location.href
+      docUrl
     );
+    const hasGdprControl = detectGdprConsentRequirement(doc).required;
     if (
       !urlAuthHint &&
-      !/sign\s*in|log\s*in|create\s*(an?\s*)?account|register|sign\s*up|candidate\s*(login|portal)|enter\s*your\s*email|verify\s*your\s*email|welcome\s*back|start\s*your\s*application|continue\s*with\s*(your\s*)?email|apply\s*now/i.test(
+      !hasGdprControl &&
+      !/sign\s*in|log\s*in|returning\s*candidate|create\s*(an?\s*)?account|register|sign\s*up|candidate\s*(login|portal)|enter\s*your\s*email|verify\s*your\s*email|welcome\s*back|start\s*your\s*application|continue\s*with\s*(your\s*)?email|apply\s*now|general\s+data\s+protection|\bgdpr\b/i.test(
         headingsText
       )
     ) {
@@ -2456,11 +3170,11 @@
       .filter((b) => !isButtonDisabledState(b) && isElementVisible(b) && !isHeaderOrNavButton(b) && !b.closest("#jobify-copilot-host"))
       .find((b) => {
         const t = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-          .replace(/[→›»↗⟶➔▶]+/g, "")
+          .replace(/[→›»↗⟶▶]+/g, "")
           .replace(/\s+/g, " ")
           .trim();
         return (
-          /^(continue(\s*with\s*email)?|next|sign\s*in|log\s*in|proceed|submit|send\s*(verification\s*|security\s*)?(code|pin)|verify(\s*email)?|get\s*started|start(\s*application)?|register|sign\s*up|check\s*email)$/i.test(
+          /^(continue(\s*with\s*email)?|next|enter|sign\s*in|log\s*in|proceed|submit|send\s*(verification\s*|security\s*)?(code|pin)|verify(\s*email)?|get\s*started|start(\s*application)?|register|sign\s*up|check\s*email)$/i.test(
             t
           ) && !/with\s+(google|linkedin|apple|microsoft|facebook|indeed)/i.test(t)
         );
@@ -2635,65 +3349,17 @@
     return max12 ? `Jb9@${tag}Qx4m` : `Jb9@${tag}Qx47mKp2z`;
   }
 
-  // Handle SAP SuccessFactors & enterprise portals where clicking "Read and accept the data privacy statement" opens an Accept dialog
-  async function acceptPrivacyModalIfRequired(doc = document) {
-    let clicked = 0;
-    const findDialogAcceptBtn = () => {
-      const dialogs = Array.from(
-        doc.querySelectorAll("[role='dialog'], [aria-modal='true'], dialog[open], .ui-dialog, .modal.show, .modal.in, [data-jobify-terms-modal]")
-      ).filter((d) => isElementVisible(d) && !d.closest(COOKIE_CONSENT_SELECTOR) && !d.matches(COOKIE_CONSENT_SELECTOR));
-      for (const dlg of dialogs) {
-        const dlgTxt = (dlg.innerText || "").slice(0, 1200);
-        if (!/privacy|terms|consent|data\s+protection|statement|agreement|acknowledge/i.test(dlgTxt)) continue;
-        const btn = Array.from(
-          dlg.querySelectorAll("button, input[type='button'], input[type='submit'], a[role='button'], [role='button']")
-        ).find((b) => {
-          if (isButtonDisabledState(b) || !isElementVisible(b)) return false;
-          const t = (b.innerText || b.value || b.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
-          return /^(accept|i\s*accept|agree|i\s*agree|acknowledge|confirm|accept\s*&\s*close)$/i.test(t);
-        });
-        if (btn) return btn;
-      }
-      return null;
-    };
-
-    let acceptBtn = findDialogAcceptBtn();
-    if (!acceptBtn) {
-      // Look for SAP SuccessFactors "Read and accept the data privacy statement *" trigger link next to disabled/unselected consent control
-      const privacyOpenTriggers = Array.from(
-        doc.querySelectorAll("a, button, span[role='button'], [role='link'], [onclick*='privacy' i], [id*='privacy' i]")
-      ).filter((el) => {
-        if (!isElementVisible(el) || isHeaderOrNavButton(el)) return false;
-        const href = (el.getAttribute("href") || "").trim();
-        // Do NOT click external new-tab PDF/policy links; only in-page modal triggers!
-        if (/^https?:\/\//i.test(href) && el.getAttribute("target") === "_blank") return false;
-        const t = (el.innerText || el.textContent || "")
-          .replace(/[\s*:.*→›»↗⟶➔▶]+$/g, "")
-          .replace(/\s+/g, " ")
-          .trim();
-        return /^(read\s+and\s+accept(\s+the)?\s+(data\s+)?privacy(\s+statement)?|view\s+and\s+accept\s+(terms|privacy)|read\s+data\s+privacy\s+statement)$/i.test(
-          t
-        );
-      });
-      if (privacyOpenTriggers.length > 0) {
-        clickElementAndInner(privacyOpenTriggers[0], { bypassCooldown: true });
-        await sleep(320);
-        acceptBtn = findDialogAcceptBtn();
-      }
-    }
-
-    if (acceptBtn) {
-      clickElementAndInner(acceptBtn, { bypassCooldown: true });
-      clicked++;
-      await sleep(220);
-    }
-    return clicked;
-  }
-
   // Sharp Portal Login & Full Account Creation Filler:
   // Fills Email (+ Confirm Email), Password (+ Confirm/Verify Password), ALL Personal/Registration Fields (First/Last Name, Phone, Country, State, City, Zip, etc.),
   // expands/scrolls Terms boxes, accepts Privacy Modals, and checks all Consent/Terms checkboxes!
   async function autofillPortalAuth(credentials, profile = null, passwordOverride = null) {
+    lastKnownPersonal = profile?.personal || lastKnownPersonal;
+    await refreshConsentConfirmations();
+    // Never auto-accept GDPR personal-data processing consent without explicit user action
+    if (detectGdprConsentRequirement(document).required) {
+      return { filled: 0, passwordFieldsFilled: 0, isCreateMode: false, needsGdprConsentApproval: true };
+    }
+
     const activePassword = isPasswordTrustedHere(credentials)
       ? String(passwordOverride || resolvePortalPasswordForHost(credentials)).trim()
       : "";
@@ -2714,7 +3380,9 @@
             if (desc?.set) desc.set.call(rawInp, "");
             else rawInp.value = "";
             rawInp.dispatchEvent(new Event("input", { bubbles: true }));
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:autofillPortalAuth", err);
+}
         }
       }
     }
@@ -2723,32 +3391,9 @@
       ? profile
       : {
           personal: {
-            firstName: "Raviteja",
-            lastName: "Velanati",
-            fullName: "Raviteja Velanati",
-            preferredName: "Ravi",
-            email: credentials.portalEmail,
-            phone: "(774) 810-8481",
-            phoneDigits: "7748108481",
-            phoneCountryCode: "+1",
-            streetAddress: "39861 Potrero Dr",
-            city: "Newark",
-            state: "California",
-            stateCode: "CA",
-            postalCode: "94560",
-            country: "United States",
-            locationDisplay: "Newark, California, United States",
-            linkedin: "https://www.linkedin.com/in/raviteja-velanati/",
-            github: "https://github.com/ravitejav-dev",
-            currentCompany: "GlobalLogic (Client: Google AI)",
-            currentTitle: "Senior AI Solutions Engineer"
+            email: credentials?.portalEmail || ""
           },
-          workAuthAndEEO: {
-            authorizedUS: "Yes",
-            requireSponsorship: "Yes",
-            howDidYouHear: "LinkedIn",
-            over18: "Yes"
-          }
+          workAuthAndEEO: {}
         };
 
     // 1. Fill all Email / Confirm Email / Username inputs
@@ -2843,7 +3488,7 @@
       }
     }
 
-    // 4. Expand "Read More" / Scrollable Terms containers + Accept Privacy Modal if required (e.g. Workday wd5, SAP SuccessFactors)
+    // 4. Expand "Read More" / Scrollable Terms containers (privacy Accept dialogs are left for the user)
     const expandBtns = Array.from(
       document.querySelectorAll("[data-automation-id='createAccountExpandButton'], button, a[role='button'], [role='button']")
     ).filter((b) => isElementVisible(b) && /^(read\s*more|view\s*terms|expand(\s*terms)?|show\s*terms)$/i.test((b.innerText || "").trim()));
@@ -2862,11 +3507,10 @@
       try {
         box.scrollTop = box.scrollHeight;
         box.dispatchEvent(new Event("scroll", { bubbles: true }));
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:module", err);
+}
     }
-
-    const modalAccepted = await acceptPrivacyModalIfRequired(document);
-    filled += modalAccepted;
 
     // 5. Check all Terms / Privacy / Consent / Account Creation Checkboxes (both native <input type="checkbox"> and custom [role="checkbox"])
     const checkboxes = queryAllDeep(document, "input[type='checkbox']").filter(
@@ -2879,6 +3523,7 @@
       if (NEGATIVE_CHECKBOX_REGEX.test(optTxt) || /remember\s*me|keep\s*me\s*signed|show\s*password/i.test(optTxt)) {
         continue;
       }
+      if (!mayAutoCheckControl(cb, optTxt)) continue;
       if (
         !isCheckboxOrRadioChecked(cb) &&
         (cb.hasAttribute("data-jobify-auth-consent") ||
@@ -2901,6 +3546,7 @@
       const ctx = getFieldContext(acb);
       const optTxt = `${getChoiceOptionLabel(acb)} ${ctx.fullLabel} ${acb.dataset?.automationId || ""}`;
       if (NEGATIVE_CHECKBOX_REGEX.test(optTxt) || /remember\s*me|keep\s*me\s*signed|show\s*password/i.test(optTxt)) continue;
+      if (!mayAutoCheckControl(acb, optTxt)) continue;
       if (
         isFieldRequired(acb, ctx) ||
         /agree|terms|privacy|create|consent|accept|acknowledge|policy|18\s*years|age|authorize|confirm|statement/i.test(optTxt)
@@ -2909,9 +3555,6 @@
         filled++;
       }
     }
-
-    // Re-check if clicking a consent checkbox popped open a SAP SuccessFactors / enterprise privacy acceptance dialog
-    filled += await acceptPrivacyModalIfRequired(document);
 
     return {
       filled,
@@ -2957,7 +3600,7 @@
       if (/^(createAccountLink|signInLink|forgotPasswordLink|createAccountExpandButton)$/i.test(autoId)) return false;
       if (b.hasAttribute("data-jobify-switch-signup") || b.hasAttribute("data-jobify-switch-signin")) return false;
       const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       if (/with\s+(google|apple|linkedin|microsoft|facebook|sso|github|indeed)/i.test(txt)) return false;
@@ -2973,7 +3616,7 @@
     // Pass 1: Strict match for preferred mode (Create Account vs Sign In)
     for (const b of candidates) {
       const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       const autoId = b.dataset?.automationId || "";
@@ -2990,7 +3633,7 @@
     // Pass 2: Fallback to any valid auth submit button inside the form
     for (const b of candidates) {
       const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       if (createPattern.test(txt) || signInPattern.test(txt)) {
@@ -3026,7 +3669,7 @@
     // 2. Direct text match on link / button / tab
     const directMatch = els.find((el) => {
       const txt = (el.innerText || el.textContent || el.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       if (!txt || txt.length > 95) return false;
@@ -3066,7 +3709,7 @@
 
     const directMatch = els.find((el) => {
       const txt = (el.innerText || el.textContent || el.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       if (!txt || txt.length > 90) return false;
@@ -3145,7 +3788,9 @@
         active.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
         active.blur?.();
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:submitAuthControlReliably", err);
+}
     await sleep(90);
 
     const urlBefore = location.href;
@@ -3162,7 +3807,9 @@
                 !/telemetry|analytics|beacon|datadog|splunk|sentry|metrics/i.test(String(e.name || ""))
             ).length;
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:countSameOriginAuthRequests", err);
+}
       return 0;
     };
     const resCountBefore = countSameOriginAuthRequests();
@@ -3172,7 +3819,9 @@
     };
     try {
       doc.addEventListener("submit", onFormSubmitCapture, { capture: true, once: true });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:onFormSubmitCapture", err);
+}
 
     const didNetworkOrSubmitFire = () => {
       if (formSubmitFired) return true;
@@ -3201,7 +3850,9 @@
       await sleep(750);
       try {
         doc.removeEventListener("submit", onFormSubmitCapture, { capture: true });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:didNetworkOrSubmitFire", err);
+}
       const pwNow = queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length;
       const busy = Boolean(
         doc.querySelector("[aria-busy='true'], [data-automation-id='loadingSpinner'], [class*='loading' i], [class*='spinner' i]")
@@ -3225,7 +3876,9 @@
       ) {
         try {
           sibSubmit.click();
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:didNetworkOrSubmitFire", err);
+}
       }
       return true;
     }
@@ -3236,7 +3889,9 @@
     await sleep(750);
     try {
       doc.removeEventListener("submit", onFormSubmitCapture, { capture: true });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:didNetworkOrSubmitFire", err);
+}
     const pwAfter = queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length;
     const isBusy =
       isButtonDisabledState(authBtn) ||
@@ -3259,7 +3914,9 @@
         } else {
           parentForm.requestSubmit();
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:didNetworkOrSubmitFire", err);
+}
     }
     return true;
   }
@@ -3305,6 +3962,24 @@
     let createdAccount = Boolean(authHistory?.createdAccount);
     let triedSignIn = Boolean(authHistory?.triedSignIn);
     let savedDomainPassword = null;
+
+    const blocker = detectHardBlockerChallenge(document);
+    if (blocker.blocked) {
+      return {
+        handled: false,
+        totalFilled: 0,
+        captchaBlocked: true,
+        reason: blocker.reason
+      };
+    }
+
+    if (detectGdprConsentRequirement(document).required) {
+      return {
+        handled: false,
+        totalFilled: 0,
+        needsGdprConsentApproval: true
+      };
+    }
 
     // Unrecognised site showing a password box: stop and let the user approve it first.
     if (
@@ -3353,7 +4028,7 @@
     // Stage 0c: Click "Sign in with email" (Workday SignInWithEmailButton / SSO choice gate) when portalPassword is set (or no SSO button exists)
     const emailGateBtn = findEmailAuthChoiceButton(document);
     const hasAltSsoChoice = Boolean(
-      findSsoProviderChoiceButton(document, credentials?.portalEmail || profile?.personal?.email || "ravitejavelanati11@gmail.com")
+      findSsoProviderChoiceButton(document, credentials?.portalEmail || profile?.personal?.email || "")
     );
     if (emailGateBtn && (activeHostPassword || !hasAltSsoChoice)) {
       clickElementAndInner(emailGateBtn, { bypassCooldown: true });
@@ -3412,13 +4087,15 @@
         // Stage 0e: Multi-Provider OAuth / Social Login Chooser (e.g. Microsoft Careers "Sign in with Google / Microsoft / LinkedIn / Facebook")
         const ssoChoice = findSsoProviderChoiceButton(
           document,
-          credentials?.portalEmail || profile?.personal?.email || "ravitejavelanati11@gmail.com"
+          credentials?.portalEmail || profile?.personal?.email || ""
         );
         if (ssoChoice?.element) {
           document.documentElement.removeAttribute("data-jobify-last-window-open");
           try {
             ssoChoice.element.setAttribute("data-jobify-sso-clicked-ts", String(Date.now()));
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:performAutonomousAuth", err);
+}
           const ssoHref = extractElementHref(ssoChoice.element);
           clickElementAndInner(ssoChoice.element, { bypassCooldown: true });
           totalFilled++;
@@ -3557,6 +4234,11 @@
     const isCreateMode = fillRes.isCreateMode || modeAnalysis.isCreateMode;
 
     await sleep(120);
+    const authConsentItems = detectUnconfirmedConsentItems(document);
+    if (authConsentItems.length) {
+      return { handled: true, filled: totalFilled, needsGdprConsentApproval: true, consentItems: authConsentItems, createdAccount, triedSignIn };
+    }
+
     let authBtn = findAuthSubmitButton(isCreateMode);
     if (!authBtn) {
       for (let w = 0; w < 4; w++) {
@@ -3691,6 +4373,10 @@
         const signupRes = await autofillPortalAuth(credentials, profile, currentPasswordUsed);
         totalFilled += signupRes.filled;
         await sleep(120);
+        const createConsentItems = detectUnconfirmedConsentItems(document);
+        if (createConsentItems.length) {
+          return { handled: true, filled: totalFilled, needsGdprConsentApproval: true, consentItems: createConsentItems, createdAccount, triedSignIn };
+        }
         let createBtn = findAuthSubmitButton(true);
         if (!createBtn) {
           for (let w = 0; w < 4; w++) {
@@ -4104,7 +4790,9 @@
           return [resp.answer];
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:cleanOptions", err);
+}
     if (isBinaryYesNoOptionList(cleanOptions)) {
       return resolveBinaryYesNoFallback(label, profile || {});
     }
@@ -4114,6 +4802,7 @@
   function findOpenEndedFields(profile = { personal: {}, workAuthAndEEO: {} }, jobMeta = null, options = {}) {
     const skipOptionalExtras = options.skipOptionalExtras !== false;
     const includeAllUnresolved = Boolean(options.includeAllUnresolved);
+    const savedAnswers = options.savedAnswers || [];
     const results = [];
     const candidates = queryAllDeep(
       document,
@@ -4142,7 +4831,7 @@
       const ctx = getFieldContext(el);
       if (!ctx.primaryLabel) continue;
       if (/cover\s*letter/i.test(ctx.primaryLabel)) continue;
-      const stdMatch = resolveDesiredValueForField(ctx, profile, el, jobMeta);
+      const stdMatch = resolveDesiredValueForField(ctx, profile, el, jobMeta, savedAnswers);
       if (stdMatch) continue; // Either matched by standard rule OR marked { skip: true }
 
       const required = isFieldRequired(el, ctx);
@@ -4330,7 +5019,7 @@
   async function fillCustomInteractiveControls(
     profile,
     jobMeta = null,
-    { forceOverwrite = false, fillOpenEndedWithAI = true, onlyNeededCleanMode = false } = {}
+    { forceOverwrite = false, fillOpenEndedWithAI = true, onlyNeededCleanMode = false, savedAnswers = [] } = {}
   ) {
     let filled = 0;
     const { ariaCheckboxes, ariaRadioGroups, buttonChoiceGroups } = scanCustomInteractiveGroups(document);
@@ -4341,6 +5030,7 @@
       const ctx = getFieldContext(cb);
       const optTxt = `${getChoiceOptionLabel(cb)} ${ctx.fullLabel}`;
       const req = isFieldRequired(cb, ctx);
+      if (!mayAutoCheckControl(cb, optTxt)) continue;
       if (!NEGATIVE_CHECKBOX_REGEX.test(optTxt) && (CONSENT_CHECKBOX_REGEX.test(optTxt) || req)) {
         dispatchRealClick(cb);
         highlightFilledElement(cb);
@@ -4351,7 +5041,7 @@
     // 2. Custom ARIA Radio Groups & Choice Button Groups
     for (const grp of [...ariaRadioGroups, ...buttonChoiceGroups]) {
       if (!forceOverwrite && grp.options.some((o) => o.selected)) continue;
-      let desired = resolveDesiredValueForField(grp.ctx, profile, grp.container, jobMeta);
+      let desired = resolveDesiredValueForField(grp.ctx, profile, grp.container, jobMeta, savedAnswers);
       if (desired?.skip) continue;
       const optTexts = grp.options.map((o) => o.text);
       const isBinYesNo = isBinaryYesNoOptionList(optTexts);
@@ -4359,7 +5049,7 @@
         desired = await askAiToPickOption(grp.label, optTexts, jobMeta, profile);
       }
       if (!desired && isBinYesNo) {
-        desired = resolveBinaryYesNoFallback(grp.label, profile, grp.container);
+        desired = resolveBinaryYesNoFallback(grp.label, profile, jobMeta, savedAnswers, grp.container);
       }
       if (!desired || desired.skip) continue;
       const wrappers = grp.options.map((o) => ({ el: o.el, innerText: o.text }));
@@ -4594,7 +5284,9 @@
       el.setAttribute?.("data-jobify-apply-clicked-ts", String(now));
       el.setAttribute?.("data-jobify-apply-clicked-sig", actionSig);
       el.scrollIntoView({ block: "center", behavior: "instant" });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:actionSig", err);
+}
 
     const stripBlankTargetOnAnchor = (node) => {
       const anchor = node?.tagName === "A" ? node : node?.closest?.("a");
@@ -4603,7 +5295,9 @@
       if (anchor.getAttribute("target") === "_blank" && rawHref && !/^javascript:|^#/i.test(rawHref)) {
         try {
           anchor.removeAttribute("target");
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:rawHref", err);
+}
       }
     };
 
@@ -4620,7 +5314,9 @@
       if (wdFilter !== el && (el.tagName === "BUTTON" || el.tagName === "A")) {
         try {
           el.click();
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("adapters:rawHref", err);
+}
       }
       return;
     }
@@ -4632,7 +5328,9 @@
       try {
         innerAction.setAttribute?.("data-jobify-apply-clicked-ts", String(now));
         innerAction.setAttribute?.("data-jobify-apply-clicked-sig", actionSig);
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:rawHref", err);
+}
       stripBlankTargetOnAnchor(innerAction);
       dispatchRealClick(innerAction);
       return;
@@ -4664,7 +5362,7 @@
 
     const manualTextBtn = visibleInteractive.find((el) => {
       const txt = (el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       return /^(apply\s*manually|manually\s*apply|fill\s*out\s*manually|manual\s*application|continue\s*manually|apply\s*without\s*linkedin)$/i.test(
@@ -4705,7 +5403,7 @@
         if (!isElementVisible(el) || el.disabled) return false;
         const autoId = el.dataset?.automationId || "";
         if (/linkedin|useMyLast|close|cancel/i.test(autoId)) return false;
-        const txt = (el.innerText || el.textContent || "").replace(/[→›»↗⟶➔▶]+/g, "").replace(/\s+/g, " ").trim();
+        const txt = (el.innerText || el.textContent || "").replace(/[→›»↗⟶▶]+/g, "").replace(/\s+/g, " ").trim();
         if (/linkedin|indeed|last\s*(application|location)|cancel|close|back/i.test(txt)) return false;
         return (
           autoId === "autofillWithResume" ||
@@ -4734,7 +5432,8 @@
       (hasVisiblePassword ||
         isOAuthProviderScreen(doc) ||
         Boolean(findEmailAuthChoiceButton(doc)) ||
-        Boolean(detectEmailFirstAuthStep(doc)))
+        Boolean(detectEmailFirstAuthStep(doc)) ||
+        detectGdprConsentRequirement(doc).required)
     ) {
       return false;
     }
@@ -4844,7 +5543,7 @@
       const autoId = el.dataset?.automationId || "";
       if (/^(applyWithLinkedIn|useMyLastApplication|utilityButtonSignIn)$/i.test(autoId)) return false;
       const rawTxt = (el.innerText || el.textContent || el.value || el.getAttribute("aria-label") || "")
-        .replace(/[→›»↗⟶➔▶]+/g, "")
+        .replace(/[→›»↗⟶▶]+/g, "")
         .replace(/\s+/g, " ")
         .trim();
       if (
@@ -4883,7 +5582,7 @@
       if (firstJobPostingLink?.href) {
         try {
           window.location.assign(firstJobPostingLink.href);
-        } catch (_) {}
+        } catch (err) { noteIgnoredError("adapters:merged", err); }
         return {
           clicked: true,
           pivotedFromCompanyPage: true,
@@ -4966,7 +5665,9 @@
     if (embeddedIframe) {
       try {
         embeddedIframe.scrollIntoView({ block: "center", behavior: "instant" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:navigateIfStuckOnSameView", err);
+}
     }
 
     // 3. Otherwise find the primary Apply / Apply Now entry button on the job posting
@@ -4981,7 +5682,7 @@
           c.hasAttribute("data-jobify-apply-btn") ||
           c.dataset?.automationId === "adventureButton" ||
           /^apply(\s+(now|(for|to)\s+(this\s+|the\s+|a\s+)?(job|role|position|opening|opportunity)))?$/i.test(
-            (c.innerText || "").replace(/[→›»↗⟶➔▶]+/g, "").replace(/\s+/g, " ").trim()
+            (c.innerText || "").replace(/[→›»↗⟶▶]+/g, "").replace(/\s+/g, " ").trim()
           )
       ) || candidates[0];
 
@@ -5083,7 +5784,9 @@
     if (embeddedIframe) {
       try {
         embeddedIframe.scrollIntoView({ block: "center", behavior: "instant" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:ensureApplicationFormOpen", err);
+}
       return { hasControls: false, clickedApplyGate: false };
     }
 
@@ -5127,6 +5830,7 @@
 
     let nextBtn = null;
     let submitBtn = null;
+    let consentBtn = null;
 
     for (const b of btns) {
       if (
@@ -5137,7 +5841,7 @@
         continue;
       }
       const rawTxt = (b.innerText || b.value || b.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
-      const txt = rawTxt.replace(/[→›»↗⟶➔▶]+/g, "").replace(/\s+/g, " ").trim();
+      const txt = rawTxt.replace(/[→›»↗⟶▶]+/g, "").replace(/\s+/g, " ").trim();
       const autoId = b.dataset?.automationId || "";
       const clsId = `${b.id || ""} ${typeof b.className === "string" ? b.className : ""} ${b.dataset?.uxiElementId || ""}`;
 
@@ -5150,11 +5854,16 @@
         continue;
       }
 
+      if (isAgreementOrTermsButton(b, txt)) {
+        if (!consentBtn) consentBtn = b;
+        continue;
+      }
+
       const isWdFooterNext = autoId === "bottom-navigation-next-button" || autoId === "pageFooterNextButton";
 
       if (
         b.hasAttribute("data-jobify-next") ||
-        (/^(next(\s*(step|page|section))?|continue(\s+to\s+[\w\s]+)?|(save|agree|accept|confirm)\s*(and|&)\s*continue|i\s*agree(\s*(and|&)\s*continue)?|accept\s+terms|proceed(\s+to\s+application)?|review(\s*application)?)$/i.test(
+        (/^(next(\s*(step|page|section))?|continue(\s+to\s+[\w\s]+)?|(save|confirm)\s*(and|&)\s*continue|proceed(\s+to\s+application)?|review(\s*application)?)$/i.test(
           txt
         ) &&
           !/submit/i.test(txt)) ||
@@ -5194,10 +5903,10 @@
       }
     }
 
-    return { nextBtn, submitBtn };
+    return { nextBtn, submitBtn, consentBtn };
   }
 
-  async function clickWizardNextOrSubmit({ allowFinalSubmit = true } = {}) {
+  async function clickWizardNextOrSubmit({ allowFinalSubmit = false, gateDecision = null } = {}) {
     // 1. Blur any focused input & close stray dropdown overlays so blur-based React/Workday validators run
     try {
       if (document.activeElement && document.activeElement !== document.body) {
@@ -5208,18 +5917,32 @@
       if (wdClickFilter && isElementVisible(wdClickFilter)) {
         dispatchRealClick(wdClickFilter);
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:clickWizardNextOrSubmit", err);
+}
     await sleep(90);
+
+    const consentReq = detectGdprConsentRequirement(document);
+    const consentItems = detectUnconfirmedConsentItems(document);
+    const { consentBtn } = findWizardButtons({ includeDisabled: false });
+    if (consentBtn || consentReq.required || consentItems.length) {
+      const cLabel = consentBtn
+        ? (consentBtn.innerText || consentBtn.value || "Consent").replace(/\s+/g, " ").trim()
+        : consentReq.buttonText || consentItems[0]?.label || "Consent Required";
+      return { action: "blocked_consent", holdReason: "consent_required", buttonText: cLabel, consentItems };
+    }
+
+    const permitFinalSubmit = Boolean(allowFinalSubmit && (!gateDecision || gateDecision.allowSubmit === true));
 
     // 2. Find enabled Next/Submit button; if present in DOM but temporarily disabled by async validator, poll up to 1.6s
     let { nextBtn, submitBtn } = findWizardButtons({ includeDisabled: false });
-    if (!nextBtn && !(submitBtn && allowFinalSubmit)) {
+    if (!nextBtn && !(submitBtn && permitFinalSubmit)) {
       const disabledCheck = findWizardButtons({ includeDisabled: true });
-      if (disabledCheck.nextBtn || (disabledCheck.submitBtn && allowFinalSubmit)) {
+      if (disabledCheck.nextBtn || (disabledCheck.submitBtn && permitFinalSubmit)) {
         for (let waitIdx = 0; waitIdx < 8; waitIdx++) {
           await sleep(200);
           ({ nextBtn, submitBtn } = findWizardButtons({ includeDisabled: false }));
-          if (nextBtn || (submitBtn && allowFinalSubmit)) break;
+          if (nextBtn || (submitBtn && permitFinalSubmit)) break;
         }
       }
     }
@@ -5230,19 +5953,23 @@
       const hadHtml5Invalid = Boolean(formEl && typeof formEl.checkValidity === "function" && !formEl.checkValidity());
       try {
         nextBtn.scrollIntoView({ block: "center" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:label", err);
+}
       await sleep(80);
       dispatchRealClick(nextBtn);
       return { action: "next", buttonText: label, hadHtml5Invalid };
     }
 
-    if (submitBtn && allowFinalSubmit) {
+    if (submitBtn && permitFinalSubmit) {
       const label = (submitBtn.innerText || submitBtn.value || "Submit Application").replace(/\s+/g, " ").trim();
       const formEl = submitBtn.closest("form");
       const hadHtml5Invalid = Boolean(formEl && typeof formEl.checkValidity === "function" && !formEl.checkValidity());
       try {
         submitBtn.scrollIntoView({ block: "center" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:label", err);
+}
       await sleep(100);
       dispatchRealClick(submitBtn);
       return { action: "submit", buttonText: label, hadHtml5Invalid };
@@ -5465,24 +6192,44 @@
   }
 
   function detectHardBlockerChallenge(doc = document) {
-    const captchaFrames = Array.from(
-      doc.querySelectorAll(
-        "iframe[src*='recaptcha' i], iframe[src*='hcaptcha' i], iframe[src*='challenges.cloudflare.com' i], .cf-turnstile"
-      )
-    ).filter((el) => {
-      if (!isElementVisible(el)) return false;
-      const src = el.getAttribute("src") || "";
-      // Ignore invisible reCAPTCHA v3 anchor badge pinned in corner unless an active challenge popup (bframe) is open
-      if (/recaptcha/i.test(src) && /anchor/i.test(src) && !el.closest("form, [class*='application'], [role='dialog']")) {
-        return false;
+    const docs = collectAccessibleSameOriginDocs(doc);
+    let captchaPresent = false;
+    for (const d of docs) {
+      const rawFrames = Array.from(
+        d.querySelectorAll?.(
+          "iframe[src*='recaptcha' i], iframe[src*='hcaptcha' i], iframe[src*='challenges.cloudflare.com' i], .cf-turnstile, .h-captcha, .g-recaptcha, [data-hcaptcha-widget-id]"
+        ) || []
+      );
+      const actionable = rawFrames.filter((el) => {
+        const src = el.getAttribute?.("src") || "";
+        const isHcaptchaOrTurnstile =
+          /hcaptcha|challenges\.cloudflare\.com/i.test(src) ||
+          el.classList?.contains("h-captcha") ||
+          el.classList?.contains("cf-turnstile") ||
+          el.hasAttribute?.("data-hcaptcha-widget-id");
+        // Ignore invisible corner reCAPTCHA v3 anchor badge outside forms/auth
+        if (/recaptcha/i.test(src) && /anchor/i.test(src) && !el.closest?.("form, [class*='application'], [role='dialog']")) {
+          return false;
+        }
+        if (isHcaptchaOrTurnstile) {
+          captchaPresent = true;
+          const r = el.getBoundingClientRect?.() || { width: 0, height: 0 };
+          return (
+            isElementVisible(el) ||
+            (r.width >= 45 && r.height >= 35) ||
+            Boolean(el.closest?.("form, [class*='login' i], [class*='auth' i], [class*='iCIMS'], main"))
+          );
+        }
+        captchaPresent = true;
+        if (!isElementVisible(el)) return false;
+        const r = el.getBoundingClientRect?.() || { width: 0, height: 0 };
+        return r.width >= 45 && r.height >= 35;
+      });
+      if (actionable.length > 0) {
+        return { blocked: true, captchaPresent: true, reason: "CAPTCHA / hCaptcha challenge requires manual verification" };
       }
-      const r = el.getBoundingClientRect();
-      return r.width >= 45 && r.height >= 35;
-    });
-    if (captchaFrames.length > 0) {
-      return { blocked: true, reason: "CAPTCHA challenge requires manual verification" };
     }
-    return { blocked: false, reason: null };
+    return { blocked: false, captchaPresent, reason: null };
   }
 
   function computeStepSignature(doc = document) {
@@ -5501,6 +6248,7 @@
   }
 
   function inspectAutonomousScreenState(profile = { personal: {}, workAuthAndEEO: {} }, topJobMeta = null) {
+    const docs = collectAccessibleSameOriginDocs(document);
     const meta = extractJobMetadata(document);
     const mergedMeta =
       topJobMeta?.description?.length > (meta.description?.length || 0)
@@ -5509,26 +6257,31 @@
             url: meta.url,
             isAuthWall: meta.isAuthWall,
             isRelevantPage: meta.isRelevantPage || topJobMeta.isRelevantPage,
-            hasEmbeddedAtsIframe: meta.hasEmbeddedAtsIframe
+            hasEmbeddedAtsIframe: meta.hasEmbeddedAtsIframe,
+            consentRequired: meta.consentRequired,
+            captchaPresent: meta.captchaPresent
           }
         : meta;
-    const isSubmittedConfirmation = detectSubmissionConfirmation(document);
-    const otpChallenge = detectOtpChallenge(document);
-    const pwVisible = queryAllDeep(document, "input[type='password']").filter(isVisibleAndEditable);
-    const hasGuestAuthBypass = Boolean(findGuestOrSkipAuthButton(document));
-    const hasEmailAuthGate = Boolean(findEmailAuthChoiceButton(document));
-    const ssoChoice = findSsoProviderChoiceButton(document, profile?.personal?.email || "ravitejavelanati11@gmail.com");
+    const isSubmittedConfirmation = docs.some((d) => detectSubmissionConfirmation(d));
+    const otpChallenge = docs.map((d) => detectOtpChallenge(d)).find((c) => c?.detected) || { detected: false };
+    const pwVisible = docs.flatMap((d) => queryAllDeep(d, "input[type='password']").filter(isVisibleAndEditable));
+    const hasGuestAuthBypass = docs.some((d) => Boolean(findGuestOrSkipAuthButton(d)));
+    const hasEmailAuthGate = docs.some((d) => Boolean(findEmailAuthChoiceButton(d)));
+    const ssoChoice = docs
+      .map((d) => findSsoProviderChoiceButton(d, profile?.personal?.email || ""))
+      .find(Boolean) || null;
     const hasSsoAuthGate = Boolean(ssoChoice);
-    const isOAuthProviderPage = isOAuthProviderScreen(document);
-    const hasEmailFirstAuth = Boolean(detectEmailFirstAuthStep(document));
-    const hasCandidateForm = hasRealCandidateFormFields(document);
-    const hasApplyChoiceModal = Boolean(findApplyModalChoiceButton(document));
-    const needsEmailVerificationBanner = detectEmailVerificationBanner(document);
+    const isOAuthProviderPage = docs.some((d) => isOAuthProviderScreen(d));
+    const hasEmailFirstAuth = docs.some((d) => Boolean(detectEmailFirstAuthStep(d)));
+    const hasCandidateForm = meta.hasCandidateForm;
+    const hasApplyChoiceModal = docs.some((d) => Boolean(findApplyModalChoiceButton(d)));
+    const needsEmailVerificationBanner = docs.some((d) => detectEmailVerificationBanner(d));
     const authModeInfo = analyzeAuthPageMode(document);
+    const consentCheck = detectGdprConsentRequirement(document);
     const hasAuthLandingGate =
       !hasCandidateForm &&
-      (Array.from(document.querySelectorAll("[data-automation-id='signInContent']")).some(isElementVisible) ||
-        (Boolean(findCreateAccountSwitchLink(document) || findSignInSwitchLink(document)) &&
+      (docs.some((d) => Array.from(d.querySelectorAll?.("[data-automation-id='signInContent']") || []).some(isElementVisible)) ||
+        (docs.some((d) => Boolean(findCreateAccountSwitchLink(d) || findSignInSwitchLink(d))) &&
           /\/(login|signin|sign-in|register|signup|sign-up|auth|account|candidate-login|applyManually)\b/i.test(
             `${location.pathname || ""}${location.search || ""}${location.hash || ""}`
           )));
@@ -5541,15 +6294,17 @@
         hasSsoAuthGate ||
         isOAuthProviderPage ||
         hasEmailFirstAuth ||
+        consentCheck.required ||
         hasAuthLandingGate) &&
       (!hasCandidateForm || Boolean(document.querySelector("[data-jobify-auth-step-only='true']")));
 
     const inventory = extractFormFieldsInventory(profile, mergedMeta);
     const { nextBtn, submitBtn } = findWizardButtons({ includeDisabled: false });
     const disabledWizard = !nextBtn && !submitBtn ? findWizardButtons({ includeDisabled: true }) : { nextBtn: null, submitBtn: null };
-    const applyBtns = findApplyEntryCandidates(document);
+    const applyBtns = docs.flatMap((d) => findApplyEntryCandidates(d));
     const validationErrors = detectFormValidationErrors(document);
     const hardBlocker = detectHardBlockerChallenge(document);
+    const resumeState = detectResumeAttachmentState(document);
 
     return {
       url: location.href,
@@ -5557,6 +6312,10 @@
       isSubmittedConfirmation,
       otpChallenge,
       isStandaloneAuthWall,
+      consentRequired: consentCheck.required,
+      consentButtonText: consentCheck.buttonText || null,
+      consentItems: detectUnconfirmedConsentItems(document),
+      captchaPresent: Boolean(hardBlocker.captchaPresent || hardBlocker.blocked),
       authMode: authModeInfo.mode,
       hasGuestAuthBypass,
       hasEmailAuthGate,
@@ -5567,6 +6326,8 @@
       hasApplyChoiceModal,
       needsEmailVerificationBanner,
       hasCandidateForm,
+      resumeUploaded: resumeState.resumeUploaded,
+      hasResumeInput: resumeState.hasResumeInput,
       passwordCount: pwVisible.length,
       authErrorText: hasVisibleAuthError(),
       hasValidationErrors: validationErrors.hasErrors,
@@ -5601,6 +6362,8 @@
     onProgress = null,
     jobMeta = null
   }) {
+    await refreshConsentConfirmations();
+    lastKnownPersonal = profile?.personal || lastKnownPersonal;
     let filledCount = 0;
     let submittedAuthWall = false;
     let savedDomainPassword = null;
@@ -5621,7 +6384,7 @@
     const reportStep = async (label) => {
       filledFieldsLog.push(label);
       if (typeof onProgress === "function") {
-        onProgress(`✍️ [${filledCount}] ${label}`);
+        onProgress(`[${filledCount}] ${label}`);
       }
       if (stepDelay > 0) await sleep(stepDelay);
     };
@@ -5654,13 +6417,15 @@
           window.scrollTo({ top: origTop, behavior: "instant" });
           await sleep(20);
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:reportStep", err);
+}
     }
 
     // Extract structured field inventory BEFORE filling so we know exact fields & cover letter requirement
     const preInventory = extractFormFieldsInventory(profile, meta);
     if (typeof onProgress === "function" && preInventory.totalFields > 0) {
-      onProgress(`📋 Extracted ${preInventory.totalFields} field(s) — filling cleanly 1 by 1...`);
+      onProgress(`Extracted ${preInventory.totalFields} field(s) — filling cleanly 1 by 1...`);
     }
 
     const shouldAttachCoverLetter =
@@ -5719,29 +6484,39 @@
     });
 
     let attachedResume = false;
+    let resumeAttachFailed = false;
     let attachedCover = false;
+    let expectedResumeName = "";
+    const resumeTargets = new Set(selectResumeFileInputs(fileInputs));
     for (const fi of fileInputs) {
       const ctx = getFieldContext(fi);
       const lbl = ctx.fullLabel.toLowerCase();
       if (/cover\s*letter/i.test(lbl)) {
         const isReqCl = isFieldRequired(fi, ctx);
         if ((shouldAttachCoverLetter || isReqCl) && coverLetterPdfPayload?.base64 && (forceOverwrite || !fi.files?.length)) {
-          await attachBase64PdfToInput(fi, coverLetterPdfPayload.base64, coverLetterPdfPayload.fileName);
-          attachedCover = true;
-          filledCount++;
-          await reportStep(`Cover Letter PDF (${coverLetterPdfPayload.fileName})`);
+          const okCl = await attachBase64PdfToInput(fi, coverLetterPdfPayload.base64, coverLetterPdfPayload.fileName);
+          if (okCl) {
+            attachedCover = true;
+            filledCount++;
+            await reportStep(`Cover Letter PDF (${coverLetterPdfPayload.fileName})`);
+          }
         }
-      } else if (/resume|cv\b|curriculum|attach/i.test(lbl) || fileInputs.length === 1) {
+      } else if (resumeTargets.has(fi)) {
         if (resumePdfPayload?.base64 && (forceOverwrite || !fi.files?.length)) {
           const attachFileName =
-            resumePdfPayload.fileName?.startsWith("Raviteja_velanati_") &&
-            resumePdfPayload.fileName !== "Raviteja_velanati_Resume.pdf"
+            /\.pdf$/i.test(resumePdfPayload.fileName || "") &&
+            !/_Resume\.pdf$/i.test(resumePdfPayload.fileName || "")
               ? resumePdfPayload.fileName
               : formatCompanyResumeFileName(meta?.company);
-          await attachBase64PdfToInput(fi, resumePdfPayload.base64, attachFileName);
-          attachedResume = true;
-          filledCount++;
-          await reportStep(`Resume PDF (${attachFileName})`);
+          expectedResumeName = attachFileName;
+          const okRes = await attachBase64PdfToInput(fi, resumePdfPayload.base64, attachFileName);
+          if (okRes) {
+            attachedResume = true;
+            filledCount++;
+            await reportStep(`Resume PDF (${attachFileName})`);
+          } else {
+            resumeAttachFailed = true;
+          }
         }
       }
     }
@@ -5759,7 +6534,8 @@
       const customControlsFilled = await fillCustomInteractiveControls(profile, meta, {
         forceOverwrite: cascadePass === 0 ? forceOverwrite : false,
         fillOpenEndedWithAI,
-        onlyNeededCleanMode
+        onlyNeededCleanMode,
+        savedAnswers
       });
       if (customControlsFilled > 0) {
         filledCount += customControlsFilled;
@@ -5785,7 +6561,7 @@
         visitedCombos.add(combo);
         if (!(cascadePass === 0 && forceOverwrite) && hasComboboxSelection(combo)) continue;
         const ctx = getFieldContext(combo);
-        const resolved = resolveDesiredValueForField(ctx, profile, combo, meta);
+        const resolved = resolveDesiredValueForField(ctx, profile, combo, meta, savedAnswers);
         if (resolved?.skip) continue;
         const isWorkdayQuestionCombo = Boolean(
           combo.closest("[data-automation-id*='question' i], [data-automation-id*='formField'], .application-question, fieldset")
@@ -5831,7 +6607,7 @@
             handledRadioGroups.add(groupKey);
             continue;
           }
-          let desired = resolveDesiredValueForField(ctx, profile, el, meta);
+          let desired = resolveDesiredValueForField(ctx, profile, el, meta, savedAnswers);
           const radioWrappers = radios.map((r) => ({
             radio: r,
             innerText: getChoiceOptionLabel(r) || `${r.value || ""}`
@@ -5842,7 +6618,7 @@
             desired = await askAiToPickOption(ctx.primaryLabel, radioOptTexts, meta, profile);
           }
           if (!desired && isBinYesNo) {
-            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, el);
+            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, meta, savedAnswers, el);
           }
           if (desired && !desired.skip) {
             const chosenWrap = findMatchingOptionElement(radioWrappers, desired);
@@ -5867,7 +6643,7 @@
               continue;
             }
             const groupReq = isFieldRequired(el, cbGroup.groupCtx);
-            let desired = resolveDesiredValueForField(cbGroup.groupCtx, profile, el, meta);
+            let desired = resolveDesiredValueForField(cbGroup.groupCtx, profile, el, meta, savedAnswers);
             const wrappers = cbGroup.checkboxes.map((cb) => ({
               cb,
               innerText: getChoiceOptionLabel(cb)
@@ -5878,7 +6654,7 @@
               desired = await askAiToPickOption(cbGroup.groupCtx.primaryLabel, cbOptTexts, meta, profile);
             }
             if (!desired && isBinYesNo) {
-              desired = resolveBinaryYesNoFallback(cbGroup.groupCtx.primaryLabel, profile, el);
+              desired = resolveBinaryYesNoFallback(cbGroup.groupCtx.primaryLabel, profile, meta, savedAnswers, el);
             }
             if (desired && !desired.skip) {
               const chosen = findMatchingOptionElement(wrappers, desired);
@@ -5898,6 +6674,7 @@
           if (
             !el.checked &&
             !NEGATIVE_CHECKBOX_REGEX.test(optionText) &&
+            mayAutoCheckControl(el, optionText) &&
             (CONSENT_CHECKBOX_REGEX.test(optionText) || req)
           ) {
             if (clickCheckboxOrRadioReliably(el)) {
@@ -5922,7 +6699,7 @@
           continue;
         }
 
-        let desired = resolveDesiredValueForField(ctx, profile, el, meta);
+        let desired = resolveDesiredValueForField(ctx, profile, el, meta, savedAnswers);
         if (desired?.skip) continue;
 
         if (el.tagName === "SELECT") {
@@ -5935,13 +6712,15 @@
             desired = await askAiToPickOption(ctx.primaryLabel, validOpts, meta, profile);
           }
           if (!desired && isBinYesNo) {
-            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, el);
+            desired = resolveBinaryYesNoFallback(ctx.primaryLabel, profile, meta, savedAnswers, el);
           }
           if (!desired) continue;
           if (sequentialOneByOne) {
             try {
               el.scrollIntoView({ block: "nearest" });
-            } catch (_) {}
+            } catch (err) {
+  noteIgnoredError("adapters:module", err);
+}
           }
           if (selectBestOption(el, desired)) {
             filledCount++;
@@ -5954,7 +6733,9 @@
           if (sequentialOneByOne) {
             try {
               el.scrollIntoView({ block: "nearest" });
-            } catch (_) {}
+            } catch (err) {
+  noteIgnoredError("adapters:module", err);
+}
           }
           if (setNativeValue(el, desired[0])) {
             filledCount++;
@@ -5972,7 +6753,8 @@
     const openQuestions = findOpenEndedFields(profile, meta, {
       skipOptionalExtras: !includeAllUnresolvedOpenEnded,
       onlyRequiredOpenEnded: onlyNeededCleanMode,
-      includeAllUnresolved: includeAllUnresolvedOpenEnded
+      includeAllUnresolved: includeAllUnresolvedOpenEnded,
+      savedAnswers
     });
     const usedSavedIds = new Set();
     const pendingAiQuestions = [];
@@ -5989,7 +6771,9 @@
               usedSavedIds.add(sa.id);
               break;
             }
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:module", err);
+}
         }
       }
       if (matchedAnswer) {
@@ -6005,7 +6789,7 @@
     if (pendingAiQuestions.length > 0) {
       if (typeof onProgress === "function") {
         onProgress(
-          `⚡ Filled ${filledCount} fields — answering ${pendingAiQuestions.length} required question(s) in parallel...`
+          `Filled ${filledCount} fields — answering ${pendingAiQuestions.length} required question(s) in parallel...`
         );
       }
       const batch = pendingAiQuestions.slice(0, 10);
@@ -6043,13 +6827,37 @@
     }
 
     const postInventory = extractFormFieldsInventory(profile, meta);
+    const resumeState = detectResumeAttachmentState(document, expectedResumeName);
+    const unconfirmedConsent = detectUnconfirmedConsentItems(document);
+    const fieldResults = (postInventory.fields || []).map((field) => {
+      const isFile = /_file$/.test(field.kind || "");
+      const needsConsent = unconfirmedConsent.some((item) => item.label && field.label && item.label.startsWith(field.label.slice(0, 40)));
+      let reason = null;
+      if (!field.currentlyFilled && needsConsent) reason = "Needs your explicit consent";
+      else if (!field.currentlyFilled && isFile && !field.isCoverLetter) reason = resumeAttachFailed ? "Resume attachment could not be verified" : "No resume was attached";
+      else if (!field.currentlyFilled && field.required) reason = "No verified answer is saved";
+      return {
+        label: field.label,
+        kind: field.kind,
+        required: Boolean(field.required),
+        status: field.currentlyFilled ? "filled" : reason ? "unresolved" : "optional_empty",
+        reason
+      };
+    });
+    const platform = String(meta?.ats || detectATSPlatform()).toLowerCase().replace(/[^a-z]/g, "");
 
     return {
+      adapter: { schema: ADAPTER_SCHEMA_VERSION, platform, version: ADAPTER_VERSIONS[platform] || ADAPTER_VERSIONS.generic },
+      fieldResults,
       filledCount,
       filledFieldsLog,
       extractedFieldsCount: preInventory.totalFields,
       remainingEmptyRequired: postInventory.emptyRequiredCount,
       requiresCoverLetter: preInventory.requiresCoverLetter,
+      attachedResume,
+      resumeAttachFailed,
+      hasResumeInput: resumeState.hasResumeInput,
+      resumeUploaded: Boolean((attachedResume && !resumeAttachFailed) || resumeState.resumeUploaded),
       openQuestionsCount: openQuestions.length,
       clickedApplyGate: gate.clickedApplyGate,
       submittedAuthWall,
@@ -6071,7 +6879,9 @@
       const id = `jb_ref_${refSeq++}`;
       try {
         el.setAttribute("data-jobify-ref", id);
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:assignRef", err);
+}
       return id;
     };
 
@@ -6358,10 +7168,13 @@
 
       try {
         el.scrollIntoView({ block: "nearest" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:applyAiFormRepairs", err);
+}
 
       if (info.kind === "file" || el.type === "file") {
         const isCl = info.inputType === "cover_letter_file";
+        if (!isCl && looksLikeNonResumeUpload(info.label || "")) continue;
         const payload = isCl ? extraPayloads.coverLetterPdfPayload : extraPayloads.resumePdfPayload;
         if (payload?.base64) {
           const fname = isCl ? payload.fileName : payload.fileName || formatCompanyResumeFileName(meta?.company);
@@ -6372,6 +7185,7 @@
 
       if (info.kind === "checkbox" || rep.action === "check") {
         if (valStr.toLowerCase() === "false") continue;
+        if (!mayAutoCheckControl(el, `${consentControlLabel(el)} ${info.label || ""}`)) continue;
         if (el.tagName === "INPUT" && el.type === "checkbox") {
           if (!el.checked && clickCheckboxOrRadioReliably(el)) {
             highlightFilledElement(el);
@@ -6475,7 +7289,9 @@
           try {
             el.dataset.jobifyAiRepaired = "1";
             el.dispatchEvent(new Event("blur", { bubbles: true }));
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("adapters:chosen", err);
+}
           applied++;
         }
       }
@@ -6492,12 +7308,15 @@
       if (typeof chrome !== "undefined" && chrome.runtime?.id) {
         stateResp = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:healFormValidationErrors", err);
+}
     const state = stateResp?.state;
     if (!state) return { healedCount: 0, remainingErrors: detectFormValidationErrors(document) };
 
     const profile = state.profile || {};
     const p = profile.personal || {};
+    const savedAnswers = state.savedAnswers || [];
     const meta = options.topJobMeta || extractJobMetadata(document);
 
     // 1. Run clean deterministic autofill pass first (catches required custom controls & dropdowns without duplicating AI open-ended calls before DIAGNOSE_FORM_ERRORS)
@@ -6529,7 +7348,9 @@
           payload: { variantOrId: selectedResumeId, company: meta?.company || "" }
         });
         if (pdfResp?.ok) resumePdfPayload = pdfResp;
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:healFormValidationErrors", err);
+}
     }
 
     // 3. Invoke Gemini AI Form Error Doctor whenever any AI-eligible field is invalid/empty!
@@ -6551,7 +7372,9 @@
             sleep(15000).then(() => null)
           ]);
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:healFormValidationErrors", err);
+}
 
       if (doctorResp?.ok && Array.isArray(doctorResp.diagnosis?.repairs) && doctorResp.diagnosis.repairs.length > 0) {
         analysisSummary = doctorResp.diagnosis.analysisSummary || "";
@@ -6575,7 +7398,9 @@
       if (el.getAttribute("aria-invalid") === "true") return true;
       try {
         if (typeof el.validity === "object" && el.validity && !el.validity.valid) return true;
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:isControlFlaggedInvalid", err);
+}
       return Boolean(getControlValidationErrorText(el, null, true));
     };
 
@@ -6600,7 +7425,7 @@
           continue;
         }
         const optTxt = `${getChoiceOptionLabel(el)} ${getFieldLabelText(el)}`;
-        if (!el.checked && !NEGATIVE_CHECKBOX_REGEX.test(optTxt)) {
+        if (!el.checked && !NEGATIVE_CHECKBOX_REGEX.test(optTxt) && mayAutoCheckControl(el, optTxt)) {
           if (clickCheckboxOrRadioReliably(el)) healedCount++;
         }
         continue;
@@ -6608,9 +7433,9 @@
 
       if (isComboboxInput(el)) continue;
 
+      const ctx = getFieldContext(el);
       const curVal = (el.value || "").trim();
       if (flagged && curVal) {
-        const ctx = getFieldContext(el);
         const errLow = getControlValidationErrorText(el, null, true).toLowerCase();
         const fallbackComp = Number(
           meta?.compensation?.midpoint ||
@@ -6619,7 +7444,7 @@
             165000
         );
         if (el.type === "tel" || /phone/i.test(ctx.fullLabel)) {
-          const digits = p.phoneDigits || "7748108481";
+          const digits = p.phoneDigits || String(p.phone || "").replace(/\D/g, "");
           const altPhone =
             /10\s*digit|digits?\s*only|no\s*(spaces|dashes|parentheses)/i.test(errLow) || curVal.startsWith("+")
               ? digits
@@ -6635,13 +7460,32 @@
           if (setNativeValue(el, `https://${curVal}`)) healedCount++;
         }
       } else if (!curVal && flagged && el.tagName !== "SELECT" && el.type !== "radio") {
+        let matchedSavedVal = "";
+        const lblLow = String(ctx.fullLabel || "").toLowerCase();
+        for (const sa of savedAnswers) {
+          if (!sa?.questionPattern || !sa?.answer) continue;
+          try {
+            if (new RegExp(sa.questionPattern, "i").test(lblLow)) {
+              matchedSavedVal = sa.answer;
+              break;
+            }
+          } catch (err) {
+  noteIgnoredError("adapters:curVal", err);
+}
+        }
         const fallbackVal =
-          el.type === "url"
-            ? p.linkedin || p.github || "https://github.com/ravitejav-dev"
+          matchedSavedVal ||
+          (el.type === "url"
+            ? p.linkedin || p.github || ""
             : el.type === "number"
               ? String(p.yearsOfExperienceInt || "3")
-              : "Yes — authorized to work in the United States with 3.5+ years of production AI and software engineering experience.";
-        if (setNativeValue(el, fallbackVal)) healedCount++;
+              : "");
+        if (fallbackVal) {
+          if (setNativeValue(el, fallbackVal)) healedCount++;
+        } else {
+          const cleanLabel = String(ctx.primaryLabel || "").split("|")[0].replace(/\s+/g, " ").trim().slice(0, 200);
+          if (cleanLabel) UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
+        }
       }
     }
 
@@ -6653,7 +7497,9 @@
       );
       try {
         firstErrNode?.scrollIntoView({ block: "center", behavior: "smooth" });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:curVal", err);
+}
     }
 
     return {
@@ -6899,7 +7745,7 @@
     if (window.__JOBIFY_HUMAN_ASSIST_WATCHER__?.cleanup) {
       try {
         window.__JOBIFY_HUMAN_ASSIST_WATCHER__.cleanup();
-      } catch (_) {}
+      } catch (err) { noteIgnoredError("adapters:merged", err); }
     }
     window.__JOBIFY_HUMAN_ASSIST_WATCHER__ = null;
     for (const el of queryAllDeep(document, ".jobify-error-focus-ring, .jobify-error-resolved-ring, [data-jobify-assist-target]")) {
@@ -7120,7 +7966,7 @@
     const scrollNode = target.displayEl || target.el;
     try {
       scrollNode.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
-    } catch (_) {}
+    } catch (err) { noteIgnoredError("adapters:merged", err); }
     try {
       target.el.focus({ preventScroll: true });
       if (
@@ -7131,7 +7977,7 @@
         const len = (target.el.value || "").length;
         target.el.setSelectionRange(len, len);
       }
-    } catch (_) {}
+    } catch (err) { noteIgnoredError("adapters:merged", err); }
     return true;
   }
 
@@ -7165,7 +8011,7 @@
               chrome.runtime.sendMessage({
                 type: "RESUME_AUTO_APPLY_AFTER_HUMAN_FIX",
                 payload: { url: location.href, manualOverride: true }
-              }).catch(() => {});
+              }).catch((err) => noteIgnoredError("adapters:merged", err));
             }
           }
         });
@@ -7193,7 +8039,7 @@
       if (shouldFocus && bannerNode) {
         try {
           bannerNode.scrollIntoView({ behavior: "smooth", block: "center" });
-        } catch (_) {}
+        } catch (err) { noteIgnoredError("adapters:merged", err); }
       }
       return {
         ok: true,
@@ -7217,7 +8063,7 @@
     if (window.__JOBIFY_HUMAN_ASSIST_WATCHER__?.cleanup) {
       try {
         window.__JOBIFY_HUMAN_ASSIST_WATCHER__.cleanup();
-      } catch (_) {}
+      } catch (err) { noteIgnoredError("adapters:merged", err); }
     }
 
     ensureHumanAssistStyles();
@@ -7296,7 +8142,7 @@
         if (typeof el.checkValidity === "function" && !el.validity?.customError && !el.checkValidity()) {
           return false;
         }
-      } catch (_) {}
+      } catch (err) { noteIgnoredError("adapters:merged", err); }
       return true;
     };
 
@@ -7458,7 +8304,9 @@
       if (typeof chrome !== "undefined" && chrome.runtime?.id) {
         stateResp = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("adapters:runFrameAutofill", err);
+}
     const state = stateResp?.state;
     if (!state) return { filledCount: 0, filledFieldsLog: [] };
 
@@ -7475,7 +8323,9 @@
           });
           if (pdfResp?.ok) resumePdfPayload = pdfResp;
         }
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("adapters:frameCompany", err);
+}
     }
 
     const latestCl =
@@ -7512,6 +8362,8 @@
     extractCompensationFromJob,
     extractJobMetadata,
     isFieldRequired,
+    classifyWorkAuthorizationQuestion,
+    resolveBinaryYesNoFallback,
     isHumanOnlyField,
     isBlockedCompanyOrProfileLink,
     resolveDesiredValueForField,
@@ -7525,6 +8377,8 @@
     extractFormFieldsInventory,
     collectLiveFormDiagnostics,
     attachBase64PdfToInput,
+    detectResumeAttachmentState,
+    selectResumeFileInputs,
     autofillPortalAuth,
     performAutonomousAuth,
     findGuestOrSkipAuthButton,
@@ -7532,6 +8386,12 @@
     findSsoProviderChoiceButton,
     isOAuthProviderScreen,
     isPasswordTrustedHere,
+    detectGdprConsentRequirement,
+    detectUnconfirmedConsentItems,
+    setConsentConfirmations,
+    getIgnoredErrors: () => [...ignoredErrors],
+    collectAccessibleSameOriginDocs,
+    isValidExtractedCompany,
     getUnresolvedYesNoQuestions,
     clearUnresolvedYesNoQuestions,
     performOAuthProviderStep,

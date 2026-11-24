@@ -1,0 +1,139 @@
+// Stale-while-revalidate cache for the live feed. Extension pages and the service worker use
+// chrome.storage; other runtimes keep the feed in memory.
+import { explainEmptyQuery, FEED_FRESH_MS, queryJobs, refreshJobFeed } from "./pipeline.js";
+import { JOB_SOURCES } from "./registry.js";
+
+// Boards the user added in the Hub (Sources page). Every refresh includes them, so a background
+// refresh doesn't drop their jobs from the stored feed.
+const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
+export function customSourcesFrom(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
+    .map((s) => ({ id: `${s.type}:${s.slug}`, type: s.type, slug: String(s.slug), company: String(s.company || s.slug).slice(0, 60) }));
+}
+
+async function defaultSources() {
+  let custom = [];
+  try {
+    if (hasStorage()) custom = customSourcesFrom((await chrome.storage.local.get(HUB_LISTS_KEY))?.[HUB_LISTS_KEY]?.customSources);
+  } catch (err) {
+    console.warn("[Jobify] Custom job sources unavailable:", err?.message || err);
+  }
+  const known = new Set(JOB_SOURCES.map((s) => s.id));
+  return [...JOB_SOURCES, ...custom.filter((s) => !known.has(s.id))];
+}
+
+export const JOB_FEED_STORAGE_KEY = "jobify_job_feed_v2";
+let memoryFeed = null;
+let refreshPromise = null;
+
+const hasStorage = () => typeof chrome !== "undefined" && Boolean(chrome.storage?.local);
+
+if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes[JOB_FEED_STORAGE_KEY]) {
+      memoryFeed = changes[JOB_FEED_STORAGE_KEY].newValue || null;
+    }
+  });
+}
+
+export function invalidateFeedMemoryCache() {
+  memoryFeed = null;
+}
+
+async function readStoredFeed() {
+  if (memoryFeed || !hasStorage()) return memoryFeed;
+  const stored = await chrome.storage.local.get(JOB_FEED_STORAGE_KEY);
+  memoryFeed = stored?.[JOB_FEED_STORAGE_KEY] || null;
+  return memoryFeed;
+}
+
+async function storeFeed(feed) {
+  memoryFeed = feed;
+  if (hasStorage()) await chrome.storage.local.set({ [JOB_FEED_STORAGE_KEY]: feed });
+}
+
+// Keys for sources that need one (USAJobs) come from Hub Settings (chrome.storage) or, for
+// development, the gitignored shared/local_secrets.json.
+async function readFeedCredentials() {
+  const pick = (from = {}) => ({ usajobsApiKey: String(from.usajobsApiKey || "").trim(), usajobsEmail: String(from.usajobsEmail || "").trim() });
+  let found = pick();
+  try {
+    if (hasStorage()) found = pick((await chrome.storage.local.get("jobify_settings"))?.jobify_settings);
+    if ((!found.usajobsApiKey || !found.usajobsEmail) && typeof chrome !== "undefined" && chrome.runtime?.getURL) {
+      const res = await fetch(chrome.runtime.getURL("shared/local_secrets.json"));
+      if (res.ok) found = pick((await res.json()) || {});
+    }
+  } catch (err) {
+    console.warn("[Jobify] Feed credentials unavailable:", err?.message || err);
+  }
+  await applyUsaJobsHeader(found.usajobsEmail);
+  return found;
+}
+
+// USAJobs asks for the registered email in User-Agent, which fetch() cannot set in Chrome.
+// A session rule sets it on requests to data.usajobs.gov only, and is removed without a key.
+const USAJOBS_RULE_ID = 9101;
+async function applyUsaJobsHeader(email) {
+  const dnr = typeof chrome !== "undefined" ? chrome.declarativeNetRequest : null;
+  if (!dnr?.updateSessionRules) return;
+  try {
+    await dnr.updateSessionRules({
+      removeRuleIds: [USAJOBS_RULE_ID],
+      addRules: email
+        ? [{ id: USAJOBS_RULE_ID, priority: 1, action: { type: "modifyHeaders", requestHeaders: [{ header: "User-Agent", operation: "set", value: email }] }, condition: { requestDomains: ["data.usajobs.gov"], resourceTypes: ["xmlhttprequest", "other"] } }]
+        : []
+    });
+  } catch (err) {
+    console.warn("[Jobify] USAJobs header rule not set:", err?.message || err);
+  }
+}
+
+function startRefresh(options) {
+  // A forced refresh with its own source list waits for a running refresh instead of reusing it,
+  // since that one may not include those sources.
+  if (refreshPromise && options.sources) {
+    return refreshPromise.catch(() => null).then(() => startRefresh(options));
+  }
+  refreshPromise ||= (async () => {
+    const previous = await readStoredFeed();
+    const credentials = options.credentials || (await readFeedCredentials());
+    const sources = options.sources || (await defaultSources());
+    // On a first fill (nothing cached yet), store partial feeds so pages can show jobs from
+    // the sources that have already answered instead of waiting for all of them.
+    const firstFill = !previous?.jobs?.length || previous.partial === true;
+    const onPartial = firstFill
+      ? (partial) => {
+          options.onPartial?.(partial);
+          storeFeed(partial).catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err));
+        }
+      : options.onPartial || null;
+    const feed = await refreshJobFeed({ ...options, sources, previous, credentials, onPartial });
+    await storeFeed(feed);
+    return feed;
+  })().finally(() => {
+    refreshPromise = null;
+  });
+  return refreshPromise;
+}
+
+export async function getJobFeed({ forceRefresh = false, now = Date.now, ...options } = {}) {
+  const cached = await readStoredFeed();
+  // A partial feed is what a cut-short first load left behind, so it never counts as fresh.
+  const age = cached?.fetchedAt && !cached.partial ? now() - new Date(cached.fetchedAt).getTime() : Infinity;
+  if (forceRefresh || !cached) return { feed: await startRefresh(options), stale: false, refreshing: false };
+  if (age <= FEED_FRESH_MS) return { feed: cached, stale: false, refreshing: Boolean(refreshPromise) };
+  startRefresh(options).catch((err) => console.warn("[Jobify] Background job refresh failed:", err));
+  return { feed: cached, stale: true, refreshing: true };
+}
+
+export async function getRankedJobs(profile = {}, filters = {}, evidenceBank = null) {
+  const { feed, stale, refreshing } = await getJobFeed({ forceRefresh: Boolean(filters.forceRefresh) });
+  const jobs = queryJobs(feed, filters, profile, evidenceBank);
+  return { jobs, total: feed.jobs.length, emptyReasons: jobs.length ? [] : explainEmptyQuery(feed, filters), health: feed.health, fetchedAt: feed.fetchedAt, stale, refreshing };
+}
+
+export function resetJobFeedForTests() {
+  memoryFeed = null;
+  refreshPromise = null;
+}

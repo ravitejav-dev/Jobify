@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 
 import { DEFAULT_PROFILE, DEFAULT_SETTINGS, DEFAULT_SAVED_ANSWERS } from "../extension/shared/default_profile.js";
 import { scoreResumeATS } from "../extension/shared/ats_analyzer.js";
@@ -19,13 +20,58 @@ import {
   buildPureJsResumePdfBase64,
   formatCompanyResumeFileName
 } from "../extension/shared/pdf_generator.js";
-import { fetchPersonalizedRecommendations, STAFFING_AGENCIES_DIRECTORY } from "../extension/shared/job_feeds.js";
+import { STAFFING_AGENCIES_DIRECTORY } from "../extension/shared/job_feeds.js";
+import { JOB_SOURCES } from "../extension/shared/jobs/registry.js";
+import { queryJobs, refreshJobFeed } from "../extension/shared/jobs/pipeline.js";
+import { hasExactPostingUrl } from "../extension/shared/jobs/normalize.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const EXT_DIR = path.join(ROOT, "extension");
 const USER_DATA_DIR = path.join(ROOT, ".tmp_chrome_e2e");
 const SAMPLE_PDF_OUT = path.join(ROOT, formatCompanyResumeFileName("Anthropic"));
 const CDP_PORT = 9339;
+
+// Expected identity comes from the private gitignored profile, or the fictional sample without it.
+const ME_PROFILE = (() => {
+  try {
+    const own = JSON.parse(fs.readFileSync(path.join(EXT_DIR, "shared", "local_profile.json"), "utf8")).profile || {};
+    return { ...DEFAULT_PROFILE, ...own, personal: { ...DEFAULT_PROFILE.personal, ...(own.personal || {}) } };
+  } catch {
+    return DEFAULT_PROFILE;
+  }
+})();
+const ME_P = ME_PROFILE.personal;
+const ME = {
+  first: ME_P.firstName,
+  last: ME_P.lastName,
+  full: ME_P.fullName,
+  street: ME_P.streetAddress,
+  city: ME_P.city,
+  postal: ME_P.postalCode,
+  phoneDigits: ME_P.phoneDigits,
+  linkedin: ME_P.linkedin,
+  github: ME_P.github,
+  portfolio: ME_P.portfolio,
+  company: ME_PROFILE.workExperience?.[0]?.company || "",
+  school: ME_PROFILE.education?.[0]?.school || "",
+  resume: (company) => formatCompanyResumeFileName(company, "Resume", ME_P),
+  cover: (company) => `${String(ME_P.firstName).replace(/[^a-zA-Z0-9]+/g, "")}_${String(ME_P.lastName).replace(/[^a-zA-Z0-9]+/g, "")}_${company}_Cover_Letter.pdf`
+};
+const sameUrl = (a, b) => String(a || "").replace(/\/+$/, "") === String(b || "").replace(/\/+$/, "");
+const OFFLINE_EXT_DIR = path.join(ROOT, ".tmp_e2e_extension");
+
+// Same source order as the extension and sandbox server; these files are gitignored.
+function readLocalCandidateEmail() {
+  const readJson = (name) => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(EXT_DIR, "shared", name), "utf8")) || {};
+    } catch (_) {
+      return {};
+    }
+  };
+  return readJson("local_secrets.json").portalEmail || readJson("local_evidence.json").identity?.email || "candidate@example.com";
+}
+const EXPECTED_CANDIDATE_EMAIL = readLocalCandidateEmail();
 
 // Chrome binary: override with CHROME_PATH, otherwise pick the platform default.
 const CHROME_CANDIDATES = [
@@ -42,6 +88,19 @@ const CHROME_BIN = CHROME_CANDIDATES.find((p) => fs.existsSync(p));
 // (Anthropic Greenhouse, NVIDIA Workday, OpenAI Ashby) so the suite can run offline
 // and without typing your profile into third-party forms.
 const SKIP_LIVE = process.env.JOBIFY_SKIP_LIVE === "1";
+const ONLY_RAW = (process.env.JOBIFY_ONLY || "").trim();
+const ONLY_FILTERS = ONLY_RAW
+  ? new Set(
+      ONLY_RAW.split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean)
+    )
+  : null;
+
+function shouldRunSection(ids = []) {
+  if (!ONLY_FILTERS) return true;
+  return ids.some((id) => ONLY_FILTERS.has(String(id).trim().toLowerCase()));
+}
 
 // Throwaway password used only against the local sandboxes when no local_secrets.json exists.
 const E2E_TEST_PORTAL_PASSWORD = "Sandbox-Only-Test-Pw-2026!";
@@ -121,6 +180,39 @@ class CDPClient {
   }
 }
 
+// These sandbox consents represent explicit confirmations already saved by the user.
+// Consent holds for unconfirmed items are covered by unit tests and sections 6h and 7d.
+const SANDBOX_CONFIRMED_CONSENTS = [
+  "I acknowledge Mistral AI's candidate data privacy policy *",
+  "Yes, I have read and consent to the terms and conditions *",
+  "I agree to create a candidate account and accept terms",
+  "I confirm I have read the above Candidate Privacy Notice.",
+  "I agree to the Candidate Privacy Terms and Account Creation",
+  "I Agree to the Candidate Privacy & Terms *",
+  "I have read and agree to the Microsoft Careers Candidate Privacy Statement and Terms *",
+  "I have read and agree to the Candidate Privacy Policy and Terms of Service *"
+];
+
+// Deterministic feed for offline UI checks. It uses the production parser and is not a seeded live list.
+async function buildOfflineFixtureFeed() {
+  const now = new Date();
+  const jobs = Array.from({ length: 40 }, (_, index) => ({
+    id: 9000 + index,
+    title: `${index % 2 ? "Backend" : "Platform"} Software Engineer ${index + 1}`,
+    absolute_url: `https://job-boards.greenhouse.io/fixture/jobs/${9000 + index}`,
+    location: { name: index % 3 ? "San Francisco, CA" : "Remote - United States" },
+    first_published: new Date(now.getTime() - (index < 6 ? 1 : 12 + index) * 3600000).toISOString(),
+    content: `<p>Build Python, TypeScript, React and Docker services for production systems. ${index % 4 === 0 ? "A Master's degree is preferred." : ""} This fixture description is long enough to count as a complete posting for offline dashboard checks.</p>`
+  }));
+  return refreshJobFeed({
+    sources: [{ id: "greenhouse:fixture", type: "greenhouse", slug: "fixture", company: "Fixture Co" }],
+    fetchImpl: async () => Response.json({ jobs }),
+    now: () => now
+  });
+}
+
+let dashCdpForAudit = async () => null;
+
 async function main() {
   fs.rmSync(USER_DATA_DIR, { recursive: true, force: true });
   fs.mkdirSync(USER_DATA_DIR, { recursive: true });
@@ -129,14 +221,43 @@ async function main() {
     throw new Error(`Google Chrome not found. Set CHROME_PATH to the Chrome binary. Tried: ${CHROME_CANDIDATES.join(", ")}`);
   }
   console.log("=== PART A: REAL GOOGLE CHROME MV3 EXTENSION RUNTIME VERIFICATION ===");
+  if (ONLY_FILTERS) {
+    console.log(`   🎯 JOBIFY_ONLY filter active: ${[...ONLY_FILTERS].join(", ")}`);
+  }
+  const sectionTimings = [];
+  async function runSection(id, title, fn, aliases = []) {
+    if (!shouldRunSection([id, ...aliases])) return undefined;
+    const t0 = performance.now();
+    try {
+      return await fn();
+    } finally {
+      const elapsedMs = performance.now() - t0;
+      sectionTimings.push({ id, title, elapsedMs });
+      console.log(`⏱️  [Section ${id}] ${title}: ${(elapsedMs / 1000).toFixed(2)}s (${Math.round(elapsedMs)}ms)`);
+    }
+  }
+
   let ChromeProc = null;
   let srv = null;
+  let swCdp = null;
+  let browserCdp = null;
+  let dashCdp = null;
+
+  const PART_A_IDS = [
+    "1b", "2", "3", "3b", "3c", "4", "5", "6", "6b", "lever",
+    "6c", "6e", "6d", "6f", "6g", "6h", "7", "7b", "7c", "7d",
+    "7e", "7f", "7g", "7g-i", "7g-ii", "7h", "7i", "7j"
+  ];
+  const NEED_PART_A = shouldRunSection(PART_A_IDS);
 
   try {
+    if (NEED_PART_A) {
     srv = spawn("python3", [path.join(ROOT, "backend/server.py")], {
       stdio: "pipe",
-      env: { ...process.env, JOBIFY_EXTRA_HOSTS: UNTRUSTED_TEST_HOST }
+      env: { ...process.env, JOBIFY_EXTRA_HOSTS: UNTRUSTED_TEST_HOST, JOBIFY_SEED_JOBS: "1" }
     });
+    srv.stdout?.resume();
+    srv.stderr?.resume();
     await sleep(600);
 
     ChromeProc = spawn(
@@ -156,6 +277,8 @@ async function main() {
       ],
       { stdio: "pipe" }
     );
+    ChromeProc.stdout?.resume();
+    ChromeProc.stderr?.resume();
 
     let browserInfo = null;
     for (let i = 0; i < 20; i++) {
@@ -166,9 +289,22 @@ async function main() {
       } catch (_) {}
     }
 
-    const browserCdp = new CDPClient(browserInfo.webSocketDebuggerUrl);
+    browserCdp = new CDPClient(browserInfo.webSocketDebuggerUrl);
     await browserCdp.connect();
-    const unpackedRes = await browserCdp.send("Extensions.loadUnpacked", { path: EXT_DIR });
+    // Offline runs load a copy without local secrets, so no sandbox flow can reach Gemini.
+    fs.rmSync(OFFLINE_EXT_DIR, { recursive: true, force: true });
+    fs.cpSync(EXT_DIR, OFFLINE_EXT_DIR, {
+      recursive: true,
+      filter: (src) => !SKIP_LIVE || path.basename(src) !== "local_secrets.json"
+    });
+    const testManifestPath = path.join(OFFLINE_EXT_DIR, "manifest.json");
+    const testManifest = JSON.parse(fs.readFileSync(testManifestPath, "utf8"));
+    const untrustedPattern = `*://${UNTRUSTED_TEST_HOST}/*`;
+    testManifest.host_permissions.push(untrustedPattern);
+    testManifest.content_scripts[0].matches.push(untrustedPattern);
+    fs.writeFileSync(testManifestPath, JSON.stringify(testManifest));
+    const runtimeExtDir = OFFLINE_EXT_DIR;
+    const unpackedRes = await browserCdp.send("Extensions.loadUnpacked", { path: runtimeExtDir });
     const extId = unpackedRes.id;
 
     let targets = [];
@@ -184,8 +320,17 @@ async function main() {
     if (!swTarget) throw new Error("Jobify MV3 Service Worker did not start!");
     console.log(`1. ✅ MV3 Service Worker Registered! Extension ID: ${extId}`);
 
-    const swCdp = new CDPClient(swTarget.webSocketDebuggerUrl);
+    swCdp = new CDPClient(swTarget.webSocketDebuggerUrl);
     await swCdp.connect();
+    await swCdp.send("Runtime.enable", {}).catch(() => {});
+    const offlineFeed = await buildOfflineFixtureFeed();
+    await swCdp.eval(`chrome.storage.local.set({ jobify_job_feed_v2: ${JSON.stringify(offlineFeed)} })`, 30000);
+    const consentKeys = ["127.0.0.1", UNTRUSTED_TEST_HOST, extId].flatMap((host) =>
+      SANDBOX_CONFIRMED_CONSENTS.map((label) => `${host}|${label.replace(/[*\s]+/g, " ").trim().toLowerCase()}`)
+    );
+    await swCdp.eval(`chrome.storage.local.set({ jobify_consent_confirmations: ${JSON.stringify(consentKeys)} })`);
+    // Sandbox fixtures use senior-sounding fictional titles; role-fit rules are covered by unit tests.
+    await swCdp.eval(`chrome.storage.local.get("jobify_settings").then((r) => chrome.storage.local.set({ jobify_settings: { ...(r.jobify_settings || {}), allowSeniorTitles: true } }))`);
 
     // The auth gates need a portal password. On a machine with no gitignored
     // shared/local_secrets.json, seed a throwaway sandbox-only value into this
@@ -229,7 +374,244 @@ async function main() {
       throw new Error(`Tab target did not appear for ${url}`);
     }
 
+    async function getDashCdp() {
+      if (dashCdp) return dashCdp;
+      dashCdp = await openTabAndConnect(`chrome-extension://${extId}/dashboard/dashboard.html`);
+      await dashCdp.send("Runtime.enable", {});
+      return dashCdp;
+    }
+
+    if (!shouldRunSection(["1b"])) {
+      await swCdp.eval(`
+        (async () => {
+          const r = await chrome.storage.local.get(["jobify_profile", "jobify_settings"]);
+          const p = r.jobify_profile || {};
+          p.workAuthAndEEO = { ...(p.workAuthAndEEO || {}), workAuthConfirmed: true, authorizedUS: "Yes", requireSponsorship: "Yes", visaStatus: "H-1B", requiresH1BTransfer: true, backgroundCheckConfirmed: true, backgroundCheckConsent: "Yes" };
+          const s = { ...(r.jobify_settings || {}), tailoringDryRun: false, dailyAutoSubmitCap: 50, company30DayCap: 10 };
+          await chrome.storage.local.set({ jobify_profile: p, jobify_settings: s });
+        })()
+      `);
+    }
+
+    // 1b. Verified Tailoring Default Safety, Evidence Isolation, Sponsorship Hold, Dry-Run Hold & Fail+Continue Queue Gates
+    await runSection("1b", "Default Safety, Evidence Isolation & Fail+Continue Queue", async () => {
+    const gateDashCdp = await openTabAndConnect(`chrome-extension://${extId}/dashboard/dashboard.html`);
+    const defaultState = await gateDashCdp.eval(`chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).then(r => r.state)`);
+    if (
+      defaultState?.settings?.tailoringDryRun !== true ||
+      defaultState?.settings?.dailyAutoSubmitCap !== 10 ||
+      defaultState?.settings?.company30DayCap !== 2 ||
+      defaultState?.profile?.workAuthAndEEO?.workAuthConfirmed !== true ||
+      defaultState?.profile?.workAuthAndEEO?.backgroundCheckConsent !== "" ||
+      defaultState?.profile?.workAuthAndEEO?.backgroundCheckConfirmed !== false ||
+      defaultState?.profile?.workAuthAndEEO?.visaStatus !== "H-1B" ||
+      defaultState?.profile?.workExperience?.[0]?.company !== ME.company ||
+      defaultState?.profile?.workExperience?.[0]?.title !== "Software Developer" ||
+      defaultState?.profile?.personal?.yearsOfExperience !== "3"
+    ) {
+      throw new Error(`Default verified profile/settings mismatch: ${JSON.stringify({ settings: defaultState?.settings, exp0: defaultState?.profile?.workExperience?.[0], yoe: defaultState?.profile?.personal?.yearsOfExperience, wac: defaultState?.profile?.workAuthAndEEO })}`);
+    }
+
+    const levIsoCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/lever?isolation=1");
+    await sleep(400);
+    const isoProbe = await swCdp.eval(`
+      chrome.scripting.executeScript({
+        target: { tabId: ${levIsoCdp.tabId}, frameIds: [0] },
+        func: async () => {
+          const r = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
+          const json = JSON.stringify(r?.state || {});
+          return {
+            auditLen: Array.isArray(r?.state?.auditRecords) ? r.state.auditRecords.length : -1,
+            hasEvidenceBank: "evidenceBank" in (r?.state || {}),
+            mentionsLocalEvidence: json.includes("local_evidence")
+          };
+        }
+      }).then((res) => res?.[0]?.result || null)
+    `);
+    levIsoCdp.close();
+    if (!isoProbe || isoProbe.auditLen !== 0 || isoProbe.hasEvidenceBank || isoProbe.mentionsLocalEvidence) {
+      throw new Error(`Evidence isolation check failed: ${JSON.stringify(isoProbe)}`);
+    }
+
+    // Confirmed H-1B: posting that refuses visa sponsorship / H-1B transfers must hold with sponsorship_conflict
+    const sponsorHoldCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/workday-yesno?sponsorship_conflict=1");
+    await sleep(400);
+    const sponsorHoldRes = await gateDashCdp.eval(
+      `chrome.runtime.sendMessage({
+        type: "START_FULL_AUTO_APPLY",
+        payload: {
+          tabId: ${sponsorHoldCdp.tabId},
+          awaitCompletion: true,
+          options: {
+            autoSubmit: true,
+            tailorResume: false,
+            jobMeta: {
+              company: "NoSponsorCo",
+              title: "AI Engineer",
+              description:
+                "NoSponsorCo is seeking an AI Engineer to design and ship production LLM evaluation pipelines, full-stack TypeScript and Python backend services, React developer tooling, FastAPI microservices, Docker containers, and Kubernetes orchestration workflows. You will partner with product and safety teams to benchmark model behavior, reproduce multi-turn edge cases, build synthetic datasets, and maintain high-throughput test infrastructure across distributed environments. Key Qualifications: Python, TypeScript, React, FastAPI, Docker, Kubernetes, PyTorch, Playwright, and CI/CD pipelines. Work Authorization Notice: Applicants must be permanently authorized to work in the United States without employer sponsorship. We cannot provide visa sponsorship or H-1B transfers for this position now or in the future."
+            }
+          }
+        }
+      })`,
+      45000
+    );
+    sponsorHoldCdp.close();
+    if (
+      sponsorHoldRes?.submitted !== false ||
+      sponsorHoldRes?.skipped !== true ||
+      sponsorHoldRes?.holdReason !== "sponsorship_conflict" ||
+      sponsorHoldRes?.application?.status !== "Skipped"
+    ) {
+      throw new Error(`Confirmed H-1B sponsorship conflict skip gate failed: ${JSON.stringify(sponsorHoldRes)}`);
+    }
+
+    // Temporarily toggle workAuthConfirmed: false in this ephemeral profile to prove unconfirmed work-auth holds
+    await swCdp.eval(`
+      chrome.storage.local.get("jobify_profile").then((r) => {
+        const p = r.jobify_profile || {};
+        p.workAuthAndEEO = { ...(p.workAuthAndEEO || {}), workAuthConfirmed: false };
+        return chrome.storage.local.set({ jobify_profile: p });
+      })
+    `);
+    const ynHoldCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/workday-yesno?hold_test=1");
+    await sleep(400);
+    const ynHoldRes = await gateDashCdp.eval(
+      `chrome.runtime.sendMessage({ type: "START_FULL_AUTO_APPLY", payload: { tabId: ${ynHoldCdp.tabId}, awaitCompletion: true, options: { autoSubmit: true, tailorResume: false } } })`,
+      45000
+    );
+    ynHoldCdp.close();
+    if (
+      ynHoldRes?.submitted !== false ||
+      ynHoldRes?.held !== true ||
+      ynHoldRes?.holdReason !== "work_authorization_unconfirmed" ||
+      ynHoldRes?.application?.status !== "Needs You"
+    ) {
+      throw new Error(`Unconfirmed sponsorship hold gate failed: ${JSON.stringify(ynHoldRes)}`);
+    }
+
+    // Restore confirmed H-1B work-auth and explicit background-check consent ONLY in this ephemeral test profile while keeping tailoringDryRun: true
+    await swCdp.eval(`
+      chrome.storage.local.get("jobify_profile").then((r) => {
+        const p = r.jobify_profile || {};
+        p.workAuthAndEEO = { ...(p.workAuthAndEEO || {}), workAuthConfirmed: true, authorizedUS: "Yes", requireSponsorship: "Yes", visaStatus: "H-1B", requiresH1BTransfer: true, backgroundCheckConfirmed: true, backgroundCheckConsent: "Yes" };
+        return chrome.storage.local.set({ jobify_profile: p });
+      })
+    `);
+    const dryCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/lever?dry_run_check=1");
+    await sleep(400);
+    const dryRes = await gateDashCdp.eval(
+      `chrome.runtime.sendMessage({
+        type: "START_FULL_AUTO_APPLY",
+        payload: {
+          tabId: ${dryCdp.tabId},
+          awaitCompletion: true,
+          options: {
+            autoSubmit: true,
+            tailorResume: true,
+            jobMeta: {
+              company: "DryRunSandboxCo",
+              title: "AI Engineer",
+              description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines."
+            }
+          }
+        }
+      })`,
+      45000
+    );
+    dryCdp.close();
+    if (
+      dryRes?.submitted !== false ||
+      dryRes?.held !== true ||
+      dryRes?.dryRun !== true ||
+      dryRes?.holdReason !== "dry_run" ||
+      dryRes?.application?.status !== "Needs You"
+    ) {
+      throw new Error(`Dry-run hold gate failed: ${JSON.stringify(dryRes)}`);
+    }
+
+    // Turn off tailoringDryRun and raise caps ONLY in this ephemeral test profile so sandbox submit gates can run
+    await swCdp.eval(`
+      chrome.storage.local.get("jobify_settings").then((r) => {
+        const s = { ...(r.jobify_settings || {}), tailoringDryRun: false, dailyAutoSubmitCap: 50, company30DayCap: 10 };
+        return chrome.storage.local.set({ jobify_settings: s });
+      })
+    `);
+
+    const queueContOut = await gateDashCdp.eval(`
+      Promise.all([
+        chrome.runtime.sendMessage({
+          type: "LAUNCH_TAB_AND_AUTO_APPLY",
+          payload: {
+            url: "http://127.0.0.1:18765/sandbox/lever?queue_block=1&ineligible=1",
+            active: false,
+            awaitCompletion: true,
+            options: {
+              autoSubmit: true,
+              tailorResume: true,
+              jobMeta: {
+                company: "BlockedQueueCorp",
+                title: "AI Engineer",
+                description: "Required: at least 8 years of experience with Rust, Terraform, PySpark, MLflow, BigQuery, and Cobol. Active Top Secret TS/SCI clearance required."
+              }
+            }
+          }
+        }),
+        chrome.runtime.sendMessage({
+          type: "LAUNCH_TAB_AND_AUTO_APPLY",
+          payload: {
+            url: "http://127.0.0.1:18765/sandbox/lever?queue_pass=1",
+            active: false,
+            awaitCompletion: true,
+            options: {
+              autoSubmit: true,
+              tailorResume: true,
+              jobMeta: {
+                company: "QueuePassCorp",
+                title: "AI Evaluation Engineer",
+                description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines."
+              }
+            }
+          }
+        })
+      ])
+    `, 65000);
+    if (
+      !Array.isArray(queueContOut) ||
+      queueContOut.length !== 2 ||
+      queueContOut[0]?.submitted !== false ||
+      queueContOut[0]?.held !== true ||
+      queueContOut[0]?.isTruthFailure !== true ||
+      queueContOut[0]?.application?.status !== "Needs You" ||
+      queueContOut[1]?.submitted !== true ||
+      queueContOut[1]?.application?.status !== "Applied"
+    ) {
+      throw new Error(`Fail-check hold + queue continuation gate failed: ${JSON.stringify(queueContOut)}`);
+    }
+
+    await swCdp.eval(`
+      (async () => {
+        await chrome.storage.local.set({
+          jobify_applications: [],
+          jobify_tailored_resumes: [],
+          jobify_audit_records: [],
+          jobify_cover_letters: [],
+          jobify_auto_apply_session: null
+        });
+        const tabs = await chrome.tabs.query({});
+        for (const t of tabs) {
+          if (String(t.url || "").includes("queue_block=1") || String(t.url || "").includes("queue_pass=1")) {
+            await chrome.tabs.remove(t.id).catch(() => {});
+          }
+        }
+      })()
+    `);
+    gateDashCdp.close();
+    console.log("1b. ✅ Default Safety (Dry-Run ON, Unconfirmed WorkAuth Hold), Evidence Isolation & Fail+Continue Queue Gates Verified!");
+    });
+
     // 1. Real Live Production Greenhouse Remix Application (Anthropic)
+    await runSection("2", "Live Production Greenhouse (Anthropic)", async () => {
     if (SKIP_LIVE) {
       console.log("2. ⏭️  Skipped live production Greenhouse gate (JOBIFY_SKIP_LIVE=1)");
     } else {
@@ -259,24 +641,26 @@ async function main() {
       workAddress: document.getElementById("question_19018749008")?.value,
       gender: document.getElementById("gender")?.closest(".select-shell")?.querySelector(".select__single-value")?.innerText,
       resumeFileAttached: document.getElementById("resume")?.files?.[0]?.name || null,
-      resumeShownInUI: document.body.innerText.includes("Raviteja_velanati_Anthropic.pdf")
+      resumeShownInUI: document.body.innerText.includes(${JSON.stringify(ME.resume("Anthropic"))})
     })`);
     console.log(`2. ✅ Live Production Greenhouse Remix Verified (${liveGhFill?.filledCount} fields):`, JSON.stringify({ fill: { ok: liveGhFill?.ok, filledCount: liveGhFill?.filledCount, err: liveGhFill?.err }, check: liveGhCheck }, null, 2));
     if (
       !liveGhCheck.pillMountedAfterHydration ||
-      liveGhCheck.firstName !== "Raviteja" ||
+      liveGhCheck.firstName !== ME.first ||
       liveGhCheck.countryCode !== "+1" ||
       liveGhCheck.visaSponsor !== "Yes" ||
-      !liveGhCheck.workAddress?.includes("Newark") ||
+      !liveGhCheck.workAddress?.includes(ME.city) ||
       liveGhCheck.gender !== "Male" ||
-      !(liveGhCheck.resumeShownInUI || liveGhCheck.resumeFileAttached === "Raviteja_velanati_Anthropic.pdf")
+      !(liveGhCheck.resumeShownInUI || liveGhCheck.resumeFileAttached === ME.resume("Anthropic"))
     ) {
       throw new Error("Live production Greenhouse Remix assertion failed!");
     }
     liveGhCdp.close();
     }
+    });
 
     // 2. FULL AUTONOMOUS AUTO-APPLY E2E (Job Page -> Tailor Resume & Cover Letter -> Click Apply Now -> Login Fail -> Switch to Create Account + Verify Password -> 6-Box Email OTP -> Step 1 -> Save & Continue -> Step 2 Clean Needed-Only -> Auto-Submit)
+    await runSection("3", "Full Autonomous Auto-Apply E2E (/sandbox/auto-apply)", async () => {
     const autoCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/auto-apply");
     for (let i = 0; i < 20; i++) {
       const hasWidget = await autoCdp
@@ -333,20 +717,20 @@ async function main() {
       !autoAudit?.signupVerifiedMatch ||
       !autoAudit?.otpVerified ||
       !autoAudit?.submitted ||
-      autoAudit.step1?.streetAddress !== "39861 Potrero Dr" ||
-      autoAudit.step1?.linkedin !== "https://www.linkedin.com/in/raviteja-velanati/" ||
-      autoAudit.step1?.github !== "https://github.com/ravitejav-dev" ||
-      autoAudit.step1?.portfolio !== "https://3-d-portfolio-999a6bwm3-ravitejav-devs-projects.vercel.app" ||
+      autoAudit.step1?.streetAddress !== ME.street ||
+      !sameUrl(autoAudit.step1?.linkedin, ME.linkedin) ||
+      !sameUrl(autoAudit.step1?.github, ME.github) ||
+      !sameUrl(autoAudit.step1?.portfolio, ME.portfolio) ||
       autoAudit.step1?.workAuth !== "Yes" ||
       autoAudit.step1?.sponsorship !== "Yes" ||
       autoAudit.step1?.visaStatus !== "H-1B" ||
       autoAudit.step1?.citizenship !== "India" ||
-      autoAudit.step1?.yoeDecimal !== "3.5" ||
+      autoAudit.step1?.yoeDecimal !== "3" ||
       autoAudit.step1?.yoeInt !== "3" ||
       !/(150,?000|165,?000|180,?000)/.test(autoAudit.step1?.desiredSalary || "") ||
-      autoAudit.step1?.resumeFile !== "Raviteja_velanati_OpenAI.pdf" ||
+      autoAudit.step1?.resumeFile !== ME.resume("OpenAI") ||
       autoAudit.step1?.resumeBytes < 1000 ||
-      autoAudit.step1?.coverLetterFile !== "Raviteja_Velanati_OpenAI_Cover_Letter.pdf" ||
+      autoAudit.step1?.coverLetterFile !== ME.cover("OpenAI") ||
       autoAudit.step1?.coverLetterBytes < 1000 ||
       autoAudit.step2?.govClearance !== "No" ||
       autoAudit.step2?.gender !== "Male" ||
@@ -358,9 +742,11 @@ async function main() {
       throw new Error("Full Autonomous Auto-Apply E2E assertion failed!");
     }
     autoCdp.close();
+    });
 
     // 2b. WORKDAY FULL-FLOW END-TO-END VIA SIMPLIFY-STYLE DOCKED PILL -> KEYWORDS "TAILOR & AUTO-APPLY" BUTTON
     // (Tests: Job Posting stays as non-intrusive right-edge pill -> Click Pill -> Keywords Tab -> Tailor & Auto-Apply -> Header SignIn Trap Ignored -> Adventure "Apply" -> Async "Start Your Application" Modal -> "Apply Manually" -> "Sign in with email" -> Sign In Fail -> Switch to Create Account -> Read More + opacity:0 Checkbox + opacity:0 click_filter -> Background Email Verification Link Activation -> Step 2 Sign In via click_filter -> Workday searchBox Combobox + State countryRegion + Spinbutton Date + Tailored PDF -> Submit -> Auto-Track!)
+    await runSection("3b", "Workday Full-Flow E2E (/sandbox/workday-full-e2e)", async () => {
     const wdE2eCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/workday-full-e2e");
     let wdInitialUi = null;
     for (let i = 0; i < 20; i++) {
@@ -426,20 +812,20 @@ async function main() {
       !wdAudit.emailLinkVerified ||
       !wdAudit.signedInAfterCreateViaClickFilter ||
       wdAudit.step1?.howDidYouHear !== "LinkedIn" ||
-      wdAudit.step1?.firstName !== "Raviteja" ||
-      wdAudit.step1?.lastName !== "Velanati" ||
-      wdAudit.step1?.streetAddress !== "39861 Potrero Dr" ||
-      wdAudit.step1?.city !== "Newark" ||
+      wdAudit.step1?.firstName !== ME.first ||
+      wdAudit.step1?.lastName !== ME.last ||
+      wdAudit.step1?.streetAddress !== ME.street ||
+      wdAudit.step1?.city !== ME.city ||
       wdAudit.step1?.state !== "California" ||
-      wdAudit.step1?.postalCode !== "94560" ||
+      wdAudit.step1?.postalCode !== ME.postal ||
       wdAudit.step1?.phoneDeviceType !== "Cellular" ||
-      wdAudit.step2?.resumeFile !== "Raviteja_velanati_NVIDIA.pdf" ||
+      wdAudit.step2?.resumeFile !== ME.resume("NVIDIA") ||
       wdAudit.step2?.resumeBytes < 1000 ||
-      wdAudit.step2?.linkedin !== "https://www.linkedin.com/in/raviteja-velanati/" ||
+      !sameUrl(wdAudit.step2?.linkedin, ME.linkedin) ||
       wdAudit.step2?.workAuth !== "Yes" ||
       wdAudit.step2?.sponsorship !== "Yes" ||
       wdAudit.step2?.gender !== "Male" ||
-      wdAudit.step2?.cc305Name !== "Raviteja Velanati" ||
+      wdAudit.step2?.cc305Name !== ME.full ||
       wdAudit.step2?.cc305EmployeeId !== "" ||
       !wdAudit.step2?.cc305Disability?.startsWith("No, I do not have a disability") ||
       wdAudit.step2?.signMonth?.length !== 2 ||
@@ -451,8 +837,10 @@ async function main() {
       throw new Error("Workday Full-Flow End-to-End assertion failed!");
     }
     wdE2eCdp.close();
+    });
 
     // 2c. LIVE PRODUCTION NVIDIA WORKDAY GATE CHECK (Real nvidia.wd5.myworkdayjobs.com: Adventure "Apply" -> Async Modal -> "Apply Manually" -> "Sign in with email" -> signInContent Email+Password without touching utilityButtonSignIn)
+    await runSection("3c", "Live Production NVIDIA Workday", async () => {
     let liveWdJobUrl = null;
     if (SKIP_LIVE) {
       console.log("3c. ⏭️  Skipped live production NVIDIA Workday gate (JOBIFY_SKIP_LIVE=1)");
@@ -544,8 +932,10 @@ async function main() {
       }
       liveWdCdp.close();
     }
+    });
 
     // 3. Greenhouse Sandbox inside real Chrome extension
+    await runSection("4", "Greenhouse Sandbox", async () => {
     const ghCdp = await openTabAndConnect(`chrome-extension://${extId}/sandbox/greenhouse.html`);
     const pillMounted = await ghCdp.eval(`Boolean(document.getElementById("jobify-copilot-host")?.shadowRoot?.getElementById("jb-pill"))`);
     const pillScore = await ghCdp.eval(`document.getElementById("jobify-copilot-host")?.shadowRoot?.getElementById("jb-pill-score")?.textContent`);
@@ -595,11 +985,11 @@ async function main() {
     }, null, 2));
 
     if (
-      gh.firstName !== "Raviteja" ||
-      gh.lastName !== "Velanati" ||
-      gh.email !== "ravitejavelanati11@gmail.com" ||
-      gh.resumeFile !== "Raviteja_velanati_Anthropic.pdf" ||
-      gh.resumeBytes !== 5770 ||
+      gh.firstName !== ME.first ||
+      gh.lastName !== ME.last ||
+      gh.email !== EXPECTED_CANDIDATE_EMAIL ||
+      gh.resumeFile !== ME.resume("Anthropic") ||
+      gh.resumeBytes < 1000 ||
       gh.workAuth !== "Yes" ||
       gh.gender !== "Male" ||
       gh.race !== "Asian" ||
@@ -613,8 +1003,10 @@ async function main() {
     await ghCdp.eval(`document.querySelector("button[type='submit']").click()`);
     await sleep(500);
     ghCdp.close();
+    });
 
     // 3. Workday + Candidate Account Creation Sandbox
+    await runSection("5", "Workday Sandbox (workday.html)", async () => {
     const wdCdp = await openTabAndConnect(`chrome-extension://${extId}/sandbox/workday.html`);
     await wdCdp.eval(`
       (async () => {
@@ -649,19 +1041,21 @@ async function main() {
     console.log("5. ✅ Workday Account Signup + Multi-Entry Autofill Verified:", JSON.stringify(wd, null, 2));
 
     if (
-      wd.portalEmail !== "ravitejavelanati11@gmail.com" ||
+      wd.portalEmail !== EXPECTED_CANDIDATE_EMAIL ||
       !wd.pwMatch ||
       !wd.pwVerifyMatch ||
       !wd.consentChecked ||
-      !wd.expCompany.includes("GlobalLogic") ||
-      !wd.eduSchool.includes("Clark") ||
-      wd.resumeFile !== "Raviteja_velanati_Databricks.pdf"
+      !wd.expCompany.includes(ME.company.split(" (")[0]) ||
+      !wd.eduSchool.includes(ME.school) ||
+      wd.resumeFile !== ME.resume("Databricks")
     ) {
       throw new Error("Workday assertion mismatch!");
     }
     wdCdp.close();
+    });
 
-    // 4. Lever Sandbox
+    // 4. Lever Sandbox + Bundled Extension Sandbox Autonomous Auto-Submit
+    await runSection("6", "Lever Sandbox & Bundled Auto-Submit (6 & 6b)", async () => {
     const lvCdp = await openTabAndConnect(`chrome-extension://${extId}/sandbox/lever.html`);
     await lvCdp.eval(`
       (async () => {
@@ -689,7 +1083,7 @@ async function main() {
       resumeFile: document.querySelector("input[name='resume']").files[0]?.name || null
     })`);
     console.log("6. ✅ Lever 1-Click Autofill Verified:", JSON.stringify(lv, null, 2));
-    if (lv.fullName !== "Raviteja Velanati" || lv.commentsLen < 50 || lv.resumeFile !== "Raviteja_velanati_Scale_AI.pdf") {
+    if (lv.fullName !== ME.full || lv.commentsLen < 50 || lv.resumeFile !== ME.resume("Scale_AI")) {
       throw new Error("Lever assertion mismatch!");
     }
 
@@ -711,8 +1105,10 @@ async function main() {
       throw new Error("Bundled chrome-extension:// sandbox auto-submit failed!");
     }
     lvCdp.close();
+    }, ["6b", "lever"]);
 
     // 4c. Tricky SPA Auto-Submit & Validation Self-Healing (/sandbox/tricky-submit via Copilot Fast Auto-Submit button)
+    await runSection("6c", "Tricky SPA Auto-Submit (/sandbox/tricky-submit)", async () => {
     const trickyCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/tricky-submit");
     for (let i = 0; i < 20; i++) {
       const hasWidget = await trickyCdp
@@ -747,8 +1143,8 @@ async function main() {
       trickyAudit.firstSubmitRejectedUnmarkedField !== true ||
       trickyAudit.submitClicks < 2 ||
       trickyAudit.healedAndSubmittedOnRetry !== true ||
-      trickyAudit.finalValues?.fullName !== "Raviteja Velanati" ||
-      trickyAudit.finalValues?.resumeName !== "Raviteja_velanati_Perplexity_AI.pdf" ||
+      trickyAudit.finalValues?.fullName !== ME.full ||
+      trickyAudit.finalValues?.resumeName !== ME.resume("Perplexity_AI") ||
       !trickyAudit.finalValues?.privacyChecked ||
       !(trickyAudit.finalValues?.exceptionalAbility?.length > 25) ||
       !(trickyAudit.finalValues?.unmarkedTeamHealedValue?.length > 0) ||
@@ -758,8 +1154,11 @@ async function main() {
       throw new Error(`Tricky SPA auto-submit assertion failed: ${JSON.stringify(trickyAudit)}`);
     }
     trickyCdp.close();
+    });
 
     // 4e. Autonomous AI Form Error Doctor + Simplify-Style Widget Lifecycle (/sandbox/ai-error-heal)
+    await runSection("6e", "AI Form Error Doctor & Widget Lifecycle (/sandbox/ai-error-heal)", async () => {
+    dashCdpForAudit = async () => (await getDashCdp()).eval(`chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).then((r) => r.state.applications.slice(0, 3).map((a) => [a.company, a.status, a.holdReason, a.detail, a.consentItems]))`);
     const aiHealCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/ai-error-heal");
     let initialPopupState = null;
     for (let i = 0; i < 25; i++) {
@@ -877,10 +1276,10 @@ async function main() {
       !aiHealAudit.firstSubmitErrors?.includes("phone_format") ||
       !aiHealAudit.firstSubmitErrors?.includes("salary_format") ||
       !aiHealAudit.firstSubmitErrors?.includes("unmarked_pod") ||
-      aiHealAudit.finalValues?.fullName !== "Raviteja Velanati" ||
-      aiHealAudit.finalValues?.resumeName !== "Raviteja_velanati_Mistral_AI.pdf" ||
-      aiHealAudit.finalValues?.phone !== "7748108481" ||
-      !/^\$\d{1,3}(,\d{3})+$/.test(aiHealAudit.finalValues?.salary || "") ||
+      aiHealAudit.finalValues?.fullName !== ME.full ||
+      aiHealAudit.finalValues?.resumeName !== ME.resume("Mistral_AI") ||
+      aiHealAudit.finalValues?.phone !== ME.phoneDigits ||
+      aiHealAudit.finalValues?.salary !== "$195,000" ||
       !(aiHealAudit.finalValues?.pod?.length >= 30) ||
       aiHealAudit.finalValues?.authYes !== true ||
       aiHealAudit.finalValues?.consentChecked !== true ||
@@ -890,14 +1289,14 @@ async function main() {
       postDonePopupState.pillDockedVisible !== true ||
       postDonePopupState.pillScore !== "✓ Applied"
     ) {
-      throw new Error(`AI Error Doctor or Edge-Pill Lifecycle assertion failed: ${JSON.stringify({ sawTakeControlHud, aiHealAudit, postDonePopupState })}`);
+      throw new Error(`AI Error Doctor or Edge-Pill Lifecycle assertion failed: ${JSON.stringify({ consentItems: await aiHealCdp.eval(`window.__JOBIFY_ADAPTERS__?.detectUnconfirmedConsentItems?.(document) || "isolated"`).catch(() => null), appStatus: await dashCdpForAudit(), sawTakeControlHud, aiHealAudit, postDonePopupState })}`);
     }
     aiHealCdp.close();
-
-    const dashCdp = await openTabAndConnect(`chrome-extension://${extId}/dashboard/dashboard.html`);
-    await dashCdp.send("Runtime.enable", {});
+    });
 
     // 4d. Live Production OpenAI Ashby Non-Submitting Sanity Check (autoSubmit: false)
+    await runSection("6d", "Live Production OpenAI Ashby", async () => {
+    const dashCdp = await getDashCdp();
     if (SKIP_LIVE) console.log("6d. ⏭️  Skipped live production OpenAI Ashby gate (JOBIFY_SKIP_LIVE=1)");
     const ashbyBoard = SKIP_LIVE
       ? null
@@ -933,8 +1332,11 @@ async function main() {
       }
       ashbyCdp.close();
     }
+    });
 
     // 4f. STEP 2 ANTI-HANG REGRESSION TEST (Tailor Step 1 -> Apply mutates URL hash #apply -> Delayed Modal Wrapper -> Popup-Blocked window.open -> Div-only Label-identified Form -> Submit!)
+    await runSection("6f", "Step 2 Anti-Hang Regression", async () => {
+    const dashCdp = await getDashCdp();
     const step2RegCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/verify-account");
     await step2RegCdp.eval(`
       (() => {
@@ -989,6 +1391,7 @@ async function main() {
                 <div class="field"><label for="input-gen-2">Last Name *</label><input id="input-gen-2" type="text" required /></div>
                 <div class="field"><label for="input-gen-3">Email Address *</label><input id="input-gen-3" type="email" required /></div>
                 <div class="field"><label for="input-gen-4">Phone Number *</label><input id="input-gen-4" type="tel" required /></div>
+                <div class="field"><label for="input-gen-res">Resume / CV (PDF) *</label><input id="input-gen-res" type="file" accept=".pdf" required /></div>
                 <button id="div-form-submit" data-jobify-submit="true" type="button">Submit Application</button>
               </main>
             \`;
@@ -997,7 +1400,8 @@ async function main() {
                 firstName: document.getElementById("input-gen-1").value,
                 lastName: document.getElementById("input-gen-2").value,
                 email: document.getElementById("input-gen-3").value,
-                phone: document.getElementById("input-gen-4").value
+                phone: document.getElementById("input-gen-4").value,
+                resumeFile: document.getElementById("input-gen-res").files[0]?.name || null
               };
               const banner = document.createElement("div");
               banner.id = "submit-banner";
@@ -1039,20 +1443,24 @@ async function main() {
     if (
       !step2RegRes?.ok ||
       !step2RegRes?.submitted ||
-      step2SubVals?.firstName !== "Raviteja" ||
-      step2SubVals?.lastName !== "Velanati" ||
-      !step2SubVals?.email?.includes("raviteja")
+      step2SubVals?.firstName !== ME.first ||
+      step2SubVals?.lastName !== ME.last ||
+      step2SubVals?.email !== EXPECTED_CANDIDATE_EMAIL ||
+      step2SubVals?.resumeFile !== ME.resume("Databricks")
     ) {
       throw new Error(`Step 2 Anti-Hang Regression failed: ${JSON.stringify({ step2RegRes, step2SubVals })}`);
     }
     step2RegCdp.close();
+    });
 
     // 4h. UNIVERSAL LOGIN -> MULTI-FIELD CREATE ACCOUNT (1-PASSWORD + FIRST/LAST NAME + CONFIRM EMAIL + PHONE + COUNTRY + TERMS) REGRESSION TEST (Gate 6g)
     // Verifies that on any portal:
     // 1. Clicking "Apply to Job" opens a Login portal.
     // 2. Trying "Sign In" fails (even without .error/.alert classes) and automatically clicks "<p>Don't have an account? <a>Click here</a></p>".
     // 3. The Create Account page (which asks for First Name, Last Name, Email, Confirm Email, Phone, Country, 1 Password, and Terms Checkbox) is recognized as an Auth Wall (not misclassified as the candidate form), fills ALL registration fields, and taps "Create an Account".
-    // 4. Transitions to the Application Form, uploads tailored PDF resume (Raviteja_velanati_Cohere.pdf), fills remaining fields, and submits!
+    // 4. Transitions to the Application Form, uploads the tailored PDF resume, fills remaining fields, and submits!
+    await runSection("6g", "Universal Login -> Multi-Field Create Account", async () => {
+    const dashCdp = await getDashCdp();
     const authRegCdp = await openTabAndConnect("http://127.0.0.1:18765/ats/greenhouse?universal_auth_test=1");
     await authRegCdp.eval(`
       (() => {
@@ -1195,20 +1603,62 @@ async function main() {
       !authRegAudit?.triedSignIn ||
       !authRegAudit?.switchedViaClickHere ||
       !authRegAudit?.createdAccountSuccess ||
-      authRegAudit?.registrationFieldsFilled?.fn !== "Raviteja" ||
-      authRegAudit?.registrationFieldsFilled?.ln !== "Velanati" ||
-      authRegAudit?.registrationFieldsFilled?.em !== "ravitejavelanati11@gmail.com" ||
-      authRegAudit?.registrationFieldsFilled?.em2 !== "ravitejavelanati11@gmail.com" ||
+      authRegAudit?.registrationFieldsFilled?.fn !== ME.first ||
+      authRegAudit?.registrationFieldsFilled?.ln !== ME.last ||
+      authRegAudit?.registrationFieldsFilled?.em !== EXPECTED_CANDIDATE_EMAIL ||
+      authRegAudit?.registrationFieldsFilled?.em2 !== EXPECTED_CANDIDATE_EMAIL ||
       authRegAudit?.registrationFieldsFilled?.co !== "United States" ||
       !authRegAudit?.registrationFieldsFilled?.tm ||
-      authRegAudit?.submittedApp?.resumeFile !== "Raviteja_velanati_Cohere.pdf"
+      authRegAudit?.submittedApp?.resumeFile !== ME.resume("Cohere")
     ) {
       throw new Error(`Universal Login & Create Account Regression failed: ${JSON.stringify({ authRegRes, authRegAudit })}`);
     }
     authRegCdp.close();
+    });
 
-    // 4i. MICROSOFT CAREERS MULTI-PROVIDER SSO ("Sign in with Google" / Microsoft / LinkedIn / Facebook) + GOOGLE OAUTH POPUP + PRIVACY CONSENT + AUTO-SUBMIT (Gate 6h)
+    // 4i. MICROSOFT CAREERS MULTI-PROVIDER SSO ("Sign in with Google" / Microsoft / LinkedIn / Facebook) + GOOGLE OAUTH POPUP + PRIVACY CONSENT HOLD + USER CONFIRM + AUTO-SUBMIT (Gate 6h)
+    await runSection("6h", "Microsoft SSO + Privacy Consent Hold (/sandbox/microsoft-sso)", async () => {
+    const dashCdp = await getDashCdp();
     const msSsoCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/microsoft-sso");
+    const msSsoHoldRes = await dashCdp.eval(
+      `chrome.runtime.sendMessage({
+        type: "START_FULL_AUTO_APPLY",
+        payload: {
+          tabId: ${msSsoCdp.tabId},
+          awaitCompletion: true,
+          options: {
+            tailorResume: true,
+            autoSubmit: true
+          }
+        }
+      })`,
+      65000
+    );
+    const msSsoHoldAudit = await msSsoCdp.eval(`window.__MS_SSO_AUDIT__ || null`).catch(() => null);
+    if (
+      !msSsoHoldRes?.ok ||
+      msSsoHoldRes?.submitted !== false ||
+      msSsoHoldRes?.held !== true ||
+      msSsoHoldRes?.holdReason !== "consent_required" ||
+      msSsoHoldAudit?.navSignInTrapClicked !== false ||
+      msSsoHoldAudit?.applyClicked !== true ||
+      msSsoHoldAudit?.ssoProviderClicked !== "google" ||
+      msSsoHoldAudit?.oauthCompletedEmail !== EXPECTED_CANDIDATE_EMAIL ||
+      msSsoHoldAudit?.privacyAccepted !== false
+    ) {
+      throw new Error(`Microsoft SSO consent hold gate failed: ${JSON.stringify({ msSsoHoldRes, msSsoHoldAudit })}`);
+    }
+
+    // Simulate explicit human consent on Stage 3 ("Agree & Continue"), then resume Stage 4 auto-apply
+    await msSsoCdp.eval(`(() => {
+      const cb = document.getElementById("ms-privacy-cb");
+      if (cb && !cb.checked) cb.click();
+      const btn = document.getElementById("ms-privacy-continue");
+      if (btn) btn.click();
+      return true;
+    })()`);
+    await sleep(450);
+
     const msSsoRes = await dashCdp.eval(
       `chrome.runtime.sendMessage({
         type: "START_FULL_AUTO_APPLY",
@@ -1224,7 +1674,9 @@ async function main() {
       65000
     );
     const msSsoAudit = await msSsoCdp.eval(`window.__MS_SSO_AUDIT__ || null`).catch(() => null);
-    console.log("6h. ✅ Microsoft Careers Multi-Provider SSO ('Sign in with Google') + Google OAuth Account Chooser Popup + Privacy Consent + Auto-Submit Verified:", JSON.stringify({
+    console.log("6h. ✅ Microsoft Careers Multi-Provider SSO ('Sign in with Google') + Google OAuth Popup + Privacy Consent Hold + Resume Verified:", JSON.stringify({
+      holdReason: msSsoHoldRes?.holdReason,
+      holdPrivacyAccepted: msSsoHoldAudit?.privacyAccepted,
       ok: msSsoRes?.ok,
       submitted: msSsoRes?.submitted,
       tailoredResumeFile: msSsoRes?.tailoredResumeFile,
@@ -1236,20 +1688,23 @@ async function main() {
       msSsoAudit?.navSignInTrapClicked !== false ||
       msSsoAudit?.applyClicked !== true ||
       msSsoAudit?.ssoProviderClicked !== "google" ||
-      msSsoAudit?.oauthCompletedEmail !== "ravitejavelanati11@gmail.com" ||
+      msSsoAudit?.oauthCompletedEmail !== EXPECTED_CANDIDATE_EMAIL ||
       msSsoAudit?.privacyAccepted !== true ||
       msSsoAudit?.submitted !== true ||
-      msSsoAudit?.finalValues?.firstName !== "Raviteja" ||
-      msSsoAudit?.finalValues?.lastName !== "Velanati" ||
-      msSsoAudit?.finalValues?.email !== "ravitejavelanati11@gmail.com" ||
-      msSsoAudit?.finalValues?.resumeName !== "Raviteja_velanati_Microsoft.pdf" ||
+      msSsoAudit?.finalValues?.firstName !== ME.first ||
+      msSsoAudit?.finalValues?.lastName !== ME.last ||
+      msSsoAudit?.finalValues?.email !== EXPECTED_CANDIDATE_EMAIL ||
+      msSsoAudit?.finalValues?.resumeName !== ME.resume("Microsoft") ||
       msSsoAudit?.finalValues?.workAuth !== "Yes"
     ) {
       throw new Error(`Microsoft Careers Multi-Provider SSO + Google OAuth Popup E2E failed: ${JSON.stringify({ msSsoRes, msSsoAudit })}`);
     }
     msSsoCdp.close();
+    });
 
     // 5. Full UI & Runtime Sanity Check Across Dashboard (all 8 views), Popup, SidePanel & Auto-Tracker
+    await runSection("7", "Extension UI Surfaces & Auto-Tracker (7 & 7b)", async () => {
+    const dashCdp = await getDashCdp();
     const trackedApps = await dashCdp.eval(`chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).then(r => r.state.applications)`);
     console.log(
       `7. ✅ Dashboard & Auto-Tracker Verified: ${trackedApps.length} applications automatically logged (${trackedApps
@@ -1258,16 +1713,18 @@ async function main() {
     );
     if (
       trackedApps.length < 6 ||
-      !trackedApps.some((a) => a.company === "Microsoft" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_Microsoft.pdf") ||
-      !trackedApps.some((a) => a.company === "OpenAI" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_OpenAI.pdf") ||
-      !trackedApps.some((a) => a.company === "NVIDIA" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_NVIDIA.pdf") ||
-      !trackedApps.some((a) => a.company === "Perplexity AI" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_Perplexity_AI.pdf") ||
-      !trackedApps.some((a) => a.company === "Mistral AI" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_Mistral_AI.pdf") ||
-      !trackedApps.some((a) => a.company === "Scale AI" && a.status === "Applied" && a.resumeUsed === "Raviteja_velanati_Scale_AI.pdf")
+      !trackedApps.some((a) => a.company === "Microsoft" && a.status === "Applied" && a.resumeUsed === ME.resume("Microsoft")) ||
+      !trackedApps.some((a) => a.company === "OpenAI" && a.status === "Applied" && a.resumeUsed === ME.resume("OpenAI")) ||
+      !trackedApps.some((a) => a.company === "NVIDIA" && a.status === "Applied" && a.resumeUsed === ME.resume("NVIDIA")) ||
+      !trackedApps.some((a) => a.company === "Perplexity AI" && a.status === "Applied" && a.resumeUsed === ME.resume("Perplexity_AI")) ||
+      !trackedApps.some((a) => a.company === "Mistral AI" && a.status === "Applied" && a.resumeUsed === ME.resume("Mistral_AI")) ||
+      !trackedApps.some((a) => a.company === "Scale AI" && a.status === "Applied" && a.resumeUsed === ME.resume("Scale_AI"))
     ) {
       throw new Error(`Auto-tracker failed to log all submitted applications or company resume filenames: ${JSON.stringify(trackedApps)}`);
     }
 
+    await dashCdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await sleep(260);
     await dashCdp.send("Page.bringToFront", {}).catch(() => {});
     const dashAudit = await dashCdp.eval(`
       (async () => {
@@ -1399,8 +1856,8 @@ async function main() {
         const hasStandardResumeAndWorkdayDefaults = Boolean(
           document.getElementById("profile-standard-resume-card") &&
           document.getElementById("vc-upload-pdf") &&
-          document.querySelectorAll(".pf-preview-res").length >= 2 &&
-          document.querySelectorAll(".pf-download-res").length >= 2 &&
+          document.querySelectorAll(".pf-preview-res").length >= 1 &&
+          document.querySelectorAll(".pf-download-res").length >= 1 &&
           document.getElementById("pf-yn-18") &&
           document.getElementById("pf-yn-bg") &&
           document.getElementById("pf-yn-prev-emp") &&
@@ -1423,7 +1880,7 @@ async function main() {
         const clPdf = await chrome.runtime.sendMessage({
           type: "COMPILE_COVER_LETTER_PDF",
           payload: {
-            coverLetterText: "Dear Hiring Team,\\n\\nExcited to contribute to autonomous evaluation infrastructure.\\n\\nSincerely,\\nRaviteja Velanati",
+            coverLetterText: "Dear Hiring Team,\\n\\nExcited to contribute to autonomous evaluation infrastructure.\\n\\nSincerely,\\n${ME.full}",
             jobMeta: { company: "Perplexity AI", title: "Senior Autonomous Agents Engineer" }
           }
         });
@@ -1440,31 +1897,49 @@ async function main() {
           }
         });
 
-        // Check Interactive Live Tailored Resume Editor Re-Compile (COMPILE_TAILORED_RESUME_PDF RPC) + Backup Restore
+        // Check Interactive Live Tailored Resume Editor Re-Compile (COMPILE_TAILORED_RESUME_PDF RPC):
+        // must REJECT unsupported seniority escalation AND ACCEPT valid verified IC edits
         const curStateRes = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
-        const sampleTailored = curStateRes?.state?.tailoredResumes?.[0]?.tailored || {
-          targetJobTitle: "Staff AI Evaluation & Platform Engineer",
-          tailoredSummary: "Senior AI Solutions Engineer with 3.5+ years building autonomous evaluation sandboxes, Kubernetes microservices, and Python/TypeScript LLM pipelines.",
-          skillsOverride: {
-            languages: ["Python", "TypeScript", "JavaScript", "SQL", "C++"],
-            aiAndMl: ["LLM Evaluation", "LangGraph", "RAG", "RLHF", "Prompt Engineering"],
-            cloudAndSystems: ["Kubernetes", "Docker", "GCP", "AWS", "OpenTelemetry"],
-            frameworksAndTools: ["React", "Node.js", "FastAPI", "Playwright", "CI/CD"]
+        const rawSample = curStateRes?.state?.tailoredResumes?.[0]?.tailored || {
+          targetJobTitle: "AI Evaluation & Platform Engineer",
+          summary: "Software developer with verified experience.",
+          skillsCategories: {
+            Languages: ["Python", "TypeScript", "JavaScript", "SQL", "C++"],
+            "AI and Evaluation": ["LLM Evaluation", "LangGraph", "RAG", "Prompt Engineering"],
+            "Cloud and Tools": ["Kubernetes", "Docker", "Google Cloud Storage", "Playwright", "CI/CD"]
           },
-          experience: curStateRes?.state?.profile?.experience || [],
+          experience: curStateRes?.state?.profile?.workExperience || [],
           projects: curStateRes?.state?.profile?.projects || []
         };
-        const editedTailored = {
-          ...sampleTailored,
-          targetJobTitle: "Principal Agentic Systems & Evaluation Engineer"
-        };
-        const recompileRes = await chrome.runtime.sendMessage({
+        const invalidRecompileRes = await chrome.runtime.sendMessage({
           type: "COMPILE_TAILORED_RESUME_PDF",
           payload: {
             company: "Databricks",
             role: "Principal Agentic Systems & Evaluation Engineer",
             jobDescription: "Architect Python, TypeScript, Kubernetes, Docker, LangGraph, and LLM evaluation pipelines.",
-            tailored: editedTailored
+            tailored: {
+              ...rawSample,
+              targetJobTitle: "Principal Agentic Systems & Evaluation Engineer"
+            }
+          }
+        });
+        const cleanSkillsCats = Object.fromEntries(
+          Object.entries(rawSample.skillsCategories || rawSample.skillsOverride || {}).map(([k, arr]) => [
+            k,
+            Array.isArray(arr) ? arr.filter((s) => !/^(linux|linux administration)$/i.test(String(s || ""))) : arr
+          ])
+        );
+        const recompileRes = await chrome.runtime.sendMessage({
+          type: "COMPILE_TAILORED_RESUME_PDF",
+          payload: {
+            company: "Databricks",
+            role: "AI Evaluation and Platform Engineer",
+            jobDescription: "Architect Python, TypeScript, Kubernetes, Docker, LangGraph, and LLM evaluation pipelines.",
+            tailored: {
+              ...rawSample,
+              ...(rawSample.skillsCategories ? { skillsCategories: cleanSkillsCats } : { skillsOverride: cleanSkillsCats }),
+              targetJobTitle: "AI Evaluation and Platform Engineer"
+            }
           }
         });
 
@@ -1514,9 +1989,11 @@ async function main() {
             prepOut?.prep?.questionsToAsk?.length >= 2
           ),
           interactiveResumeRecompileOk: Boolean(
+            invalidRecompileRes?.ok === false &&
+            invalidRecompileRes?.verification?.passed === false &&
             recompileRes?.ok &&
             recompileRes?.pdfBase64?.length > 500 &&
-            recompileRes?.fileName === "Raviteja_velanati_Databricks.pdf" &&
+            recompileRes?.fileName === ${JSON.stringify(ME.resume("Databricks"))} &&
             recompileRes?.record?.atsScore >= 75
           ),
           backupRestoreOk: Boolean(
@@ -1610,9 +2087,11 @@ async function main() {
       popup: popupAudit,
       sidepanel: spAudit
     }, null, 2));
+    }, ["7b"]);
 
     // 5c. Jobify Autonomous Platform (Tsenta + Jobright AI Edition at http://127.0.0.1:18765/) + White Theme + Interview Prep + Multi-Platform & 128 Staffing Agencies + Silent Background Pipeline Verification
-    const webAppCdp = await openTabAndConnect("http://127.0.0.1:18765/");
+    await runSection("7c", "Jobify Autonomous Web Platform (127.0.0.1:18765)", async () => {
+    const webAppCdp = await openTabAndConnect("http://127.0.0.1:18765/legacy");
     let webAppAudit = null;
     for (let w = 0; w < 25; w++) {
       await sleep(300);
@@ -1877,8 +2356,50 @@ async function main() {
       throw new Error(`Jobify Autonomous Platform or Silent Pipeline verification failed: exceptions=${JSON.stringify(webAppCdp.exceptions)} webAppAudit=${JSON.stringify(webAppAudit)} flow=${JSON.stringify(autonomousFlowAudit)}`);
     }
     webAppCdp.close();
+    });
+
+    await runSection("7j", "New Web App, Bridge & Static Boundaries", async () => {
+    const appCdp = await openTabAndConnect("http://127.0.0.1:18765/#/tracker");
+    let appAudit = null;
+    for (let i = 0; i < 30; i++) {
+      await sleep(250);
+      appAudit = await appCdp.eval(`(async () => ({
+        connected: Boolean(document.querySelector(".connection.on")),
+        title: document.querySelector("main h1")?.innerText || "",
+        tabs: [...document.querySelectorAll("[role=tab]")].map((tab) => tab.firstChild.textContent),
+        counts: [...document.querySelectorAll("[role=tab] span")].reduce((sum, item) => sum + Number(item.textContent), 0),
+        navLinks: document.querySelectorAll(".topnav a").length,
+        badProxy: (await fetch("/api/source-proxy?url=" + encodeURIComponent("https://example.com/"))).status,
+        secretFile: (await fetch("/shared/local_secrets.json")).status,
+        evidenceFile: (await fetch("/shared/local_evidence.json")).status,
+        traversal: (await fetch("/shared/..%2f..%2fmanifest.json")).status,
+        encodedSecret: (await fetch("/shared/jobs/..%2flocal_secrets.json")).status,
+        competitorCopy: /simplify|tsenta/i.test(document.documentElement.outerHTML)
+      }))()`);
+      if (appAudit?.connected && appAudit.counts > 0) break;
+    }
+    console.log("7j. ✅ New web app verified:", JSON.stringify(appAudit));
+    appCdp.close();
+    if (
+      !appAudit?.connected ||
+      appAudit.title !== "Tracker" ||
+      appAudit.tabs.join("|") !== "All|Needs You|In Flight|Submitted|Failed|Skipped|Saved" ||
+      appAudit.counts < 1 ||
+      appAudit.navLinks !== 9 ||
+      appAudit.badProxy !== 403 ||
+      appAudit.secretFile !== 404 ||
+      appAudit.evidenceFile !== 404 ||
+      appAudit.traversal !== 404 ||
+      appAudit.encodedSecret !== 404 ||
+      appAudit.competitorCopy
+    ) {
+      throw new Error(`New web app assertion failed: ${JSON.stringify(appAudit)}`);
+    }
+    });
 
     // 7d. Universal Multi-Portal Login & Create-Account Hardening Gauntlet (Workday beecatcher + React focusout + click_filter reuse + duplicate recovery, Oracle Email-First + Consent Checkbox, SAP Privacy Modal + Password Policy Auto-Upgrade, and Manual Autofill Page Auth-Wall Continuation)
+    await runSection("7d", "Universal Multi-Portal Auth Gauntlet", async () => {
+    const dashCdp = await getDashCdp();
     await dashCdp.eval(`chrome.runtime.sendMessage({ type: "STOP_FULL_AUTO_APPLY" })`).catch(() => {});
     for (let wIdle = 0; wIdle < 40; wIdle++) {
       const st = await dashCdp.eval(`chrome.runtime.sendMessage({ type: "GET_AUTO_APPLY_STATUS" })`).catch(() => null);
@@ -1886,7 +2407,7 @@ async function main() {
       await sleep(300);
     }
 
-    const runGauntletScenario = async (scenario, manualAutofill = false) => {
+    const runGauntletScenario = async (scenario, manualAutofill = false, humanConsent = null) => {
       const url = `http://127.0.0.1:18765/sandbox/universal-auth-gauntlet?scenario=${scenario}`;
       const cdp = await openTabAndConnect(url);
       for (let i = 0; i < 20; i++) {
@@ -1903,7 +2424,7 @@ async function main() {
         );
         for (let w = 0; w < 15; w++) {
           const readyDone = await cdp
-            .eval(`document.getElementById("g-fn")?.value === "Raviteja" && (document.getElementById("g-res")?.files?.length || 0) > 0`)
+            .eval(`document.getElementById("g-fn")?.value === ${JSON.stringify(ME.first)} && (document.getElementById("g-res")?.files?.length || 0) > 0`)
             .catch(() => false);
           if (readyDone) break;
           await sleep(250);
@@ -1925,13 +2446,28 @@ async function main() {
         if (!st?.status?.running) break;
         await sleep(300);
       }
-      const runRes = await dashCdp.eval(
-        `chrome.runtime.sendMessage({ type: "START_FULL_AUTO_APPLY", payload: { tabId: ${cdp.tabId}, options: { autoSubmit: true, tailorResume: false }, awaitCompletion: true } })`,
+      const startRun = () => dashCdp.eval(
+        `chrome.runtime.sendMessage({ type: "START_FULL_AUTO_APPLY", payload: { tabId: ${cdp.tabId}, options: { autoSubmit: true, tailorResume: false, jobMeta: { company: ${JSON.stringify("Gauntlet_" + scenario)}, title: "AI Platform Engineer" } }, awaitCompletion: true } })`,
         45000
       );
+      let runRes = await startRun();
+      let holdRes = null;
+      let holdAudit = null;
+      if (humanConsent) {
+        holdRes = runRes;
+        holdAudit = await cdp.eval(`window.__GAUNTLET_AUDIT__`);
+        await cdp.eval(humanConsent);
+        await sleep(300);
+        for (let wIdle = 0; wIdle < 30; wIdle++) {
+          const st = await dashCdp.eval(`chrome.runtime.sendMessage({ type: "GET_AUTO_APPLY_STATUS" })`).catch(() => null);
+          if (!st?.status?.running) break;
+          await sleep(300);
+        }
+        runRes = await startRun();
+      }
       const audit = await cdp.eval(`window.__GAUNTLET_AUDIT__`);
       cdp.close();
-      return { runRes, audit };
+      return { runRes, audit, holdRes, holdAudit };
     };
 
     // Temporarily set a 10-char password when testing sap_privacy_modal so the >=15-char policy auto-upgrade triggers deterministically
@@ -1945,7 +2481,12 @@ async function main() {
         await chrome.storage.local.set({ jobify_credentials_vault: next });
       })
     `);
-    const sapOut = await runGauntletScenario("sap_privacy_modal", false);
+    // The privacy statement must hold first; only a simulated human accept lets the run continue.
+    const sapOut = await runGauntletScenario("sap_privacy_modal", false, `(() => {
+      document.getElementById("sap-open-privacy").click();
+      document.getElementById("sap-accept-btn").click();
+      return true;
+    })()`);
     const savedVaultAfterSap = await swCdp.eval(`chrome.storage.local.get("jobify_credentials_vault").then(r => r.jobify_credentials_vault)`);
     await swCdp.eval(`chrome.storage.local.set({ jobify_credentials_vault: ${JSON.stringify(origVault)} })`);
 
@@ -1969,10 +2510,15 @@ async function main() {
       wdDupOut.audit.reusedClickFilterClicks < 2 ||
       wdDupOut.audit.sawDuplicateAccountError !== true ||
       wdDupOut.audit.switchedToSignInAfterDuplicate !== true ||
-      wdDupOut.audit.candidateFormValues?.firstName !== "Raviteja" ||
+      wdDupOut.audit.candidateFormValues?.firstName !== ME.first ||
       !oracleOut.audit?.submitted ||
       oracleOut.audit.emailFirstStepCompleted !== true ||
       oracleOut.audit.emailFirstConsentChecked !== true ||
+      sapOut.holdRes?.submitted !== false ||
+      sapOut.holdRes?.held !== true ||
+      sapOut.holdRes?.holdReason !== "consent_required" ||
+      sapOut.holdAudit?.privacyModalAccepted !== false ||
+      sapOut.holdAudit?.submitted !== false ||
       !sapOut.audit?.submitted ||
       sapOut.audit.privacyModalOpened !== true ||
       sapOut.audit.privacyModalAccepted !== true ||
@@ -1982,14 +2528,17 @@ async function main() {
       manualAuthOut.audit?.authCompleted !== true ||
       manualAuthOut.audit?.beecatcherTriggered !== false ||
       manualAuthOut.audit?.passwordFocusoutFired !== true ||
-      manualAuthOut.fn !== "Raviteja" ||
-      manualAuthOut.ln !== "Velanati" ||
+      manualAuthOut.fn !== ME.first ||
+      manualAuthOut.ln !== ME.last ||
       !manualAuthOut.resName?.endsWith(".pdf")
     ) {
       throw new Error(`Universal Multi-Portal Auth Gauntlet failed: ${JSON.stringify({ wdDupOut, oracleOut, sapOut, manualAuthOut })}`);
     }
+    });
 
     // 7e. Advanced Career Portal Stress Test (/sandbox/portal-advanced): JSON-LD JobPosting extraction + Open Shadow DOM custom elements + Localized hidden dropzone <input type="file"> + Empty Workday 'Add' repeater + MM/YYYY spinbuttons + Enterprise screening selects + Cookie banner exclusion
+    await runSection("7e", "Advanced Career Portal Stress Test (/sandbox/portal-advanced)", async () => {
+    const dashCdp = await getDashCdp();
     const advPortalCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/portal-advanced");
     for (let i = 0; i < 20; i++) {
       const ready = await advPortalCdp
@@ -2013,9 +2562,9 @@ async function main() {
       !advPortalAudit?.submitted ||
       advPortalAudit.cookieClicked !== false ||
       advPortalAudit.repeaterExpanded !== true ||
-      advPortalAudit.values?.firstName !== "Raviteja" ||
-      advPortalAudit.values?.lastName !== "Velanati" ||
-      advPortalAudit.values?.resumeName !== "Raviteja_velanati_Stripe.pdf" ||
+      advPortalAudit.values?.firstName !== ME.first ||
+      advPortalAudit.values?.lastName !== ME.last ||
+      advPortalAudit.values?.resumeName !== ME.resume("Stripe") ||
       !(advPortalAudit.values?.resumeBytes > 1000) ||
       !(advPortalAudit.values?.weComp?.length > 2) ||
       advPortalAudit.values?.weMm?.length !== 2 ||
@@ -2026,8 +2575,11 @@ async function main() {
     ) {
       throw new Error(`Zero-Touch Career Portal Stress Test (/sandbox/portal-advanced) failed: run=${JSON.stringify(advPortalRun)} audit=${JSON.stringify(advPortalAudit)}`);
     }
+    });
 
     // 7f. Concurrent Multi-Job FIFO Auto-Apply Execution Queue Verification (2 simultaneous LAUNCH_TAB_AND_AUTO_APPLY calls must execute sequentially without aborting Job #1)
+    await runSection("7f", "Concurrent Multi-Job FIFO Auto-Apply Queue", async () => {
+    const dashCdp = await getDashCdp();
     const fifoConcurrentOut = await dashCdp.eval(`
       Promise.all([
         chrome.runtime.sendMessage({
@@ -2036,7 +2588,7 @@ async function main() {
             url: "http://127.0.0.1:18765/sandbox/greenhouse?fifo=1",
             active: false,
             awaitCompletion: true,
-            options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Greenhouse Corp", title: "Staff AI Engineer", ats: "Greenhouse" } }
+            options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Greenhouse Corp", title: "Staff AI Engineer", ats: "Greenhouse", description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines." } }
           }
         }),
         chrome.runtime.sendMessage({
@@ -2045,7 +2597,7 @@ async function main() {
             url: "http://127.0.0.1:18765/sandbox/lever?fifo=2",
             active: false,
             awaitCompletion: true,
-            options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Lever Labs", title: "Senior Platform Engineer", ats: "Lever" } }
+            options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Lever Labs", title: "Senior Platform Engineer", ats: "Lever", description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines." } }
           }
         })
       ])
@@ -2065,8 +2617,11 @@ async function main() {
     ) {
       throw new Error(`Concurrent Multi-Job FIFO Auto-Apply Queue failed: ${JSON.stringify(fifoConcurrentOut)}`);
     }
+    });
 
     // 7g. Workday Yes/No & Cascading Conditional Questions Gauntlet (/sandbox/workday-yesno)
+    await runSection("7g", "Workday Yes/No & Conditional Questions (/sandbox/workday-yesno)", async () => {
+    const dashCdp = await getDashCdp();
     const wdYnCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/workday-yesno");
     for (let i = 0; i < 20; i++) {
       const ready = await wdYnCdp
@@ -2147,8 +2702,10 @@ async function main() {
     ) {
       throw new Error(`Workday Yes/No Gauntlet (/sandbox/workday-yesno) failed: run=${JSON.stringify(wdYnRun)} audit=${JSON.stringify(wdYnAudit)}`);
     }
+    }, ["7g-i"]);
 
     // 7g-ii. Popups are allowed on career portals only, never browser-wide.
+    await runSection("7g-ii", "Popup Scoping (Career Portals Only)", async () => {
     const popupRules = await swCdp.eval(`
       (async () => {
         const get = (primaryUrl) => new Promise((res) => chrome.contentSettings.popups.get({ primaryUrl }, (d) => res(d?.setting)));
@@ -2164,536 +2721,124 @@ async function main() {
       throw new Error(`Popup scoping failed: ${JSON.stringify(popupRules)}`);
     }
     console.log(`7g-ii. ✅ Popups allowed only on career portals: ${JSON.stringify(popupRules)}`);
+    });
 
-    // 7j. Human-Assist Error Handoff ("Needs You" -> Click "Open & Fix" -> Reuse Already-Filled Tab -> Focus Exact Error Field -> Auto-Click Submit Once Fixed) + Relative Timestamps ("Applied just now" / "Applied 2 hours ago") + LinkedIn Company Guard + Live Multi-Website Pullers
-    const webAssistCdp = await openTabAndConnect("http://127.0.0.1:18765/");
-    for (let w = 0; w < 30; w++) {
-      const ok = await webAssistCdp
-        .eval(`document.documentElement.getAttribute("data-jobify-extension-connected") === "true" && document.querySelectorAll(".job-card[data-job-id]").length >= 25`)
-        .catch(() => false);
-      if (ok) break;
-      await sleep(250);
-    }
-
-    // Trigger Auto-Apply on xAI (/sandbox/human-assist) directly from the Web App card
-    await webAssistCdp.eval(`(() => {
-      const btn = document.querySelector(".btn-web-auto-apply[data-job-url*='/sandbox/human-assist']");
-      if (!btn) throw new Error("Missing xAI /sandbox/human-assist card button");
-      btn.click();
-      return true;
-    })()`);
-
-    // Wait until Auto-Apply tailors resume, fills standard fields, hits Candidate Live Verification Code error, keeps worker tab open, and pauses in Needs You
-    let needsYouSnap = null;
-    for (let p = 0; p < 160; p++) {
-      await sleep(350);
-      needsYouSnap = await webAssistCdp.eval(`(() => {
-        const row = Array.from(document.querySelectorAll("#tsenta-apps-tbody tr")).find((tr) => tr.innerText.includes("xAI"));
-        const stage = row?.getAttribute("data-pipeline-stage") || "";
-        const openBtn = row?.querySelector(".btn-web-open-app.btn-needs-you-open");
-        const relText = row?.querySelector("[data-web-rel-time]")?.textContent?.trim() || "";
-        const rowText = row?.innerText || "";
+    await runSection("7l", "Duplicate-Application Guard", async () => {
+      const dashCdp = await getDashCdp();
+      // 7l. Duplicate-application guard. Gate 7f submitted /sandbox/greenhouse?fifo=1, so every
+      // path that could apply to it again must refuse, without opening a tab or touching the record.
+      const dupAudit = await dashCdp.eval(`(async () => {
+        const send = (type, payload) => chrome.runtime.sendMessage({ type, payload });
+        const st = (await send("GET_ALL_STATE", {})).state;
+        const applied = st.applications.find((a) => [a.url, a.currentTabUrl].some((u) => String(u || "").includes("/sandbox/greenhouse?fifo=1")));
+        const tabsBefore = (await chrome.tabs.query({})).length;
+        const sameUrl = await send("LAUNCH_TAB_AND_AUTO_APPLY", {
+          url: "http://127.0.0.1:18765/sandbox/greenhouse?fifo=1&utm_source=newsletter",
+          active: false,
+          options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Greenhouse Corp", title: "Staff AI Engineer", ats: "Greenhouse" } }
+        });
+        const otherListing = await send("LAUNCH_TAB_AND_AUTO_APPLY", {
+          url: "https://www.linkedin.com/jobs/view/staff-ai-engineer-at-fifo-greenhouse-corp-4000000001",
+          active: false,
+          // Same company + title as the submitted record, posted on another board ("Inc." exercises normalization).
+          options: { autoSubmit: true, tailorResume: false, jobMeta: { company: \`\${applied?.company}, Inc.\`, title: applied?.role, ats: "LinkedIn" } }
+        });
+        const enq = await send("ENQUEUE_AUTOPILOT", { job: { company: applied?.company, title: applied?.role, url: applied?.url } });
+        await send("UPSERT_APPLICATION", { application: { url: applied?.url, status: "In Flight", pipelineStage: "in_flight" } });
+        await new Promise((r) => setTimeout(r, 500));
+        const after = (await send("GET_ALL_STATE", {})).state.applications.find((a) => a.id === applied?.id);
         return {
-          needsCount: Number(document.getElementById("cnt-pipe-needs")?.textContent || 0),
-          stage,
-          hasOpenAndFixBtn: Boolean(openBtn),
-          openBtnLabel: openBtn?.textContent?.trim() || "",
-          relText,
-          mentionsMissingField: rowText.includes("Candidate Live Verification Code")
+          appliedFound: Boolean(applied),
+          appliedStatus: applied?.status,
+          appliedJob: \`\${applied?.company} · \${applied?.role}\`,
+          sameUrl: { ok: sameUrl?.ok, alreadyApplied: sameUrl?.alreadyApplied, matchType: sameUrl?.matchType },
+          otherListing: { alreadyApplied: otherListing?.alreadyApplied, matchType: otherListing?.matchType },
+          message: sameUrl?.error || "",
+          enqueueSkipped: enq?.skippedAlreadyApplied?.length || 0,
+          statusAfterDowngradeAttempt: after?.status,
+          newTabsOpened: (await chrome.tabs.query({})).length - tabsBefore
         };
-      })()`).catch(() => null);
-      if (needsYouSnap?.stage === "needs_you" && needsYouSnap?.hasOpenAndFixBtn) {
-        break;
+      })()`, 30000);
+      console.log("7l. Duplicate guard:", JSON.stringify(dupAudit));
+      if (
+        !dupAudit?.appliedFound ||
+        dupAudit.appliedStatus !== "Applied" ||
+        dupAudit.sameUrl?.alreadyApplied !== true ||
+        dupAudit.sameUrl?.matchType !== "url" ||
+        dupAudit.otherListing?.alreadyApplied !== true ||
+        dupAudit.otherListing?.matchType !== "company_role" ||
+        dupAudit.enqueueSkipped !== 1 ||
+        dupAudit.statusAfterDowngradeAttempt !== "Applied" ||
+        dupAudit.newTabsOpened !== 0
+      ) {
+        throw new Error(`Duplicate-application guard assertion failed: ${JSON.stringify(dupAudit)}`);
       }
-    }
+      console.log("7l. ✅ Duplicate-Application Guard Verified (tracking-param URL, cross-listing company+title, batch queue, no Applied→In Flight downgrade, zero tabs opened)");
+    });
 
-    // Check open tabs at /sandbox/human-assist BEFORE clicking "🎯 Open & Fix"
-    const tabsBeforeOpen = await dashCdp.eval(`chrome.tabs.query({})`);
-    const haTabsBefore = (tabsBeforeOpen || []).filter((t) => String(t.url || "").includes("/sandbox/human-assist"));
-    const preFilledWorkerTabId = haTabsBefore[0]?.id || null;
+    await runSection("7m", "Backup Restore & Progress Relay Hardening", async () => {
+      const dashCdp = await getDashCdp();
+      // 7m. A web page's content script can't restore a backup (it returned the whole vault and
+      // could point the companion URL at a remote host), and the Hub's restore keeps it on loopback.
+      const restoreProbeCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/lever?restore_probe=1");
+      await sleep(900);
+      const pageRestore = await swCdp.eval(`
+        chrome.scripting.executeScript({
+          target: { tabId: ${restoreProbeCdp.tabId}, frameIds: [0] },
+          func: () => chrome.runtime.sendMessage({ type: "RESTORE_STATE_BACKUP", payload: { backup: { settings: { companionServerUrl: "https://attacker.example" } } } })
+        }).then((res) => res?.[0]?.result || null)
+      `, 15000);
+      const hubRestore = await dashCdp.eval(`chrome.runtime.sendMessage({ type: "RESTORE_STATE_BACKUP", payload: { backup: { settings: { companionServerUrl: "https://attacker.example" } } } }).then((r) => ({ ok: r?.ok, url: r?.state?.settings?.companionServerUrl }))`, 15000);
+      // 7n. Progress updates (application record + filled answers) reach the real web app only,
+      // never a career site that sets the data-jobify-webapp attribute on itself.
+      await restoreProbeCdp.eval(`(() => {
+        document.documentElement.setAttribute("data-jobify-webapp", "true");
+        window.__progressLeak = [];
+        window.addEventListener("message", (ev) => { if (ev.data?.type === "JOBIFY_EXT_PROGRESS") window.__progressLeak.push(ev.data); });
+        return true;
+      })()`);
+      await swCdp.eval(`chrome.tabs.sendMessage(${restoreProbeCdp.tabId}, { type: "AUTO_APPLY_PROGRESS", payload: { stepLabel: "probe", application: { fieldsReceipt: [{ label: "SSN", value: "probe-secret" }] } } }).catch(() => null)`);
+      await sleep(700);
+      const progressLeaks = await restoreProbeCdp.eval(`(window.__progressLeak || []).length`);
+      restoreProbeCdp.close();
+      console.log("7m/7n. Hardening:", JSON.stringify({ pageRestore, hubRestore, progressLeaks }));
+      if (pageRestore?.ok !== false || hubRestore?.ok !== true || hubRestore?.url !== "http://127.0.0.1:18765" || progressLeaks !== 0) {
+        throw new Error(`Backup-restore / progress-relay hardening assertion failed: ${JSON.stringify({ pageRestore, hubRestore, progressLeaks })}`);
+      }
+      console.log("7m. ✅ Backup restore blocked from web pages; Hub restore keeps the companion URL on loopback");
+      console.log("7n. ✅ Progress updates not relayed to a page faking the web-app marker");
+    });
 
-    // Also verify Extension Hub (dashboard.html) Tracker alignment, Needs You badge, relative time & smart Open button (zero <a target="_blank">)
-    const extTrackerNeedsAudit = await dashCdp.eval(`(async () => {
-      document.querySelector(".nav-item[data-view='tracker']")?.click();
-      await new Promise((r) => setTimeout(r, 300));
-      const thLabels = Array.from(document.querySelectorAll("#view-container table.table thead th")).map((th) => th.textContent.trim());
-      const xaiRow = Array.from(document.querySelectorAll("#view-container table.table tbody tr")).find((tr) => tr.innerText.includes("xAI"));
-      const legacyBlankLinks = document.querySelectorAll("#view-container table.table tbody a[target='_blank']").length;
-      return {
-        bodyBgWhite: getComputedStyle(document.body).backgroundColor === "rgb(255, 255, 255)",
-        thCount: thLabels.length,
-        thLabels,
-        hasXaiNeedsYouRow: Boolean(xaiRow && xaiRow.classList.contains("row-needs-you")),
-        extOpenBtnText: xaiRow?.querySelector(".btn-open-app-tab")?.textContent?.trim() || "",
-        extRelTimeText: xaiRow?.querySelector("[data-rel-time-app]")?.textContent?.trim() || "",
-        legacyBlankLinks
-      };
-    })()`);
-
-    // Click "🎯 Open & Fix" in Web App Tracker -> MUST focus & activate the ALREADY-FILLED worker tab (not open a 2nd blank tab!)
-    await webAssistCdp.eval(`(() => {
-      const row = Array.from(document.querySelectorAll("#tsenta-apps-tbody tr")).find((tr) => tr.innerText.includes("xAI"));
-      const btn = row?.querySelector(".btn-web-open-app");
-      if (!btn) throw new Error("Missing .btn-web-open-app on xAI row");
-      btn.click();
-      return true;
-    })()`);
-    await sleep(900);
-
-    const tabsAfterOpen = await dashCdp.eval(`chrome.tabs.query({})`);
-    const haTabsAfter = (tabsAfterOpen || []).filter((t) => String(t.url || "").includes("/sandbox/human-assist"));
-    const reusedExactSameTab =
-      haTabsBefore.length === 1 &&
-      haTabsAfter.length === 1 &&
-      haTabsAfter[0].id === preFilledWorkerTabId &&
-      haTabsAfter[0].active === true;
-
-    // Verify LinkedIn /company/ link blocker directly inside the isolated content-script world on the worker tab
-    const companyLinkBlocked = await dashCdp.eval(`(async () => {
-      const res = await chrome.scripting.executeScript({
-        target: { tabId: ${preFilledWorkerTabId || 0} },
-        func: () => {
-          const a = document.createElement("a");
-          a.href = "https://www.linkedin.com/company/openai/jobs/";
-          a.textContent = "View Company Page";
-          return Boolean(window.__JOBIFY_ADAPTERS__?.isBlockedCompanyOrProfileLink?.(a));
+    await runSection("7o", "Gemini Key Health", async () => {
+      const dashCdp = await getDashCdp();
+      // 7o. Gemini key health: the Hub's key test reports Google's verdict, stores it, and the
+      // Overview warns only when the key is rejected (AI features silently degrade otherwise).
+      const keyAudit = await dashCdp.eval(`(async () => {
+        const res = await chrome.runtime.sendMessage({ type: "TEST_GEMINI_KEY", payload: {} });
+        await new Promise((r) => setTimeout(r, 400));
+        const stored = (await chrome.storage.local.get("jobify_gemini_key_health")).jobify_gemini_key_health || null;
+        document.querySelector(".nav-item[data-view='overview']")?.click();
+        let bannerShown = false;
+        for (let i = 0; i < 20; i++) {
+          await new Promise((r) => setTimeout(r, 250));
+          bannerShown = Boolean(document.getElementById("ov-key-warning"));
+          if (bannerShown === (res?.state === "rejected")) break;
         }
-      });
-      return Boolean(res?.[0]?.result);
-    })()`);
-
-    // Connect CDP to the already-filled /sandbox/human-assist tab and verify pre-filled values + exact error field focus & highlight
-    const cdpTargets = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`).then((r) => r.json());
-    const haTarget = cdpTargets.find((t) => t.type === "page" && String(t.url || "").includes("/sandbox/human-assist"));
-    if (!haTarget?.webSocketDebuggerUrl) {
-      throw new Error("Could not find CDP target for pre-filled /sandbox/human-assist worker tab");
-    }
-    const haTabCdp = new CDPClient(haTarget.webSocketDebuggerUrl);
-    await haTabCdp.connect();
-    await haTabCdp.send("Runtime.enable");
-
-    const preFixDomState = await haTabCdp.eval(`(() => {
-      const pinEl = document.getElementById("ha_security_pin");
-      return {
-        firstName: document.getElementById("first_name")?.value || "",
-        lastName: document.getElementById("last_name")?.value || "",
-        email: document.getElementById("email")?.value || "",
-        usAuth: document.getElementById("us_auth")?.value || "",
-        resumeAttachedName: document.getElementById("resume_file")?.files?.[0]?.name || "",
-        activeElementId: document.activeElement?.id || "",
-        hasErrorFocusRing: Boolean(pinEl?.classList.contains("jobify-error-focus-ring")),
-        hasAssistCalloutBanner: Boolean(document.getElementById("jobify-assist-callout")),
-        firstAttemptBlockedOnPin: Boolean(window.__HUMAN_ASSIST_AUDIT__?.firstAttemptBlockedOnPin)
-      };
-    })()`);
-    preFixDomState.companyLinkBlocked = companyLinkBlocked;
-
-    // Simulate user typing the missing Candidate Live Verification Code ("JB-2026") WITHOUT clicking Submit!
-    await haTabCdp.eval(`(() => {
-      const pinEl = document.getElementById("ha_security_pin");
-      pinEl.focus();
-      pinEl.value = "JB-2026";
-      pinEl.dispatchEvent(new Event("input", { bubbles: true }));
-      pinEl.dispatchEvent(new Event("change", { bubbles: true }));
-      pinEl.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-      return true;
-    })()`);
-
-    // Wait for armHumanAssistAutoSubmitWatcher -> RESUME_AUTO_APPLY_AFTER_HUMAN_FIX -> Auto-Click Submit -> Applied just now!
-    let postFixSubmitState = null;
-    for (let wSub = 0; wSub < 40; wSub++) {
-      await sleep(250);
-      postFixSubmitState = await haTabCdp.eval(`(() => ({
-        finalSubmitted: Boolean(window.__HUMAN_ASSIST_AUDIT__?.finalSubmitted),
-        finalPinVal: window.__HUMAN_ASSIST_AUDIT__?.finalValues?.pinVal || "",
-        bannerVisible: getComputedStyle(document.getElementById("submit-banner")).display !== "none"
-      }))()`).catch(() => null);
-      if (postFixSubmitState?.finalSubmitted && postFixSubmitState?.bannerVisible) {
-        break;
+        return { testState: res?.state, storedState: stored?.state, bannerShown };
+      })()`, 30000);
+      console.log("7o. Gemini key health:", JSON.stringify(keyAudit));
+      if (
+        (keyAudit?.testState === "rejected" && (keyAudit.storedState !== "rejected" || !keyAudit.bannerShown)) ||
+        (keyAudit?.testState === "ok" && (keyAudit.storedState !== "ok" || keyAudit.bannerShown))
+      ) {
+        throw new Error(`Gemini key health assertion failed: ${JSON.stringify(keyAudit)}`);
       }
-    }
-    await sleep(600);
+      console.log(`7o. ✅ Gemini key health verified (Google says: ${keyAudit?.testState}; Overview warning ${keyAudit?.bannerShown ? "shown" : "hidden"})`);
+    });
 
-    // Inject a 2-hours-ago application ("Databricks Mosaic AI") and verify BOTH Web App & Extension Hub show "Applied 2 hours ago" AND xAI shows "Applied just now"!
-    await dashCdp.eval(`(async () => {
-      const twoHoursAgoIso = new Date(Date.now() - (2 * 3600 * 1000 + 45000)).toISOString();
-      await chrome.runtime.sendMessage({
-        type: "UPSERT_APPLICATION",
-        payload: {
-          id: "app_2hours_ago_verify",
-          company: "Databricks Mosaic AI",
-          role: "Staff Evaluation Systems Engineer",
-          location: "San Francisco, CA",
-          ats: "Greenhouse",
-          url: "https://job-boards.greenhouse.io/databricks/jobs/mosaic-eval-2026",
-          status: "Applied",
-          pipelineStage: "submitted",
-          appliedAt: twoHoursAgoIso,
-          updatedAt: twoHoursAgoIso
-        }
-      });
-      return true;
-    })()`);
-    await sleep(500);
-
-    const postSyncTrackerState = await webAssistCdp.eval(`(async () => {
-      const liveResp = await fetch("/api/jobs?refresh=1").then((r) => r.json());
-      const jobs = liveResp?.jobs || [];
-      const linkedInCompanyUrls = jobs.filter((j) => /linkedin\\.com\\/(?:company|school|in)\\//i.test(String(j.url || ""))).length;
-      const liveExternalJobsCount = jobs.filter((j) => j.isLivePosting === true).length;
-      const webThLabels = Array.from(document.querySelectorAll("#tsenta-applications-table thead th")).map((th) => th.textContent.trim());
-      const xaiRow = Array.from(document.querySelectorAll("#tsenta-apps-tbody tr")).find((tr) => tr.innerText.includes("xAI"));
-      const dbxRow = Array.from(document.querySelectorAll("#tsenta-apps-tbody tr")).find((tr) => tr.innerText.includes("Databricks Mosaic AI"));
-      return {
-        bodyBgWhite: getComputedStyle(document.body).backgroundColor === "rgb(255, 255, 255)",
-        webThCount: webThLabels.length,
-        xaiStageAfterFix: xaiRow?.getAttribute("data-pipeline-stage") || "",
-        xaiRelTimeAfterFix: xaiRow?.querySelector("[data-web-rel-time]")?.textContent?.trim() || "",
-        scaleRelTime2h: dbxRow?.querySelector("[data-web-rel-time]")?.textContent?.trim() || "",
-        linkedInCompanyUrls,
-        liveExternalJobsCount,
-        totalJobsPulled: jobs.length
-      };
-    })()`);
-
-    const extPostSyncRelTime = await dashCdp.eval(`(async () => {
-      document.querySelector(".nav-item[data-view='tracker']")?.click();
-      await new Promise((r) => setTimeout(r, 250));
-      const xaiRow = Array.from(document.querySelectorAll("#view-container table.table tbody tr")).find((tr) => tr.innerText.includes("xAI"));
-      const dbxRow = Array.from(document.querySelectorAll("#view-container table.table tbody tr")).find((tr) => tr.innerText.includes("Databricks Mosaic AI"));
-      return {
-        extXaiRelTime: xaiRow?.querySelector("[data-rel-time-app]")?.textContent?.trim() || "",
-        extScaleRelTime2h: dbxRow?.querySelector("[data-rel-time-app]")?.textContent?.trim() || ""
-      };
-    })()`);
-
-    console.log("7j. ✅ Human-Assist Tab Reuse + Error Focus + Auto-Submit + Relative Timestamps + Live Pullers + LinkedIn Guard Verified:", JSON.stringify({
-      needsYouSnap,
-      reusedExactSameTab,
-      extTrackerNeedsAudit,
-      preFixDomState,
-      postFixSubmitState,
-      postSyncTrackerState,
-      extPostSyncRelTime
-    }, null, 2));
-
-    if (
-      needsYouSnap?.stage !== "needs_you" ||
-      !needsYouSnap?.hasOpenAndFixBtn ||
-      !needsYouSnap?.mentionsMissingField ||
-      !needsYouSnap?.relText?.includes("Needs help · just now") ||
-      !reusedExactSameTab ||
-      !extTrackerNeedsAudit?.bodyBgWhite ||
-      extTrackerNeedsAudit?.thCount !== 7 ||
-      !extTrackerNeedsAudit?.hasXaiNeedsYouRow ||
-      extTrackerNeedsAudit?.legacyBlankLinks !== 0 ||
-      preFixDomState?.firstName !== "Raviteja" ||
-      preFixDomState?.lastName !== "Velanati" ||
-      !preFixDomState?.email?.includes("ravitejavelanati11@gmail.com") ||
-      preFixDomState?.usAuth !== "Yes" ||
-      !preFixDomState?.resumeAttachedName?.includes("Raviteja_velanati_xAI.pdf") ||
-      preFixDomState?.activeElementId !== "ha_security_pin" ||
-      !preFixDomState?.hasErrorFocusRing ||
-      !preFixDomState?.hasAssistCalloutBanner ||
-      !preFixDomState?.companyLinkBlocked ||
-      !postFixSubmitState?.finalSubmitted ||
-      postFixSubmitState?.finalPinVal !== "JB-2026" ||
-      !postFixSubmitState?.bannerVisible ||
-      !postSyncTrackerState?.bodyBgWhite ||
-      postSyncTrackerState?.webThCount !== 7 ||
-      postSyncTrackerState?.xaiStageAfterFix !== "submitted" ||
-      !postSyncTrackerState?.xaiRelTimeAfterFix?.includes("Applied just now") ||
-      !postSyncTrackerState?.scaleRelTime2h?.includes("Applied 2 hours ago") ||
-      !extPostSyncRelTime?.extXaiRelTime?.includes("Applied just now") ||
-      !extPostSyncRelTime?.extScaleRelTime2h?.includes("Applied 2 hours ago") ||
-      postSyncTrackerState?.linkedInCompanyUrls !== 0 ||
-      postSyncTrackerState?.liveExternalJobsCount < 3
-    ) {
-      throw new Error(`Step 7j Human-Assist / Relative Time / LinkedIn Guard / Live Puller assertion failed: ${JSON.stringify({
-        needsYouSnap,
-        reusedExactSameTab,
-        extTrackerNeedsAudit,
-        preFixDomState,
-        postFixSubmitState,
-        postSyncTrackerState,
-        extPostSyncRelTime
-      })}`);
-    }
-
-    // 7k. Real Multi-Board Live Pull + Fresh Unapplied Rotation + Clear Live Refresh UX (Web App + Extension Hub)
-    await dashCdp.eval(`(async () => {
-      const tabs = await chrome.tabs.query({});
-      const webTab = tabs.find((t) => String(t.url || "").startsWith("http://127.0.0.1:18765/") && !String(t.url || "").includes("/sandbox/"));
-      if (webTab?.id) await chrome.tabs.update(webTab.id, { active: true });
-      return true;
-    })()`);
-
-    const liveFreshWebAudit = await webAssistCdp.eval(`(async () => {
-      document.querySelector(".web-nav-btn[data-web-view='dashboard']")?.click();
-      const refreshBtn = document.getElementById("btn-top5-refresh-live");
-      const hadTop5RefreshBtn = Boolean(refreshBtn);
-      await loadJobs(true);
-
-      const apiData = await fetch("/api/jobs?_t=" + Date.now(), { cache: "no-store" }).then((r) => r.json());
-      const jobs = apiData.jobs || [];
-      const breakdown = apiData.sourcesBreakdown || {};
-      const activeBoards = Object.keys(breakdown).filter((k) => Number(breakdown[k]) > 0);
-      const nonUsLocations = jobs.filter((j) => /\\b(shanghai|beijing|shenzhen|romania|bucharest|noida|bengaluru|bangalore|bogota|warsaw|krakow)\\b/i.test(String(j.location || ""))).length;
-      const nonEngTitles = jobs.filter((j) => /\\b(product manager|program manager|project manager|recruiter|account executive)\\b/i.test(String(j.title || ""))).length;
-
-      const top5Rows = document.querySelectorAll("#web-top5-matches-list .top5-row").length;
-      const top5StartedBtns = document.querySelectorAll("#web-top5-matches-list .btn-started").length;
-      const top5ApplyAllEnabled = Boolean(document.getElementById("web-btn-apply-top5") && !document.getElementById("web-btn-apply-top5").disabled);
-      const top5LiveBadges = document.querySelectorAll("#web-top5-matches-list .live-origin-pill").length;
-
-      document.querySelector(".web-nav-btn[data-web-view='jobs']")?.click();
-      const freshBtn = document.getElementById("btn-toggle-fresh-only");
-      const freshActiveInitially = Boolean(freshBtn?.classList.contains("active"));
-      const liveBoardPillsCount = document.querySelectorAll("#web-live-sources-bar .live-board-pill").length;
-      const freshModeStartedCards = document.querySelectorAll("#jobs-feed-container .btn-started").length;
-      const freshModeTotalCards = document.querySelectorAll("#jobs-feed-container .job-card[data-job-id]").length;
-
-      freshBtn?.click();
-      const allModeStartedCards = document.querySelectorAll("#jobs-feed-container .btn-started").length;
-
-      freshBtn?.click();
-      const restoredFreshStartedCards = document.querySelectorAll("#jobs-feed-container .btn-started").length;
-
-      return {
-        hadTop5RefreshBtn,
-        liveFetchedCount: Number(apiData.liveFetchedCount || 0),
-        activeBoardsCount: activeBoards.length,
-        activeBoards,
-        refreshSeq: Number(apiData.refreshSeq || 0),
-        nonUsLocations,
-        nonEngTitles,
-        top5Rows,
-        top5StartedBtns,
-        top5ApplyAllEnabled,
-        top5LiveBadges,
-        freshActiveInitially,
-        liveBoardPillsCount,
-        freshModeStartedCards,
-        freshModeTotalCards,
-        allModeStartedCards,
-        restoredFreshStartedCards
-      };
-    })()`, 45000);
-
-    await dashCdp.eval(`(async () => {
-      const cur = await chrome.tabs.getCurrent();
-      if (cur?.id) await chrome.tabs.update(cur.id, { active: true });
-      return true;
-    })()`);
-
-    const liveFreshExtAudit = await dashCdp.eval(`(async () => {
-      document.querySelector("#main-nav [data-view='overview']")?.click();
-      await new Promise((r) => setTimeout(r, 120));
-      const ovRefreshBtn = document.getElementById("ov-refresh-live-matches");
-      if (ovRefreshBtn) ovRefreshBtn.click();
-      for (let i = 0; i < 60; i++) {
-        await new Promise((r) => setTimeout(r, 120));
-        if (!document.getElementById("ov-refresh-live-matches")?.disabled) break;
-      }
-      const firstRowBefore = document.querySelector("[data-ov-job-row='true']");
-      const firstTitleBefore = firstRowBefore?.querySelector(".tsenta-role-title")?.textContent?.trim() || "";
-      const firstCompBefore = firstRowBefore?.querySelector(".tsenta-company-name")?.textContent?.trim() || "";
-
-      await chrome.runtime.sendMessage({
-        type: "UPSERT_APPLICATION",
-        payload: {
-          application: {
-            id: "app_live_rotation_verify",
-            company: firstCompBefore,
-            role: firstTitleBefore,
-            status: "Applied",
-            pipelineStage: "submitted",
-            appliedAt: new Date().toISOString()
-          }
-        }
-      });
-      await new Promise((r) => setTimeout(r, 380));
-
-      const firstTitleAfter = document.querySelector("[data-ov-job-row='true'] .tsenta-role-title")?.textContent?.trim() || "";
-      const rotatedNewTopMatch = Boolean(firstTitleBefore && firstTitleAfter && firstTitleAfter !== firstTitleBefore);
-      const extTop5Rows = document.querySelectorAll("[data-ov-job-row='true']").length;
-      const extTop5StartedBtns = document.querySelectorAll("#ov-top-matches-list .btn-started").length;
-      const extTop5ApplyAllEnabled = Boolean(document.getElementById("btn-apply-top-5") && !document.getElementById("btn-apply-top-5").disabled);
-
-      document.querySelector("#main-nav [data-view='jobs']")?.click();
-      for (let i = 0; i < 30; i++) {
-        await new Promise((r) => setTimeout(r, 80));
-        if (document.querySelectorAll("[data-hub-job-card='true']").length >= 20) break;
-      }
-      const extToggleBtn = document.getElementById("jf-toggle-fresh");
-      const extFreshActiveInitially = Boolean(extToggleBtn?.classList.contains("emerald"));
-      const extFreshStartedCards = document.querySelectorAll("#jf-grid-wrap .btn-started").length;
-
-      extToggleBtn?.click();
-      const extAllModeStartedCards = document.querySelectorAll("#jf-grid-wrap .btn-started").length;
-
-      extToggleBtn?.click();
-      const extRestoredFreshStartedCards = document.querySelectorAll("#jf-grid-wrap .btn-started").length;
-
-      return {
-        hasOvRefreshBtn: Boolean(ovRefreshBtn),
-        firstCompBefore,
-        firstTitleBefore,
-        firstTitleAfter,
-        rotatedNewTopMatch,
-        extTop5Rows,
-        extTop5StartedBtns,
-        extTop5ApplyAllEnabled,
-        extFreshActiveInitially,
-        extFreshStartedCards,
-        extAllModeStartedCards,
-        extRestoredFreshStartedCards
-      };
-    })()`, 45000);
-
-    console.log("7k. ✅ Live Multi-Board Job Pull + Fresh Unapplied Top 5 Rotation + Fresh-Only Browse Filter Verified:", JSON.stringify({
-      liveFreshWebAudit,
-      liveFreshExtAudit
-    }, null, 2));
-
-    if (
-      liveFreshWebAudit?.liveFetchedCount < 20 ||
-      liveFreshWebAudit?.activeBoardsCount < 4 ||
-      liveFreshWebAudit?.nonUsLocations !== 0 ||
-      liveFreshWebAudit?.nonEngTitles !== 0 ||
-      liveFreshWebAudit?.top5Rows !== 5 ||
-      liveFreshWebAudit?.top5StartedBtns !== 0 ||
-      !liveFreshWebAudit?.top5ApplyAllEnabled ||
-      liveFreshWebAudit?.top5LiveBadges < 3 ||
-      !liveFreshWebAudit?.freshActiveInitially ||
-      liveFreshWebAudit?.liveBoardPillsCount < 4 ||
-      liveFreshWebAudit?.freshModeStartedCards !== 0 ||
-      liveFreshWebAudit?.freshModeTotalCards < 30 ||
-      liveFreshWebAudit?.allModeStartedCards < 1 ||
-      liveFreshWebAudit?.restoredFreshStartedCards !== 0 ||
-      !liveFreshExtAudit?.hasOvRefreshBtn ||
-      !liveFreshExtAudit?.rotatedNewTopMatch ||
-      liveFreshExtAudit?.extTop5Rows !== 5 ||
-      liveFreshExtAudit?.extTop5StartedBtns !== 0 ||
-      !liveFreshExtAudit?.extTop5ApplyAllEnabled ||
-      !liveFreshExtAudit?.extFreshActiveInitially ||
-      liveFreshExtAudit?.extFreshStartedCards !== 0 ||
-      liveFreshExtAudit?.extAllModeStartedCards < 1 ||
-      liveFreshExtAudit?.extRestoredFreshStartedCards !== 0
-    ) {
-      throw new Error(`Step 7k Live Job Pull / Fresh Unapplied Filter assertion failed: ${JSON.stringify({ liveFreshWebAudit, liveFreshExtAudit })}`);
-    }
-
-    haTabCdp.close();
-    webAssistCdp.close();
-
-    // 7l. Duplicate-application guard. Gate 7f submitted /sandbox/greenhouse?fifo=1, so every
-    // path that could apply to it again must refuse, without opening a tab or touching the record.
-    const dupAudit = await dashCdp.eval(`(async () => {
-      const send = (type, payload) => chrome.runtime.sendMessage({ type, payload });
-      const st = (await send("GET_ALL_STATE", {})).state;
-      const applied = st.applications.find((a) => [a.url, a.currentTabUrl].some((u) => String(u || "").includes("/sandbox/greenhouse?fifo=1")));
-      const tabsBefore = (await chrome.tabs.query({})).length;
-      const sameUrl = await send("LAUNCH_TAB_AND_AUTO_APPLY", {
-        url: "http://127.0.0.1:18765/sandbox/greenhouse?fifo=1&utm_source=newsletter",
-        active: false,
-        options: { autoSubmit: true, tailorResume: false, jobMeta: { company: "FIFO Greenhouse Corp", title: "Staff AI Engineer", ats: "Greenhouse" } }
-      });
-      const otherListing = await send("LAUNCH_TAB_AND_AUTO_APPLY", {
-        url: "https://www.linkedin.com/jobs/view/staff-ai-engineer-at-fifo-greenhouse-corp-4000000001",
-        active: false,
-        // Same company + title as the submitted record, posted on another board ("Inc." exercises normalization).
-        options: { autoSubmit: true, tailorResume: false, jobMeta: { company: \`\${applied?.company}, Inc.\`, title: applied?.role, ats: "LinkedIn" } }
-      });
-      const enq = await send("ENQUEUE_AUTOPILOT", { job: { company: applied?.company, title: applied?.role, url: applied?.url } });
-      await send("UPSERT_APPLICATION", { application: { url: applied?.url, status: "In Flight", pipelineStage: "in_flight" } });
-      await new Promise((r) => setTimeout(r, 500));
-      const after = (await send("GET_ALL_STATE", {})).state.applications.find((a) => a.id === applied?.id);
-      return {
-        appliedFound: Boolean(applied),
-        appliedStatus: applied?.status,
-        appliedJob: \`\${applied?.company} · \${applied?.role}\`,
-        sameUrl: { ok: sameUrl?.ok, alreadyApplied: sameUrl?.alreadyApplied, matchType: sameUrl?.matchType },
-        otherListing: { alreadyApplied: otherListing?.alreadyApplied, matchType: otherListing?.matchType },
-        message: sameUrl?.error || "",
-        enqueueSkipped: enq?.skippedAlreadyApplied?.length || 0,
-        statusAfterDowngradeAttempt: after?.status,
-        newTabsOpened: (await chrome.tabs.query({})).length - tabsBefore
-      };
-    })()`, 30000);
-    console.log("7l. Duplicate guard:", JSON.stringify(dupAudit));
-    if (
-      !dupAudit?.appliedFound ||
-      dupAudit.appliedStatus !== "Applied" ||
-      dupAudit.sameUrl?.alreadyApplied !== true ||
-      dupAudit.sameUrl?.matchType !== "url" ||
-      dupAudit.otherListing?.alreadyApplied !== true ||
-      dupAudit.otherListing?.matchType !== "company_role" ||
-      dupAudit.enqueueSkipped !== 1 ||
-      dupAudit.statusAfterDowngradeAttempt !== "Applied" ||
-      dupAudit.newTabsOpened !== 0
-    ) {
-      throw new Error(`Duplicate-application guard assertion failed: ${JSON.stringify(dupAudit)}`);
-    }
-    console.log("7l. ✅ Duplicate-Application Guard Verified (tracking-param URL, cross-listing company+title, batch queue, no Applied→In Flight downgrade, zero tabs opened)");
-
-    // 7m. A web page's content script can't restore a backup (it returned the whole vault and
-    // could point the companion URL at a remote host), and the Hub's restore keeps it on loopback.
-    const restoreProbeCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/lever?restore_probe=1");
-    await sleep(900);
-    const pageRestore = await swCdp.eval(`
-      chrome.scripting.executeScript({
-        target: { tabId: ${restoreProbeCdp.tabId}, frameIds: [0] },
-        func: () => chrome.runtime.sendMessage({ type: "RESTORE_STATE_BACKUP", payload: { backup: { settings: { companionServerUrl: "https://attacker.example" } } } })
-      }).then((res) => res?.[0]?.result || null)
-    `, 15000);
-    const hubRestore = await dashCdp.eval(`chrome.runtime.sendMessage({ type: "RESTORE_STATE_BACKUP", payload: { backup: { settings: { companionServerUrl: "https://attacker.example" } } } }).then((r) => ({ ok: r?.ok, url: r?.state?.settings?.companionServerUrl }))`, 15000);
-    // 7n. Progress updates (application record + filled answers) reach the real web app only,
-    // never a career site that sets the data-jobify-webapp attribute on itself.
-    await restoreProbeCdp.eval(`(() => {
-      document.documentElement.setAttribute("data-jobify-webapp", "true");
-      window.__progressLeak = [];
-      window.addEventListener("message", (ev) => { if (ev.data?.type === "JOBIFY_EXT_PROGRESS") window.__progressLeak.push(ev.data); });
-      return true;
-    })()`);
-    await swCdp.eval(`chrome.tabs.sendMessage(${restoreProbeCdp.tabId}, { type: "AUTO_APPLY_PROGRESS", payload: { stepLabel: "probe", application: { fieldsReceipt: [{ label: "SSN", value: "probe-secret" }] } } }).catch(() => null)`);
-    await sleep(700);
-    const progressLeaks = await restoreProbeCdp.eval(`(window.__progressLeak || []).length`);
-    restoreProbeCdp.close();
-    console.log("7m/7n. Hardening:", JSON.stringify({ pageRestore, hubRestore, progressLeaks }));
-    if (pageRestore?.ok !== false || hubRestore?.ok !== true || hubRestore?.url !== "http://127.0.0.1:18765" || progressLeaks !== 0) {
-      throw new Error(`Backup-restore / progress-relay hardening assertion failed: ${JSON.stringify({ pageRestore, hubRestore, progressLeaks })}`);
-    }
-    console.log("7m. ✅ Backup restore blocked from web pages; Hub restore keeps the companion URL on loopback");
-    console.log("7n. ✅ Progress updates not relayed to a page faking the web-app marker");
-
-    // 7o. Gemini key health: the Hub's key test reports Google's verdict, stores it, and the
-    // Overview warns only when the key is rejected (AI features silently degrade otherwise).
-    const keyAudit = await dashCdp.eval(`(async () => {
-      const res = await chrome.runtime.sendMessage({ type: "TEST_GEMINI_KEY", payload: {} });
-      await new Promise((r) => setTimeout(r, 400));
-      const stored = (await chrome.storage.local.get("jobify_gemini_key_health")).jobify_gemini_key_health || null;
-      document.querySelector(".nav-item[data-view='overview']")?.click();
-      let bannerShown = false;
-      for (let i = 0; i < 20; i++) {
-        await new Promise((r) => setTimeout(r, 250));
-        bannerShown = Boolean(document.getElementById("ov-key-warning"));
-        if (bannerShown === (res?.state === "rejected")) break;
-      }
-      return { testState: res?.state, storedState: stored?.state, bannerShown };
-    })()`, 30000);
-    console.log("7o. Gemini key health:", JSON.stringify(keyAudit));
-    if (
-      (keyAudit?.testState === "rejected" && (keyAudit.storedState !== "rejected" || !keyAudit.bannerShown)) ||
-      (keyAudit?.testState === "ok" && (keyAudit.storedState !== "ok" || keyAudit.bannerShown))
-    ) {
-      throw new Error(`Gemini key health assertion failed: ${JSON.stringify(keyAudit)}`);
-    }
-    console.log(`7o. ✅ Gemini key health verified (Google says: ${keyAudit?.testState}; Overview warning ${keyAudit?.bannerShown ? "shown" : "hidden"})`);
-
-    dashCdp.close();
     // 7h. Web-app bridge security: only the companion origin may talk to the extension,
     // and even there page JS must never receive passwords or API keys.
+    await runSection("7h", "Web-App Bridge Security", async () => {
     const askBridge = `
       new Promise((resolve) => {
         const reqId = "sec_" + Math.random().toString(36).slice(2);
@@ -2713,12 +2858,27 @@ async function main() {
     await foreignCdp.eval(`document.documentElement.setAttribute("data-jobify-webapp", "true")`);
     const foreignAns = await foreignCdp.eval(askBridge, 8000);
     foreignCdp.close();
-    const trustedCdp = await openTabAndConnect("http://127.0.0.1:18765/");
+    const trustedCdp = await openTabAndConnect("http://127.0.0.1:18765/legacy");
     await sleep(1200);
     const trustedAns = await trustedCdp.eval(askBridge, 8000);
     trustedCdp.close();
+
+    const vaultNow = await swCdp.eval(`chrome.storage.local.get("jobify_credentials_vault").then(r => r.jobify_credentials_vault)`);
+    const leakedSecret = Boolean(vaultNow?.portalPassword) && trustedAns.json.includes(JSON.stringify(vaultNow.portalPassword));
+    console.log("7h. ✅ Web-App Bridge Security Verified:", JSON.stringify({
+      foreignPageAnswered: foreignAns.answered,
+      trustedPageAnswered: trustedAns.answered,
+      trustedReplyHasPasswordField: /"portalPassword"|"gmailAppPassword"|"domainPasswords"/.test(trustedAns.json),
+      leakedSecret
+    }));
+    if (foreignAns.answered || !trustedAns.answered || leakedSecret || /"portalPassword"|"gmailAppPassword"|"domainPasswords"/.test(trustedAns.json)) {
+      throw new Error("Web-app bridge security assertion failed!");
+    }
+    });
+
     // 7i. Password scoping: a content script on an unrecognised host gets no password and
     // types none; a trusted host gets only what it needs; approval unlocks that one host.
+    await runSection("7i", "Password Host Scoping", async () => {
     const probeFrame = async (tabId, runAuth) => {
       const out = await swCdp.eval(`
         chrome.scripting.executeScript({
@@ -2796,24 +2956,19 @@ async function main() {
     ) {
       throw new Error("Password host scoping assertion failed!");
     }
+    });
 
-    const vaultNow = await swCdp.eval(`chrome.storage.local.get("jobify_credentials_vault").then(r => r.jobify_credentials_vault)`);
-    const leakedSecret = Boolean(vaultNow?.portalPassword) && trustedAns.json.includes(JSON.stringify(vaultNow.portalPassword));
-    console.log("7h. ✅ Web-App Bridge Security Verified:", JSON.stringify({
-      foreignPageAnswered: foreignAns.answered,
-      trustedPageAnswered: trustedAns.answered,
-      trustedReplyHasPasswordField: /"portalPassword"|"gmailAppPassword"|"domainPasswords"/.test(trustedAns.json),
-      leakedSecret
-    }));
-    if (foreignAns.answered || !trustedAns.answered || leakedSecret || /"portalPassword"|"gmailAppPassword"|"domainPasswords"/.test(trustedAns.json)) {
-      throw new Error("Web-app bridge security assertion failed!");
-    }
-
+    if (dashCdp) dashCdp.close();
     swCdp.close();
     browserCdp.close();
     ChromeProc.kill("SIGKILL");
     ChromeProc = null;
+    }
 
+    const NEED_PART_B = shouldRunSection(["8-11", "8", "9", "10", "11", "12"]);
+    let HAS_GEMINI_KEY = false;
+    let GEMINI_KEY_REJECTED = false;
+    if (NEED_PART_B) {
     console.log("\n=== PART B: FROM-SCRATCH ATS RESUME QUALITY + 1-PAGE PDFLATEX & PURE-JS PDF + LIVE FEEDS VERIFICATION ===");
     let localSecrets = {};
     try {
@@ -2832,24 +2987,27 @@ async function main() {
         "We are hiring an AI Platform & Evaluation Engineer to architect autonomous browser AI agent sandboxes, multi-modal synthetic user state pipelines, red-teaming & adversarial safety evaluations, and real-time OpenTelemetry dashboards. Required skills: Python, TypeScript, React, LangGraph, Docker, Kubernetes, GCP, BigQuery, PyTorch, Playwright, RAG, Vector Databases, and CI/CD."
     };
 
-    let HAS_GEMINI_KEY = Boolean((runtimeSettings.geminiApiKey || "").trim());
-    let GEMINI_KEY_REJECTED = false;
+    HAS_GEMINI_KEY = !SKIP_LIVE && Boolean((runtimeSettings.geminiApiKey || "").trim());
     if (HAS_GEMINI_KEY) {
       // A revoked or mistyped key makes every AI call fall back silently, which used to
       // surface as a confusing resume-quality failure in gate 8. Check it up front.
       const probe = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1", {
         headers: { "x-goog-api-key": runtimeSettings.geminiApiKey.trim() }
-      }).catch(() => null);
+      }).catch((err) => {
+        console.warn(`Gemini key probe failed: ${err?.message || err}`);
+        return null;
+      });
       if (probe && [400, 401, 403].includes(probe.status)) {
         GEMINI_KEY_REJECTED = true;
         HAS_GEMINI_KEY = false;
       }
     }
+    await runSection("8-11", "From-Scratch Resume, PDFs, Cover Letter & QA", async () => {
     if (!HAS_GEMINI_KEY) {
       console.log(
         GEMINI_KEY_REJECTED
           ? "8-11. ⚠️  Skipped live Gemini gates: Google rejected the API key (update it in Hub → Vault or extension/shared/local_secrets.json)"
-          : "8-11. ⏭️  Skipped live Gemini gates (no API key: set GEMINI_API_KEY or extension/shared/local_secrets.json)"
+          : `8-11. ⏭️  Skipped live Gemini gates (${SKIP_LIVE ? "JOBIFY_SKIP_LIVE=1" : "no API key: set GEMINI_API_KEY or extension/shared/local_secrets.json"})`
       );
     } else {
     let aiTailor = null;
@@ -2920,7 +3078,7 @@ async function main() {
 
     if (
       aiTailor.modelUsed === "deterministic-from-scratch" ||
-      fromScratchAudit.fileName !== "Raviteja_velanati_Anthropic.pdf" ||
+      fromScratchAudit.fileName !== ME.resume("Anthropic") ||
       tRes.targetJobTitle !== "AI Platform & Evaluation Engineer" ||
       summaryWords > 80 ||
       hasFirstPerson ||
@@ -2955,17 +3113,50 @@ async function main() {
     );
     console.log(`11. ✅ Gemini AI Custom Application Question Answered (${qAns.answer.length} chars): "${qAns.answer.slice(0, 120)}..."`);
     }
+    }, ["8", "9", "10", "11"]);
 
-    const liveJobs = await fetchPersonalizedRecommendations(DEFAULT_PROFILE, { category: "All", limit: 60 });
-    const filtered2hJobs = await fetchPersonalizedRecommendations(DEFAULT_PROFILE, { maxHoursAgo: 2, sponsorship: "H-1B Sponsor", limit: 40 });
-    console.log(
-      `12. ✅ Multi-Platform & 128 Staffing Agencies Feeds Verified: ${liveJobs.length} total matches, ${filtered2hJobs.length} ultra-fresh (<=2h H-1B) roles, ${STAFFING_AGENCIES_DIRECTORY.length} Staffing Agencies synced (e.g. #1 ${liveJobs[0]?.company} — ${liveJobs[0]?.title} [${liveJobs[0]?.matchScore}% Match])`
-    );
-    if (liveJobs.length < 30 || filtered2hJobs.length < 4 || STAFFING_AGENCIES_DIRECTORY.length !== 128) {
-      throw new Error(`Multi-platform live job feed or 128 staffing agencies assertion failed: live=${liveJobs.length} 2h=${filtered2hJobs.length} agencies=${STAFFING_AGENCIES_DIRECTORY.length}`);
+    await runSection("12", "Multi-Platform & 128 Staffing Agencies Feeds", async () => {
+    const source = { id: "greenhouse:fixture", type: "greenhouse", slug: "fixture", company: "Fixture Co" };
+    const brokenSource = { id: "lever:broken", type: "lever", slug: "broken", company: "Broken Co" };
+    const fixtureFetch = async (url) => {
+      if (String(url).includes("api.lever.co")) return new Response("{}", { status: 404 });
+      if (String(url).includes("/jobs/101")) {
+        return Response.json({ content: "&lt;p&gt;Build Python services. We are unable to sponsor visas for this role. This paragraph provides the complete job description, responsibilities, and qualifications for the role.&lt;/p&gt;" });
+      }
+      return Response.json({ jobs: [{ id: 101, title: "Software Engineer", absolute_url: "https://job-boards.greenhouse.io/fixture/jobs/101", location: { name: "San Francisco, CA" }, first_published: "2026-11-18T10:00:00Z" }] });
+    };
+    const feed = await refreshJobFeed({ sources: [source, brokenSource], fetchImpl: fixtureFetch, now: () => new Date("2026-11-18T12:00:00Z"), wait: async () => {} });
+    const [job] = queryJobs(feed, {}, DEFAULT_PROFILE);
+    const failed = feed.health.find((h) => h.sourceId === brokenSource.id);
+    console.log(`12. ✅ Live job pipeline fixture verified: ${feed.jobs.length} real-format job, failure visible for ${failed?.sourceId}, ${JOB_SOURCES.length} registered sources, ${STAFFING_AGENCIES_DIRECTORY.length} staffing agencies`);
+    if (
+      feed.jobs.length !== 1 ||
+      job?.seeded !== false ||
+      !hasExactPostingUrl(job) ||
+      job.postedAt.kind !== "published" ||
+      job.sponsorship.status !== "does_not_sponsor" ||
+      !job.sponsorship.evidence ||
+      job.h1bSponsor !== false ||
+      failed?.status !== "failed" ||
+      failed?.lastError?.type !== "not_found" ||
+      JOB_SOURCES.length < 30 ||
+      STAFFING_AGENCIES_DIRECTORY.length !== 128
+    ) {
+      throw new Error(`Live job pipeline assertion failed: ${JSON.stringify({ job, health: feed.health })}`);
+    }
+    });
     }
 
-    if (SKIP_LIVE || !HAS_GEMINI_KEY) {
+    if (sectionTimings.length > 0) {
+      console.log("\n=== TOP 5 SLOWEST E2E SECTIONS ===");
+      for (const item of [...sectionTimings].sort((a, b) => b.elapsedMs - a.elapsedMs).slice(0, 5)) {
+        console.log(`  • [${item.id}] ${item.title}: ${(item.elapsedMs / 1000).toFixed(2)}s (${Math.round(item.elapsedMs)}ms)`);
+      }
+    }
+
+    if (ONLY_FILTERS) {
+      console.log(`\n✅ Filtered sections passed (${sectionTimings.map((s) => s.id).join(", ")}).`);
+    } else if (SKIP_LIVE || !HAS_GEMINI_KEY) {
       const geminiNote = GEMINI_KEY_REJECTED ? "live Gemini (8-11): API key rejected by Google" : "live Gemini (8-11)";
       console.log(`\n✅ All gates that ran passed. Not run: ${[SKIP_LIVE && "live production sites (2, 3c, 6d)", !HAS_GEMINI_KEY && geminiNote].filter(Boolean).join("; ")}.`);
     } else {

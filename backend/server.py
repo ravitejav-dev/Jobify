@@ -11,7 +11,7 @@ from __future__ import annotations  # keeps `str | None` hints working on Python
 import base64
 import email
 import email.utils
-import html as html_lib
+import http.client
 import imaplib
 import json
 import os
@@ -25,10 +25,60 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+SANDBOX_CANDIDATE_EMAIL = "candidate@example.com"
+
+
+def load_local_candidate_email() -> str:
+    """Read the candidate email from gitignored local files, in the extension's priority order."""
+    shared = Path(__file__).resolve().parent.parent / "extension" / "shared"
+    for filename, read_email in (
+        ("local_secrets.json", lambda data: data.get("portalEmail")),
+        ("local_evidence.json", lambda data: (data.get("identity") or {}).get("email")),
+    ):
+        try:
+            value = str(read_email(json.loads((shared / filename).read_text(encoding="utf-8"))) or "").strip()
+        except (OSError, ValueError, AttributeError):
+            continue
+        if value:
+            return value
+    return SANDBOX_CANDIDATE_EMAIL
+
+
+LOCAL_CANDIDATE_EMAIL = load_local_candidate_email()
+SAMPLE_IDENTITY = {"fullName": "Jordan Example", "firstName": "Jordan", "lastName": "Example", "postalCode": "62701"}
+
+
+def load_local_identity() -> dict:
+    """Read the private profile's personal block, falling back to the fictional sample."""
+    path = Path(__file__).resolve().parent.parent / "extension" / "shared" / "local_profile.json"
+    try:
+        personal = (json.loads(path.read_text(encoding="utf-8")).get("profile") or {}).get("personal") or {}
+    except (OSError, ValueError, AttributeError):
+        personal = {}
+    identity = {key: str(personal.get(key) or SAMPLE_IDENTITY[key]) for key in SAMPLE_IDENTITY}
+    first = re.sub(r"[^A-Za-z0-9]+", "", identity["firstName"])
+    last = re.sub(r"[^A-Za-z0-9]+", "", identity["lastName"]).lower()
+    identity["filePrefix"] = f"{first}_{last}" if first and last else "Candidate"
+    return identity
+
+
+LOCAL_IDENTITY = load_local_identity()
+
+
+def personalize_sandbox_html(html: str) -> str:
+    """Sandbox pages ship with the fictional sample identity; show the local user's own values instead."""
+    for sample, real in (
+        (SANDBOX_CANDIDATE_EMAIL, LOCAL_CANDIDATE_EMAIL),
+        ("Jordan Example", LOCAL_IDENTITY["fullName"]),
+        ("Jordan_example_", f"{LOCAL_IDENTITY['filePrefix']}_"),
+        ('"Jordan"', f'"{LOCAL_IDENTITY["firstName"]}"'),
+        ('"Example"', f'"{LOCAL_IDENTITY["lastName"]}"'),
+    ):
+        html = html.replace(sample, real)
+    return html
 PORT = int(os.environ.get("JOBIFY_PORT", "18765"))
 MAX_POST_BYTES = 8 * 1024 * 1024  # resumes/profiles are a few hundred KB at most
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
@@ -100,7 +150,7 @@ METRIC_BOLD_PATTERN = re.compile(
     r"|2,000\+?\s+(?:ingestion\s+and\s+extraction\s+|ingestion\s+|data\s+)?batches"
     r"|460\+?\s+(?:evaluation\s+|production\s+|multi-stage\s+deduplication\s+)?workflows"
     r"|19\s+(?:custom\s+)?(?:React\s+and\s+TypeScript\s+|TypeScript\s+and\s+React\s+)?(?:Side-by-Side\s+(?:\(SxS\)\s+)?)?(?:evaluation\s+|multi-model\s+evaluation\s+|rating\s+)?(?:plugins|applications|interfaces)"
-    r"|~?60%"
+    r"|about\s+60%"
     r"|70%"
     r"|40\+?\s+edge\s+cases"
     r"|60\+?\s+FPS"
@@ -112,7 +162,7 @@ METRIC_BOLD_PATTERN = re.compile(
     r"|40%"
     r"|8\+?\s+(?:engineering\s+)?teams"
     r"|30\+?\s+(?:modular\s+|schema\s+and\s+API\s+contract\s+verification\s+)?plugins"
-    r"|3\.5\+?\s+years"
+    r"|about\s+3\s+years"
     r")",
     re.IGNORECASE,
 )
@@ -134,15 +184,27 @@ def tex_escape_with_bold_metrics(text: str) -> str:
     return "".join(parts)
 
 
+def _bullet_text(b) -> str:
+    if isinstance(b, dict):
+        return str(b.get("text") or "")
+    return str(b or "")
+
+
 def build_resume_latex(tailored: dict, profile: dict) -> str:
-    p = profile.get("personal", {})
-    name = tex_escape(p.get("fullName", "Raviteja Velanati"))
+    personal = profile.get("personal") or {}
+    identity = tailored.get("identity") or {}
+    p = {**personal, **identity}
+    name = tex_escape(p.get("fullName") or "")
     target_title = tex_escape((tailored.get("targetJobTitle") or "").strip())
-    city_state = tex_escape(f"{p.get('city', 'Newark')}, {p.get('stateCode', 'CA')}")
-    mail = tex_escape(p.get("email", "ravitejavelanati11@gmail.com"))
-    phone = tex_escape(p.get("phone", "(774) 810-8481"))
-    li = tex_escape(re.sub(r"^https?://(www\.)?", "", p.get("linkedin", "linkedin.com/in/raviteja-velanati")).rstrip("/"))
-    gh = tex_escape(re.sub(r"^https?://(www\.)?", "", p.get("github", "github.com/ravitejav-dev")).rstrip("/"))
+    city_state_raw = p.get("location") or ", ".join([x for x in [p.get("city", ""), p.get("stateCode", "")] if x])
+    li_raw = re.sub(r"^https?://(www\.)?", "", p.get("linkedin") or "").rstrip("/")
+    gh_raw = re.sub(r"^https?://(www\.)?", "", p.get("github") or "").rstrip("/")
+    contact_parts = [
+        tex_escape(x)
+        for x in [city_state_raw, p.get("phone") or "", p.get("email") or "", li_raw, gh_raw]
+        if x
+    ]
+    contact_tex = " $|$ ".join(contact_parts)
     summary = tex_escape_with_bold_metrics(
         tailored.get("summary") or profile.get("summaryShort") or profile.get("summary", "")
     )
@@ -161,14 +223,33 @@ def build_resume_latex(tailored: dict, profile: dict) -> str:
         title = tex_escape(exp.get("title", ""))
         loc = tex_escape(exp.get("location", ""))
         period = tex_escape(exp.get("period", ""))
-        bullets = "\n".join([rf"  \item {tex_escape_with_bold_metrics(b)}" for b in (exp.get("bullets") or [])])
+        sub_projects = exp.get("subProjects") or []
+        if sub_projects:
+            sp_blocks = []
+            for sp in sub_projects:
+                sp_name = tex_escape(sp.get("name", ""))
+                sp_period = tex_escape(sp.get("period", ""))
+                sp_bullets = "\n".join(
+                    [rf"  \item {tex_escape_with_bold_metrics(_bullet_text(b))}" for b in (sp.get("bullets") or [])]
+                )
+                sp_blocks.append(
+                    rf"\noindent\textit{{Project: {sp_name}}} \hfill {{\footnotesize {sp_period}}}\par"
+                    "\n"
+                    r"\begin{itemize}"
+                    "\n"
+                    f"{sp_bullets}\n"
+                    r"\end{itemize}"
+                )
+            body_inner = "\n".join(sp_blocks)
+        else:
+            bullets = "\n".join(
+                [rf"  \item {tex_escape_with_bold_metrics(_bullet_text(b))}" for b in (exp.get("bullets") or [])]
+            )
+            body_inner = r"\begin{itemize}" + "\n" + f"{bullets}\n" + r"\end{itemize}"
         exp_blocks.append(
             rf"\noindent\textbf{{{comp}}} --- \textbf{{{title}}} \hfill {{\footnotesize {loc} $|$ {period}}}\par"
             "\n"
-            r"\begin{itemize}"
-            "\n"
-            f"{bullets}\n"
-            r"\end{itemize}"
+            f"{body_inner}"
         )
     exp_tex = "\n\\vspace{1.8pt}\n".join(exp_blocks)
 
@@ -178,7 +259,9 @@ def build_resume_latex(tailored: dict, profile: dict) -> str:
         pname = tex_escape(pr.get("name", ""))
         pstack = tex_escape(pr.get("stack", ""))
         stack_suffix = rf" {{\footnotesize ({pstack})}}" if pstack else ""
-        pbullets = "\n".join([rf"  \item {tex_escape_with_bold_metrics(b)}" for b in (pr.get("bullets") or [])])
+        pbullets = "\n".join(
+            [rf"  \item {tex_escape_with_bold_metrics(_bullet_text(b))}" for b in (pr.get("bullets") or [])]
+        )
         proj_blocks.append(
             rf"\noindent\textbf{{{pname}}}{stack_suffix}\par"
             "\n"
@@ -190,23 +273,22 @@ def build_resume_latex(tailored: dict, profile: dict) -> str:
     proj_tex = "\n\\vspace{1.4pt}\n".join(proj_blocks)
 
     edu_lines = []
-    for ed in profile.get("education", []):
+    for ed in tailored.get("education") or profile.get("education", []):
         sch = tex_escape(ed.get("school", ""))
-        deg = tex_escape(ed.get("degreeShort") or ed.get("degree", ""))
-        fos = tex_escape(ed.get("fieldOfStudy", "Computer Science"))
-        gpa = tex_escape(f"{ed.get('gpa', '')}/{ed.get('gpaScale', '4.0')}")
-        yrs = tex_escape(f"{ed.get('startYear', '')} -- {ed.get('endYear', '')}")
-        edu_lines.append(rf"\noindent\textbf{{{sch}}} --- {deg}, {fos} (GPA {gpa}) \hfill {{\footnotesize {yrs}}}\par")
+        deg = tex_escape(ed.get("degree") or ed.get("degreeShort", ""))
+        fos = tex_escape(ed.get("fieldOfStudy", ""))
+        deg_str = f"{deg}, {fos}" if fos and fos not in deg else deg
+        gpa_val = ed.get("gpa", "")
+        gpa_str = f" (GPA {tex_escape(str(gpa_val))})" if gpa_val else ""
+        yrs = tex_escape(ed.get("period") or f"{ed.get('startYear', '')} -- {ed.get('endYear', '')}")
+        edu_lines.append(rf"\noindent\textbf{{{sch}}} --- {deg_str}{gpa_str} \hfill {{\footnotesize {yrs}}}\par")
     edu_tex = "\n".join(edu_lines)
 
-    certs_raw = [
-        "Google Gemini for Developers",
-        "Microsoft Azure AI Essentials",
-        "Pair Programming with AI",
-        "Walmart USA -- Advanced Software Engineering",
-        "Datacom -- Software Development",
-    ]
-    certs_tex = r" $\bullet$ ".join(certs_raw)
+    certs_raw = tailored.get("certifications") or profile.get("certifications") or []
+    certs_tex = r" $\bullet$ ".join([tex_escape(c) for c in certs_raw if c])
+    certs_section = (
+        "\n\\secHdr{Certifications}\n" + rf"{{\footnotesize {certs_tex}}}\par" if certs_tex else ""
+    )
 
     title_line_tex = rf"{{\normalsize \textbf{{{target_title}}}}} \\[1.5pt]" + "\n  " if target_title else ""
 
@@ -229,7 +311,7 @@ def build_resume_latex(tailored: dict, profile: dict) -> str:
 \fontsize{{8.45pt}}{{9.95pt}}\selectfont
 \begin{{center}}
   {{\Large \textbf{{{name}}}}} \\[1.5pt]
-  {title_line_tex}{{\footnotesize {city_state} $|$ {mail} $|$ {phone} $|$ {li} $|$ {gh}}}
+  {title_line_tex}{{\footnotesize {contact_tex}}}
 \end{{center}}
 \vspace{{-6.5pt}}
 
@@ -246,20 +328,16 @@ def build_resume_latex(tailored: dict, profile: dict) -> str:
 {proj_tex}
 
 \secHdr{{Education}}
-{edu_tex}
-
-\secHdr{{Certifications}}
-{{\footnotesize {certs_tex}}}\par
+{edu_tex}{certs_section}
 \end{{document}}
 """
 
 
 def build_cover_letter_latex(cl_text: str, meta: dict, profile: dict) -> str:
-    p = profile.get("personal", {})
-    name = tex_escape(p.get("fullName", "Raviteja Velanati"))
-    contact = tex_escape(
-        f"{p.get('city', 'Newark')}, {p.get('stateCode', 'CA')} | {p.get('email', '')} | {p.get('phone', '')}"
-    )
+    p = profile.get("personal") or {}
+    name = tex_escape(p.get("fullName") or "")
+    city_state = p.get("location") or ", ".join([x for x in [p.get("city", ""), p.get("stateCode", "")] if x])
+    contact = tex_escape(" | ".join([x for x in [city_state, p.get("email") or "", p.get("phone") or ""] if x]))
     paras = [tex_escape(pr.strip()) for pr in re.split(r"\n\s*\n", cl_text or "") if pr.strip()]
     body_tex = "\n\n\\vspace{8pt}\n".join(paras)
     return rf"""\documentclass[11pt,letterpaper]{{article}}
@@ -308,7 +386,7 @@ def extract_otp_from_email_text(subj: str, body_text: str) -> str | None:
     )
     if gh_match:
         cand = gh_match.group(1)
-        if re.search(r"\d", cand) and cand not in {"94560"}:
+        if re.search(r"\d", cand) and cand != LOCAL_IDENTITY["postalCode"]:
             return cand
 
     # 2. Contextual 6-8 digit numeric code near verification keywords
@@ -448,7 +526,8 @@ GREENHOUSE_HTML = """<!DOCTYPE html>
     <div class="meta location" data-jobify-location>San Francisco, CA • Hybrid ($210,000 - $285,000)</div>
     <div id="content" data-jobify-jd>
       <p>We are seeking an AI Platform &amp; Evaluation Engineer to build autonomous agent evaluation sandboxes, large-scale synthetic user simulation pipelines, adversarial safety &amp; red-teaming suites, and real-time observability dashboards.</p>
-      <p><strong>Key Qualifications:</strong> Python, TypeScript, React, LangGraph or multi-agent frameworks, Docker, Kubernetes, GCP or AWS, BigQuery, PyTorch, Playwright browser automation, RAG, Vector Databases, OpenTelemetry, and CI/CD.</p>
+      <p><strong>Key Qualifications:</strong> Python, TypeScript, React, LangGraph or multi-agent frameworks, Docker, Kubernetes, PyTorch, Playwright browser automation, RAG, OpenTelemetry, and CI/CD.</p>
+      <p><strong>Nice to have:</strong> GCP, BigQuery, AWS, Vector Databases.</p>
     </div>
   </div>
 
@@ -628,6 +707,13 @@ LEVER_HTML = """<!DOCTYPE html>
     <div id="lv-done" style="display:none;margin-top:12px;color:#15803d;font-weight:700;">✅ Lever Application Submitted!</div>
   </form>
   <script>
+    if (location.search.includes("ineligible=1")) {
+      const jdBox = document.querySelector(".section-wrapper.section");
+      if (jdBox) {
+        jdBox.textContent =
+          "Required: at least 8 years of experience with Rust, Terraform, PySpark, MLflow, BigQuery, and Cobol. Active Top Secret TS/SCI clearance required.";
+      }
+    }
     document.getElementById("lever-form").addEventListener("submit", (e) => {
       e.preventDefault();
       document.getElementById("lv-done").style.display = "block";
@@ -666,7 +752,8 @@ AUTO_APPLY_SANDBOX_HTML = """<!DOCTYPE html>
     <div class="location" data-jobify-location>San Francisco, CA • Hybrid</div>
     <div id="content" data-jobify-jd style="margin-top:12px;line-height:1.55;color:#334155;">
       <p>We are hiring an AI Evaluation &amp; Autonomous Agents Engineer to build end-to-end browser-agent benchmarks, synthetic user state evaluation pipelines, adversarial red-teaming suites, and real-time OpenTelemetry reliability dashboards.</p>
-      <p><strong>Tech Stack:</strong> Python, TypeScript, React, LangGraph, Playwright, Docker, Kubernetes, GCP, BigQuery, PyTorch, RAG, and Vector Databases.</p>
+      <p><strong>Tech Stack:</strong> Python, TypeScript, React, LangGraph, Playwright, Docker, Kubernetes, PyTorch, RAG, and OpenTelemetry.</p>
+      <p><strong>Nice to have:</strong> GCP, BigQuery, Vector Databases.</p>
       <p><strong>Compensation:</strong> Base salary range for this role is $150,000 - $180,000 USD annually plus equity.</p>
       <p><strong>Application Note:</strong> Please attach a tailored cover letter describing your evaluation platform work along with your resume.</p>
     </div>
@@ -702,7 +789,7 @@ AUTO_APPLY_SANDBOX_HTML = """<!DOCTYPE html>
   <!-- Stage 3: 6-Digit Email OTP Challenge -->
   <div class="card" id="stage-otp" style="display:none;">
     <h2>Verify Your Email Address</h2>
-    <p style="font-size:13.5px;color:#475569;">We sent a 6-digit verification code to <strong>ravitejavelanati11@gmail.com</strong>. Enter the code below to continue.</p>
+    <p style="font-size:13.5px;color:#475569;">We sent a 6-digit verification code to <strong>candidate@example.com</strong>. Enter the code below to continue.</p>
     <div id="otp-err" class="err-box" role="alert">Invalid verification code.</div>
     <div class="otp-row">
       <input type="text" maxlength="1" class="otp-box" data-otp-idx="0" />
@@ -1387,7 +1474,7 @@ TRICKY_SUBMIT_SANDBOX_HTML = """<!DOCTYPE html>
     <h1 data-jobify-title>Senior Autonomous Agents &amp; Search Evaluation Engineer</h1>
     <div data-jobify-location style="color:#475569;font-size:14px;">San Francisco, CA • Hybrid ($200,000 - $265,000)</div>
     <div data-jobify-jd style="margin-top:10px;line-height:1.55;color:#334155;">
-      Architect real-time web retrieval agents, browser execution sandboxes, LLM evaluation harnesses, and distributed Python/TypeScript/React inference services on Kubernetes and AWS/GCP.
+      Architect real-time web retrieval agents, browser execution sandboxes, LLM evaluation harnesses, and distributed Python/TypeScript/React inference services on Kubernetes. Nice to have: AWS, GCP.
     </div>
   </div>
 
@@ -1576,9 +1663,9 @@ AI_ERROR_HEAL_SANDBOX_HTML = """<!DOCTYPE html>
     <h1>Staff AI Platform Engineer</h1>
     <div class="location" style="color:#64748b;margin-bottom:10px;">San Francisco, CA</div>
     <p>
-      Mistral AI is hiring a Staff AI Platform Engineer to architect distributed LLM serving, automated evaluation pipelines,
-      high-throughput Python &amp; FastAPI microservices, Kubernetes GPU orchestration, and production telemetry on GCP and AWS.
-      Compensation Range: $180,000 - $210,000 USD base salary plus equity.
+      Mistral AI is hiring an AI Platform Engineer to architect distributed LLM serving, automated evaluation pipelines,
+      high-throughput Python &amp; FastAPI microservices, Kubernetes GPU orchestration, and production telemetry.
+      Nice to have: GCP, AWS. Compensation Range: $180,000 - $210,000 USD base salary plus equity.
     </p>
   </div>
 
@@ -1600,12 +1687,12 @@ AI_ERROR_HEAL_SANDBOX_HTML = """<!DOCTYPE html>
       <input id="mh_resume" type="file" accept=".pdf" required />
     </div>
 
-    <!-- Trap 1: Rejects formatted phone (774) 810-8481 with pure CSS-in-JS red text (NO .error class, NO aria-invalid!) -->
+    <!-- Trap 1: Rejects a formatted phone number with pure CSS-in-JS red text (NO .error class, NO aria-invalid!) -->
     <div class="field-box">
       <label for="mh_phone">Mobile Phone *</label>
       <input id="mh_phone" type="tel" required />
       <p id="mh_phone_err" style="display:none;color:rgb(220, 38, 38);font-size:12px;margin:5px 0 0;">
-        Phone number must be 10 digits only with no spaces, parentheses, or dashes (e.g. 7748108481)
+        Phone number must be 10 digits only with no spaces, parentheses, or dashes (e.g. 5550100100)
       </p>
     </div>
 
@@ -1776,9 +1863,9 @@ GOOGLE_OAUTH_POPUP_HTML = """<!DOCTYPE html>
       <h1>Choose an account</h1>
       <div class="sub">to continue to <strong>Microsoft Careers</strong></div>
 
-      <div role="link" tabindex="0" class="acct-tile" data-identifier="ravitejavelanati11@gmail.com" data-email="ravitejavelanati11@gmail.com" id="google-tile-ravi">
-        <span class="acct-name">Raviteja Velanati</span>
-        <span class="acct-email">ravitejavelanati11@gmail.com</span>
+      <div role="link" tabindex="0" class="acct-tile" data-identifier="candidate@example.com" data-email="candidate@example.com" id="google-tile-ravi">
+        <span class="acct-name">Jordan Example</span>
+        <span class="acct-email">candidate@example.com</span>
       </div>
 
       <div role="link" tabindex="0" class="acct-tile" data-identifier="other_account" id="google-tile-other">
@@ -1789,7 +1876,7 @@ GOOGLE_OAUTH_POPUP_HTML = """<!DOCTYPE html>
     <!-- STEP 2: GOOGLE OAUTH CONSENT / CONTINUE -->
     <div id="oauth-step-consent" style="display:none;">
       <h1>Sign in to Microsoft Careers</h1>
-      <div class="sub">Google will share your name and email address (<strong>ravitejavelanati11@gmail.com</strong>) with Microsoft Careers.</div>
+      <div class="sub">Google will share your name and email address (<strong>candidate@example.com</strong>) with Microsoft Careers.</div>
       <div class="btn-row">
         <button type="button" class="btn" id="oauth-consent-cancel">Cancel</button>
         <button type="button" class="btn btn-primary" id="oauth-consent-continue">Continue</button>
@@ -1800,7 +1887,7 @@ GOOGLE_OAUTH_POPUP_HTML = """<!DOCTYPE html>
   <script>
     let chosenEmail = "";
     document.getElementById("google-tile-ravi").addEventListener("click", () => {
-      chosenEmail = "ravitejavelanati11@gmail.com";
+      chosenEmail = "candidate@example.com";
       document.getElementById("oauth-step-chooser").style.display = "none";
       document.getElementById("oauth-step-consent").style.display = "block";
     });
@@ -1808,8 +1895,8 @@ GOOGLE_OAUTH_POPUP_HTML = """<!DOCTYPE html>
     document.getElementById("oauth-consent-continue").addEventListener("click", () => {
       const payload = {
         type: "MS_GOOGLE_OAUTH_SUCCESS",
-        email: chosenEmail || "ravitejavelanati11@gmail.com",
-        name: "Raviteja Velanati",
+        email: chosenEmail || "candidate@example.com",
+        name: "Jordan Example",
         timestamp: Date.now()
       };
       try {
@@ -1891,7 +1978,7 @@ MICROSOFT_SSO_SANDBOX_HTML = """<!DOCTYPE html>
     <div class="card" id="ms-stage-privacy" style="display:none;">
       <h2 style="margin-top:0;">Microsoft Careers Data Privacy Statement</h2>
       <p style="font-size:13.5px; color:#323130; line-height:1.5;">
-        Signed in with Google as <strong id="ms-authed-user-badge">ravitejavelanati11@gmail.com</strong>. Before starting your application, please review and accept the Microsoft Candidate Privacy Statement.
+        Signed in with Google as <strong id="ms-authed-user-badge">candidate@example.com</strong>. Before starting your application, please review and accept the Microsoft Candidate Privacy Statement.
       </p>
       <div class="row" style="display:flex; align-items:center; gap:8px; margin:16px 0;">
         <input type="checkbox" id="ms-privacy-cb" required />
@@ -1965,7 +2052,7 @@ MICROSOFT_SSO_SANDBOX_HTML = """<!DOCTYPE html>
 
     function onGoogleOAuthSuccess(email) {
       if (window.__MS_SSO_AUDIT__.oauthCompletedEmail) return;
-      window.__MS_SSO_AUDIT__.oauthCompletedEmail = email || "ravitejavelanati11@gmail.com";
+      window.__MS_SSO_AUDIT__.oauthCompletedEmail = email || "candidate@example.com";
       document.getElementById("ms-sso-modal").style.display = "none";
       document.getElementById("ms-stage-job").style.display = "none";
       document.getElementById("ms-authed-user-badge").textContent = window.__MS_SSO_AUDIT__.oauthCompletedEmail;
@@ -2048,15 +2135,7 @@ MICROSOFT_SSO_SANDBOX_HTML = """<!DOCTYPE html>
 </html>
 """
 
-LIVE_JOBS_CACHE = {
-    "timestamp": 0.0,
-    "jobs": [],
-    "livePulledOnce": False,
-    "liveFetchedCount": 0,
-    "sourcesBreakdown": {},
-    "refreshSeq": 0,
-    "lastRefreshedIso": "",
-}
+LIVE_JOBS_CACHE = {"timestamp": 0.0, "jobs": []}
 
 CANDIDATE_CORE_SKILLS = [
     "Python",
@@ -2088,97 +2167,6 @@ try:
         STAFFING_AGENCIES_DIRECTORY = json.load(_f)
 except Exception:
     STAFFING_AGENCIES_DIRECTORY = []
-
-_BG_REFRESH_LOCK = threading.Lock()
-_BG_REFRESH_RUNNING = False
-_BG_REFRESH_DONE_EVENT = threading.Event()
-_BG_REFRESH_DONE_EVENT.set()
-_LIVE_REFRESH_SEQ = 0
-
-_NON_US_LOC_RE = re.compile(
-    r"\b(china|shanghai|beijing|shenzhen|hong kong|india|bengaluru|bangalore|hyderabad|pune|noida|gurugram|gurgaon|chennai|mumbai|"
-    r"romania|bucharest|cluj|poland|warsaw|krakow|wroclaw|israel|tel aviv|ra'anana|herzliya|colombia|bogota|medellin|"
-    r"mexico|mexico city|guadalajara|monterrey|brazil|sao paulo|argentina|buenos aires|chile|santiago|peru|lima|"
-    r"canada|toronto|vancouver|montreal|ottawa|calgary|waterloo|united kingdom|\buk\b|london|cambridge,\s*uk|manchester|edinburgh|"
-    r"ireland|dublin|cork|germany|berlin|munich|frankfurt|france|paris|spain|madrid|barcelona|netherlands|amsterdam|"
-    r"switzerland|zurich|sweden|stockholm|denmark|copenhagen|norway|oslo|finland|helsinki|austria|vienna|belgium|brussels|"
-    r"italy|milan|rome|portugal|lisbon|czech|prague|serbia|belgrade|armenia|yerevan|ukraine|kyiv|bulgaria|sofia|"
-    r"singapore|japan|tokyo|australia|sydney|melbourne|new zealand|auckland|taiwan|taipei|korea|seoul|"
-    r"costa rica|philippines|manila|vietnam|malaysia|indonesia|thailand|united arab emirates|dubai|saudi arabia|egypt|cairo|south africa)\b",
-    re.I,
-)
-
-_US_OR_REMOTE_LOC_RE = re.compile(
-    r"\b(united states|\bus\b|\busa\b|remote|anywhere|north america|san francisco|bay area|new york|\bnyc\b|brooklyn|manhattan|"
-    r"seattle|bellevue|redmond|kirkland|boston|cambridge|austin|dallas|plano|houston|mountain view|palo alto|sunnyvale|"
-    r"santa clara|san jose|menlo park|cupertino|san mateo|redwood city|foster city|los angeles|santa monica|irvine|san diego|"
-    r"chicago|atlanta|denver|boulder|washington,\s*d\.?c\.?|mclean|arlington|reston|herndon|philadelphia|pittsburgh|"
-    r"raleigh|durham|charlotte|miami|tampa|phoenix|tempe|salt lake|minneapolis|detroit|columbus|"
-    r"california|texas|washington|massachusetts|virginia|illinois|colorado|georgia|new jersey|pennsylvania|florida|north carolina)\b"
-    r"|,\s*(?:CA|WA|NY|MA|TX|IL|CO|GA|VA|NJ|PA|NC|FL|AZ|MD|OR|UT|MN|OH|MI|DC)\b",
-    re.I,
-)
-
-_NON_ENG_TITLE_RE = re.compile(
-    r"\b(product manager|program manager|project manager|chief of staff|recruiter|recruiting|talent acquisition|"
-    r"account executive|account manager|sales|business development|marketing|communications|public relations|"
-    r"legal|counsel|attorney|paralegal|finance|accountant|accounting|tax|audit|payroll|people partner|human resources|"
-    r"hrbp|customer success manager|escalation manager|ux designer|product designer|brand designer|graphic designer|"
-    r"copywriter|executive assistant|administrative|workplace|facilities|physical security|nurse|clinical)\b",
-    re.I,
-)
-
-_ENG_ROLE_RE = re.compile(
-    r"\b(software|engineer|developer|machine learning|agentic|full[- ]?stack|backend|front[- ]?end|"
-    r"devops|sre|site reliability|forward deployed|mlops|ai engineer|ml engineer|data scientist|research scientist|applied scientist|solutions architect)\b",
-    re.I,
-)
-
-
-def _is_us_or_remote_location(loc: str) -> bool:
-    s = str(loc or "").strip()
-    if not s:
-        return True
-    if _NON_US_LOC_RE.search(s):
-        # Allow multi-location strings only if they also explicitly include US / United States
-        if not re.search(r"\b(united states|\busa\b|san francisco|new york|seattle|austin|santa clara|sunnyvale|mountain view|palo alto|boston)\b", s, re.I):
-            return False
-    return bool(_US_OR_REMOTE_LOC_RE.search(s))
-
-
-def _is_eng_title(title: str) -> bool:
-    t = str(title or "").strip()
-    if not t or _NON_ENG_TITLE_RE.search(t):
-        return False
-    return bool(_ENG_ROLE_RE.search(t))
-
-
-def _iso_to_hours_ago(raw_ts: str, fallback: float = 4.0) -> float:
-    s = str(raw_ts or "").strip()
-    if not s:
-        return fallback
-    try:
-        norm = s.replace("Z", "+00:00")
-        dt = datetime.fromisoformat(norm)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        diff_h = (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0
-        if diff_h >= 0:
-            return round(max(0.4, min(168.0, diff_h)), 1)
-    except Exception:
-        pass
-    try:
-        from email.utils import parsedate_to_datetime
-        dt2 = parsedate_to_datetime(s)
-        if dt2 is not None:
-            if dt2.tzinfo is None:
-                dt2 = dt2.replace(tzinfo=timezone.utc)
-            diff_h = (datetime.now(timezone.utc) - dt2).total_seconds() / 3600.0
-            if diff_h >= 0:
-                return round(max(0.4, min(168.0, diff_h)), 1)
-    except Exception:
-        pass
-    return fallback
 
 
 
@@ -2330,7 +2318,7 @@ def _score_and_classify_job(
         "compensation": compensation,
         "isStaffingAgency": bool(is_staffing_agency),
         "earlyApplicant": posted_hours_ago <= 24,
-        "resumeFileName": f"Raviteja_velanati_{safe_comp}.pdf",
+        "resumeFileName": f"{LOCAL_IDENTITY['filePrefix']}_{safe_comp}.pdf",
         "insiderConnections": [
             {
                 "role": f"Engineering Manager, {archetype.split('&')[0].strip()}",
@@ -2339,10 +2327,10 @@ def _score_and_classify_job(
                 "hook": "Direct team alignment on autonomous agent evaluation & LLM infrastructure",
             },
             {
-                "role": "Senior Software Engineer (Clark Univ. CS Alum)",
+                "role": "Senior Software Engineer (alumni connection)",
                 "company": company,
                 "badge": "Alumni Connection",
-                "hook": "Shared M.S. CS Clark University background & production Python/TypeScript stack",
+                "hook": "Shared school background and a similar technical stack",
             },
             {
                 "role": "Staff Technical Recruiter, AI & Core Eng",
@@ -2353,7 +2341,6 @@ def _score_and_classify_job(
         ],
         "matchedKeywords": matched[:7],
         "missingKeywords": missing,
-        "isLivePosting": bool(badge and str(badge).startswith("Live ")) or not url.startswith("http://127.0.0.1"),
         "badge": badge or ("Live ATS Feed" if not url.startswith("http://127.0.0.1") else "Interactive E2E Portal"),
         "description": description[:1200],
     }
@@ -2441,47 +2428,9 @@ def _build_seeded_multi_platform_jobs() -> list:
             work_mode="Hybrid",
             compensation="$180K - $210K",
         ),
-        _score_and_classify_job(
-            title="Staff Agentic Systems & Evaluation Engineer",
-            company="xAI",
-            location="Palo Alto, CA • Hybrid ($195K - $255K)",
-            ats="Greenhouse",
-            url=f"http://127.0.0.1:{PORT}/sandbox/human-assist",
-            description=(
-                "xAI is hiring a Staff Agentic Systems & Evaluation Engineer to build Grok multi-agent browser harnesses, "
-                "synthetic evaluation pipelines, Python/FastAPI distributed inference, and React/TypeScript developer telemetry."
-            ),
-            badge="Human-Assist Handoff Ready",
-            posted_hours_ago=2.5,
-            h1b_sponsor=True,
-            sponsorship_type="H-1B Transfer & Cap Sponsor (E-Verify)",
-            role_type="Full-Time",
-            experience_range="3-4",
-            work_mode="Hybrid",
-            compensation="$195K - $255K",
-        ),
-        _score_and_classify_job(
-            title="Senior Distributed AI Infrastructure Engineer",
-            company="CoreWeave",
-            location="San Francisco, CA • Remote ($185K - $235K)",
-            ats="Lever",
-            url=f"http://127.0.0.1:{PORT}/sandbox/lever",
-            description=(
-                "CoreWeave is hiring a Senior Distributed AI Infrastructure Engineer to build GPU Kubernetes orchestration, "
-                "Python/FastAPI multi-agent inference services, TypeScript/React observability consoles, and automated evaluation suites."
-            ),
-            badge="1-Click Auto-Submit Ready",
-            posted_hours_ago=2.0,
-            h1b_sponsor=True,
-            sponsorship_type="H-1B Transfer & Cap Sponsor (E-Verify)",
-            role_type="Full-Time",
-            experience_range="3-4",
-            work_mode="Remote",
-            compensation="$185K - $235K",
-        ),
     ]
 
-    # --- Multi-Platform Curated Live Portals (Deep Job Search & Direct Portal URLs — Zero Company Profile Pages) ---
+    # --- Multi-Platform Curated Live Portals (Clean Unfiltered Root Career URLs) ---
     multi_platform_rows = [
         # WORKDAY
         ("AI Agent Runtime & Inference Engineer", "NVIDIA", "Santa Clara, CA • Hybrid", "Workday", "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite", "Architect autonomous agent runtimes, NIM inference microservices in Python & C++, LangGraph workflows, and Kubernetes GPU telemetry.", 1.2, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "2-3", "Hybrid", "$185K - $240K", False),
@@ -2492,21 +2441,21 @@ def _build_seeded_multi_platform_jobs() -> list:
         ("AI/ML Platform Engineer, Cloud Security & Agents", "Cisco", "San Jose, CA • Remote", "Workday", "https://jobs.cisco.com/jobs/SearchJobs/", "Build AI security copilots, multi-agent telemetry pipelines, Python/Go backends, and Kubernetes cloud deployments.", 26.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "3-4", "Remote", "$168K - $210K", False),
         ("Software Engineer II, GenAI Financial Assistants", "Intuit", "Mountain View, CA • Hybrid", "Workday", "https://intuit.wd1.myworkdayjobs.com/Intuit_Careers", "Engineer GenAI financial agent workflows, LLM evaluation frameworks, Python/TypeScript microservices, and AWS/Kubernetes infra.", 34.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "1-2", "Hybrid", "$158K - $195K", False),
 
-        # LINKEDIN JOBS (Strictly /jobs/search/ or /jobs/view/ — NEVER /company/)
-        ("Software Engineer III, AI Agents & Gemini Platform", "Google (via LinkedIn)", "Mountain View, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=Google%20AI%20Software%20Engineer&location=Mountain%20View%2C%20CA", "Build agentic evaluation sandboxes, synthetic data generation pipelines, high-throughput Python/TypeScript services, and GCP tooling.", 1.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "2-3", "Hybrid", "$188K - $245K", False),
-        ("Software Engineer, Applied AI & Llama Agents", "Meta (via LinkedIn)", "Menlo Park, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=Meta%20Applied%20AI%20Software%20Engineer&location=Menlo%20Park%2C%20CA", "Scale Llama agent orchestration, tool-use evaluation harnesses, PyTorch/Python services, and React internal developer tooling.", 2.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "Hybrid", "$190K - $250K", False),
-        ("Software Development Engineer II, Bedrock Agents", "Amazon Web Services (via LinkedIn)", "Seattle, WA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=AWS%20Bedrock%20AI%20Software%20Engineer&location=Seattle%2C%20WA", "Build AWS Bedrock multi-agent runtime, RAG knowledge bases, Python/TypeScript SDKs, and distributed cloud services.", 5.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "1-2", "Hybrid", "$168K - $218K", False),
-        ("AIML Software Engineer, Siri & Agentic Workflows", "Apple (via LinkedIn)", "Cupertino, CA • On-Site", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=Apple%20AIML%20Software%20Engineer&location=Cupertino%2C%20CA", "Architect on-device and cloud LLM agent evaluation, synthetic data pipelines, Python/FastAPI tooling, and full-stack dashboards.", 9.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "On-Site", "$185K - $240K", False),
-        ("Senior AI Evaluation & LLM Ops Engineer (Part-Time / Flex)", "Scale AI (via LinkedIn)", "Remote, US", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=Scale%20AI%20LLM%20Engineer&location=United%20States", "Design coding and browser-agent evaluation rubrics, Python verification scripts, and synthetic persona tasks on a flexible schedule.", 7.0, True, "STEM OPT / W2 Friendly", "Part-Time", "1-2", "Remote", "$75/hr - $110/hr", False),
-        ("Machine Learning Platform Engineer, Cortex AI", "Snowflake (via LinkedIn)", "Bellevue, WA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=Snowflake%20Machine%20Learning%20Engineer&location=Bellevue%2C%20WA", "Build Snowflake Cortex LLM functions, multi-agent SQL/RAG pipelines, Python connectors, and Kubernetes distributed compute.", 20.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "2-3", "Hybrid", "$180K - $230K", False),
-        ("Associate Software Engineer, AI & Cloud Platform", "LinkedIn Corp", "Sunnyvale, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/search/?keywords=LinkedIn%20AI%20Software%20Engineer&location=Sunnyvale%2C%20CA", "Build AI-powered recruiter & jobseeker matching pipelines, Python/Java microservices, and React/TypeScript web applications.", 28.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "0-1", "Hybrid", "$148K - $182K", False),
+        # LINKEDIN JOBS
+        ("Software Engineer III, AI Agents & Gemini Platform", "Google (via LinkedIn)", "Mountain View, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/jobs/", "Build agentic evaluation sandboxes, synthetic data generation pipelines, high-throughput Python/TypeScript services, and GCP tooling.", 1.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "2-3", "Hybrid", "$188K - $245K", False),
+        ("Software Engineer, Applied AI & Llama Agents", "Meta (via LinkedIn)", "Menlo Park, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/company/meta/jobs/", "Scale Llama agent orchestration, tool-use evaluation harnesses, PyTorch/Python services, and React internal developer tooling.", 2.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "Hybrid", "$190K - $250K", False),
+        ("Software Development Engineer II, Bedrock Agents", "Amazon Web Services (via LinkedIn)", "Seattle, WA • Hybrid", "LinkedIn", "https://www.linkedin.com/company/amazon-web-services/jobs/", "Build AWS Bedrock multi-agent runtime, RAG knowledge bases, Python/TypeScript SDKs, and distributed cloud services.", 5.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "1-2", "Hybrid", "$168K - $218K", False),
+        ("AIML Software Engineer, Siri & Agentic Workflows", "Apple (via LinkedIn)", "Cupertino, CA • On-Site", "LinkedIn", "https://www.linkedin.com/company/apple/jobs/", "Architect on-device and cloud LLM agent evaluation, synthetic data pipelines, Python/FastAPI tooling, and full-stack dashboards.", 9.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "On-Site", "$185K - $240K", False),
+        ("Senior AI Evaluation & LLM Ops Engineer (Part-Time / Flex)", "Scale AI (via LinkedIn)", "Remote, US", "LinkedIn", "https://www.linkedin.com/company/scaleai/jobs/", "Design coding and browser-agent evaluation rubrics, Python verification scripts, and synthetic persona tasks on a flexible schedule.", 7.0, True, "STEM OPT / W2 Friendly", "Part-Time", "1-2", "Remote", "$75/hr - $110/hr", False),
+        ("Machine Learning Platform Engineer, Cortex AI", "Snowflake (via LinkedIn)", "Bellevue, WA • Hybrid", "LinkedIn", "https://www.linkedin.com/company/snowflake-computing/jobs/", "Build Snowflake Cortex LLM functions, multi-agent SQL/RAG pipelines, Python connectors, and Kubernetes distributed compute.", 20.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "2-3", "Hybrid", "$180K - $230K", False),
+        ("Associate Software Engineer, AI & Cloud Platform", "LinkedIn Corp", "Sunnyvale, CA • Hybrid", "LinkedIn", "https://www.linkedin.com/company/linkedin/jobs/", "Build AI-powered recruiter & jobseeker matching pipelines, Python/Java microservices, and React/TypeScript web applications.", 28.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "0-1", "Hybrid", "$148K - $182K", False),
 
         # DICE TECH MARKETPLACE
-        ("Generative AI & LangGraph Agent Engineer (W2 / C2C / H-1B Transfer)", "Dice Featured — FinTech AI Cloud", "Remote, US", "Dice", "https://www.dice.com/jobs?q=Generative+AI+LangGraph+Engineer&countryCode=US", "Immediate opening for a Generative AI & Multi-Agent Engineer with Python, FastAPI, LangGraph, React, TypeScript, and GCP/AWS. Full H-1B Transfer & STEM OPT sponsorship.", 0.8, True, "H-1B Transfer / W2 / C2C / STEM OPT", "Contract / W2", "2-3", "Remote", "$90/hr - $115/hr W2/C2C", False),
-        ("Full-Stack Python & React AI Solutions Engineer", "Dice Direct — Enterprise Cloud Systems", "Sunnyvale, CA • Hybrid", "Dice", "https://www.dice.com/jobs?q=Full+Stack+Python+React+AI+Engineer&countryCode=US", "Build enterprise AI agent sandboxes, synthetic test data pipelines, React/TypeScript UIs, FastAPI backends, and Docker/Kubernetes deployments.", 4.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "1-2", "Hybrid", "$155K - $188K", False),
-        ("LLM Evaluation & Synthetic Data Pipeline Engineer (C2C / W2)", "Dice Featured — Frontier AI Partner", "San Francisco, CA • Remote", "Dice", "https://www.dice.com/jobs?q=LLM+Evaluation+Python+Engineer&countryCode=US", "Design multi-service synthetic data pipelines, browser agent evaluation harnesses (Playwright), and Python/TypeScript microservices. C2C, W2, and H-1B supported.", 8.0, True, "W2 / C2C / H-1B / OPT Sponsor", "C2C / Corp-to-Corp", "3-4", "Remote", "$95/hr - $125/hr C2C", False),
-        ("Part-Time AI Red-Teaming & Python Automation Engineer", "Dice Direct — AI Safety Lab", "Remote, US", "Dice", "https://www.dice.com/jobs?q=AI+Python+Automation+Engineer&countryCode=US", "20-25 hrs/week part-time role building automated Python test suites, Playwright browser agent benchmarks, and LLM evaluation prompts.", 11.0, True, "F-1 OPT / STEM OPT / W2 Friendly", "Part-Time", "1-2", "Remote", "$70/hr - $95/hr", False),
-        ("Senior Cloud & Kubernetes Platform Engineer (AI Infra)", "Dice Featured — Hyperscale Cloud", "Austin, TX • Remote", "Dice", "https://www.dice.com/jobs?q=Cloud+Kubernetes+AI+Platform+Engineer&countryCode=US", "Scale GPU/TPU Kubernetes clusters, FastAPI model gateways, Terraform IaC, and distributed observability on GCP and AWS.", 22.0, True, "H-1B Transfer & W2 / C2C Sponsor", "Contract-to-Hire", "4-6", "Remote", "$170K - $205K", False),
+        ("Generative AI & LangGraph Agent Engineer (W2 / C2C / H-1B Transfer)", "Dice Featured — FinTech AI Cloud", "Remote, US", "Dice", "https://www.dice.com/jobs", "Immediate opening for a Generative AI & Multi-Agent Engineer with Python, FastAPI, LangGraph, React, TypeScript, and GCP/AWS. Full H-1B Transfer & STEM OPT sponsorship.", 0.8, True, "H-1B Transfer / W2 / C2C / STEM OPT", "Contract / W2", "2-3", "Remote", "$90/hr - $115/hr W2/C2C", False),
+        ("Full-Stack Python & React AI Solutions Engineer", "Dice Direct — Enterprise Cloud Systems", "Sunnyvale, CA • Hybrid", "Dice", "https://www.dice.com/jobs#enterprise-ai", "Build enterprise AI agent sandboxes, synthetic test data pipelines, React/TypeScript UIs, FastAPI backends, and Docker/Kubernetes deployments.", 4.0, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "1-2", "Hybrid", "$155K - $188K", False),
+        ("LLM Evaluation & Synthetic Data Pipeline Engineer (C2C / W2)", "Dice Featured — Frontier AI Partner", "San Francisco, CA • Remote", "Dice", "https://www.dice.com/jobs#llm-eval", "Design multi-service synthetic data pipelines, browser agent evaluation harnesses (Playwright), and Python/TypeScript microservices. C2C, W2, and H-1B supported.", 8.0, True, "W2 / C2C / H-1B / OPT Sponsor", "C2C / Corp-to-Corp", "3-4", "Remote", "$95/hr - $125/hr C2C", False),
+        ("Part-Time AI Red-Teaming & Python Automation Engineer", "Dice Direct — AI Safety Lab", "Remote, US", "Dice", "https://www.dice.com/jobs#parttime-ai", "20-25 hrs/week part-time role building automated Python test suites, Playwright browser agent benchmarks, and LLM evaluation prompts.", 11.0, True, "F-1 OPT / STEM OPT / W2 Friendly", "Part-Time", "1-2", "Remote", "$70/hr - $95/hr", False),
+        ("Senior Cloud & Kubernetes Platform Engineer (AI Infra)", "Dice Featured — Hyperscale Cloud", "Austin, TX • Remote", "Dice", "https://www.dice.com/jobs#cloud-k8s", "Scale GPU/TPU Kubernetes clusters, FastAPI model gateways, Terraform IaC, and distributed observability on GCP and AWS.", 22.0, True, "H-1B Transfer & W2 / C2C Sponsor", "Contract-to-Hire", "4-6", "Remote", "$170K - $205K", False),
 
         # STAFFING AGENCIES FROM USER'S GOOGLE SHEET (128 Vendors)
         ("AI Solutions & Autonomous Agent Engineer (Google AI Client)", "TEKsystems (Staffing Sheet)", "Sunnyvale, CA • Hybrid", "Staffing Agency (Sheet)", "https://www.teksystems.com/en/careers", "Direct client deployment building sandboxed React/TypeScript web apps for AI agent evaluation and Python synthetic data pipelines. Full H-1B & STEM OPT E-Verify sponsorship.", 1.0, True, "W2 / C2C / H-1B / STEM OPT Sponsor", "Contract / W2", "2-3", "Hybrid", "$88/hr - $112/hr W2", True),
@@ -2526,11 +2475,11 @@ def _build_seeded_multi_platform_jobs() -> list:
         ("AI & Cloud Software Engineer (W2 / H-1B)", "Artech Information Systems (Staffing Sheet)", "Morristown, NJ • Remote", "Staffing Agency (Sheet)", "https://www.artech.com/", "Deploy production AI agent evaluation tools, Python/TypeScript backends, and GCP/AWS cloud pipelines for top tech clients.", 11.5, True, "W2 / C2C / H-1B / STEM OPT Sponsor", "Contract / W2", "2-3", "Remote", "$85/hr - $110/hr", True),
 
         # BUILTIN, WELLFOUND, INDEED, LEVER & MICROSOFT EXTERNAL
-        ("Senior AI Engineer, Copilot Studio & Multi-Agent Runtime", "Microsoft", "Redmond, WA • Hybrid", "Microsoft Careers", "https://jobs.careers.microsoft.com/global/en/search?q=AI%20Software%20Engineer", "Architect Copilot Studio autonomous agents, Python/C#/TypeScript services, evaluation harnesses, and Azure/Kubernetes runtime.", 1.5, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "Hybrid", "$182K - $238K", False),
-        ("Founding AI Agent & Evaluation Engineer", "Wellfound AI Unicorn", "San Francisco, CA • Hybrid", "Wellfound / BuiltIn", "https://wellfound.com/role/r/ai-engineer", "Build autonomous browser agents, Playwright execution sandboxes, LangGraph orchestrators, and React/TypeScript developer consoles.", 3.0, True, "H-1B Transfer & O-1 / STEM OPT", "Full-Time", "2-3", "Hybrid", "$175K - $220K + Equity", False),
-        ("Full-Stack AI Product Engineer (Python + TypeScript)", "BuiltIn SF — Series B AI Lab", "San Francisco, CA • Remote", "BuiltIn", "https://builtin.com/jobs/remote/dev-engineering", "Ship customer-facing AI agent workflows, FastAPI backends, Next.js/React interfaces, and automated LLM evaluation pipelines.", 8.0, True, "H-1B Sponsor & STEM OPT E-Verify", "Full-Time", "1-2", "Remote", "$160K - $195K", False),
+        ("Senior AI Engineer, Copilot Studio & Multi-Agent Runtime", "Microsoft", "Redmond, WA • Hybrid", "Microsoft Careers", "https://jobs.careers.microsoft.com/global/en/search", "Architect Copilot Studio autonomous agents, Python/C#/TypeScript services, evaluation harnesses, and Azure/Kubernetes runtime.", 1.5, True, "H-1B Transfer & Cap Sponsor (E-Verify)", "Full-Time", "3-4", "Hybrid", "$182K - $238K", False),
+        ("Founding AI Agent & Evaluation Engineer", "Wellfound AI Unicorn", "San Francisco, CA • Hybrid", "Wellfound / BuiltIn", "https://wellfound.com/jobs", "Build autonomous browser agents, Playwright execution sandboxes, LangGraph orchestrators, and React/TypeScript developer consoles.", 3.0, True, "H-1B Transfer & O-1 / STEM OPT", "Full-Time", "2-3", "Hybrid", "$175K - $220K + Equity", False),
+        ("Full-Stack AI Product Engineer (Python + TypeScript)", "BuiltIn SF — Series B AI Lab", "San Francisco, CA • Remote", "BuiltIn", "https://builtin.com/jobs", "Ship customer-facing AI agent workflows, FastAPI backends, Next.js/React interfaces, and automated LLM evaluation pipelines.", 8.0, True, "H-1B Sponsor & STEM OPT E-Verify", "Full-Time", "1-2", "Remote", "$160K - $195K", False),
         ("AI Infrastructure & Distributed Systems Engineer", "Palantir / Lever Partner", "Palo Alto, CA • Hybrid", "Lever", "https://jobs.lever.co/palantir", "Build mission-critical AIP agent workflows, distributed Python/TypeScript services, Kubernetes orchestration, and evaluation telemetry.", 12.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "2-3", "Hybrid", "$180K - $230K", False),
-        ("Applied AI & RAG Pipeline Engineer", "Indeed Featured Tech", "Austin, TX • Remote", "Indeed / iCIMS", "https://www.indeed.com/jobs?q=AI+Software+Engineer&l=United+States", "Design production RAG & LLM pipelines, Python FastAPI microservices, React analytics UIs, and Docker/Kubernetes deployments.", 36.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "3-4", "Remote", "$162K - $196K", False),
+        ("Applied AI & RAG Pipeline Engineer", "Indeed Featured Tech", "Austin, TX • Remote", "Indeed / iCIMS", "https://www.indeed.com/", "Design production RAG & LLM pipelines, Python FastAPI microservices, React analytics UIs, and Docker/Kubernetes deployments.", 36.0, True, "H-1B Transfer & STEM OPT E-Verify", "Full-Time", "3-4", "Remote", "$162K - $196K", False),
     ]
 
     for (
@@ -2571,822 +2520,153 @@ def _build_seeded_multi_platform_jobs() -> list:
     return jobs
 
 
-def _parse_workday_posted_hours(posted_on: str, idx: int = 0) -> float:
-    low = (posted_on or "").lower()
-    if "today" in low or "just" in low:
-        return [1.2, 2.5, 4.5, 6.5][idx % 4]
-    if "yesterday" in low:
-        return [18.0, 21.0, 24.0][idx % 3]
-    m = re.search(r"(\d+)\+?\s*day", low)
-    if m:
-        return min(168.0, float(m.group(1)) * 24.0)
-    return [3.5, 8.5, 16.0, 28.0][idx % 4]
+REPO_ROOT = Path(__file__).resolve().parent.parent
+WEB_ROOT = REPO_ROOT / "extension" / "hub"
+DEV_ROOT = REPO_ROOT / "backend" / "dev"
+SHARED_ROOT = REPO_ROOT / "extension" / "shared"
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+}
 
 
-def _tag_live_fetched(job: dict, source_label: str) -> dict:
-    job["isLiveFetched"] = True
-    job["isLivePosting"] = True
-    job["liveSource"] = source_label
-    return job
+def safe_child(root: Path, relative: str) -> Path | None:
+    target = (root / urllib.parse.unquote(relative)).resolve()
+    return target if target.is_relative_to(root.resolve()) else None
 
 
-def _fetch_workday_cxs_live(
-    company_label: str,
-    base_host: str,
-    tenant: str,
-    site: str,
-    search_text: str = "Software Engineer",
-    seq: int = 0,
-) -> list:
-    out = []
-    try:
-        api_url = f"{base_host}/wday/cxs/{tenant}/{site}/jobs"
-        payload = json.dumps({
-            "appliedFacets": {},
-            "limit": 14,
-            "offset": (seq * 4) % 12,
-            "searchText": search_text,
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            api_url,
-            data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=4.2) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            for idx, p in enumerate(data.get("jobPostings", [])):
-                title = (p.get("title") or "").strip()
-                ext_path = (p.get("externalPath") or "").strip()
-                if not title or not ext_path or not _is_eng_title(title):
-                    continue
-                loc = (p.get("locationsText") or "United States").strip()
-                if not _is_us_or_remote_location(loc):
-                    continue
-                posted_on = p.get("postedOn") or ""
-                hrs = _parse_workday_posted_hours(posted_on, idx)
-                full_url = f"{base_host}/en-US/{site}{ext_path}"
-                exp_rng = "4-6" if re.search(r"\b(staff|principal|lead)\b", title, re.I) else ("3-4" if re.search(r"\b(senior|sr\.?)\b", title, re.I) else "2-3")
-                out.append(
-                    _tag_live_fetched(
-                        _score_and_classify_job(
-                            title=title,
-                            company=company_label,
-                            location=loc,
-                            ats="Workday",
-                            url=full_url,
-                            description=f"Live Workday posting at {company_label} for {title} ({loc}). {posted_on}. Build scalable AI, cloud, Python, and TypeScript systems.",
-                            badge="Live Workday CXS API",
-                            posted_hours_ago=hrs,
-                            h1b_sponsor=True,
-                            sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                            role_type="Full-Time",
-                            experience_range=exp_rng,
-                        ),
-                        "Workday",
-                    )
-                )
-                if len(out) >= 4:
-                    break
-    except Exception:
-        pass
-    return out
+def safe_shared_asset(relative: str) -> Path | None:
+    target = safe_child(SHARED_ROOT, relative)
+    if target is None or target.name.startswith("local_") or target.suffix not in {".js", ".css"}:
+        return None
+    return target
 
 
-def _fetch_lever_live(slug: str, company_label: str, seq: int = 0) -> list:
-    out = []
-    try:
-        req = urllib.request.Request(
-            f"https://api.lever.co/v0/postings/{slug}?mode=json&limit=24",
-            headers={"User-Agent": "JobifyAggregator/3.5"},
-        )
-        with urllib.request.urlopen(req, timeout=4.2) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            if not isinstance(data, list):
-                return out
-            # Sort newest-first by Lever createdAt epoch ms
-            sorted_rows = sorted(
-                [jb for jb in data if isinstance(jb, dict)],
-                key=lambda x: -(float(x.get("createdAt") or 0.0)),
-            )
-            matched_rows = []
-            for jb in sorted_rows:
-                title = (jb.get("text") or "").strip()
-                if not _is_eng_title(title):
-                    continue
-                cats = jb.get("categories") or {}
-                loc = str(cats.get("location") or "United States").strip()
-                if not _is_us_or_remote_location(loc):
-                    continue
-                hosted_url = jb.get("hostedUrl") or jb.get("applyUrl") or ""
-                if not hosted_url:
-                    continue
-                matched_rows.append((jb, title, loc, cats.get("commitment") or "Full-Time", hosted_url))
-            start_i = (seq * 2) % max(1, min(6, len(matched_rows))) if seq > 0 and len(matched_rows) > 4 else 0
-            window = matched_rows[start_i:] + matched_rows[:start_i]
-            for idx, (jb, title, loc, commitment, hosted_url) in enumerate(window[:4]):
-                desc_plain = (jb.get("descriptionPlain") or "")[:650].strip()
-                created_ms = jb.get("createdAt")
-                if isinstance(created_ms, (int, float)) and created_ms > 0:
-                    hrs = max(0.8, min(140.0, round((time.time() * 1000 - created_ms) / 3600000.0, 1)))
-                else:
-                    hrs = [2.5, 7.0, 15.0, 28.0][idx % 4]
-                exp_rng = "4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\bsenior\b", title, re.I) else "2-3")
-                out.append(
-                    _tag_live_fetched(
-                        _score_and_classify_job(
-                            title=title,
-                            company=company_label,
-                            location=loc,
-                            ats="Lever",
-                            url=hosted_url,
-                            description=desc_plain or f"{company_label} {title} role building production AI, software, and distributed systems.",
-                            badge="Live Lever API",
-                            posted_hours_ago=hrs,
-                            h1b_sponsor=True,
-                            sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                            role_type="Part-Time" if "part" in str(commitment).lower() else "Full-Time",
-                            experience_range=exp_rng,
-                        ),
-                        "Lever",
-                    )
-                )
-    except Exception:
-        pass
-    return out
+def seed_jobs_enabled() -> bool:
+    return os.environ.get("JOBIFY_SEED_JOBS") == "1"
 
 
-def _fetch_smartrecruiters_live(company_id: str, company_label: str, seq: int = 0) -> list:
-    out = []
-    try:
-        offset = (seq * 4) % 12
-        req = urllib.request.Request(
-            f"https://api.smartrecruiters.com/v1/companies/{company_id}/postings?limit=16&offset={offset}&q=Engineer",
-            headers={"User-Agent": "JobifyAggregator/3.5"},
-        )
-        with urllib.request.urlopen(req, timeout=4.2) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            for idx, jb in enumerate(data.get("content", [])):
-                title = (jb.get("name") or "").strip()
-                if not _is_eng_title(title):
-                    continue
-                loc_obj = jb.get("location") or {}
-                city = loc_obj.get("city") or ""
-                region = loc_obj.get("region") or ""
-                country = (loc_obj.get("country") or "us").upper()
-                if country not in ("US", "USA"):
-                    continue
-                loc = ", ".join(x for x in (city, region) if x) or "United States"
-                post_id = jb.get("id") or ""
-                url = f"https://jobs.smartrecruiters.com/{company_id}/{post_id}" if post_id else f"https://careers.{company_id.lower()}.com"
-                hrs = _iso_to_hours_ago(jb.get("releasedDate") or "", [2.5, 7.5, 16.0][idx % 3])
-                out.append(
-                    _tag_live_fetched(
-                        _score_and_classify_job(
-                            title=title,
-                            company=company_label,
-                            location=loc,
-                            ats="SmartRecruiters",
-                            url=url,
-                            description=f"Live SmartRecruiters posting at {company_label} for {title} ({loc}). Stack: Python, TypeScript, Cloud, AI/ML.",
-                            badge="Live SmartRecruiters API",
-                            posted_hours_ago=hrs,
-                            h1b_sponsor=True,
-                            sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                            role_type="Full-Time",
-                            experience_range="2-3",
-                        ),
-                        "SmartRecruiters",
-                    )
-                )
-                if len(out) >= 4:
-                    break
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_single_greenhouse(slug: str, company_label: str, seq: int = 0) -> list:
-    out = []
-    try:
-        # Omit ?content=true so large boards (Anthropic 670+, Databricks 900+) respond in <0.8s instead of timing out!
-        req = urllib.request.Request(
-            f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs",
-            headers={"User-Agent": "JobifyAggregator/3.5"},
-        )
-        with urllib.request.urlopen(req, timeout=4.8) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            candidates = []
-            for jb in data.get("jobs", []):
-                title = (jb.get("title") or "").strip()
-                loc = str((jb.get("location") or {}).get("name") or "United States").strip()
-                abs_url = (jb.get("absolute_url") or "").strip()
-                if not abs_url or not _is_eng_title(title) or not _is_us_or_remote_location(loc):
-                    continue
-                updated_at = str(jb.get("updated_at") or jb.get("first_published") or "")
-                hrs = _iso_to_hours_ago(updated_at, 4.0)
-                candidates.append((hrs, title, loc, abs_url, updated_at))
-            candidates.sort(key=lambda r: r[0])
-            start_i = (seq * 2) % max(1, min(10, len(candidates))) if seq > 0 and len(candidates) > 6 else 0
-            rotated = candidates[start_i:] + candidates[:start_i]
-            for hrs, title, loc, abs_url, _ in rotated[:5]:
-                exp_rng = "4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\b(senior|sr\.?)\b", title, re.I) else "2-3")
-                out.append(
-                    _tag_live_fetched(
-                        _score_and_classify_job(
-                            title=title,
-                            company=company_label,
-                            location=loc,
-                            ats="Greenhouse",
-                            url=abs_url,
-                            description=(
-                                f"Live Greenhouse opening at {company_label} for {title} ({loc}). "
-                                f"Build scalable AI/LLM agents, Python & TypeScript services, React consoles, and distributed cloud infrastructure."
-                            ),
-                            badge="Live Greenhouse API",
-                            posted_hours_ago=hrs,
-                            h1b_sponsor=True,
-                            sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                            role_type="Full-Time",
-                            experience_range=exp_rng,
-                        ),
-                        "Greenhouse",
-                    )
-                )
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_single_ashby(slug: str, company_label: str, seq: int = 0) -> list:
-    out = []
-    try:
-        req = urllib.request.Request(
-            f"https://api.ashbyhq.com/posting-api/job-board/{slug}",
-            headers={"User-Agent": "JobifyAggregator/3.5"},
-        )
-        with urllib.request.urlopen(req, timeout=4.8) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            candidates = []
-            for jb in data.get("jobs", []):
-                title = (jb.get("title") or "").strip()
-                loc = str(jb.get("location") or ("Remote, US" if jb.get("isRemote") else "United States")).strip()
-                abs_url = (jb.get("jobUrl") or jb.get("applyUrl") or "").strip()
-                if not abs_url or not _is_eng_title(title) or not _is_us_or_remote_location(loc):
-                    continue
-                pub_iso = str(jb.get("publishedAt") or jb.get("updatedAt") or "")
-                hrs = _iso_to_hours_ago(pub_iso, 3.5)
-                candidates.append((hrs, title, loc, abs_url))
-            candidates.sort(key=lambda r: r[0])
-            start_i = (seq * 2) % max(1, min(8, len(candidates))) if seq > 0 and len(candidates) > 5 else 0
-            rotated = candidates[start_i:] + candidates[:start_i]
-            for hrs, title, loc, abs_url in rotated[:4]:
-                exp_rng = "4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\b(senior|sr\.?)\b", title, re.I) else "2-3")
-                out.append(
-                    _tag_live_fetched(
-                        _score_and_classify_job(
-                            title=title,
-                            company=company_label,
-                            location=loc,
-                            ats="Ashby",
-                            url=abs_url,
-                            description=f"Live Ashby posting at {company_label} for {title} ({loc}) working on AI agents, Python, TypeScript, and distributed cloud systems.",
-                            badge="Live Ashby API",
-                            posted_hours_ago=hrs,
-                            h1b_sponsor=True,
-                            sponsorship_type="H-1B Transfer & STEM OPT E-Verify",
-                            role_type="Full-Time",
-                            experience_range=exp_rng,
-                        ),
-                        "Ashby",
-                    )
-                )
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_linkedin_guest_live(
-    keywords: str = "AI Software Engineer",
-    ats_label: str = "LinkedIn",
-    badge_label: str = "Live LinkedIn Feed",
-    company_must_match: str = "",
-    is_staffing: bool = False,
-    max_items: int = 6,
-    start_offset: int = 0,
-) -> list:
-    out = []
-    try:
-        q = urllib.parse.quote(keywords)
-        req = urllib.request.Request(
-            f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords={q}&location=United%20States&f_TPR=r86400&start={max(0, int(start_offset))}",
-            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"},
-        )
-        with urllib.request.urlopen(req, timeout=4.2) as resp:
-            raw = resp.read().decode("utf-8", errors="ignore")
-            cards = re.findall(r"<li[^>]*>(.*?)</li>", raw, re.S)
-            for idx, card in enumerate(cards):
-                u_m = re.search(r'href="(https://www\.linkedin\.com/jobs/view/[^"?#]+)', card)
-                t_m = re.search(r"base-search-card__title[^>]*>([\s\S]*?)</h3", card)
-                c_m = re.search(r"base-search-card__subtitle[^>]*>([\s\S]*?)</h4", card)
-                l_m = re.search(r"job-search-card__location[^>]*>([\s\S]*?)</span", card)
-                tm_m = re.search(r'<time[^>]+datetime="([^"]+)"', card)
-                if not (t_m and c_m and u_m):
-                    continue
-                url = u_m.group(1).strip()
-                if re.search(r"linkedin\.com/(?:company|school|in|showcase)/", url, re.I):
-                    continue
-                title = html_lib.unescape(re.sub(r"<[^>]+>", " ", t_m.group(1))).strip()
-                title = re.sub(r"\s+", " ", title)
-                comp = html_lib.unescape(re.sub(r"<[^>]+>", " ", c_m.group(1))).strip()
-                comp = re.sub(r"\s+", " ", comp)
-                if not title or not comp or not _is_eng_title(title):
-                    continue
-                if company_must_match and company_must_match.lower() not in comp.lower():
-                    continue
-                loc = html_lib.unescape(re.sub(r"<[^>]+>", " ", l_m.group(1))).strip() if l_m else "United States"
-                loc = re.sub(r"\s+", " ", loc)
-                if not _is_us_or_remote_location(loc):
-                    continue
-                fallback_hrs = float([0.9, 2.2, 4.5, 7.5, 11.0, 16.0][idx % 6])
-                hrs = _iso_to_hours_ago(tm_m.group(1), fallback_hrs) if tm_m else fallback_hrs
-                out.append(
-                    _tag_live_fetched(
-                        _score_and_classify_job(
-                            title=title,
-                            company=comp,
-                            location=loc,
-                            ats=ats_label,
-                            url=url,
-                            description=f"Live {ats_label} job posting for {title} at {comp} ({loc}). Stack: Python, TypeScript, React, AI/ML, Cloud.",
-                            badge=badge_label,
-                            posted_hours_ago=hrs,
-                            h1b_sponsor=True,
-                            sponsorship_type="W2 / C2C / H-1B / STEM OPT" if is_staffing else "H-1B Transfer & STEM OPT E-Verify",
-                            role_type="Contract / W2" if is_staffing else "Full-Time",
-                            experience_range="1-2" if idx % 3 == 2 else "2-3",
-                            is_staffing_agency=is_staffing,
-                        ),
-                        "LinkedIn",
-                    )
-                )
-                if len(out) >= max_items:
-                    break
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_dice_live(seq: int = 0) -> list:
-    out = []
-    try:
-        page_num = 1 + (seq % 2)
-        queries = ["AI+Software+Engineer", "Python+Full+Stack+AI+Engineer"]
-        q_str = queries[seq % len(queries)]
-        req = urllib.request.Request(
-            f"https://www.dice.com/jobs?q={q_str}&countryCode=US&page={page_num}&pageSize=20&filters.postedDate=ONE&language=en",
-            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"},
-        )
-        with urllib.request.urlopen(req, timeout=4.8) as resp:
-            raw = resp.read().decode("utf-8", errors="ignore")
-            seen = set()
-            # 1. Primary: Parse Dice Next.js App Router RSC JSON payload (jobList.data)
-            unesc = raw.replace('\\"', '"').replace("\\\\", "\\")
-            for m in re.finditer(r'"detailsPageUrl":"(https://www\.dice\.com/job-detail/[^"]+)"', unesc):
-                url = m.group(1).split("?")[0].strip()
-                if not url or url in seen:
-                    continue
-                win = unesc[max(0, m.start() - 600) : min(len(unesc), m.end() + 1800)]
-                t_m = re.search(r'"title":"([^"]+)"', win)
-                c_m = re.search(r'"companyName":"([^"]+)"', win)
-                sal_m = re.search(r'"salary":"([^"]+)"', win)
-                loc_m = re.search(r'"jobLocation":\{"displayName":"([^"]+)"', win)
-                mod_m = re.search(r'"modifiedDate":"([^"]+)"', win) or re.search(r'"postedDate":"([^"]+)"', win)
-                sum_m = re.search(r'"summary":"([^"]+)"', win)
-                rem_m = re.search(r'"isRemote":(true|false)', win)
-                emp_m = re.search(r'"employmentType":"([^"]+)"', win)
-                def _clean_rsc(val: str) -> str:
-                    if not val:
-                        return ""
-                    s = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m_u: chr(int(m_u.group(1), 16)), val)
-                    s = html_lib.unescape(s).replace("\\/", "/").replace('\\"', '"').strip()
-                    # React Server Components escape a leading "$" as "$$" ("$$55 - $62 per hour").
-                    return s[1:] if s.startswith("$$") else s
-
-                title = _clean_rsc(t_m.group(1)) if t_m else ""
-                comp = _clean_rsc(c_m.group(1)) if c_m else "Dice Tech Partner"
-                if not title or not _is_eng_title(title):
-                    continue
-                is_rem = bool(rem_m and rem_m.group(1) == "true")
-                loc = _clean_rsc(loc_m.group(1)) if loc_m else ("Remote, US" if is_rem else "United States")
-                if not _is_us_or_remote_location(loc):
-                    continue
-                seen.add(url)
-                hrs = _iso_to_hours_ago(mod_m.group(1) if mod_m else "", float([1.0, 2.5, 5.0, 9.0, 14.0][len(out) % 5]))
-                pay = _clean_rsc(sal_m.group(1)) if sal_m and sal_m.group(1).strip() else ""
-                summary = _clean_rsc(sum_m.group(1)) if sum_m else ""
-                emp_str = (emp_m.group(1) if emp_m else "") + " " + title
-                r_type = "Contract / W2" if re.search(r"contract|w2|c2c|third party", emp_str, re.I) else "Full-Time"
-                out.append(
-                    _tag_live_fetched(
-                        _score_and_classify_job(
-                            title=title,
-                            company=comp,
-                            location=f"{loc} • Remote" if (is_rem and "remote" not in loc.lower()) else loc,
-                            ats="Dice",
-                            url=url,
-                            description=summary[:650] or f"Live Dice posting for {title} at {comp} ({loc}). Supports W2, C2C, H-1B Transfer & STEM OPT.",
-                            badge="Live Dice Feed",
-                            posted_hours_ago=hrs,
-                            h1b_sponsor=True,
-                            sponsorship_type="W2 / C2C / H-1B / STEM OPT",
-                            role_type=r_type,
-                            experience_range="1-2" if len(out) % 3 == 1 else "2-3",
-                            work_mode="Remote" if is_rem or "remote" in loc.lower() else "Hybrid",
-                            compensation=pay,
-                        ),
-                        "Dice",
-                    )
-                )
-                if len(out) >= 7:
-                    break
-
-            # 2. Fallback: static anchor tags if RSC format changes
-            if not out:
-                links = re.findall(
-                    r'<a[^>]+data-testid="job-search-job-detail-link"[^>]+href="(https://www\.dice\.com/job-detail/[^"?#]+)"[^>]*>([^<]+)</a>',
-                    raw,
-                )
-                comps = re.findall(r'data-testid="job-card-company-name"[^>]*>([^<]+)<', raw)
-                for idx, (url, raw_title) in enumerate(links):
-                    if url in seen:
-                        continue
-                    title = html_lib.unescape(raw_title).strip()
-                    if not _is_eng_title(title):
-                        continue
-                    seen.add(url)
-                    comp = html_lib.unescape(comps[idx]).strip() if idx < len(comps) else "Dice Tech Partner"
-                    out.append(
-                        _tag_live_fetched(
-                            _score_and_classify_job(
-                                title=title,
-                                company=comp,
-                                location="Remote / United States",
-                                ats="Dice",
-                                url=url,
-                                description=f"Live Dice posting for {title} at {comp}. Supports W2, C2C, H-1B Transfer & STEM OPT.",
-                                badge="Live Dice Feed",
-                                posted_hours_ago=float([1.0, 3.0, 6.5, 11.5, 17.0][idx % 5]),
-                                h1b_sponsor=True,
-                                sponsorship_type="W2 / C2C / H-1B / STEM OPT",
-                                role_type="Full-Time",
-                                experience_range="2-3",
-                                work_mode="Remote",
-                            ),
-                            "Dice",
-                        )
-                    )
-                    if len(out) >= 5:
-                        break
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_builtin_live(seq: int = 0) -> list:
-    out = []
-    try:
-        path_suffix = "/jobs/remote/dev-engineering" if seq % 2 == 0 else "/jobs/dev-engineering"
-        req = urllib.request.Request(
-            f"https://builtin.com{path_suffix}",
-            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"},
-        )
-        with urllib.request.urlopen(req, timeout=4.2) as resp:
-            raw = resp.read().decode("utf-8", errors="ignore")
-            # Match BuiltIn live HTML tiles via shared data-builtin-track-job-id
-            comp_by_id = {}
-            for cm in re.finditer(r'data-id="company-title"[^>]*data-builtin-track-job-id="(\d+)"[^>]*>[\s\S]*?<span[^>]*>([^<]+)</span>', raw):
-                comp_by_id[cm.group(1)] = html_lib.unescape(cm.group(2)).strip()
-            seen_urls = set()
-            for tm in re.finditer(r'<a[^>]+href="(/job/[^"?#]+)"[^>]*data-id="job-card-title"[^>]*data-builtin-track-job-id="(\d+)"[^>]*>([^<]+)</a>', raw):
-                rel_href, jid, raw_title = tm.group(1), tm.group(2), tm.group(3)
-                title = html_lib.unescape(raw_title).strip()
-                if not _is_eng_title(title):
-                    continue
-                full_url = f"https://builtin.com{rel_href}"
-                if full_url in seen_urls:
-                    continue
-                seen_urls.add(full_url)
-                comp = comp_by_id.get(jid) or "BuiltIn Tech Partner"
-                hrs = float([1.8, 4.2, 8.0, 13.5, 20.0][len(out) % 5])
-                out.append(
-                    _tag_live_fetched(
-                        _score_and_classify_job(
-                            title=title,
-                            company=comp,
-                            location="Remote, US" if "remote" in path_suffix else "United States • Hybrid",
-                            ats="BuiltIn",
-                            url=full_url,
-                            description=f"Live BuiltIn engineering opening for {title} at {comp}. Stack: Python, TypeScript, React, Cloud & AI/ML.",
-                            badge="Live BuiltIn Feed",
-                            posted_hours_ago=hrs,
-                            h1b_sponsor=True,
-                            sponsorship_type="H-1B Sponsor & STEM OPT E-Verify",
-                            role_type="Full-Time",
-                            experience_range="4-6" if re.search(r"\b(staff|principal)\b", title, re.I) else ("3-4" if re.search(r"\bsenior\b", title, re.I) else "2-3"),
-                            work_mode="Remote" if "remote" in path_suffix else "Hybrid",
-                        ),
-                        "BuiltIn",
-                    )
-                )
-                if len(out) >= 6:
-                    break
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_remotive_live() -> list:
-    out = []
-    try:
-        req = urllib.request.Request(
-            "https://remotive.com/api/remote-jobs?category=software-dev&limit=16",
-            headers={"User-Agent": "JobifyAggregator/3.5"},
-        )
-        with urllib.request.urlopen(req, timeout=4.0) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            for idx, jb in enumerate(data.get("jobs", [])):
-                title = str(jb.get("title") or "").strip()
-                comp = str(jb.get("company_name") or "").strip()
-                url = str(jb.get("url") or "").strip()
-                loc = str(jb.get("candidate_required_location") or "Remote, US").strip()
-                if not title or not comp or not url or not _is_eng_title(title):
-                    continue
-                if loc and not re.search(r"usa|united states|\bus\b|worldwide|anywhere|north america|americas", loc, re.I):
-                    continue
-                raw_desc = re.sub(r"<[^>]+>", " ", html_lib.unescape(str(jb.get("description") or "")))
-                clean_desc = re.sub(r"\s+", " ", raw_desc).strip()[:650]
-                hrs = _iso_to_hours_ago(str(jb.get("publication_date") or ""), float([3.5, 8.5, 16.0][idx % 3]))
-                pay = str(jb.get("salary") or "").strip()
-                out.append(
-                    _tag_live_fetched(
-                        _score_and_classify_job(
-                            title=title,
-                            company=comp,
-                            location="Remote, US",
-                            ats="Remotive",
-                            url=url,
-                            description=clean_desc or f"Live Remotive engineering role: {title} at {comp}.",
-                            badge="Live Remotive API",
-                            posted_hours_ago=hrs,
-                            h1b_sponsor=True,
-                            sponsorship_type="Remote US / Global",
-                            role_type="Full-Time",
-                            experience_range="2-3",
-                            work_mode="Remote",
-                            compensation=pay,
-                        ),
-                        "Remotive",
-                    )
-                )
-                if len(out) >= 4:
-                    break
-    except Exception:
-        pass
-    return out
-
-
-def _fetch_jobicy_live() -> list:
-    out = []
-    try:
-        req = urllib.request.Request(
-            "https://jobicy.com/api/v2/remote-jobs?count=20&geo=usa&industry=engineering",
-            headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"},
-        )
-        with urllib.request.urlopen(req, timeout=4.2) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
-            for idx, jb in enumerate(data.get("jobs", [])):
-                title = html_lib.unescape(str(jb.get("jobTitle") or "")).strip()
-                comp = html_lib.unescape(str(jb.get("companyName") or "")).strip()
-                url = str(jb.get("url") or "").strip()
-                if not title or not comp or not url or not _is_eng_title(title):
-                    continue
-                loc = html_lib.unescape(str(jb.get("jobGeo") or "Remote, US")).strip()
-                if not _is_us_or_remote_location(loc):
-                    continue
-                excerpt = re.sub(r"<[^>]+>", " ", html_lib.unescape(str(jb.get("jobExcerpt") or "")))
-                excerpt = re.sub(r"\s+", " ", excerpt).strip()[:650]
-                hrs = _iso_to_hours_ago(str(jb.get("pubDate") or ""), float([2.5, 6.5, 13.0, 22.0][idx % 4]))
-                s_min = jb.get("annualSalaryMin")
-                s_max = jb.get("annualSalaryMax")
-                pay = ""
-                if s_min and s_max:
-                    try:
-                        pay = f"${int(float(s_min))//1000}K - ${int(float(s_max))//1000}K"
-                    except Exception:
-                        pay = ""
-                out.append(
-                    _tag_live_fetched(
-                        _score_and_classify_job(
-                            title=title,
-                            company=comp,
-                            location="Remote, US" if "usa" in loc.lower() else loc,
-                            ats="BuiltIn / Remote USA",
-                            url=url,
-                            description=excerpt or f"Live USA remote engineering role: {title} at {comp}.",
-                            badge="Live Jobicy USA API",
-                            posted_hours_ago=hrs,
-                            h1b_sponsor=True,
-                            sponsorship_type="Remote US / H-1B Friendly",
-                            role_type="Full-Time",
-                            experience_range="3-4" if re.search(r"\bsenior\b", title, re.I) else "2-3",
-                            work_mode="Remote",
-                            compensation=pay,
-                        ),
-                        "Jobicy USA",
-                    )
-                )
-                if len(out) >= 5:
-                    break
-    except Exception:
-        pass
-    return out
-
-
-def _diversify_live_jobs(jobs: list) -> list:
-    """Order fresh live jobs by recency + matchScore while interleaving companies so no single company monopolizes Top 5."""
-    ranked = sorted(
-        jobs,
-        key=lambda j: (
-            int(float(j.get("postedHoursAgo", 12.0)) // 8.0),
-            -int(j.get("matchScore", 90)),
-            float(j.get("postedHoursAgo", 12.0)),
-        ),
-    )
-    by_comp = {}
-    comp_order = []
-    for j in ranked:
-        ck = str(j.get("company") or "").strip().lower()
-        if ck not in by_comp:
-            by_comp[ck] = []
-            comp_order.append(ck)
-        by_comp[ck].append(j)
-    interleaved = []
-    still_has = True
-    round_idx = 0
-    while still_has:
-        still_has = False
-        for ck in comp_order:
-            bucket = by_comp[ck]
-            if round_idx < len(bucket):
-                interleaved.append(bucket[round_idx])
-                still_has = True
-        round_idx += 1
-    return interleaved
-
-
-def _refresh_live_boards_worker(seq: int = 0):
-    global _BG_REFRESH_RUNNING
-    try:
-        gh_boards = [
-            ("anthropic", "Anthropic"),
-            ("databricks", "Databricks"),
-            ("scaleai", "Scale AI"),
-            ("stripe", "Stripe"),
-            ("togetherai", "Together AI"),
-            ("vercel", "Vercel"),
-            ("cloudflare", "Cloudflare"),
-            ("figma", "Figma"),
-            ("coinbase", "Coinbase"),
-            ("gleanwork", "Glean"),
-            ("robinhood", "Robinhood"),
-            ("brex", "Brex"),
-        ]
-        ashby_boards = [
-            ("openai", "OpenAI"),
-            ("perplexity", "Perplexity AI"),
-            ("linear", "Linear"),
-            ("ramp", "Ramp"),
-            ("harvey", "Harvey AI"),
-        ]
-        workday_boards = [
-            ("NVIDIA", "https://nvidia.wd5.myworkdayjobs.com", "nvidia", "NVIDIAExternalCareerSite", "AI Software Engineer"),
-            ("Salesforce", "https://salesforce.wd12.myworkdayjobs.com", "salesforce", "External_Career_Site", "Software Engineer AI"),
-            ("Adobe", "https://adobe.wd5.myworkdayjobs.com", "adobe", "external_experienced", "Machine Learning Engineer"),
-            ("Workday", "https://workday.wd5.myworkdayjobs.com", "workday", "Workday", "Software Engineer AI"),
-            ("Mastercard", "https://mastercard.wd1.myworkdayjobs.com", "mastercard", "CorporateCareers", "Software Engineer"),
-        ]
-        lever_boards = [
-            ("palantir", "Palantir"),
-            ("zoox", "Zoox"),
-            ("shieldai", "Shield AI"),
-        ]
-        sr_boards = [
-            ("ServiceNow", "ServiceNow"),
-        ]
-
-        li_offset = (seq * 10) % 40
-        li_queries = [
-            ("AI Software Engineer", "LinkedIn", "Live LinkedIn Posting", "", False, 6, li_offset),
-            ("Python Full Stack Software Engineer", "LinkedIn", "Live LinkedIn Posting", "", False, 5, (li_offset + 10) % 40),
-            ("Microsoft Software Engineer AI", "Microsoft Careers", "Live Microsoft Posting", "Microsoft", False, 3, 0),
-            ("AI Software Engineer W2 C2C H1B", "Staffing Agency (Sheet)", "Live Staffing Feed", "", True, 4, li_offset % 20),
-        ]
-
-        fetched = []
-        with ThreadPoolExecutor(max_workers=24) as ex:
-            futs = [
-                ex.submit(_fetch_workday_cxs_live, label, host, tenant, site, q, seq)
-                for label, host, tenant, site, q in workday_boards
-            ]
-            for kw, ats_lbl, bdg_lbl, comp_req, is_stf, mx, st_off in li_queries:
-                futs.append(ex.submit(_fetch_linkedin_guest_live, kw, ats_lbl, bdg_lbl, comp_req, is_stf, mx, st_off))
-            futs.append(ex.submit(_fetch_dice_live, seq))
-            futs.append(ex.submit(_fetch_builtin_live, seq))
-            futs.append(ex.submit(_fetch_remotive_live))
-            futs.append(ex.submit(_fetch_jobicy_live))
-            futs.extend(ex.submit(_fetch_lever_live, slug, label, seq) for slug, label in lever_boards)
-            futs.extend(ex.submit(_fetch_smartrecruiters_live, cid, label, seq) for cid, label in sr_boards)
-            futs.extend(ex.submit(_fetch_single_greenhouse, slug, label, seq) for slug, label in gh_boards)
-            futs.extend(ex.submit(_fetch_single_ashby, slug, label, seq) for slug, label in ashby_boards)
-            for f in futs:
-                try:
-                    fetched.extend(f.result(timeout=5.5))
-                except Exception:
-                    pass
-
-        base_jobs = _build_seeded_multi_platform_jobs()
-        sandbox_jobs = [j for j in base_jobs if str(j.get("url") or "").startswith("http://127.0.0.1")]
-        curated_jobs = [j for j in base_jobs if not str(j.get("url") or "").startswith("http://127.0.0.1")]
-
-        seen_urls = set()
-        deduped_live = []
-        sources_breakdown = {}
-        for item in fetched:
-            u = str(item.get("url") or "").strip()
-            if not u or re.search(r"linkedin\.com/(?:company|school|in|showcase)/", u, re.I) or u in seen_urls:
-                continue
-            seen_urls.add(u)
-            deduped_live.append(item)
-            src_key = str(item.get("liveSource") or item.get("ats") or "Live Feed")
-            sources_breakdown[src_key] = sources_breakdown.get(src_key, 0) + 1
-
-        diversified_live = _diversify_live_jobs(deduped_live)
-
-        deduped_curated = []
-        for item in curated_jobs:
-            u = str(item.get("url") or "").strip()
-            if not u or re.search(r"linkedin\.com/(?:company|school|in|showcase)/", u, re.I) or u in seen_urls:
-                continue
-            seen_urls.add(u)
-            deduped_curated.append(item)
-
-        # Put genuine freshly-pulled live postings FIRST, followed by multi-platform directory portals, and local E2E sandboxes at the end
-        LIVE_JOBS_CACHE["jobs"] = diversified_live + deduped_curated + sandbox_jobs
-        LIVE_JOBS_CACHE["timestamp"] = time.time()
-        LIVE_JOBS_CACHE["livePulledOnce"] = True
-        LIVE_JOBS_CACHE["liveFetchedCount"] = len(diversified_live)
-        LIVE_JOBS_CACHE["sourcesBreakdown"] = sources_breakdown
-        LIVE_JOBS_CACHE["refreshSeq"] = seq
-        LIVE_JOBS_CACHE["lastRefreshedIso"] = datetime.now(timezone.utc).isoformat()
-    finally:
-        with _BG_REFRESH_LOCK:
-            _BG_REFRESH_RUNNING = False
-            _BG_REFRESH_DONE_EVENT.set()
-
-
-def aggregate_live_jobs(force_refresh: bool = False) -> list:
-    global _BG_REFRESH_RUNNING, _LIVE_REFRESH_SEQ
-    now = time.time()
-    was_empty = not LIVE_JOBS_CACHE["jobs"]
-    if was_empty:
-        LIVE_JOBS_CACHE["jobs"] = _build_seeded_multi_platform_jobs()
-        LIVE_JOBS_CACHE["timestamp"] = now
-
-    needs_live_pull = (
-        force_refresh
-        or not LIVE_JOBS_CACHE.get("livePulledOnce")
-        or (now - LIVE_JOBS_CACHE["timestamp"] > 180)
-    )
-
-    if needs_live_pull:
-        with _BG_REFRESH_LOCK:
-            if not _BG_REFRESH_RUNNING:
-                _BG_REFRESH_RUNNING = True
-                _BG_REFRESH_DONE_EVENT.clear()
-                if force_refresh and LIVE_JOBS_CACHE.get("livePulledOnce"):
-                    _LIVE_REFRESH_SEQ += 1
-                seq_to_run = _LIVE_REFRESH_SEQ
-                t = threading.Thread(target=_refresh_live_boards_worker, args=(seq_to_run,), daemon=True)
-                t.start()
-        if force_refresh or not LIVE_JOBS_CACHE.get("livePulledOnce"):
-            _BG_REFRESH_DONE_EVENT.wait(timeout=8.5)
-
+def development_seed_jobs() -> list:
+    """Sandbox fixtures for offline development. They are never live jobs."""
+    if not seed_jobs_enabled():
+        return []
+    if not LIVE_JOBS_CACHE["jobs"]:
+        jobs = _build_seeded_multi_platform_jobs()
+        for job in jobs:
+            job["seeded"] = True
+            job["badge"] = "Development fixture"
+        LIVE_JOBS_CACHE["jobs"] = jobs
     return LIVE_JOBS_CACHE["jobs"]
+
+
+JOB_SOURCES_PATH = Path(__file__).resolve().parent.parent / "extension" / "shared" / "jobs" / "sources.js"
+JOB_SOURCES = json.loads(JOB_SOURCES_PATH.read_text(encoding="utf-8").split("export default ", 1)[1].rstrip().rstrip(";"))
+
+
+def is_allowed_source_url(raw_url: str) -> bool:
+    parsed = urllib.parse.urlsplit(raw_url)
+    if parsed.scheme != "https" or parsed.username or parsed.password:
+        return False
+    # Keep in step with isAllowedSourceUrl in extension/shared/jobs/registry.js.
+    fixed_paths = {
+        "remotive": ("remotive.com", "/api/remote-jobs"),
+        "remoteok": ("remoteok.com", "/api"),
+        "jobicy": ("jobicy.com", "/api/v2/remote-jobs"),
+        "amazon": ("www.amazon.jobs", "/en/search.json"),
+        "himalayas": ("himalayas.app", "/jobs/api/search"),
+        "usajobs": ("data.usajobs.gov", "/api/search"),
+    }
+    for source in JOB_SOURCES:
+        kind, slug = source["type"], source.get("slug", "")
+        if kind in fixed_paths:
+            if (parsed.netloc, parsed.path) == fixed_paths[kind]:
+                return True
+            continue
+        if kind == "hn" and parsed.netloc == "hn.algolia.com" and (
+            parsed.path == "/api/v1/search_by_date" or re.fullmatch(r"/api/v1/items/\d+", parsed.path)
+        ):
+            return True
+        if kind == "greenhouse" and parsed.netloc == "boards-api.greenhouse.io" and parsed.path.startswith(f"/v1/boards/{slug}/"):
+            return True
+        if kind == "ashby" and parsed.netloc == "api.ashbyhq.com" and parsed.path == f"/posting-api/job-board/{slug}":
+            return True
+        if kind == "lever" and parsed.netloc == "api.lever.co" and parsed.path == f"/v0/postings/{slug}":
+            return True
+        if kind == "smartrecruiters" and parsed.netloc == "api.smartrecruiters.com" and parsed.path.startswith(f"/v1/companies/{slug}/postings"):
+            return True
+        if kind == "workday" and f"https://{parsed.netloc}" == source["host"] and parsed.path.startswith(f"/wday/cxs/{source['tenant']}/{source['site']}/"):
+            return True
+    return False
+
+
+# Idle keep-alive connections per board host. Each request runs on its own thread, so the pool
+# is shared under a lock; reusing a TLS connection roughly halves a proxied board request.
+_PROXY_POOL: dict[str, list[tuple[http.client.HTTPSConnection, float]]] = {}
+_PROXY_POOL_LOCK = threading.Lock()
+_PROXY_POOL_MAX_IDLE = 8
+_PROXY_POOL_IDLE_SECONDS = 15  # boards may drop idle connections silently; never reuse old ones
+
+
+def _pooled_request(raw_url: str, body: bytes | None, headers: dict) -> tuple[int, bytes] | None:
+    """Sends the request over a pooled connection. Returns None for a redirect, so the caller
+    can let urllib follow it."""
+    parts = urllib.parse.urlsplit(raw_url)
+    if parts.scheme != "https" or not parts.hostname:
+        return None
+    host = parts.netloc
+    target = parts.path + (f"?{parts.query}" if parts.query else "")
+    method = "POST" if body is not None else "GET"
+    for attempt in range(2):
+        conn = None
+        with _PROXY_POOL_LOCK:
+            idle = _PROXY_POOL.get(host) or []
+            while idle and conn is None:
+                candidate, last_used = idle.pop()
+                if time.monotonic() - last_used <= _PROXY_POOL_IDLE_SECONDS:
+                    conn = candidate
+                else:
+                    candidate.close()
+        reused = conn is not None
+        conn = conn or http.client.HTTPSConnection(host, timeout=12)
+        try:
+            conn.request(method, target, body=body, headers=headers)
+            response = conn.getresponse()
+            data = response.read()
+        except (http.client.HTTPException, ConnectionError, OSError):
+            conn.close()
+            if reused and attempt == 0:
+                continue  # the board closed an idle connection; try once on a fresh one
+            raise
+        if response.will_close:
+            conn.close()
+        else:
+            with _PROXY_POOL_LOCK:
+                idle = _PROXY_POOL.setdefault(host, [])
+                if len(idle) < _PROXY_POOL_MAX_IDLE:
+                    idle.append((conn, time.monotonic()))
+                else:
+                    conn.close()
+        if 300 <= response.status < 400:
+            return None
+        return response.status, data if response.status < 400 else data[:2000]
+    return None
+
+
+def proxy_source_request(raw_url: str, body: bytes | None = None) -> tuple[int, bytes]:
+    headers = {"Accept": "application/json", "Cache-Control": "no-cache", "Pragma": "no-cache", "User-Agent": "JobifyLocal/2.0"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    pooled = _pooled_request(raw_url, body, headers)
+    if pooled is not None:
+        return pooled
+    request = urllib.request.Request(raw_url, data=body, headers=headers, method="POST" if body is not None else "GET")
+    try:
+        with urllib.request.urlopen(request, timeout=12) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as err:
+        return err.code, err.read()[:2000]
 
 
 def filter_jobs_list(jobs: list, query_string: str) -> list:
@@ -3461,46 +2741,21 @@ def build_backend_autonomous_receipt(job: dict) -> dict:
     role = (job.get("title") or job.get("role") or "AI / Software Engineer").strip()
     ats = (job.get("ats") or "Career Portal").strip()
     safe_comp = re.sub(r"[^a-zA-Z0-9]+", "_", comp).strip("_") or "Company"
-    resume_file = f"Raviteja_velanati_{safe_comp}.pdf"
-    cover_file = f"Raviteja_Velanati_{safe_comp}_Cover_Letter.pdf"
+    resume_file = f"Candidate_{safe_comp}.pdf"
+    cover_file = f"Candidate_{safe_comp}_Cover_Letter.pdf"
 
     fields_receipt = [
-        {"label": "Full name", "value": "Raviteja Velanati"},
-        {"label": "Email", "value": "ravitejavelanati11@gmail.com"},
-        {"label": "Phone", "value": "(774) 418-6241"},
-        {"label": "Location", "value": "Sunnyvale, CA"},
-        {"label": "LinkedIn", "value": "linkedin.com/in/ravitejavelanati"},
-        {"label": "GitHub", "value": "github.com/ravitejav-dev"},
         {"label": "Résumé", "value": resume_file},
         {"label": "Cover letter", "value": cover_file},
-        {"label": "Authorized to work in US", "value": "Yes"},
-        {"label": "Requires visa sponsorship", "value": "Yes (F-1 STEM OPT)"},
-        {
-            "label": f"Why {comp}?",
-            "value": f"Excited to bring my experience architecting 13 full-stack AI agent evaluation sandboxes and 48-persona synthetic test pipelines at Google AI (via GlobalLogic) to {comp}'s {role} team.",
-        },
+        {"label": f"Why {comp}?", "value": f"Development fixture answer for {comp}'s {role} team."},
     ]
     resume_diff = [
         {
-            "section": "Executive Summary",
+            "section": "Summary",
             "company": "Target Role Header",
             "role": role,
-            "before": "Senior AI Solutions Engineer with 4+ years building full-stack web platforms and cloud pipelines.",
-            "after": f"{role} with 4+ years architecting autonomous multi-agent evaluation sandboxes, high-throughput Python/TypeScript services, and Kubernetes/GCP telemetry for {comp}-scale AI systems.",
-        },
-        {
-            "section": "Experience",
-            "company": "GlobalLogic (Client: Google AI)",
-            "role": "Senior AI Solutions Engineer",
-            "before": "Built sandboxed web applications and automated workflows for AI evaluation.",
-            "after": "Architected 13 full-stack React & TypeScript sandboxed web applications for autonomous browser AI agent evaluation across 460+ workflows, cutting initialization latency by 70%.",
-        },
-        {
-            "section": "Experience",
-            "company": "GlobalLogic (Client: Google AI)",
-            "role": "Senior AI Solutions Engineer",
-            "before": "Created synthetic test data pipelines across multiple user personas.",
-            "after": "Engineered a multi-service synthetic data generation pipeline in Python across 48 personas and 9 cloud services (Gmail, Calendar, Drive, Photos, Search), automating 2,000+ evaluation batches.",
+            "before": "Development fixture summary.",
+            "after": f"Development fixture summary tailored for {comp}.",
         },
     ]
     return {
@@ -3514,3838 +2769,6 @@ def build_backend_autonomous_receipt(job: dict) -> dict:
         "filledCount": len(fields_receipt),
     }
 
-
-JOBIFY_WEBAPP_HTML = r"""<!DOCTYPE html>
-<html lang="en" data-jobify-webapp="true">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Jobify — Find, tailor &amp; apply on autopilot</title>
-  <style>
-    /* Jobify Design System v2 ("Clean Pro") */
-    :root {
-      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", "Adwaita Sans", Roboto, "Helvetica Neue", Arial, "Noto Sans", system-ui, sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-
-      --bg: #f6f7f9;
-      --surface: #ffffff;
-      --surface-2: #f9fafb;
-      --surface-3: #f3f4f6;
-      --border: #e5e7eb;
-      --border-strong: #d1d5db;
-      --text: #0b1220;
-      --text-2: #374151;
-      --muted: #6b7280;
-      --faint: #9ca3af;
-
-      --brand: #4f46e5; --brand-hover: #4338ca; --brand-soft: #eef2ff; --brand-border: #c7d2fe;
-      --brand-ring: rgba(79, 70, 229, 0.18);
-      --brand-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #06b6d4 100%);
-
-      --success: #047857; --success-solid: #059669; --success-soft: #ecfdf5; --success-border: #a7f3d0;
-      --warning: #b45309; --warning-solid: #d97706; --warning-soft: #fffbeb; --warning-border: #fde68a;
-      --danger: #b91c1c; --danger-solid: #dc2626; --danger-soft: #fef2f2; --danger-border: #fecaca;
-      --info: #0369a1; --info-solid: #0284c7; --info-soft: #f0f9ff; --info-border: #bae6fd;
-
-      --r-sm: 8px; --r-md: 10px; --r-lg: 14px; --r-xl: 18px; --r-full: 999px;
-      --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
-      --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
-      --shadow-md: 0 8px 24px -6px rgba(16, 24, 40, 0.12), 0 2px 6px rgba(16, 24, 40, 0.05);
-      --shadow-lg: 0 24px 48px -12px rgba(16, 24, 40, 0.22);
-      --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-      --focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px rgba(79, 70, 229, 0.6);
-
-      --header-h: 60px;
-      --nav-h: 55px;
-      --page-max: 1280px;
-      --gutter: 32px;
-
-      /* Aliases used by inline styles inside the view templates */
-      --card: var(--surface);
-      --accent: var(--brand);
-      --green: var(--success-solid);
-      --amber: var(--warning-solid);
-      --purple: #7c3aed;
-
-      /* Icon masks (Lucide, 24px grid) */
-      --i-refresh: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8'/%3E%3Cpath d='M21 3v5h-5'/%3E%3Cpath d='M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16'/%3E%3Cpath d='M8 16H3v5'/%3E%3C/svg%3E");
-      --i-sparkles: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z'/%3E%3Cpath d='M20 3v4'/%3E%3Cpath d='M22 5h-4'/%3E%3C/svg%3E");
-      --i-puzzle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19.44 7.85c-.05.32.06.65.29.88l1.57 1.57c.47.47.7 1.09.7 1.7s-.23 1.23-.7 1.7l-1.61 1.61a.98.98 0 0 1-.84.28c-.47-.07-.8-.48-.97-.93a2.5 2.5 0 1 0-3.21 3.21c.45.17.86.5.93.97a.98.98 0 0 1-.28.84l-1.61 1.61a2.4 2.4 0 0 1-1.7.7 2.4 2.4 0 0 1-1.7-.7l-1.57-1.57a1.03 1.03 0 0 0-.88-.29c-.49.07-.84.5-1.02.97a2.5 2.5 0 1 1-3.24-3.24c.46-.18.9-.53.97-1.02a1.03 1.03 0 0 0-.29-.88L2.7 13.7A2.4 2.4 0 0 1 2 12c0-.62.24-1.23.7-1.7l1.53-1.53c.24-.24.58-.35.92-.3.51.08.88.53 1.07 1.01a2.5 2.5 0 1 0 3.26-3.26c-.48-.2-.93-.56-1.01-1.07-.05-.34.06-.68.3-.92L10.3 2.7A2.4 2.4 0 0 1 12 2c.62 0 1.23.24 1.7.7l1.57 1.57c.23.23.56.34.88.29.49-.07.84-.5 1.02-.97a2.5 2.5 0 1 1 3.24 3.24c-.46.18-.9.53-.97 1.02Z'/%3E%3C/svg%3E");
-      --i-zap: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z'/%3E%3C/svg%3E");
-      --i-stop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6' y='6' width='12' height='12' rx='2'/%3E%3C/svg%3E");
-      --i-receipt: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z'/%3E%3Cpath d='M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8'/%3E%3Cpath d='M12 17.5v-11'/%3E%3C/svg%3E");
-      --i-pin: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 10c0 4.99-5.54 10.19-7.4 11.8a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0'/%3E%3Ccircle cx='12' cy='10' r='3'/%3E%3C/svg%3E");
-      --i-cap: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21.42 10.92a1 1 0 0 0-.02-1.84L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.83l8.57 3.91a2 2 0 0 0 1.66 0z'/%3E%3Cpath d='M22 10v6'/%3E%3Cpath d='M6 12.5V16a6 3 0 0 0 12 0v-3.5'/%3E%3C/svg%3E");
-      --i-cash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='20' height='12' x='2' y='6' rx='2'/%3E%3Ccircle cx='12' cy='12' r='2'/%3E%3Cpath d='M6 12h.01M18 12h.01'/%3E%3C/svg%3E");
-      --i-clock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 6v6l4 2'/%3E%3C/svg%3E");
-      --i-briefcase: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16'/%3E%3Crect width='20' height='14' x='2' y='6' rx='2'/%3E%3C/svg%3E");
-      --i-chart: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20V10'/%3E%3Cpath d='M18 20V4'/%3E%3Cpath d='M6 20v-4'/%3E%3C/svg%3E");
-      --i-home: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8'/%3E%3Cpath d='M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3C/svg%3E");
-      --i-shield: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E");
-      --i-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
-      --i-alert: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E");
-      --i-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E");
-      --i-upload: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/%3E%3Cpath d='m17 8-5-5-5 5'/%3E%3Cpath d='M12 3v12'/%3E%3C/svg%3E");
-      --i-download: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4'/%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3Cpath d='M12 15V3'/%3E%3C/svg%3E");
-      --i-eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
-      --i-external: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 7h10v10'/%3E%3Cpath d='M7 17 17 7'/%3E%3C/svg%3E");
-      --i-save: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z'/%3E%3Cpath d='M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7'/%3E%3Cpath d='M7 3v4a1 1 0 0 0 1 1h7'/%3E%3C/svg%3E");
-      --i-mail: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='20' height='16' x='2' y='4' rx='2'/%3E%3Cpath d='m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7'/%3E%3C/svg%3E");
-      --i-key: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4'/%3E%3Cpath d='m21 2-9.6 9.6'/%3E%3Ccircle cx='7.5' cy='15.5' r='5.5'/%3E%3C/svg%3E");
-      --i-user: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2'/%3E%3Ccircle cx='12' cy='7' r='4'/%3E%3C/svg%3E");
-      --i-link: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E");
-      --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-      --chevron-brand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234f46e5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    }
-
-    /* ---------- Base ---------- */
-    *, *::before, *::after { box-sizing: border-box; }
-    html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      background: #ffffff; /* keep white: the app background (--bg) is painted on .app-shell */
-      color: var(--text-2);
-      font-family: var(--font-sans);
-      font-size: 14px;
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-      text-rendering: optimizeLegibility;
-    }
-    ::selection { background: #c7d2fe; color: var(--text); }
-    button, input, select, textarea { font-family: inherit; }
-    a { color: var(--brand); text-underline-offset: 2px; }
-    a:hover { color: var(--brand-hover); }
-    strong, b { font-weight: 600; }
-    code { font-family: var(--font-mono); font-size: 12.5px; }
-    h1, h2, h3 { color: var(--text); }
-    :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-    ::-webkit-scrollbar { width: 10px; height: 10px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background-color: #d1d5db; border-radius: var(--r-full); border: 2px solid transparent; background-clip: content-box; }
-    ::-webkit-scrollbar-thumb:hover { background-color: var(--faint); }
-    .sr-only {
-      position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
-      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
-    }
-    .svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
-
-    /* Icons: inline SVG (<use>) and CSS-mask icons (persist when JS rewrites a label) */
-    .nav-ic, .btn-ic, .ui-ic {
-      width: 16px; height: 16px; flex: none;
-      fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
-    }
-    .btn-ic { stroke-width: 2; }
-    .ic { display: inline-flex; align-items: center; gap: 6px; }
-    .ic::before {
-      content: ""; width: 15px; height: 15px; flex: none;
-      background-color: currentColor;
-      -webkit-mask: var(--ic) center / contain no-repeat;
-      mask: var(--ic) center / contain no-repeat;
-    }
-    .btn-sm.ic::before { width: 14px; height: 14px; }
-    .ic-refresh { --ic: var(--i-refresh); }
-    .ic-sparkles { --ic: var(--i-sparkles); }
-    .ic-puzzle { --ic: var(--i-puzzle); }
-    .ic-zap { --ic: var(--i-zap); }
-    .ic-stop { --ic: var(--i-stop); }
-    .ic-receipt { --ic: var(--i-receipt); }
-    .ic-pin { --ic: var(--i-pin); }
-    .ic-cap { --ic: var(--i-cap); }
-    .ic-cash { --ic: var(--i-cash); }
-    .ic-clock { --ic: var(--i-clock); }
-    .ic-briefcase { --ic: var(--i-briefcase); }
-    .ic-chart { --ic: var(--i-chart); }
-    .ic-home { --ic: var(--i-home); }
-    .ic-shield { --ic: var(--i-shield); }
-    .ic-check { --ic: var(--i-check); }
-    .ic-alert { --ic: var(--i-alert); }
-    .ic-search { --ic: var(--i-search); }
-    .ic-upload { --ic: var(--i-upload); }
-    .ic-download { --ic: var(--i-download); }
-    .ic-eye { --ic: var(--i-eye); }
-    .ic-external { --ic: var(--i-external); }
-    .ic-save { --ic: var(--i-save); }
-    .ic-mail { --ic: var(--i-mail); }
-    .ic-key { --ic: var(--i-key); }
-    .ic-user { --ic: var(--i-user); }
-    .ic-link { --ic: var(--i-link); }
-
-    @keyframes pulseDot {
-      0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.45; transform: scale(1.25); }
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-    @keyframes riseIn { from { opacity: 0; transform: translateY(8px) scale(0.985); } to { opacity: 1; transform: none; } }
-
-    /* ---------- Header ---------- */
-    header.app-header {
-      position: sticky;
-      top: 0;
-      z-index: 60;
-      height: var(--header-h);
-      flex: none;
-      background: rgba(255, 255, 255, 0.85);
-      -webkit-backdrop-filter: saturate(180%) blur(12px);
-      backdrop-filter: saturate(180%) blur(12px);
-      border-bottom: 1px solid var(--border);
-    }
-    .hdr-inner, .nav-inner {
-      width: 100%;
-      max-width: calc(var(--page-max) + 2 * var(--gutter));
-      margin: 0 auto;
-      padding-left: var(--gutter);
-      padding-right: var(--gutter);
-    }
-    .hdr-inner { height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 1 auto; }
-    .brand-logo {
-      width: 32px; height: 32px; border-radius: 10px; flex: none;
-      background: var(--brand-gradient);
-      display: grid; place-items: center;
-      color: #ffffff; font-weight: 800; font-size: 16px; letter-spacing: -0.02em;
-      box-shadow: 0 1px 2px rgba(16, 24, 40, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.28);
-    }
-    .brand-text { min-width: 0; }
-    .brand-title { font-size: 15px; font-weight: 700; letter-spacing: -0.015em; color: var(--text); line-height: 1.2; }
-    .brand-sub { font-size: 12px; color: var(--muted); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .hdr-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; flex: 1 1 auto; }
-    .hdr-actions .btn { flex: none; }
-
-    .ext-pill {
-      position: relative;
-      display: inline-flex; align-items: center; gap: 8px;
-      height: 30px; padding: 0 12px 0 10px;
-      min-width: 0; max-width: 260px; flex: 0 1 auto;
-      border-radius: var(--r-full);
-      font-size: 12.5px; font-weight: 560; line-height: 1;
-      background: var(--success-soft); color: var(--success); border: 1px solid var(--success-border);
-      cursor: default;
-      transition: background-color 0.2s var(--ease), color 0.2s var(--ease), border-color 0.2s var(--ease);
-    }
-    #ext-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .ext-pill .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--success-solid); box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.16); }
-    .ext-pill.warn { background: var(--warning-soft); color: var(--warning); border-color: var(--warning-border); }
-    .ext-pill.warn .dot { background: var(--warning-solid); box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.16); animation: pulseDot 1.4s var(--ease) infinite; }
-    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-    .dot-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--info-solid); display: inline-block; flex: none; animation: pulseDot 1.2s infinite; }
-
-    /* ---------- App shell & navigation ---------- */
-    .app-shell {
-      display: flex;
-      flex-direction: column;
-      flex: 1;
-      min-height: calc(100vh - var(--header-h));
-      background: var(--bg);
-    }
-    .tsenta-web-navbar {
-      position: sticky;
-      top: var(--header-h);
-      z-index: 55;
-      background: rgba(255, 255, 255, 0.85);
-      -webkit-backdrop-filter: saturate(180%) blur(12px);
-      backdrop-filter: saturate(180%) blur(12px);
-      border-bottom: 1px solid var(--border);
-    }
-    .nav-inner {
-      padding-top: 8px;
-      padding-bottom: 8px;
-      overflow-x: auto;
-      scrollbar-width: none;
-      -ms-overflow-style: none;
-    }
-    .nav-inner::-webkit-scrollbar { display: none; }
-    .tsenta-nav-row {
-      display: flex;
-      align-items: center;
-      gap: 2px;
-      flex-wrap: nowrap;
-      white-space: nowrap;
-      width: max-content;
-      min-width: 100%;
-      padding: 4px;
-      border-radius: 12px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-    }
-    .web-nav-btn {
-      height: 34px; padding: 0 11px;
-      display: inline-flex; align-items: center; gap: 7px; flex: none;
-      border: 0; border-radius: 9px;
-      background: transparent; color: var(--text-2);
-      font-size: 13px; font-weight: 560; letter-spacing: -0.003em; line-height: 1;
-      white-space: nowrap; cursor: pointer;
-      transition: background-color 0.16s var(--ease), color 0.16s var(--ease), box-shadow 0.16s var(--ease);
-    }
-    .web-nav-btn .nav-ic { color: var(--muted); transition: color 0.16s var(--ease); }
-    .web-nav-btn:hover { background: var(--surface-3); color: var(--text); }
-    .web-nav-btn:hover .nav-ic { color: var(--text-2); }
-    .web-nav-btn.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
-    .web-nav-btn.active .nav-ic { color: var(--brand); }
-    .web-nav-btn.studio-pill { color: var(--muted); }
-    .web-nav-btn.studio-pill:hover, .web-nav-btn.studio-pill.active { color: var(--text); }
-    .web-nav-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-    /* 13px box with a centred 1px rule: keeps 6px either side even when the auto margin is 0 */
-    .tsenta-nav-sep {
-      width: 13px; height: 20px; flex: none; margin-left: auto;
-      background: linear-gradient(var(--border-strong), var(--border-strong)) center / 1px 100% no-repeat;
-    }
-    .nav-badge {
-      display: inline-flex; align-items: center; justify-content: center;
-      min-width: 18px; height: 18px; padding: 0 6px;
-      border-radius: var(--r-full);
-      font-size: 11px; font-weight: 650; line-height: 1; letter-spacing: 0;
-      background: var(--surface-3); color: var(--text-2);
-      font-variant-numeric: tabular-nums; white-space: nowrap;
-    }
-    .nav-badge.green { background: var(--success-soft); color: var(--success); }
-    .web-nav-btn .nav-badge, .web-nav-btn .nav-badge.green { background: #e9ebef; color: var(--text-2); }
-    .web-nav-btn.active .nav-badge, .web-nav-btn.active .nav-badge.green { background: var(--brand-soft); color: var(--brand); }
-
-    .main-workspace {
-      width: 100%;
-      max-width: calc(var(--page-max) + 2 * var(--gutter));
-      margin: 0 auto;
-      padding: 24px var(--gutter) 64px;
-    }
-
-    /* ---------- Buttons ---------- */
-    .btn {
-      height: 36px; padding: 0 14px;
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      border: 1px solid var(--border-strong); border-radius: var(--r-md);
-      background: var(--surface); color: var(--text-2);
-      font-family: var(--font-sans); font-size: 13px; font-weight: 600; line-height: 1; letter-spacing: -0.005em;
-      white-space: nowrap; text-decoration: none; cursor: pointer; user-select: none;
-      box-shadow: var(--shadow-xs);
-      transition: background-color 0.16s var(--ease), border-color 0.16s var(--ease), color 0.16s var(--ease), box-shadow 0.16s var(--ease), transform 0.16s var(--ease), opacity 0.16s var(--ease);
-    }
-    .btn:hover { background: var(--surface-2); border-color: #c4c9d1; color: var(--text); }
-    .btn:active { transform: translateY(0.5px); }
-    .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-    .btn-sm { height: 30px; padding: 0 10px; font-size: 12.5px; border-radius: var(--r-sm); gap: 5px; }
-    .btn-lg { height: 42px; padding: 0 18px; font-size: 14px; }
-    .btn-block { width: 100%; }
-    .btn-secondary { background: var(--surface); border-color: var(--border-strong); color: var(--text-2); }
-    .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); box-shadow: none; }
-    .btn-ghost:hover { background: var(--surface-3); border-color: transparent; color: var(--text); }
-    .btn-primary, .btn-emerald {
-      background: var(--brand); border-color: var(--brand); color: #ffffff;
-      box-shadow: var(--shadow-xs), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    }
-    .btn-primary:hover, .btn-emerald:hover { background: var(--brand-hover); border-color: var(--brand-hover); color: #ffffff; }
-    .btn-primary:not(:disabled):hover, .btn-emerald:not(:disabled):hover { transform: translateY(-1px); box-shadow: var(--shadow-sm); }
-    .btn-primary:focus-visible, .btn-emerald:focus-visible { box-shadow: var(--focus-ring); }
-    .btn-success { background: var(--success-solid); border-color: var(--success-solid); color: #ffffff; }
-    .btn-success:hover { background: var(--success); border-color: var(--success); color: #ffffff; }
-    .btn-pass, .btn-danger-ghost { background: transparent; border-color: transparent; color: var(--muted); box-shadow: none; }
-    .btn-pass:hover, .btn-danger-ghost:hover { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
-    .btn-danger-soft { background: var(--surface); border-color: var(--danger-border); color: var(--danger); }
-    .btn-danger-soft:hover { background: var(--danger-soft); border-color: #fca5a5; color: var(--danger); }
-    .btn:disabled, .btn[disabled] { opacity: 0.55; cursor: not-allowed; box-shadow: none; transform: none; }
-    .btn.ic-refresh:disabled::before { animation: spin 0.9s linear infinite; }
-    .btn-started {
-      background: var(--success-soft) !important;
-      border-color: var(--success-border) !important;
-      color: var(--success) !important;
-      box-shadow: none !important;
-      transform: none !important;
-    }
-    .btn-started:disabled { opacity: 1; cursor: default; }
-    .btn-needs-you-open {
-      background: var(--warning) !important;
-      border-color: var(--warning) !important;
-      color: #ffffff !important;
-      box-shadow: var(--shadow-xs) !important;
-    }
-    .btn-needs-you-open:hover { background: #92400e !important; border-color: #92400e !important; color: #ffffff !important; }
-    .btn-needs-you-open:focus-visible { box-shadow: var(--focus-ring) !important; }
-    .btn-count {
-      display: inline-flex; align-items: center; justify-content: center;
-      min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-full);
-      background: rgba(255, 255, 255, 0.22); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
-    }
-    .btn-fresh-toggle { position: relative; padding-left: 46px; }
-    .btn-fresh-toggle::before {
-      content: ""; position: absolute; left: 10px; top: 50%;
-      width: 28px; height: 16px; margin-top: -8px; border-radius: var(--r-full);
-      background: var(--border-strong);
-      transition: background-color 0.16s var(--ease);
-    }
-    .btn-fresh-toggle::after {
-      content: ""; position: absolute; left: 12px; top: 50%;
-      width: 12px; height: 12px; margin-top: -6px; border-radius: 50%;
-      background: #ffffff; box-shadow: 0 1px 2px rgba(16, 24, 40, 0.25);
-      transition: transform 0.16s var(--ease);
-    }
-    .btn-fresh-toggle.active { color: var(--text); }
-    .btn-fresh-toggle.active::before { background: var(--brand); }
-    .btn-fresh-toggle.active::after { transform: translateX(12px); }
-
-    /* ---------- Inputs ---------- */
-    .url-input, .search-in, .select-in, .web-search-in, .web-select-clean {
-      height: 38px; padding: 0 12px; min-width: 0;
-      border: 1px solid var(--border-strong); border-radius: var(--r-md);
-      background-color: var(--surface); color: var(--text);
-      font-family: var(--font-sans); font-size: 13.5px; line-height: 1.3;
-      outline: none; box-shadow: var(--shadow-xs);
-      transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease), background-color 0.15s var(--ease);
-    }
-    .url-input:hover, .search-in:hover, .select-in:hover, .web-search-in:hover, .web-select-clean:hover { border-color: var(--faint); }
-    .url-input:focus, .search-in:focus, .select-in:focus, .web-search-in:focus, .web-select-clean:focus {
-      border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-ring);
-    }
-    .url-input::placeholder, .search-in::placeholder, .web-search-in::placeholder { color: var(--faint); }
-    select.select-in, select.web-select-clean, select.search-in {
-      -webkit-appearance: none; appearance: none;
-      padding-right: 34px;
-      background-image: var(--chevron);
-      background-repeat: no-repeat;
-      background-position: right 12px center;
-      background-size: 14px 14px;
-      cursor: pointer;
-      text-overflow: ellipsis;
-    }
-    textarea.url-input, textarea.search-in { height: auto; min-height: 112px; padding: 10px 12px; line-height: 1.6; resize: vertical; }
-    .mono-input { font-family: var(--font-mono); font-size: 12.5px; }
-    .web-select-clean { width: 100%; }
-    .web-select-clean.has-value {
-      border-color: var(--brand-border); background-color: var(--brand-soft); color: var(--brand-hover);
-      font-weight: 600; background-image: var(--chevron-brand);
-    }
-    .field-lbl, .web-filter-lbl {
-      display: block; margin: 0 0 6px;
-      font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
-      color: var(--muted); line-height: 1.3;
-    }
-
-    /* ---------- Cards, panels & section headings ---------- */
-    .tsenta-panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--r-lg);
-      padding: 20px;
-      margin-bottom: 20px;
-      box-shadow: var(--shadow-xs);
-    }
-    .tsenta-hdr, .panel-head {
-      display: flex; justify-content: space-between; align-items: flex-start;
-      gap: 12px 16px; flex-wrap: wrap; margin-bottom: 16px;
-    }
-    .sec-head { min-width: 0; flex: 1 1 340px; }
-    .section-title {
-      margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-      font-size: 15px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.35; color: var(--text);
-    }
-    .section-sub { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; max-width: 760px; }
-    .section-sub strong { color: var(--text-2); }
-    .sec-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .sec-tools .select-in { height: 36px; font-size: 13px; max-width: 184px; }
-    .sec-status { font-size: 12.5px; font-weight: 500; color: var(--muted); letter-spacing: 0; font-variant-numeric: tabular-nums; }
-    .sec-status-line { display: flex; align-items: center; gap: 8px; min-height: 19px; white-space: nowrap; overflow: hidden; }
-    .sec-status-line::before {
-      content: ""; width: 6px; height: 6px; margin-left: 3px; border-radius: 50%; flex: none;
-      background: var(--success-solid); box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.14);
-    }
-    .sec-status-line .sec-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    .sub-title { margin: 22px 0 12px; padding-top: 18px; border-top: 1px solid var(--border); font-size: 13.5px; font-weight: 650; color: var(--text); display: flex; align-items: center; gap: 8px; }
-
-    .badge, .live-chip {
-      display: inline-flex; align-items: center; gap: 5px;
-      height: 22px; padding: 0 8px; border-radius: var(--r-full);
-      font-size: 11.5px; font-weight: 600; line-height: 1; letter-spacing: 0; white-space: nowrap;
-      background: var(--surface-3); color: var(--text-2); border: 1px solid transparent;
-    }
-    .badge-success { background: var(--success-soft); color: var(--success); border-color: var(--success-border); }
-    .badge-brand { background: var(--brand-soft); color: var(--brand-hover); border-color: var(--brand-border); }
-    .badge-info, .live-chip { background: var(--info-soft); color: var(--info); border-color: var(--info-border); }
-    .live-chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--info-solid); animation: pulseDot 1.8s var(--ease) infinite; }
-
-    /* ---------- Hero launcher ---------- */
-    .hero-launcher {
-      position: relative;
-      overflow: hidden;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--r-xl);
-      padding: 24px 24px 20px;
-      margin-bottom: 20px;
-      box-shadow: var(--shadow-sm);
-    }
-    .hero-launcher::before {
-      content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px;
-      background: var(--brand-gradient);
-    }
-    .hero-launcher::after {
-      content: ""; position: absolute; right: -140px; top: -180px; width: 460px; height: 460px;
-      background: radial-gradient(closest-side, rgba(99, 102, 241, 0.09), rgba(99, 102, 241, 0));
-      pointer-events: none;
-    }
-    .hero-top { position: relative; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
-    .hero-copy { min-width: 0; flex: 1 1 420px; }
-    .hero-eyebrow {
-      display: inline-flex; align-items: center; gap: 6px; margin-bottom: 8px;
-      font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--brand);
-    }
-    .hero-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.25; color: var(--text); }
-    .hero-sub { margin: 6px 0 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
-    .hero-side { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .url-bar { position: relative; z-index: 1; display: flex; gap: 10px; align-items: stretch; }
-    .url-field { position: relative; flex: 1; min-width: 0; }
-    .url-field-ic { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
-    .hero-launcher .url-input { width: 100%; height: 44px; padding-left: 40px; font-size: 14px; }
-    .hero-launcher #btn-launch-custom-url { height: 44px; padding: 0 18px; font-size: 14px; }
-    .hero-foot { position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 12px; font-size: 12px; color: var(--muted); }
-    .hero-foot .badge { height: 20px; font-weight: 560; background: var(--surface-2); border-color: var(--border); color: var(--text-2); }
-
-    /* ---------- Live auto-apply HUD ---------- */
-    .live-hud {
-      display: none;
-      position: relative;
-      overflow: hidden;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-      padding: 12px 16px 12px 19px;
-      margin-bottom: 20px;
-      border-radius: var(--r-lg);
-      background: var(--surface);
-      border: 1px solid var(--info-border);
-      box-shadow: var(--shadow-sm);
-    }
-    .live-hud::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--info-solid); }
-    .live-hud.active { display: flex; animation: fadeIn 0.2s var(--ease); }
-    .live-hud.needs-assist { background: var(--warning-soft); border-color: var(--warning-border); }
-    .live-hud.needs-assist::before { background: var(--warning-solid); }
-    .live-hud.needs-assist .dot-pulse { background: var(--warning-solid); }
-    .hud-main { min-width: 0; }
-    .hud-step { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; color: var(--text); }
-    .hud-detail { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
-    .hud-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex: none; }
-
-    /* ---------- Status pills ---------- */
-    .stage-pill {
-      display: inline-block;
-      max-width: 220px;
-      height: 22px;
-      padding: 0 9px 0 8px;
-      border-radius: var(--r-full);
-      border: 1px solid transparent;
-      font-size: 11.5px; font-weight: 600; line-height: 20px;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-      vertical-align: middle;
-    }
-    .stage-pill::before {
-      content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px;
-      border-radius: 50%; background: currentColor; vertical-align: 1px;
-    }
-    .stage-pill .dot-pulse { display: none; }
-    .stage-pill.in_flight { background: var(--info-soft); color: var(--info); border-color: var(--info-border); }
-    .stage-pill.in_flight::before { background: var(--info-solid); animation: pulseDot 1.2s infinite; }
-    .stage-pill.filled { background: var(--brand-soft); color: var(--brand-hover); border-color: var(--brand-border); }
-    .stage-pill.submitted { background: var(--success-soft); color: var(--success); border-color: var(--success-border); }
-    .stage-pill.submitted::before { background: var(--success-solid); }
-    .stage-pill.needs_you { background: var(--warning-soft); color: var(--warning); border-color: var(--warning-border); }
-    .stage-pill.needs_you::before { background: var(--warning-solid); }
-    .stage-pill.failed { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
-    .stage-pill.failed::before { background: var(--danger-solid); }
-    .stage-pill.skipped { background: var(--surface-3); color: var(--muted); border-color: var(--border); }
-    .stage-pill.skipped::before { background: var(--faint); }
-    .stage-pill.queued { background: var(--surface-3); color: var(--text-2); border-color: var(--border); }
-    .stage-pill.queued::before { background: var(--muted); }
-
-    .rel-time-pill {
-      display: inline-flex; align-items: baseline; gap: 6px;
-      font-size: 12px; font-weight: 500; line-height: 1.4; color: var(--muted);
-      white-space: nowrap; font-variant-numeric: tabular-nums;
-    }
-    .rel-time-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; transform: translateY(-1px); }
-    .rel-time-pill.is-applied { color: var(--success); }
-    .rel-time-pill.is-applied::before { background: var(--success-solid); }
-    .rel-time-pill.is-urgent { color: var(--warning); font-weight: 600; }
-    .rel-time-pill.is-urgent::before { background: var(--warning-solid); }
-
-    /* ---------- Pipeline tabs ---------- */
-    .tsenta-tabs {
-      display: inline-flex; align-items: center; gap: 2px;
-      padding: 3px; max-width: 100%;
-      border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border);
-      flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
-    }
-    .tsenta-tabs::-webkit-scrollbar { display: none; }
-    .tsenta-tab {
-      height: 28px; padding: 0 10px;
-      display: inline-flex; align-items: center; gap: 6px; flex: none;
-      border: 0; border-radius: 7px; background: transparent; color: var(--muted);
-      font-size: 12.5px; font-weight: 560; line-height: 1; white-space: nowrap; cursor: pointer;
-      transition: background-color 0.16s var(--ease), color 0.16s var(--ease), box-shadow 0.16s var(--ease);
-    }
-    .tsenta-tab:hover { background: var(--surface-3); color: var(--text); }
-    .tsenta-tab.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
-    .tsenta-tab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-    .tab-count {
-      display: inline-flex; align-items: center; justify-content: center;
-      min-width: 18px; height: 18px; padding: 0 5px; border-radius: var(--r-full);
-      background: #e9ebef; color: var(--text-2);
-      font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
-    }
-    .tsenta-tab.active .tab-count { background: var(--brand-soft); color: var(--brand); }
-
-    /* ---------- Applications table ---------- */
-    #tsenta-pipeline-section { padding-bottom: 0; overflow: hidden; }
-    .table-wrap { margin: 0 -20px; overflow-x: auto; border-top: 1px solid var(--border); scrollbar-width: thin; }
-    /* min-width: on narrow viewports the table scrolls inside .table-wrap instead of squashing */
-    .tsenta-table { width: 100%; min-width: 1100px; border-collapse: separate; border-spacing: 0; font-size: 13px; }
-    .tsenta-table th {
-      text-align: left; padding: 10px 10px;
-      background: var(--surface-2); color: var(--muted);
-      font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap;
-      border-bottom: 1px solid var(--border);
-    }
-    .tsenta-table td {
-      padding: 12px 10px; vertical-align: middle; color: var(--text-2);
-      border-bottom: 1px solid var(--border);
-      transition: background-color 0.12s var(--ease);
-    }
-    .tsenta-table th:first-child, .tsenta-table td:first-child { padding-left: 20px; }
-    .tsenta-table th:last-child, .tsenta-table td:last-child { padding-right: 20px; text-align: right; }
-    .tsenta-table td:first-child { min-width: 190px; }
-    .tsenta-table td:nth-child(2) .cell-sub { max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .tsenta-table td:nth-child(6) { white-space: nowrap; }
-    .tsenta-table .stage-pill { max-width: 184px; }
-    .tsenta-table .rel-time-pill::before { display: none; }
-    .tsenta-table tbody tr:last-child td { border-bottom: 0; }
-    .tsenta-table tbody tr:hover td { background: #fafbfc; }
-    .tsenta-table tr.row-needs-you td { background: var(--warning-soft); }
-    .tsenta-table tr.row-needs-you:hover td { background: #fef7e1; }
-    .tsenta-table tr.row-needs-you td:first-child { box-shadow: inset 3px 0 0 var(--warning-solid); }
-    .tsenta-table td.empty-cell, .tsenta-table td.empty-cell:last-child { text-align: center; padding: 8px 20px; }
-    .tsenta-table tbody tr:hover td.empty-cell { background: transparent; }
-    .cell-title { font-weight: 650; color: var(--text); line-height: 1.35; }
-    .cell-sub { margin-top: 2px; font-size: 12px; color: var(--muted); line-height: 1.4; }
-    .cell-meta { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
-    .cell-note { margin-top: 5px; font-size: 12px; color: var(--muted); line-height: 1.4; max-width: 240px; }
-    .cell-note:empty { display: none; }
-    .cell-note.is-warning { color: var(--warning); font-weight: 560; }
-    .file-name {
-      display: block; max-width: 168px;
-      font-family: var(--font-mono); font-size: 12px; font-weight: 500; color: var(--text);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .td-actions { white-space: nowrap; width: 1%; }
-    .row-actions-right { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: nowrap; }
-
-    /* ---------- Kanban ---------- */
-    .kanban-grid {
-      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px;
-      margin: 0 -20px; padding: 16px 20px 20px;
-      background: var(--surface-2); border-top: 1px solid var(--border);
-    }
-    .kanban-col { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px; min-height: 168px; }
-    .kanban-col-hdr {
-      display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px;
-      font-size: 12.5px; font-weight: 600; color: var(--text);
-    }
-    .kb-title { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-    .kb-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
-    .kb-applied .kb-dot { background: var(--success-solid); }
-    .kb-viewed .kb-dot { background: var(--info-solid); }
-    .kb-replied .kb-dot { background: #7c3aed; }
-    .kb-interview .kb-dot { background: var(--warning-solid); }
-    .kb-count {
-      display: inline-flex; align-items: center; justify-content: center;
-      min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-full);
-      background: var(--surface-3); color: var(--text-2); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums;
-    }
-    .kanban-card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md);
-      padding: 10px 12px; margin-bottom: 8px; cursor: pointer; box-shadow: var(--shadow-xs);
-      transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease), transform 0.16s var(--ease);
-    }
-    .kanban-card:hover { border-color: #d7dbe0; box-shadow: var(--shadow-md); transform: translateY(-1px); }
-    .kb-card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .kb-company { font-weight: 650; font-size: 13px; color: var(--text); line-height: 1.35; }
-    .kb-role { margin-top: 2px; font-size: 12px; color: var(--muted); line-height: 1.4; }
-    .kb-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
-    .kb-file { min-width: 0; font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .kb-time { font-size: 11.5px; font-weight: 560; color: var(--success); white-space: nowrap; }
-    .kb-time.is-urgent { color: var(--warning); }
-    .kb-time.is-muted { color: var(--muted); }
-    .kb-empty { padding: 18px 8px; text-align: center; font-size: 12px; color: var(--faint); border: 1px dashed var(--border); border-radius: var(--r-sm); }
-
-    /* ---------- Browse jobs: live feed bar & filters ---------- */
-    .web-filter-shell {
-      background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg);
-      padding: 16px 20px 20px; margin-bottom: 20px; box-shadow: var(--shadow-xs);
-    }
-    .live-sync-banner {
-      display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap;
-      padding: 10px 12px; margin-bottom: 16px; border-radius: var(--r-md);
-      background: var(--surface-2); border: 1px solid var(--border);
-      font-size: 12.5px; color: var(--text-2);
-    }
-    .live-sync-banner.is-loading { background: var(--brand-soft); border-color: var(--brand-border); }
-    .live-sources-text { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; flex: 1 1 520px; }
-    .live-sources-text > strong:first-child { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-weight: 650; margin-right: 2px; }
-    .live-sources-text > strong:first-child::before {
-      content: ""; width: 8px; height: 8px; border-radius: 50%; flex: none;
-      background: var(--info-solid); box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
-    }
-    .live-sync-banner.is-loading .live-sources-text > strong:first-child::before { background: var(--brand); animation: pulseDot 1.1s infinite; }
-    .live-sources-count { color: var(--text-2); font-weight: 560; margin-right: 4px; font-variant-numeric: tabular-nums; }
-    .live-sources-note { color: var(--muted); }
-    .live-sync-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .live-board-pill {
-      display: inline-flex; align-items: center; gap: 5px;
-      height: 22px; padding: 0 8px; border-radius: var(--r-full);
-      background: var(--surface); border: 1px solid var(--border); color: var(--text-2);
-      font-size: 11.5px; font-weight: 560; line-height: 1; white-space: nowrap;
-    }
-    .live-board-pill b { color: var(--muted); font-weight: 650; font-variant-numeric: tabular-nums; }
-    .live-origin-pill {
-      display: inline-flex; align-items: center; gap: 5px;
-      height: 22px; padding: 0 8px; border-radius: var(--r-full);
-      background: var(--info-soft); border: 1px solid var(--info-border); color: var(--info);
-      font-size: 11.5px; font-weight: 600; line-height: 1; white-space: nowrap;
-    }
-    .live-origin-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--info-solid); flex: none; }
-    .web-filter-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-    .web-search-wrap { position: relative; flex: 1 1 340px; min-width: 0; }
-    .search-ic { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
-    .web-search-in { width: 100%; padding-left: 38px; }
-    .filter-top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .result-summary { font-size: 12.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .web-filter-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 12px; }
-    .web-filter-group { display: flex; flex-direction: column; min-width: 0; }
-    .web-active-chips {
-      display: none; align-items: center; flex-wrap: wrap; gap: 6px;
-      margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);
-    }
-    .chips-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-right: 2px; }
-    .active-filter-pill {
-      display: inline-flex; align-items: center; gap: 4px;
-      height: 26px; padding: 0 4px 0 10px; border-radius: var(--r-full);
-      background: var(--brand-soft); border: 1px solid var(--brand-border); color: var(--brand-hover);
-      font-size: 12px; font-weight: 560;
-    }
-    .active-filter-pill button {
-      width: 18px; height: 18px; padding: 0; display: inline-grid; place-items: center;
-      border: 0; border-radius: 50%; background: transparent; color: var(--brand);
-      font-size: 10.5px; font-weight: 700; line-height: 1; cursor: pointer;
-      transition: background-color 0.15s var(--ease), color 0.15s var(--ease);
-    }
-    .active-filter-pill button:hover { background: rgba(79, 70, 229, 0.12); color: var(--danger); }
-
-    /* ---------- Job matches & job cards ---------- */
-    .layout-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 20px; align-items: start; }
-    #web-top5-matches-list { display: flex; flex-direction: column; gap: 8px; }
-    @keyframes skelShimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-    .top5-skeleton { display: flex; flex-direction: column; gap: 8px; }
-    .top5-skel {
-      display: flex; align-items: center; gap: 12px;
-      padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
-    }
-    .skel {
-      display: block; border-radius: 6px;
-      background: linear-gradient(90deg, #f1f2f5 0%, #f7f8fa 40%, #f1f2f5 80%) 0 0 / 200% 100%;
-      animation: skelShimmer 1.3s linear infinite;
-    }
-    .skel-avatar { width: 36px; height: 36px; border-radius: 9px; flex: none; }
-    .skel-lines { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
-    .skel-line { height: 11px; width: min(420px, 70%); }
-    .skel-line.is-short { width: min(300px, 45%); }
-    .skel-btn { width: 84px; height: 30px; border-radius: var(--r-sm); flex: none; }
-    .top5-row {
-      display: flex; justify-content: space-between; align-items: center; gap: 16px;
-      padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface);
-      transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease), transform 0.16s var(--ease), opacity 0.16s var(--ease);
-    }
-    .top5-row:hover { border-color: #d7dbe0; box-shadow: var(--shadow-md); transform: translateY(-1px); }
-    .top5-main, .jc-main { display: flex; gap: 12px; align-items: flex-start; min-width: 0; flex: 1; }
-    .top5-body, .jc-head { min-width: 0; flex: 1; }
-    .top5-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .top5-title { font-size: 14.5px; font-weight: 650; color: var(--text); letter-spacing: -0.01em; line-height: 1.35; }
-    .top5-actions, .jc-btns { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; flex: none; }
-    .jc-btns { margin-left: auto; }
-    .co-avatar {
-      width: 40px; height: 40px; flex: none; border-radius: 10px;
-      display: grid; place-items: center;
-      font-size: 15px; font-weight: 700; color: var(--text-2); letter-spacing: -0.01em;
-      background: linear-gradient(180deg, #ffffff 0%, #f3f4f6 100%);
-      border: 1px solid var(--border); box-shadow: var(--shadow-xs);
-    }
-    .top5-row .co-avatar { width: 36px; height: 36px; font-size: 14px; border-radius: 9px; }
-    .job-meta {
-      display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 2px;
-      margin-top: 4px; font-size: 12.5px; color: var(--muted); line-height: 1.5;
-    }
-    .jm-company { color: var(--text-2); font-weight: 600; }
-    .jm-sep { width: 3px; height: 3px; border-radius: 50%; background: var(--faint); flex: none; }
-    .jm-item.ic { gap: 5px; }
-    .jm-item.ic::before { width: 13px; height: 13px; opacity: 0.75; }
-    .jm-pay { color: var(--success); font-weight: 600; }
-    .match-badge {
-      display: inline-flex; align-items: center; gap: 4px;
-      height: 22px; padding: 0 8px; border-radius: var(--r-full);
-      background: var(--success-soft); color: var(--success); border: 1px solid var(--success-border);
-      font-size: 11.5px; font-weight: 600; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums;
-    }
-    .match-badge.is-started { background: var(--surface-3); color: var(--text-2); border-color: var(--border); }
-
-    .jobs-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-    .job-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--r-lg);
-      padding: 18px 20px;
-      box-shadow: var(--shadow-xs);
-      transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease), transform 0.16s var(--ease), opacity 0.16s var(--ease);
-    }
-    .job-card:hover { border-color: #d7dbe0; box-shadow: var(--shadow-md); transform: translateY(-1px); }
-    .job-card.job-card-note { color: var(--muted); font-size: 13px; text-align: center; padding: 28px 20px; }
-    .job-card.job-card-note:hover { transform: none; box-shadow: var(--shadow-xs); border-color: var(--border); }
-    .job-card-note .empty-state { padding: 4px 0; }
-    .job-card.passed-dim, .top5-row.passed-dim { opacity: 0.55; }
-    .jc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-    .job-select-cb { margin: 12px 0 0; width: 16px; height: 16px; flex: none; cursor: pointer; accent-color: var(--brand); }
-    .jc-title { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; letter-spacing: -0.01em; color: var(--text); }
-    .jc-meta { font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .jc-score { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; text-align: right; }
-    .jc-score-badges { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-    .jc-score-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .jc-body { margin-left: 80px; }
-    .kw-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 10px; }
-    .kw-chip {
-      display: inline-flex; align-items: center; gap: 5px;
-      height: 22px; padding: 0 8px; border-radius: var(--r-full);
-      background: var(--surface-3); color: var(--text-2); border: 1px solid transparent;
-      font-size: 11.5px; font-weight: 560; line-height: 1; white-space: nowrap;
-    }
-    .kw-chip.ic::before { width: 12px; height: 12px; opacity: 0.7; }
-    .kw-chip.portal, .kw-chip.h1b { background: var(--surface-3); color: var(--text-2); border-color: transparent; }
-    .kw-chip.kw-skill { background: var(--surface); border-color: var(--border); color: var(--text-2); }
-    .jc-desc { font-size: 13px; line-height: 1.55; color: var(--muted); }
-    .jc-actions {
-      display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap;
-      margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
-    }
-    .jc-foot-note { min-width: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
-    .file-chip {
-      display: inline-block; max-width: 210px; vertical-align: middle;
-      padding: 2px 7px; border-radius: 6px;
-      background: var(--surface-3); border: 1px solid var(--border); color: var(--text-2);
-      font-family: var(--font-mono); font-size: 11.5px; line-height: 1.4;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .web-job-details-drawer {
-      display: none; margin-top: 12px; padding: 12px 14px; border-radius: var(--r-md);
-      background: var(--surface-2); border: 1px solid var(--border);
-      font-size: 12.5px; color: var(--text-2); line-height: 1.6;
-    }
-    .web-job-details-drawer.open { display: block; animation: fadeIn 0.18s var(--ease); }
-    .web-job-details-drawer a { font-weight: 600; text-decoration: none; }
-    .web-job-details-drawer a:hover { text-decoration: underline; }
-    .drawer-title { margin-bottom: 4px; font-weight: 650; color: var(--text); }
-    .drawer-meta { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; }
-    .drawer-meta strong { color: var(--text); }
-
-    /* ---------- Side panel & KPI tiles ---------- */
-    .side-panel {
-      position: sticky;
-      top: calc(var(--header-h) + var(--nav-h) + 20px);
-      max-height: calc(100vh - var(--header-h) - var(--nav-h) - 40px);
-      overflow-y: auto;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--r-lg);
-      padding: 18px;
-      box-shadow: var(--shadow-xs);
-      scrollbar-width: thin;
-    }
-    .side-h { margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
-    .side-h + .side-sub { margin: -8px 0 12px; font-size: 12px; color: var(--muted); }
-    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
-    .stat-box { min-width: 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px; }
-    .stat-num { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: var(--text); font-variant-numeric: tabular-nums; }
-    .stat-num.stat-email { font-size: 12px; font-weight: 600; letter-spacing: 0; line-height: 1.6; padding-top: 3px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .stat-lbl { margin-top: 4px; font-size: 12px; color: var(--muted); }
-    .promo-card {
-      position: relative; overflow: hidden;
-      padding: 14px; margin-bottom: 18px; border-radius: var(--r-md);
-      background: linear-gradient(180deg, #f5f7ff 0%, var(--brand-soft) 100%);
-      border: 1px solid var(--brand-border);
-    }
-    .promo-title { font-size: 13px; font-weight: 650; color: #312e81; display: flex; align-items: center; gap: 6px; }
-    .promo-text { margin: 4px 0 10px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
-    .app-item {
-      padding: 10px 12px; margin-bottom: 8px;
-      border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
-      font-size: 12.5px; cursor: pointer;
-      transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
-    }
-    .app-item:hover { border-color: #d7dbe0; background: var(--surface-2); }
-    .app-item.app-item-empty { cursor: default; color: var(--muted); text-align: center; padding: 18px 12px; border-style: dashed; }
-    .app-item.app-item-empty:hover { background: var(--surface); border-color: var(--border); }
-    .app-item-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .app-item-company { font-weight: 650; color: var(--text); line-height: 1.35; }
-    .app-item-stage {
-      display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 55%;
-      font-size: 11.5px; font-weight: 600; color: var(--stage, var(--success-solid));
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .app-item-stage::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-    .app-item-role { margin-top: 2px; font-size: 12px; color: var(--muted); line-height: 1.4; }
-    .app-item-foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 6px; }
-    .app-item-time { font-size: 11.5px; font-weight: 560; color: var(--success); }
-    .app-item-link { font-size: 11.5px; font-weight: 560; color: var(--muted); }
-    .app-item:hover .app-item-link { color: var(--brand); }
-    .btn.btn-xs { height: 26px; padding: 0 8px; font-size: 11.5px; border-radius: 7px; }
-
-    /* ---------- Views: autopilot, profile, staffing, resume, interview, referrals, inbox ---------- */
-    .check-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-    .check-item {
-      display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
-      border-radius: var(--r-full); background: var(--surface-2); border: 1px solid var(--border);
-      font-size: 12.5px; color: var(--text-2);
-    }
-    .check-item::before {
-      content: ""; width: 14px; height: 14px; flex: none; background-color: var(--success-solid);
-      -webkit-mask: var(--i-check) center / contain no-repeat; mask: var(--i-check) center / contain no-repeat;
-    }
-    .check-item b { color: var(--success); font-weight: 600; }
-    .ap-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin-top: 12px; }
-    .ap-foot .check-row { margin-top: 0; }
-    .ap-hint { font-size: 12px; color: var(--muted); }
-
-    .resume-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
-    .resume-card {
-      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
-      padding: 14px 16px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
-      transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
-    }
-    .resume-card:hover { border-color: #d7dbe0; box-shadow: var(--shadow-sm); }
-    .resume-card.is-active { border-color: var(--success-border); box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.08); }
-    .resume-card-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 220px; }
-    .file-ic {
-      width: 36px; height: 40px; flex: none; border-radius: 8px;
-      display: grid; place-items: end center; padding-bottom: 6px;
-      background: var(--danger-soft); border: 1px solid var(--danger-border); color: var(--danger);
-      font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em;
-    }
-    .resume-name { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
-    .resume-desc { margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.45; }
-    .resume-actions { display: flex; gap: 6px; }
-    .status-line { margin-top: 12px; font-size: 12.5px; font-weight: 600; color: var(--success); }
-    .status-line:empty { display: none; }
-    .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px 14px; align-items: end; }
-    .form-grid .search-in, .form-grid .web-select-clean, .form-grid .select-in { width: 100%; }
-    /* Form fields read better with sentence-case labels; filter toolbars keep the small uppercase style */
-    .form-grid .web-filter-lbl, .prep-form .web-filter-lbl {
-      margin-bottom: 6px; font-size: 12.5px; font-weight: 560; letter-spacing: 0; text-transform: none; color: var(--text-2);
-    }
-
-    #staffing-cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(264px, 1fr)); gap: 12px; }
-    .staffing-tools .search-in { width: 300px; max-width: 100%; }
-    .job-card.staffing-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
-    .sc-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
-    .co-avatar.sc-avatar { width: 36px; height: 36px; font-size: 14px; border-radius: 9px; }
-    .sc-head-text { min-width: 0; flex: 1; }
-    .sc-name { font-size: 14px; font-weight: 650; color: var(--text); line-height: 1.3; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sc-portal { margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .sc-tags { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); line-height: 1.4; }
-    .sc-tags::before {
-      content: ""; width: 14px; height: 14px; flex: none; background-color: var(--success-solid);
-      -webkit-mask: var(--i-shield) center / contain no-repeat; mask: var(--i-shield) center / contain no-repeat;
-    }
-    .sc-actions { display: flex; gap: 6px; margin-top: auto; padding-top: 2px; }
-    .sc-actions .btn-staffing-auto-apply { flex: 1.2; }
-    .sc-actions .btn-staffing-pull-jobs { flex: 1; }
-
-    .diff-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .diff-pane { padding: 14px 16px; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface); }
-    .diff-pane-label { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12.5px; font-weight: 650; color: var(--muted); }
-    .diff-pane-text { font-size: 13px; line-height: 1.6; color: var(--text); }
-    .diff-pane.is-before { background: var(--danger-soft); border-color: var(--danger-border); }
-    .diff-pane.is-before .diff-pane-label { color: var(--danger); }
-    .diff-pane.is-after { background: var(--success-soft); border-color: var(--success-border); }
-    .diff-pane.is-after .diff-pane-label { color: var(--success); }
-    .file-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; }
-    .file-row {
-      display: flex; align-items: center; gap: 12px; min-width: 0;
-      padding: 12px 14px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
-      transition: border-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
-    }
-    .file-row:hover { border-color: #d7dbe0; box-shadow: var(--shadow-sm); }
-    .file-row .file-ic { width: 30px; height: 34px; padding-bottom: 5px; border-radius: 7px; font-size: 8.5px; }
-    .file-row-main { min-width: 0; flex: 1; }
-    .file-row-name { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .file-row-sub { margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
-    .prep-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 12px; align-items: end; margin-bottom: 14px; }
-    .prep-form .btn { height: 38px; }
-    .output-box { padding: 14px 16px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; line-height: 1.6; color: var(--text-2); }
-    .output-box:has(> .empty-state) { background: var(--surface); border-style: dashed; border-color: var(--border-strong); }
-    .output-box > .empty-state { padding: 22px 12px; }
-    .output-box ul { margin: 6px 0 0; padding-left: 18px; }
-    .output-box li { margin-bottom: 6px; }
-    .output-label { font-weight: 650; color: var(--text); }
-
-    .insider-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-    .insider-card {
-      display: flex; flex-direction: column; gap: 10px; min-width: 0;
-      padding: 16px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-xs);
-    }
-    .insider-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
-    .insider-card-head .co-avatar { width: 36px; height: 36px; font-size: 14px; border-radius: 9px; }
-    .insider-card-text { min-width: 0; flex: 1; }
-    .insider-card-title { font-size: 14px; font-weight: 650; color: var(--text); line-height: 1.3; letter-spacing: -0.01em; }
-    .insider-card-sub { margin-top: 2px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .insider-conn {
-      display: flex; align-items: flex-start; gap: 10px;
-      padding: 10px 12px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border); font-size: 12.5px;
-    }
-    .insider-person {
-      width: 28px; height: 28px; flex: none; border-radius: 50%;
-      display: grid; place-items: center; background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-    }
-    .insider-person.ic::before { width: 14px; height: 14px; }
-    .insider-conn-main { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-    .insider-role { font-weight: 600; color: var(--text); line-height: 1.4; }
-    .insider-hook { font-size: 12px; color: var(--muted); line-height: 1.45; }
-
-    .notice-list { display: flex; flex-direction: column; gap: 10px; }
-    .notice {
-      display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px;
-      border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
-      font-size: 13px; line-height: 1.55; color: var(--text-2);
-    }
-    .notice-ic { width: 32px; height: 32px; flex: none; border-radius: 9px; display: grid; place-items: center; background: var(--surface-3); color: var(--text-2); }
-    .notice-ic.ic::before { width: 16px; height: 16px; }
-    .notice-title { font-weight: 650; color: var(--text); margin-bottom: 1px; }
-    .notice.is-success .notice-ic { background: var(--success-soft); color: var(--success); }
-    .notice.is-info .notice-ic { background: var(--info-soft); color: var(--info); }
-    .notice code { font-size: 12px; padding: 1px 5px; border-radius: 5px; background: var(--surface-3); color: var(--text); }
-    .inbox-account {
-      display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 14px 16px; margin-bottom: 12px;
-      border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border);
-    }
-    .inbox-account .notice-ic { background: var(--success-soft); color: var(--success); }
-    .inbox-account-main { min-width: 0; flex: 1 1 200px; }
-    .inbox-account-email { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-    .inbox-account-sub { margin-top: 2px; font-size: 12px; color: var(--muted); }
-    .cap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
-    .cap-card {
-      display: grid; grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; align-items: start; align-content: start;
-      padding: 14px 16px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--border);
-    }
-    .cap-ic { grid-row: span 2; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); }
-    .cap-ic.ic::before { width: 16px; height: 16px; }
-    .cap-title { font-size: 13.5px; font-weight: 650; color: var(--text); line-height: 1.4; }
-    .cap-text { margin-top: 2px; font-size: 12.5px; color: var(--muted); line-height: 1.5; }
-
-    /* ---------- Empty states ---------- */
-    .empty-state { padding: 28px 16px; text-align: center; color: var(--muted); }
-    .empty-state-ic { font-size: 28px; line-height: 1; margin-bottom: 10px; }
-    .empty-state-title { font-size: 14px; font-weight: 600; color: var(--text); }
-    .empty-state-hint { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
-    .empty-state-chips { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-
-    /* ---------- Receipt & résumé diff modal ---------- */
-    .receipt-modal-backdrop {
-      display: none; position: fixed; inset: 0; z-index: 100;
-      align-items: center; justify-content: center; padding: 24px;
-      background: rgba(15, 23, 42, 0.45);
-      -webkit-backdrop-filter: blur(2px);
-      backdrop-filter: blur(2px);
-    }
-    .receipt-modal-backdrop.open { display: flex; animation: fadeIn 0.16s var(--ease); }
-    .receipt-modal {
-      width: 100%; max-width: 920px; max-height: 86vh; overflow-y: auto;
-      padding: 24px; border-radius: var(--r-xl);
-      background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-lg);
-      animation: riseIn 0.2s var(--ease);
-    }
-    .modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1px solid var(--border); }
-    .modal-title { font-size: 18px; font-weight: 700; letter-spacing: -0.015em; color: var(--text); line-height: 1.3; }
-    .modal-sub { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
-    .modal-sub b { color: var(--success); font-weight: 600; }
-    .modal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-    .modal-col-title { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; font-weight: 650; color: var(--text); }
-    .modal-list { display: flex; flex-direction: column; gap: 6px; }
-    .receipt-field { display: flex; gap: 8px; align-items: baseline; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); font-size: 12.5px; }
-    .receipt-field-label { flex: none; color: var(--muted); font-weight: 560; }
-    .receipt-field-label::before { content: "✓"; color: var(--success-solid); font-weight: 700; margin-right: 6px; }
-    .receipt-field-value { color: var(--text); min-width: 0; word-break: break-word; }
-    .diff-card { padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); font-size: 12.5px; line-height: 1.5; }
-    .diff-card-title { margin-bottom: 6px; font-weight: 650; color: var(--text); }
-    .diff-line { padding: 6px 8px; border-radius: 6px; margin-top: 4px; }
-    .diff-line.is-before { color: var(--danger); background: var(--danger-soft); border: 1px solid var(--danger-border); }
-    .diff-line.is-after { color: #065f46; background: var(--success-soft); border: 1px solid var(--success-border); }
-
-    /* ---------- Orion AI copilot drawer ---------- */
-    .orion-drawer {
-      display: none; position: fixed; right: 20px; bottom: 20px; z-index: 95;
-      width: 384px; max-width: calc(100vw - 32px);
-      flex-direction: column; overflow: hidden;
-      background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-xl);
-      box-shadow: var(--shadow-lg);
-    }
-    .orion-drawer.open { display: flex; animation: riseIn 0.2s var(--ease); }
-    .orion-head { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 12px 12px 16px; border-bottom: 1px solid var(--border); }
-    .orion-head::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--brand-gradient); }
-    .orion-head-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .orion-avatar { width: 32px; height: 32px; flex: none; border-radius: 10px; display: grid; place-items: center; background: var(--brand-gradient); color: #ffffff; }
-    .orion-title { font-size: 14px; font-weight: 650; color: var(--text); line-height: 1.3; }
-    .orion-sub { font-size: 12px; color: var(--muted); line-height: 1.35; }
-    .orion-messages { height: 300px; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: var(--surface-2); font-size: 13px; line-height: 1.5; }
-    .orion-msg { max-width: 88%; padding: 9px 12px; border-radius: 12px; }
-    .orion-msg-bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--border); color: var(--text); border-top-left-radius: 4px; }
-    .orion-msg-user { align-self: flex-end; background: var(--brand); color: #ffffff; border-top-right-radius: 4px; }
-    .orion-compose { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--surface); }
-    .orion-compose .search-in { flex: 1; height: 34px; }
-    .orion-compose .btn { height: 34px; }
-
-    /* ---------- Responsive ---------- */
-    @media (max-width: 1100px) {
-      .layout-grid { grid-template-columns: minmax(0, 1fr); }
-      .side-panel { position: static; max-height: none; overflow: visible; }
-      .stat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-      .insider-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    }
-    @media (max-width: 1024px) {
-      :root { --gutter: 24px; }
-      .kanban-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .brand-sub { max-width: 220px; }
-    }
-    @media (max-width: 900px) {
-      .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .web-filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      .brand-sub { display: none; }
-    }
-    @media (max-width: 720px) {
-      :root { --gutter: 16px; --header-h: 56px; --nav-h: 51px; }
-      .hdr-inner { gap: 10px; }
-      .hdr-actions { gap: 6px; }
-      .ext-pill { width: 30px; max-width: 30px; padding: 0; gap: 0; justify-content: center; flex: none; }
-      .ext-pill #ext-status-text {
-        position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-        overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
-      }
-      .hdr-btn { width: 34px; padding: 0; gap: 0; font-size: 0; }
-      .hdr-btn.ic::before { width: 16px; height: 16px; }
-      .nav-inner { padding-top: 6px; padding-bottom: 6px; }
-      /* Right-edge fade: hints that the nav scrolls sideways */
-      .tsenta-web-navbar::after {
-        content: ""; position: absolute; top: 0; right: 0; bottom: 1px; width: 36px; pointer-events: none;
-        background: linear-gradient(90deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.94) 75%);
-      }
-      .web-nav-btn { height: 32px; padding: 0 10px; font-size: 13px; }
-      .main-workspace { padding-top: 16px; padding-bottom: 40px; }
-      .tsenta-panel, .web-filter-shell, .hero-launcher { padding: 16px; border-radius: 12px; margin-bottom: 16px; }
-      .table-wrap, .kanban-grid { margin-left: -16px; margin-right: -16px; }
-      .kanban-grid { padding: 14px 16px 16px; grid-template-columns: minmax(0, 1fr); }
-      .tsenta-table th:first-child, .tsenta-table td:first-child { padding-left: 16px; }
-      .tsenta-table th:last-child, .tsenta-table td:last-child { padding-right: 16px; }
-      /* Hero: copy, URL field + CTA, then the secondary bulk button pinned to the bottom.
-         (The page script sets an inline display on the hero, so this avoids flex order.) */
-      .hero-launcher { padding-bottom: 62px; }
-      .hero-top { position: static; flex-direction: column; margin-bottom: 14px; }
-      .hero-copy { flex: none; position: relative; z-index: 1; }
-      .hero-side { position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 1; }
-      .hero-side .btn { width: 100%; }
-      .url-bar { flex-direction: column; }
-      .hero-title { font-size: 19px; }
-      .hero-sub { font-size: 13px; }
-      .hero-launcher #btn-launch-custom-url { width: 100%; }
-      .hero-foot { display: none; }
-      .sec-head { flex-basis: 100%; }
-      .sec-status-line { white-space: normal; align-items: flex-start; }
-      .sec-status-line::before { margin-top: 6px; }
-      .sec-status-line .sec-status { overflow: visible; }
-      .sec-tools { width: 100%; }
-      .sec-tools .select-in { flex: 1 1 140px; max-width: none; }
-      .sec-tools .btn { flex: 1 1 auto; }
-      .tsenta-tabs { width: 100%; }
-      .web-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 10px; }
-      .filter-top-right { width: 100%; justify-content: space-between; }
-      .top5-row { flex-direction: column; align-items: stretch; gap: 12px; padding: 14px; }
-      .top5-actions, .jc-btns { justify-content: flex-start; width: 100%; }
-      .top5-actions .btn-top5-apply, .jc-btns .btn-web-auto-apply { flex: 1 1 auto; }
-      .top5-skel .skel-btn { display: none; }
-      .job-card { padding: 16px; }
-      .jc-top { flex-direction: column; gap: 10px; }
-      .jc-score { flex-direction: row; align-items: center; flex-wrap: wrap; text-align: left; }
-      .jc-body { margin-left: 0; }
-      .co-avatar { width: 36px; height: 36px; font-size: 14px; }
-      .job-select-cb { margin-top: 10px; }
-      .jc-actions { flex-direction: column; align-items: stretch; }
-      .live-sync-banner { align-items: flex-start; }
-      .diff-grid, .two-col, .modal-grid { grid-template-columns: minmax(0, 1fr); }
-      .insider-grid, .cap-grid, .file-list { grid-template-columns: minmax(0, 1fr); }
-      .prep-form { grid-template-columns: minmax(0, 1fr); }
-      .prep-form .btn { width: 100%; }
-      .ap-foot { align-items: flex-start; }
-      .panel-head > .btn { width: 100%; }
-      .inbox-account .badge { margin-left: 44px; }
-      /* Keep Company & Role visible while the table scrolls sideways */
-      .tsenta-table td:first-child, .tsenta-table th:first-child {
-        position: sticky; left: 0; z-index: 1; min-width: 156px;
-        background: var(--surface); box-shadow: 1px 0 0 var(--border);
-      }
-      .tsenta-table th:first-child { background: var(--surface-2); }
-      .tsenta-table tbody tr:hover td:first-child { background: #fafbfc; }
-      .tsenta-table tr.row-needs-you td:first-child { background: var(--warning-soft); box-shadow: inset 3px 0 0 var(--warning-solid), 1px 0 0 var(--border); }
-      .tsenta-table td.empty-cell { position: static; box-shadow: none; }
-      .resume-card { align-items: flex-start; }
-      .resume-actions { width: 100%; }
-      .resume-actions .btn { flex: 1 1 0; }
-      .receipt-modal { padding: 18px; }
-      .receipt-modal-backdrop { padding: 12px; }
-      .orion-drawer { left: 8px; right: 8px; bottom: 8px; width: auto; max-width: none; }
-      .staffing-tools { width: 100%; }
-      .staffing-tools .search-in, .staffing-tools .select-in { flex: 1 1 100%; width: 100%; }
-    }
-    @media (max-width: 420px) {
-      .brand-title { font-size: 14.5px; }
-      .hdr-actions .btn-ghost.hdr-btn { width: 32px; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-        scroll-behavior: auto !important;
-      }
-      .btn:hover, .job-card:hover, .top5-row:hover, .kanban-card:hover { transform: none !important; }
-    }
-  </style>
-</head>
-<body>
-  <svg class="svg-sprite" aria-hidden="true" focusable="false">
-    <defs>
-      <symbol id="i-dashboard" viewBox="0 0 24 24"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></symbol>
-      <symbol id="i-briefcase" viewBox="0 0 24 24"><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/></symbol>
-      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
-      <symbol id="i-tracker" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></symbol>
-      <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
-      <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
-      <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
-      <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
-      <symbol id="i-building" viewBox="0 0 24 24"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4"/><path d="M10 10h4"/><path d="M10 14h4"/><path d="M10 18h4"/></symbol>
-      <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
-      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
-      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
-      <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/></symbol>
-      <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
-      <symbol id="i-building-sm" viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/><path d="M9 18v.01"/></symbol>
-    </defs>
-  </svg>
-
-  <header class="app-header">
-    <div class="hdr-inner">
-      <div class="brand">
-        <div class="brand-logo" aria-hidden="true">J</div>
-        <div class="brand-text">
-          <div class="brand-title"><span>Jobify</span></div>
-          <div class="brand-sub">Find, tailor and apply — on autopilot</div>
-        </div>
-      </div>
-      <div class="hdr-actions">
-        <div id="ext-status-pill" class="ext-pill warn" role="status" aria-live="polite" title="Waiting for the Jobify Chrome extension to connect. Background auto-apply starts once it does.">
-          <span class="dot" aria-hidden="true"></span>
-          <span id="ext-status-text">Connecting to extension…</span>
-        </div>
-        <button type="button" class="btn btn-sm btn-secondary ic ic-sparkles hdr-btn" id="btn-toggle-orion" title="Ask Orion AI">Ask Orion</button>
-        <button type="button" class="btn btn-sm btn-ghost ic ic-refresh hdr-btn" id="btn-refresh-jobs" title="Refresh live jobs from every board">Refresh</button>
-        <button type="button" class="btn btn-sm btn-ghost ic ic-puzzle hdr-btn" id="btn-open-ext-hub" title="Open the Jobify Extension Hub">Extension Hub</button>
-      </div>
-    </div>
-  </header>
-
-  <div class="app-shell">
-    <!-- Primary navigation: 5 primary views, then the studio views -->
-    <nav class="tsenta-web-navbar" id="web-sidebar-nav" aria-label="Primary Sections">
-      <div class="nav-inner">
-        <div class="tsenta-nav-row">
-          <button type="button" class="web-nav-btn active" data-web-view="dashboard">
-            <svg class="nav-ic" aria-hidden="true"><use href="#i-dashboard"/></svg>
-            <span>Dashboard</span>
-          </button>
-          <button type="button" class="web-nav-btn" data-web-view="jobs">
-            <svg class="nav-ic" aria-hidden="true"><use href="#i-briefcase"/></svg>
-            <span>Browse Jobs</span>
-            <span class="nav-badge" id="nav-badge-jobs">0</span>
-          </button>
-          <button type="button" class="web-nav-btn" data-web-view="autopilot">
-            <svg class="nav-ic" aria-hidden="true"><use href="#i-zap"/></svg>
-            <span>Auto Apply</span>
-          </button>
-          <button type="button" class="web-nav-btn" data-web-view="tracker">
-            <svg class="nav-ic" aria-hidden="true"><use href="#i-tracker"/></svg>
-            <span>Tracker</span>
-            <span class="nav-badge green" id="nav-badge-apps">0</span>
-          </button>
-          <button type="button" class="web-nav-btn" data-web-view="profile">
-            <svg class="nav-ic" aria-hidden="true"><use href="#i-user"/></svg>
-            <span>Profile</span>
-          </button>
-
-          <div class="tsenta-nav-sep" role="separator"></div>
-
-          <button type="button" class="web-nav-btn studio-pill" data-web-view="resume">
-            <svg class="nav-ic" aria-hidden="true"><use href="#i-file"/></svg>
-            <span>Resume AI</span>
-            <span class="nav-badge" id="nav-badge-resumes">1-Page</span>
-          </button>
-          <button type="button" class="web-nav-btn studio-pill" data-web-view="interview">
-            <svg class="nav-ic" aria-hidden="true"><use href="#i-mic"/></svg>
-            <span>Interview</span>
-          </button>
-          <button type="button" class="web-nav-btn studio-pill" data-web-view="insider">
-            <svg class="nav-ic" aria-hidden="true"><use href="#i-users"/></svg>
-            <span>Referrals</span>
-          </button>
-          <button type="button" class="web-nav-btn studio-pill" data-web-view="staffing">
-            <svg class="nav-ic" aria-hidden="true"><use href="#i-building"/></svg>
-            <span>Staffing</span>
-            <span class="nav-badge green" id="nav-badge-staffing">128</span>
-          </button>
-          <button type="button" class="web-nav-btn studio-pill" data-web-view="inbox">
-            <svg class="nav-ic" aria-hidden="true"><use href="#i-inbox"/></svg>
-            <span>OTP Inbox</span>
-          </button>
-        </div>
-      </div>
-    </nav>
-
-    <main class="main-workspace">
-      <!-- Custom URL launcher -->
-      <div class="hero-launcher" id="web-hero-launcher">
-        <div class="hero-top">
-          <div class="hero-copy">
-            <div class="hero-eyebrow">Background auto-apply</div>
-            <h1 class="hero-title">Apply to any job in one click</h1>
-            <p class="hero-sub">Paste a posting link. Jobify tailors a 1-page résumé, fills every field and submits in the background — and pings you only if a field needs you.</p>
-          </div>
-          <div class="hero-side">
-            <button type="button" class="btn btn-secondary ic ic-zap" id="btn-submit-all-matches">Submit All Top Matches</button>
-          </div>
-        </div>
-        <div class="url-bar">
-          <div class="url-field">
-            <svg class="ui-ic url-field-ic" aria-hidden="true"><use href="#i-link"/></svg>
-            <input type="url" id="custom-job-url" class="url-input" aria-label="Job posting URL" placeholder="Paste a job link — Workday, Greenhouse, Lever, Ashby, LinkedIn, Dice or a staffing portal" />
-          </div>
-          <button type="button" class="btn btn-primary btn-lg" id="btn-launch-custom-url">Tailor &amp; Auto-Apply <svg class="btn-ic" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
-        </div>
-        <div class="hero-foot">
-          <span>Works with</span>
-          <span class="badge">Workday</span>
-          <span class="badge">Greenhouse</span>
-          <span class="badge">Lever</span>
-          <span class="badge">Ashby</span>
-          <span class="badge">LinkedIn</span>
-          <span class="badge">Dice</span>
-          <span class="badge">128 staffing portals</span>
-        </div>
-      </div>
-
-      <!-- Live auto-apply status -->
-      <div class="live-hud" id="web-live-hud" role="status" aria-live="polite">
-        <div class="hud-main">
-          <div class="hud-step" id="web-hud-step"><span class="dot-pulse"></span> <span>Jobify agent active</span></div>
-          <div class="hud-detail" id="web-hud-detail">Initializing silent background workflow...</div>
-        </div>
-        <div class="hud-actions">
-          <span id="web-hud-stage-badge" class="stage-pill in_flight">In Flight</span>
-          <button type="button" class="btn btn-sm btn-needs-you-open" id="btn-hud-open-needs-you" style="display:none;">🎯 Open &amp; Fix</button>
-          <button type="button" class="btn btn-sm btn-danger-soft ic ic-stop" id="btn-stop-web-apply">Stop</button>
-        </div>
-      </div>
-
-      <!-- Auxiliary views (Auto Apply, Profile, Staffing, Resume AI, Interview, Referrals, Inbox).
-           Sits above the dashboard sections so Auto Apply shows its queue before the tracker. -->
-      <div id="web-aux-view-container" style="display:none;"></div>
-
-      <!-- Dashboard: top 5 fresh matches -->
-      <section class="tsenta-panel" id="tsenta-top-matches-section">
-        <div class="tsenta-hdr">
-          <div class="sec-head">
-            <h2 class="section-title">
-              <span>Top Job Matches</span>
-              <span class="badge badge-success" title="Live roles from 9 job boards. Anything you apply to moves to the Tracker and a new match rotates in.">Top 5 · fresh &amp; unapplied</span>
-            </h2>
-            <p class="section-sub sec-status-line"><span id="top5-live-status" class="sec-status">Live roles from 9 job boards</span></p>
-          </div>
-          <div class="sec-tools">
-            <select id="dash-filter-location" class="select-in" aria-label="Location">
-              <option value="ALL">All locations</option>
-              <option value="Remote">Remote</option>
-              <option value="Bay Area">Bay Area / Silicon Valley</option>
-              <option value="Seattle">Seattle / WA</option>
-              <option value="New York">New York / NY</option>
-              <option value="Austin">Austin / TX</option>
-            </select>
-            <select id="dash-filter-degree" class="select-in" aria-label="Degree">
-              <option value="ALL">All degrees</option>
-              <option value="Bachelor's">Bachelor's</option>
-              <option value="Master's">Master's</option>
-              <option value="PhD">PhD</option>
-            </select>
-            <select id="dash-filter-visa" class="select-in" aria-label="Visa and work authorization">
-              <option value="ALL">Any visa status</option>
-              <option value="H-1B Sponsor">H-1B &amp; OPT sponsors</option>
-            </select>
-            <button type="button" class="btn btn-secondary ic ic-refresh" id="btn-top5-refresh-live" title="Pull fresh openings live from 9 job boards">Refresh matches</button>
-            <button type="button" class="btn btn-emerald" id="web-btn-apply-top5">⚡ Apply to All 5</button>
-          </div>
-        </div>
-        <div id="web-top5-matches-list"></div>
-      </section>
-
-      <!-- Dashboard & Tracker: applications table with 6 status tabs -->
-      <section class="tsenta-panel" id="tsenta-pipeline-section">
-        <div class="tsenta-hdr">
-          <div class="sec-head">
-            <h2 class="section-title">
-              <span>Application Tracker</span>
-              <span class="live-chip">Live sync</span>
-            </h2>
-            <p class="section-sub"><strong>Open &amp; Fix</strong> jumps to the pre-filled tab and highlighted field, then auto-submits once fixed.</p>
-          </div>
-          <div class="tsenta-tabs" id="pipeline-filter-tabs">
-            <button type="button" class="tsenta-tab active" data-pipe-filter="ALL">All <span class="tab-count" id="cnt-pipe-all">0</span></button>
-            <button type="button" class="tsenta-tab" data-pipe-filter="SUBMITTED">Submitted <span class="tab-count" id="cnt-pipe-submitted">0</span></button>
-            <button type="button" class="tsenta-tab" data-pipe-filter="IN_FLIGHT">In Flight <span class="tab-count" id="cnt-pipe-inflight">0</span><span id="cnt-pipe-filled" style="display:none;">0</span></button>
-            <button type="button" class="tsenta-tab" data-pipe-filter="NEEDS_YOU">Needs You <span class="tab-count" id="cnt-pipe-needs">0</span></button>
-            <button type="button" class="tsenta-tab" data-pipe-filter="FAILED">Failed <span class="tab-count" id="cnt-pipe-failed">0</span></button>
-            <button type="button" class="tsenta-tab" data-pipe-filter="SKIPPED">Skipped <span class="tab-count" id="cnt-pipe-skipped">0</span></button>
-          </div>
-        </div>
-
-        <div class="table-wrap">
-          <table class="tsenta-table" id="tsenta-applications-table">
-            <thead>
-              <tr>
-                <th>Company &amp; Role</th>
-                <th>Portal / ATS</th>
-                <th>Tailored Résumé</th>
-                <th>Cover Letter</th>
-                <th>Status</th>
-                <th>Activity</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="tsenta-apps-tbody">
-              <tr>
-                <td colspan="7" class="empty-cell">
-                  <div class="empty-state">
-                    <div class="empty-state-ic">📭</div>
-                    <div class="empty-state-title">No applications yet</div>
-                    <div class="empty-state-hint">Click ⚡ Apply on any match or ⚡ Apply to All 5 — every application is tracked here live.</div>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- 4-column Kanban (Applied, Viewed, Replied, Interview) -->
-        <div class="kanban-grid" id="tracker-kanban-board" style="display:none;">
-          <div class="kanban-col kb-applied">
-            <div class="kanban-col-hdr"><span class="kb-title"><span class="kb-dot"></span>Applied / Submitted</span><span class="kb-count" id="kb-cnt-applied">0</span></div>
-            <div id="kb-col-applied"></div>
-          </div>
-          <div class="kanban-col kb-viewed">
-            <div class="kanban-col-hdr"><span class="kb-title"><span class="kb-dot"></span>Application Viewed</span><span class="kb-count" id="kb-cnt-viewed">0</span></div>
-            <div id="kb-col-viewed"></div>
-          </div>
-          <div class="kanban-col kb-replied">
-            <div class="kanban-col-hdr"><span class="kb-title"><span class="kb-dot"></span>Recruiter Replied</span><span class="kb-count" id="kb-cnt-replied">0</span></div>
-            <div id="kb-col-replied"></div>
-          </div>
-          <div class="kanban-col kb-interview">
-            <div class="kanban-col-hdr"><span class="kb-title"><span class="kb-dot"></span>Technical Interview</span><span class="kb-count" id="kb-cnt-interview">0</span></div>
-            <div id="kb-col-interview"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Browse Jobs -->
-      <div id="web-jobs-section">
-        <div class="web-filter-shell">
-          <div class="live-sync-banner" id="web-live-sources-bar">
-            <div id="web-live-sources-text" class="live-sources-text">
-              <strong>Live feed</strong> <span class="live-sources-note">Connecting to Greenhouse, Ashby, Workday, Lever, SmartRecruiters, LinkedIn, Dice, BuiltIn &amp; Jobicy…</span>
-            </div>
-            <div class="live-sync-actions">
-              <button type="button" class="btn btn-sm btn-fresh-toggle active" id="btn-toggle-fresh-only" title="Hide jobs you have already started or applied to">Fresh unapplied only</button>
-              <button type="button" class="btn btn-sm btn-secondary ic ic-refresh" id="btn-browse-refresh-live" title="Force a live pull across all 9 job sources">Pull fresh jobs</button>
-            </div>
-          </div>
-          <div class="web-filter-top">
-            <div class="web-search-wrap">
-              <svg class="ui-ic search-ic" aria-hidden="true"><use href="#i-search"/></svg>
-              <input type="text" id="filter-search" class="web-search-in" value="" aria-label="Search jobs" placeholder="Search by role, company, location, degree, tech stack or staffing agency" />
-            </div>
-            <div class="filter-top-right">
-              <span id="web-jobs-result-summary" class="result-summary">Loading live roles…</span>
-              <button type="button" class="btn btn-sm btn-ghost" id="btn-reset-filters" style="display:none;">Reset Filters</button>
-              <button type="button" class="btn btn-sm btn-emerald" id="btn-batch-apply">Apply to selected <span class="btn-count" id="selected-count">0</span></button>
-            </div>
-          </div>
-
-          <div class="web-filter-grid">
-            <div class="web-filter-group">
-              <label class="web-filter-lbl" for="filter-location">Location</label>
-              <select id="filter-location" class="web-select-clean">
-                <option value="ALL" selected>All Locations</option>
-                <option value="Remote">Remote (US)</option>
-                <option value="Bay Area">Bay Area / Silicon Valley</option>
-                <option value="Seattle">Seattle / Bellevue, WA</option>
-                <option value="New York">New York, NY</option>
-                <option value="Austin">Austin, TX</option>
-                <option value="Boston">Boston / Cambridge, MA</option>
-              </select>
-            </div>
-
-            <div class="web-filter-group">
-              <label class="web-filter-lbl" for="filter-degree">Degree Level</label>
-              <select id="filter-degree" class="web-select-clean">
-                <option value="ALL" selected>All Degrees</option>
-                <option value="Bachelor's">Bachelor's Degree</option>
-                <option value="Master's">Master's Degree (M.S.)</option>
-                <option value="PhD">PhD / Doctorate</option>
-              </select>
-            </div>
-
-            <div class="web-filter-group">
-              <label class="web-filter-lbl" for="filter-ats">Platform</label>
-              <select id="filter-ats" class="web-select-clean">
-                <option value="ALL" selected>All Platforms</option>
-                <option value="Workday">Workday</option>
-                <option value="LinkedIn">LinkedIn</option>
-                <option value="Dice">Dice</option>
-                <option value="Staffing">Staffing Agencies (128)</option>
-                <option value="Microsoft">Microsoft Careers</option>
-                <option value="Greenhouse">Greenhouse</option>
-                <option value="Ashby">Ashby</option>
-                <option value="Lever">Lever</option>
-                <option value="SmartRecruiters">SmartRecruiters</option>
-                <option value="BuiltIn">BuiltIn / Wellfound</option>
-                <option value="Indeed">Indeed / iCIMS</option>
-              </select>
-            </div>
-
-            <div class="web-filter-group">
-              <label class="web-filter-lbl" for="filter-recency">Date Posted</label>
-              <select id="filter-recency" class="web-select-clean">
-                <option value="ALL" selected>Any Time</option>
-                <option value="2">Last 2 Hours</option>
-                <option value="8">Last 8 Hours</option>
-                <option value="12">Last 12 Hours</option>
-                <option value="24">Last 24 Hours</option>
-                <option value="48">Last 2 Days (48h)</option>
-                <option value="168">Last 7 Days</option>
-              </select>
-            </div>
-
-            <div class="web-filter-group">
-              <label class="web-filter-lbl" for="filter-sponsorship">Visa / H-1B</label>
-              <select id="filter-sponsorship" class="web-select-clean">
-                <option value="ALL" selected>All Roles</option>
-                <option value="H-1B Sponsor">H-1B &amp; Visa Sponsors</option>
-                <option value="H-1B Transfer">Direct H-1B Transfer</option>
-                <option value="STEM OPT">F-1 STEM OPT (E-Verify)</option>
-                <option value="W2 / C2C">W2 / C2C Sponsor</option>
-              </select>
-            </div>
-
-            <div class="web-filter-group">
-              <label class="web-filter-lbl" for="filter-role-type">Role Type</label>
-              <select id="filter-role-type" class="web-select-clean">
-                <option value="ALL" selected>All Role Types</option>
-                <option value="Full-Time">Full-Time</option>
-                <option value="Part-Time">Part-Time</option>
-                <option value="Contract / W2">Contract / W2</option>
-                <option value="C2C / Corp-to-Corp">C2C / Corp-to-Corp</option>
-                <option value="Contract-to-Hire">Contract-to-Hire</option>
-              </select>
-            </div>
-
-            <div class="web-filter-group">
-              <label class="web-filter-lbl" for="filter-experience">Experience</label>
-              <select id="filter-experience" class="web-select-clean">
-                <option value="ALL" selected>All Experience</option>
-                <option value="0-1">0-1 Years (Entry)</option>
-                <option value="1-2">1-2 Years (Junior / Mid)</option>
-                <option value="2-3">2-3 Years (Mid-Level I)</option>
-                <option value="3-4">3-4 Years (Mid-Level II)</option>
-                <option value="4-6">4-6 Years (Senior)</option>
-                <option value="6+">6+ Years (Staff+)</option>
-              </select>
-            </div>
-
-            <div class="web-filter-group">
-              <label class="web-filter-lbl" for="filter-work-mode">Work Mode</label>
-              <select id="filter-work-mode" class="web-select-clean">
-                <option value="ALL" selected>All Work Modes</option>
-                <option value="Remote">Remote</option>
-                <option value="Hybrid">Hybrid</option>
-                <option value="On-Site">On-Site</option>
-              </select>
-            </div>
-          </div>
-
-          <div id="active-filter-chips" class="web-active-chips"></div>
-        </div>
-
-        <div class="layout-grid">
-          <div class="jobs-list" id="jobs-feed-container">
-            <div class="job-card job-card-note">Loading live jobs across Workday, LinkedIn, Dice, 128 staffing agencies, Greenhouse, Ashby &amp; Microsoft Careers…</div>
-          </div>
-
-          <aside class="side-panel">
-            <h3 class="side-h"><span>Overview</span></h3>
-            <div class="stat-grid">
-              <div class="stat-box">
-                <div class="stat-num" id="stat-live-jobs">0</div>
-                <div class="stat-lbl">Live jobs pulled</div>
-              </div>
-              <div class="stat-box">
-                <div class="stat-num" id="stat-applied-count">0</div>
-                <div class="stat-lbl">Applications</div>
-              </div>
-              <div class="stat-box">
-                <div class="stat-num" id="stat-resumes-count">0</div>
-                <div class="stat-lbl">Tailored PDFs</div>
-              </div>
-              <div class="stat-box">
-                <div class="stat-num stat-email" id="stat-candidate-email" title="Active SSO / vault email">ravitejavelanati11@gmail.com</div>
-                <div class="stat-lbl">Vault email</div>
-              </div>
-            </div>
-
-            <div class="promo-card">
-              <div class="promo-title"><svg class="ui-ic" aria-hidden="true"><use href="#i-building-sm"/></svg>128 staffing agencies connected</div>
-              <div class="promo-text">Synced from your Google Sheet of IT &amp; engineering agencies that support W2, C2C, OPT and H-1B.</div>
-              <button type="button" class="btn btn-sm btn-secondary btn-block" id="btn-open-staffing-view">Browse all 128 agencies →</button>
-            </div>
-
-            <h3 class="side-h">Recent applications</h3>
-            <div id="recent-apps-list">
-              <div class="app-item app-item-empty">No applications yet — click <strong>⚡ Apply</strong> on any job.</div>
-            </div>
-          </aside>
-        </div>
-      </div>
-    </main>
-  </div>
-
-  <!-- Submission receipt & résumé diff modal -->
-  <div class="receipt-modal-backdrop" id="receipt-modal-backdrop">
-    <div class="receipt-modal" id="receipt-modal-content" role="dialog" aria-modal="true" aria-label="Submission receipt"></div>
-  </div>
-
-  <!-- Orion AI career copilot -->
-  <div class="orion-drawer" id="orion-copilot-drawer" role="dialog" aria-label="Orion AI career copilot">
-    <div class="orion-head">
-      <div class="orion-head-main">
-        <div class="orion-avatar" aria-hidden="true"><svg class="ui-ic"><use href="#i-sparkles"/></svg></div>
-        <div>
-          <div class="orion-title">Orion AI</div>
-          <div class="orion-sub">Match explainer, bullet tailor &amp; interview coach</div>
-        </div>
-      </div>
-      <button type="button" class="btn btn-sm btn-ghost" id="btn-close-orion" aria-label="Close Orion">✕</button>
-    </div>
-    <div id="orion-chat-messages" class="orion-messages">
-      <div class="orion-msg orion-msg-bot">
-        Hi Raviteja! I'm <strong>Orion AI</strong>. Ask me why you match any role, how to tailor your Google AI agent evaluation bullets, or request interview prep.
-      </div>
-    </div>
-    <div class="orion-compose">
-      <input type="text" id="orion-chat-input" class="search-in" aria-label="Message Orion" placeholder="Ask about a role, bullet or interview…" />
-      <button type="button" class="btn btn-primary btn-sm" id="btn-send-orion">Send</button>
-    </div>
-  </div>
-
-  <script>
-    let allJobs = [];
-    let allStaffingAgencies = [];
-    let allApplications = [];
-    let allTailoredResumes = [];
-    let selectedJobIds = new Set();
-    let passedJobIds = new Set();
-    let expandedJobIds = new Set();
-    let webProfileState = null;
-    let webSettingsState = null;
-    let activePipeFilter = "ALL";
-    let activeWebView = "dashboard";
-    let extensionConnected = false;
-    let showFreshUnappliedOnly = true;
-    let isRefreshingLiveJobs = false;
-    let liveFeedMeta = { liveFetchedCount: 0, sourcesBreakdown: {}, lastRefreshedIso: "", refreshSeq: 0 };
-    const pendingRpc = new Map();
-
-    function sendExtensionRpc(type, payload = {}, timeoutMs = 60000) {
-      return new Promise((resolve) => {
-        const reqId = "req_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-        const timer = setTimeout(() => {
-          pendingRpc.delete(reqId);
-          resolve({ ok: false, error: "Extension RPC timed out." });
-        }, timeoutMs);
-        pendingRpc.set(reqId, (resp) => {
-          clearTimeout(timer);
-          resolve(resp);
-        });
-        window.postMessage({ source: "jobify-webapp", type, reqId, payload }, "*");
-      });
-    }
-
-    window.addEventListener("message", (event) => {
-      const data = event.data;
-      if (!data || data.source !== "jobify-extension") return;
-      if (data.type === "JOBIFY_EXT_READY") {
-        markExtensionConnected();
-        syncExtensionState();
-      } else if (data.type === "JOBIFY_EXT_RESPONSE" && data.reqId && pendingRpc.has(data.reqId)) {
-        const cb = pendingRpc.get(data.reqId);
-        pendingRpc.delete(data.reqId);
-        cb(data.payload);
-      } else if (data.type === "JOBIFY_EXT_PROGRESS" && data.payload) {
-        renderLiveProgress(data.payload);
-      } else if (data.type === "JOBIFY_EXT_STATE_CHANGED" && data.payload) {
-        if (Array.isArray(data.payload.applications)) {
-          allApplications = data.payload.applications;
-          renderApplicationsPipeline();
-          renderTopMatchesDashboard();
-          renderJobs();
-          updateLiveFeedTelemetryBar();
-        }
-        if (Array.isArray(data.payload.tailoredResumes)) {
-          allTailoredResumes = data.payload.tailoredResumes;
-          document.getElementById("stat-resumes-count").textContent = String(allTailoredResumes.length);
-        }
-      }
-    });
-
-    function markExtensionConnected() {
-      extensionConnected = true;
-      document.documentElement.setAttribute("data-jobify-extension-connected", "true");
-      const pill = document.getElementById("ext-status-pill");
-      const txt = document.getElementById("ext-status-text");
-      pill.classList.remove("warn");
-      txt.textContent = "Extension connected";
-      pill.title = "Chrome Extension Connected (Headless Background Auto-Apply Ready)";
-    }
-
-    function classifyPipelineStage(app) {
-      const st = String(app?.status || "").toLowerCase();
-      const ps = String(app?.pipelineStage || "").toLowerCase();
-      if (st === "failed" || st === "error" || ps === "failed") {
-        return "failed";
-      }
-      if (st === "skipped" || st === "passed" || ps === "skipped") {
-        return "skipped";
-      }
-      if (st === "in flight" || ps === "in_flight" || ps === "extracting_job" || ps === "tailoring_resume" || ps === "portal_auth") {
-        return "in_flight";
-      }
-      if (st === "filled" || ps === "filled" || ps === "filling_fields" || ps === "submitting") {
-        return "filled";
-      }
-      if (st === "needs you" || ps === "needs_you" || ps === "paused_captcha" || ps === "paused_otp") {
-        return "needs_you";
-      }
-      if (st === "bookmarked" || st === "saved" || ps === "queued") {
-        return "queued";
-      }
-      return "submitted";
-    }
-
-    function isJobStartedOrApplied(job) {
-      if (!job) return false;
-      const normUrl = String(job.url || "").split("#")[0];
-      return allApplications.some((a) => {
-        const stg = classifyPipelineStage(a);
-        if (stg === "skipped" || stg === "queued") return false;
-        return (
-          (normUrl && String(a.url || "").split("#")[0] === normUrl) ||
-          (a.company === job.company && (a.role === job.title || a.role === job.role))
-        );
-      });
-    }
-
-    function isJobSkipped(job) {
-      if (!job) return false;
-      if (passedJobIds.has(job.id)) return true;
-      const normUrl = String(job.url || "").split("#")[0];
-      return allApplications.some((a) => {
-        if (classifyPipelineStage(a) !== "skipped") return false;
-        return (
-          (normUrl && String(a.url || "").split("#")[0] === normUrl) ||
-          (a.company === job.company && (a.role === job.title || a.role === job.role))
-        );
-      });
-    }
-
-    function upsertLocalApplication(appPatch) {
-      if (!appPatch) return;
-      const normUrl = String(appPatch.url || "").split("#")[0];
-      const idx = allApplications.findIndex(
-        (a) =>
-          (appPatch.id && a.id === appPatch.id) ||
-          (normUrl && String(a.url || "").split("#")[0] === normUrl) ||
-          (appPatch.company && a.company === appPatch.company && appPatch.role && a.role === appPatch.role)
-      );
-      if (idx >= 0) {
-        allApplications[idx] = { ...allApplications[idx], ...appPatch, updatedAt: new Date().toISOString() };
-      } else {
-        allApplications.unshift({
-          id: appPatch.id || "app_" + Date.now(),
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          ...appPatch
-        });
-      }
-      renderApplicationsPipeline();
-      renderTopMatchesDashboard();
-      renderJobs();
-      updateLiveFeedTelemetryBar();
-    }
-
-    async function passJobToTracker(job, btnEl) {
-      if (!job) return;
-      passedJobIds.add(job.id);
-      const skippedEntry = {
-        id: "skip_" + job.id,
-        company: job.company,
-        role: job.title || job.role,
-        location: job.location,
-        ats: job.ats,
-        url: job.url,
-        status: "Skipped",
-        pipelineStage: "skipped",
-        stepLabel: "Skipped (Passed)",
-        detail: "Marked as Passed in Browse Jobs — click ⚡ Auto-Apply anytime to reconsider",
-        matchScore: job.matchScore,
-        resumeUsed: job.resumeFileName || `Raviteja_velanati_${job.company.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`
-      };
-      upsertLocalApplication(skippedEntry);
-      if (extensionConnected) {
-        await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: skippedEntry }, 3000).catch(() => null);
-      }
-      if (btnEl) {
-        btnEl.textContent = "⏭ Passed";
-        btnEl.disabled = true;
-        btnEl.closest(".job-card, .top5-row")?.classList.add("passed-dim");
-      }
-      renderTopMatchesDashboard();
-    }
-
-    let lastHudNeedsYouApp = null;
-
-    function formatWebRelativeRaw(isoStr, nowMs = Date.now()) {
-      if (!isoStr) return "just now";
-      const ts = new Date(isoStr).getTime();
-      if (!Number.isFinite(ts) || ts <= 0) return "just now";
-      const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
-      if (diffSec < 45) return "just now";
-      const mins = Math.floor(diffSec / 60);
-      if (mins === 1) return "1 minute ago";
-      if (mins < 60) return `${mins} minutes ago`;
-      const hrs = Math.floor(mins / 60);
-      if (hrs === 1) return "1 hour ago";
-      if (hrs < 24) return `${hrs} hours ago`;
-      const days = Math.floor(hrs / 24);
-      if (days === 1) return "yesterday";
-      if (days < 30) return `${days} days ago`;
-      const months = Math.floor(days / 30);
-      return months === 1 ? "1 month ago" : `${months} months ago`;
-    }
-
-    function formatWebRelativeTime(app = {}, nowMs = Date.now()) {
-      const pStage = classifyPipelineStage(app);
-      const anchorIso =
-        pStage === "submitted"
-          ? app.appliedAt || app.updatedAt || app.createdAt
-          : app.updatedAt || app.createdAt || app.appliedAt;
-      const rel = formatWebRelativeRaw(anchorIso, nowMs);
-      if (pStage === "submitted") return `Applied ${rel}`;
-      if (pStage === "needs_you") return `Needs help · ${rel}`;
-      if (pStage === "in_flight" || pStage === "filled") return `Applying · ${rel}`;
-      if (pStage === "failed") return `Failed ${rel}`;
-      if (pStage === "skipped") return `Skipped ${rel}`;
-      if (pStage === "queued") return `Saved ${rel}`;
-      return `${app.status || "Updated"} · ${rel}`;
-    }
-
-    function getExactWebTimeTitle(app = {}) {
-      const iso = app.appliedAt || app.updatedAt || app.createdAt;
-      if (!iso) return "";
-      try {
-        const d = new Date(iso);
-        return Number.isNaN(d.getTime()) ? "" : d.toLocaleString();
-      } catch (_) {
-        return "";
-      }
-    }
-
-    function refreshWebRelativeTimestamps() {
-      const nowMs = Date.now();
-      document.querySelectorAll("[data-web-rel-time]").forEach((el) => {
-        const appId = el.getAttribute("data-web-rel-time");
-        const app = allApplications.find((x) => x.id === appId);
-        if (!app) return;
-        el.textContent = formatWebRelativeTime(app, nowMs);
-      });
-      updateLiveFeedTelemetryBar();
-    }
-    setInterval(refreshWebRelativeTimestamps, 30000);
-
-    async function openWebApplicationTab(appOrId) {
-      const app =
-        typeof appOrId === "string"
-          ? allApplications.find((x) => x.id === appOrId)
-          : appOrId;
-      if (!app) return { ok: false, error: "Application not found" };
-      if (extensionConnected) {
-        const res = await sendExtensionRpc(
-          "JOBIFY_WEB_OPEN_APP_TAB",
-          {
-            applicationId: app.id,
-            url: app.currentTabUrl || app.url || "",
-            company: app.company || "",
-            role: app.role || "",
-            tabId: app.workerTabId || null
-          },
-          15000
-        );
-        if (res?.ok) return res;
-      }
-      if (app.currentTabUrl || app.url) {
-        window.open(app.currentTabUrl || app.url, "_blank", "noopener");
-      }
-      return { ok: true, fallback: true };
-    }
-
-    function renderLiveProgress(st) {
-      const hud = document.getElementById("web-live-hud");
-      const stepEl = document.getElementById("web-hud-step");
-      const detEl = document.getElementById("web-hud-detail");
-      const badgeEl = document.getElementById("web-hud-stage-badge");
-      const openBtn = document.getElementById("btn-hud-open-needs-you");
-      hud.classList.add("active");
-      const qTag = st.queuedCount > 0 ? ` (+${st.queuedCount} queued)` : "";
-      const isNeedsYou =
-        st.stage === "needs_review" ||
-        st.stage === "paused_captcha" ||
-        st.stage === "paused_otp" ||
-        st.pipelineStage === "needs_you";
-      const isDone = !isNeedsYou && (st.completed || st.stage === "completed");
-      const isFill = !isNeedsYou && (st.stage === "filling_fields" || st.stage === "submitting" || st.pipelineStage === "filled");
-
-      hud.classList.toggle("needs-assist", Boolean(isNeedsYou));
-      stepEl.innerHTML = `<span class="dot-pulse"></span> <span>${escapeHtml((st.stepLabel || "Jobify Autonomous Agent Active") + qTag)}</span>`;
-      detEl.textContent = st.detail || "";
-      if (badgeEl) {
-        badgeEl.className =
-          "stage-pill " +
-          (isNeedsYou ? "needs_you" : isDone ? "submitted" : isFill ? "filled" : "in_flight");
-        badgeEl.textContent = isNeedsYou
-          ? "Needs You · Auto-Submit Armed"
-          : isDone
-          ? "Submitted ✓"
-          : isFill
-          ? "Filled"
-          : "In Flight";
-      }
-      if (openBtn) {
-        if (isNeedsYou) {
-          lastHudNeedsYouApp = st.application || lastHudNeedsYouApp || allApplications.find((x) => classifyPipelineStage(x) === "needs_you") || null;
-          openBtn.style.display = "inline-flex";
-        } else {
-          openBtn.style.display = "none";
-        }
-      }
-      if (st.application) {
-        upsertLocalApplication(st.application);
-      }
-      if (st.completed || st.stage === "completed" || st.stage === "needs_review" || st.stage === "error") {
-        setTimeout(() => syncExtensionState(), 250);
-      }
-    }
-
-    document.getElementById("btn-hud-open-needs-you")?.addEventListener("click", () => {
-      const target = lastHudNeedsYouApp || allApplications.find((x) => classifyPipelineStage(x) === "needs_you");
-      if (target) openWebApplicationTab(target);
-    });
-
-    async function syncExtensionState() {
-      const res = await sendExtensionRpc("JOBIFY_WEB_GET_STATE", {}, 3500);
-      if (res && res.ok && res.state) {
-        markExtensionConnected();
-        allApplications = res.state.applications || [];
-        allTailoredResumes = res.state.tailoredResumes || [];
-        webProfileState = res.state.profile || webProfileState;
-        webSettingsState = res.state.settings || webSettingsState;
-        document.getElementById("stat-resumes-count").textContent = String(allTailoredResumes.length);
-        document.getElementById("nav-badge-resumes").textContent = String(allTailoredResumes.length || "1-Page");
-        if (res.state.credentials?.portalEmail) {
-          document.getElementById("stat-candidate-email").textContent = res.state.credentials.portalEmail;
-        }
-        renderApplicationsPipeline();
-        renderTopMatchesDashboard();
-        renderJobs();
-        updateLiveFeedTelemetryBar();
-      }
-    }
-
-    function renderApplicationsPipeline() {
-      const apps = allApplications || [];
-      const nowMs = Date.now();
-      const statAppEl = document.getElementById("stat-applied-count");
-      if (statAppEl) statAppEl.textContent = String(apps.length);
-      const navAppEl = document.getElementById("nav-badge-apps");
-      if (navAppEl) navAppEl.textContent = String(apps.length);
-
-      const inFlightList = apps.filter((a) => {
-        const s = classifyPipelineStage(a);
-        return s === "in_flight" || s === "filled";
-      });
-      const filledList = apps.filter((a) => classifyPipelineStage(a) === "filled");
-      const submittedList = apps.filter((a) => classifyPipelineStage(a) === "submitted");
-      const needsList = apps.filter((a) => classifyPipelineStage(a) === "needs_you");
-      const failedList = apps.filter((a) => classifyPipelineStage(a) === "failed");
-      const skippedList = apps.filter((a) => classifyPipelineStage(a) === "skipped");
-
-      document.getElementById("cnt-pipe-all").textContent = String(apps.length);
-      document.getElementById("cnt-pipe-inflight").textContent = String(inFlightList.length);
-      const filledEl = document.getElementById("cnt-pipe-filled");
-      if (filledEl) filledEl.textContent = String(filledList.length);
-      document.getElementById("cnt-pipe-submitted").textContent = String(submittedList.length);
-      document.getElementById("cnt-pipe-needs").textContent = String(needsList.length);
-      const failedCntEl = document.getElementById("cnt-pipe-failed");
-      if (failedCntEl) failedCntEl.textContent = String(failedList.length);
-      const skippedCntEl = document.getElementById("cnt-pipe-skipped");
-      if (skippedCntEl) skippedCntEl.textContent = String(skippedList.length);
-
-      // Update Sidebar Recent Applications
-      const listEl = document.getElementById("recent-apps-list");
-      if (listEl && apps.length > 0) {
-        listEl.innerHTML = apps.slice(0, 6).map((a) => {
-          const pStage = classifyPipelineStage(a);
-          const relLabel = formatWebRelativeTime(a, nowMs);
-          const color =
-            pStage === "needs_you" ? "#c2410c" :
-            pStage === "in_flight" ? "#0284c7" :
-            pStage === "filled" ? "#7c3aed" :
-            pStage === "failed" ? "#b91c1c" :
-            pStage === "skipped" ? "#64748b" : "#059669";
-          return `
-            <div class="app-item" data-open-receipt-id="${escapeHtml(a.id)}">
-              <div class="app-item-top">
-                <div class="app-item-company">${escapeHtml(a.company)}</div>
-                <span class="app-item-stage" style="--stage:${color};">${escapeHtml(a.stepLabel || a.status || "Applied")}</span>
-              </div>
-              <div class="app-item-role">${escapeHtml(a.role)}</div>
-              <div class="app-item-foot">
-                <span class="app-item-time" style="color:${pStage === "needs_you" ? "var(--warning)" : pStage === "submitted" ? "var(--success)" : "var(--muted)"};" data-web-rel-time="${escapeHtml(a.id)}" title="${escapeHtml(getExactWebTimeTitle(a))}">${escapeHtml(relLabel)}</span>
-                ${
-                  pStage === "needs_you"
-                    ? `<button type="button" class="btn btn-xs btn-needs-you-open btn-side-open-tab" data-app-id="${escapeHtml(a.id)}">🎯 Open &amp; Fix</button>`
-                    : `<span class="app-item-link">Receipt →</span>`
-                }
-              </div>
-            </div>
-          `;
-        }).join("");
-        listEl.querySelectorAll("[data-open-receipt-id]").forEach((el) => {
-          el.addEventListener("click", (ev) => {
-            if (ev.target.closest(".btn-side-open-tab")) return;
-            openReceiptModal(el.getAttribute("data-open-receipt-id"));
-          });
-        });
-        listEl.querySelectorAll(".btn-side-open-tab").forEach((btn) => {
-          btn.addEventListener("click", (ev) => {
-            ev.stopPropagation();
-            openWebApplicationTab(btn.getAttribute("data-app-id"));
-          });
-        });
-      }
-
-      // Filter table rows
-      const filtered = apps.filter((a) => {
-        const pStage = classifyPipelineStage(a);
-        if (activePipeFilter === "IN_FLIGHT") return pStage === "in_flight" || pStage === "filled";
-        if (activePipeFilter === "FILLED") return pStage === "filled";
-        if (activePipeFilter === "SUBMITTED") return pStage === "submitted";
-        if (activePipeFilter === "NEEDS_YOU") return pStage === "needs_you";
-        if (activePipeFilter === "FAILED") return pStage === "failed";
-        if (activePipeFilter === "SKIPPED") return pStage === "skipped";
-        return true;
-      });
-
-      const tbody = document.getElementById("tsenta-apps-tbody");
-      if (filtered.length === 0) {
-        tbody.innerHTML = `
-          <tr>
-            <td colspan="7" class="empty-cell">
-              <div class="empty-state">
-                <div class="empty-state-ic">${apps.length === 0 ? "📭" : "🗂️"}</div>
-                <div class="empty-state-title">${apps.length === 0 ? "No applications yet" : "Nothing in this tab"}</div>
-                <div class="empty-state-hint">${apps.length === 0 ? "No applications in Tracker yet — click ⚡ Apply or ⚡ Apply to All 5 above!" : "No applications in this Tracker status tab."}</div>
-              </div>
-            </td>
-          </tr>
-        `;
-      } else {
-        tbody.innerHTML = filtered.slice(0, 25).map((a) => {
-          const pStage = classifyPipelineStage(a);
-          const relLabel = formatWebRelativeTime(a, nowMs);
-          const relCls = pStage === "needs_you" ? "is-urgent" : pStage === "submitted" ? "is-applied" : "";
-          const missingList = Array.isArray(a.errorFields) && a.errorFields.length > 0
-            ? a.errorFields.map((f) => f.label || f).filter(Boolean).slice(0, 2).join(", ")
-            : "";
-          const stageLabel =
-            pStage === "in_flight"
-              ? `<span class="stage-pill in_flight" title="${escapeHtml(a.stepLabel || "Application Started")}">${escapeHtml(a.stepLabel || "Application Started")}</span>`
-              : pStage === "filled"
-              ? `<span class="stage-pill filled" title="${escapeHtml(a.stepLabel || "Filled")}">${escapeHtml(a.stepLabel || "Filled")}</span>`
-              : pStage === "needs_you"
-              ? `<span class="stage-pill needs_you" title="${escapeHtml(a.stepLabel || "Needs You")}">${escapeHtml(a.stepLabel || "Needs You")}</span>`
-              : pStage === "failed"
-              ? `<span class="stage-pill failed" title="${escapeHtml(a.stepLabel || "Failed")}">${escapeHtml(a.stepLabel || "Failed")}</span>`
-              : pStage === "skipped"
-              ? `<span class="stage-pill skipped" title="${escapeHtml(a.stepLabel || "Skipped")}">${escapeHtml(a.stepLabel || "Skipped")}</span>`
-              : pStage === "queued"
-              ? `<span class="stage-pill queued">Saved / Queued</span>`
-              : `<span class="stage-pill ${a.status === "Rejected" ? "failed" : "submitted"}" title="Submitted (${escapeHtml(a.status || "Applied")})">Submitted${a.status && a.status !== "Applied" ? ` · ${escapeHtml(a.status)}` : ""}</span>`;
-
-          const canTriggerAutoApply = pStage === "queued" || pStage === "failed" || pStage === "skipped";
-          return `
-            <tr class="${pStage === "needs_you" ? "row-needs-you" : ""}" data-pipeline-row-id="${escapeHtml(a.id)}" data-pipeline-stage="${escapeHtml(pStage)}">
-              <td>
-                <div class="cell-title">${escapeHtml(a.company)}</div>
-                <div class="cell-sub">${escapeHtml(a.role)}</div>
-              </td>
-              <td>
-                <span class="kw-chip portal">${escapeHtml(a.ats || "Career Portal")}</span>
-                <div class="cell-sub" title="${escapeHtml(a.location || "United States")}">${escapeHtml(a.location || "United States")}</div>
-              </td>
-              <td>
-                <span class="file-name" title="${escapeHtml(a.resumeUsed || "Raviteja_velanati_Resume.pdf")}">${escapeHtml(a.resumeUsed || "Raviteja_velanati_Resume.pdf")}</span>
-                <div class="cell-sub">${escapeHtml(a.resumeStatus || "Attached · 1-Page PDF")}</div>
-              </td>
-              <td>
-                <span class="cell-meta">${escapeHtml(a.coverLetterStatus || "Ready")}</span>
-              </td>
-              <td>
-                ${stageLabel}
-                ${
-                  pStage === "needs_you" && missingList
-                    ? `<div class="cell-note is-warning">Missing: ${escapeHtml(missingList)} · Auto-submits once fixed</div>`
-                    : `<div class="cell-note">${escapeHtml(a.detail || a.notes || "")}</div>`
-                }
-              </td>
-              <td>
-                <span class="rel-time-pill ${relCls}" data-web-rel-time="${escapeHtml(a.id)}" title="${escapeHtml(getExactWebTimeTitle(a))}">${escapeHtml(relLabel)}</span>
-              </td>
-              <td class="td-actions">
-                <div class="row-actions-right">
-                  ${
-                    a.url || a.currentTabUrl || a.workerTabId
-                      ? `<button type="button" class="btn btn-sm btn-web-open-app ${pStage === "needs_you" ? "btn-needs-you-open" : "btn-secondary"}" data-app-id="${escapeHtml(a.id)}">${pStage === "needs_you" ? "🎯 Open &amp; Fix" : "Open ↗"}</button>`
-                      : ""
-                  }
-                  ${
-                    canTriggerAutoApply
-                      ? `<button type="button" class="btn btn-sm btn-emerald btn-tracker-auto-apply" data-app-id="${escapeHtml(a.id)}">⚡ Apply</button>`
-                      : ""
-                  }
-                  <button type="button" class="btn btn-sm btn-ghost ic ic-receipt btn-view-receipt" data-app-id="${escapeHtml(a.id)}" title="Submission receipt &amp; tailored résumé diff">Receipt</button>
-                </div>
-              </td>
-            </tr>
-          `;
-        }).join("");
-
-        tbody.querySelectorAll(".btn-web-open-app").forEach((btn) => {
-          btn.addEventListener("click", () => openWebApplicationTab(btn.getAttribute("data-app-id")));
-        });
-        tbody.querySelectorAll(".btn-view-receipt").forEach((btn) => {
-          btn.addEventListener("click", () => openReceiptModal(btn.getAttribute("data-app-id")));
-        });
-        tbody.querySelectorAll(".btn-tracker-auto-apply").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            const appId = btn.getAttribute("data-app-id");
-            const target = allApplications.find((x) => x.id === appId);
-            if (!target) return;
-            await triggerWebAutoApply(
-              {
-                id: target.id,
-                title: target.role,
-                company: target.company,
-                location: target.location,
-                ats: target.ats,
-                url: target.url || "http://127.0.0.1:18765/sandbox/greenhouse",
-                description: target.notes || `${target.company} ${target.role}`
-              },
-              btn
-            );
-          });
-        });
-      }
-
-      // Update Kanban Board Columns
-      const colApplied = apps.filter((a) => ["Applied", "Submitted", "Filled", "In Flight", "Needs You"].includes(a.status || "Applied"));
-      const colViewed = apps.filter((a) => a.status === "OA / Assessment" || a.status === "Viewed");
-      const colReplied = apps.filter((a) => a.status === "Recruiter Screen" || a.status === "Replied");
-      const colInterview = apps.filter((a) => ["Technical Interview", "Final Round", "Offer"].includes(a.status));
-
-      document.getElementById("kb-cnt-applied").textContent = String(colApplied.length);
-      document.getElementById("kb-cnt-viewed").textContent = String(colViewed.length);
-      document.getElementById("kb-cnt-replied").textContent = String(colReplied.length);
-      document.getElementById("kb-cnt-interview").textContent = String(colInterview.length);
-
-      const renderKbCards = (list) =>
-        list.length === 0
-          ? `<div class="kb-empty">No items in this stage</div>`
-          : list
-              .map((a) => {
-                const pStage = classifyPipelineStage(a);
-                const relLabel = formatWebRelativeTime(a, nowMs);
-                return `
-                  <div class="kanban-card" data-kb-id="${escapeHtml(a.id)}">
-                    <div class="kb-card-top">
-                      <div class="kb-company">${escapeHtml(a.company)}</div>
-                      <span class="kb-time ${pStage === "needs_you" ? "is-urgent" : pStage === "submitted" ? "" : "is-muted"}" data-web-rel-time="${escapeHtml(a.id)}">${escapeHtml(relLabel)}</span>
-                    </div>
-                    <div class="kb-role">${escapeHtml(a.role)}</div>
-                    <div class="kb-card-foot">
-                      <span class="kb-file" title="${escapeHtml(a.resumeUsed || "Tailored PDF")}">${escapeHtml(a.resumeUsed || "Tailored PDF")}</span>
-                      <button type="button" class="btn btn-xs btn-kb-open ${pStage === "needs_you" ? "btn-needs-you-open" : "btn-secondary"}" data-app-id="${escapeHtml(a.id)}">${pStage === "needs_you" ? "🎯 Open &amp; Fix" : "Open ↗"}</button>
-                    </div>
-                  </div>
-                `;
-              })
-              .join("");
-
-      document.getElementById("kb-col-applied").innerHTML = renderKbCards(colApplied);
-      document.getElementById("kb-col-viewed").innerHTML = renderKbCards(colViewed);
-      document.getElementById("kb-col-replied").innerHTML = renderKbCards(colReplied);
-      document.getElementById("kb-col-interview").innerHTML = renderKbCards(colInterview);
-
-      document.querySelectorAll(".kanban-card[data-kb-id]").forEach((card) => {
-        card.addEventListener("click", (ev) => {
-          if (ev.target.closest(".btn-kb-open")) return;
-          openReceiptModal(card.getAttribute("data-kb-id"));
-        });
-      });
-      document.querySelectorAll(".btn-kb-open").forEach((btn) => {
-        btn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          openWebApplicationTab(btn.getAttribute("data-app-id"));
-        });
-      });
-    }
-
-    function openReceiptModal(appId) {
-      const app = allApplications.find((a) => a.id === appId) || allApplications[0];
-      if (!app) return;
-      const backdrop = document.getElementById("receipt-modal-backdrop");
-      const box = document.getElementById("receipt-modal-content");
-      const fields = Array.isArray(app.fieldsReceipt) && app.fieldsReceipt.length > 0
-        ? app.fieldsReceipt
-        : [
-            { label: "Full name", value: "Raviteja Velanati" },
-            { label: "Email", value: "ravitejavelanati11@gmail.com" },
-            { label: "Phone", value: "(774) 418-6241" },
-            { label: "Location", value: "Sunnyvale, CA" },
-            { label: "LinkedIn", value: "linkedin.com/in/ravitejavelanati" },
-            { label: "GitHub", value: "github.com/ravitejav-dev" },
-            { label: "Résumé", value: app.resumeUsed || "Raviteja_velanati_Resume.pdf" },
-            { label: "Authorized to work in US", value: "Yes" }
-          ];
-      const diffs = Array.isArray(app.resumeDiff) && app.resumeDiff.length > 0
-        ? app.resumeDiff
-        : [
-            {
-              company: "GlobalLogic (Client: Google AI)",
-              role: "Senior AI Solutions Engineer",
-              before: "Built sandboxed web applications and automated workflows for AI evaluation.",
-              after: `Architected 13 full-stack React & TypeScript sandboxed web applications for autonomous browser AI agent evaluation tailored for ${app.company}, cutting latency by 70%.`
-            },
-            {
-              company: "GlobalLogic (Client: Google AI)",
-              role: "Senior AI Solutions Engineer",
-              before: "Created synthetic test data pipelines across multiple user personas.",
-              after: "Engineered a multi-service synthetic data generation pipeline in Python across 48 personas and 9 cloud services, automating 2,000+ evaluation batches."
-            }
-          ];
-
-      box.innerHTML = `
-        <div class="modal-head">
-          <div>
-            <div class="modal-title">What Just Got Sent to ${escapeHtml(app.ats || app.company)}</div>
-            <div class="modal-sub">
-              ${escapeHtml(app.company)} — ${escapeHtml(app.role)} · <b>${fields.length} of ${fields.length} fields filled</b> · 0 skipped · 0 generic answers
-            </div>
-          </div>
-          <button type="button" class="btn btn-sm btn-secondary" id="btn-close-receipt-modal">✕ Close</button>
-        </div>
-
-        <div class="modal-grid">
-          <div>
-            <div class="modal-col-title"><span class="badge badge-success">Sent</span> Submitted Field Values</div>
-            <div class="modal-list">
-              ${fields.map((f) => `
-                <div class="receipt-field">
-                  <span class="receipt-field-label">${escapeHtml(f.label)}</span>
-                  <span class="receipt-field-value">${escapeHtml(f.value)}</span>
-                </div>
-              `).join("")}
-            </div>
-          </div>
-
-          <div>
-            <div class="modal-col-title"><span class="badge badge-brand">Diff</span> Tailored Résumé Diff (${escapeHtml(app.resumeUsed || "1-Page PDF")})</div>
-            <div class="modal-list">
-              ${diffs.map((d) => `
-                <div class="diff-card">
-                  <div class="diff-card-title">${escapeHtml(d.company)} — ${escapeHtml(d.role)}</div>
-                  <div class="diff-line is-before">− ${escapeHtml(d.before)}</div>
-                  <div class="diff-line is-after">+ ${escapeHtml(d.after)}</div>
-                </div>
-              `).join("")}
-            </div>
-          </div>
-        </div>
-      `;
-      backdrop.classList.add("open");
-      document.getElementById("btn-close-receipt-modal")?.addEventListener("click", () => {
-        backdrop.classList.remove("open");
-      });
-    }
-
-    function escapeHtml(s) {
-      return String(s ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
-    function matchesLocationFilter(jobLoc, locVal) {
-      if (!locVal || locVal === "ALL") return true;
-      const jl = String(jobLoc || "").toLowerCase();
-      const q = locVal.toLowerCase();
-      if (q === "bay area") {
-        return ["san francisco", "sunnyvale", "mountain view", "palo alto", "san jose", "menlo park", "santa clara", "ca"].some((c) => jl.includes(c));
-      }
-      return jl.includes(q);
-    }
-
-    function getTop5FilteredJobs() {
-      const locVal = document.getElementById("dash-filter-location")?.value || "ALL";
-      const degVal = document.getElementById("dash-filter-degree")?.value || "ALL";
-      const visaVal = document.getElementById("dash-filter-visa")?.value || "ALL";
-      const eligible = allJobs.filter((j) => {
-        if (isJobStartedOrApplied(j) || isJobSkipped(j)) return false;
-        if (!matchesLocationFilter(j.location, locVal)) return false;
-        if (degVal !== "ALL" && !String(j.degreeLevel || "Bachelor's").toLowerCase().includes(degVal.toLowerCase())) return false;
-        if (visaVal === "H-1B Sponsor" && !j.h1bSponsor) return false;
-        return true;
-      });
-      const realLiveFirst = eligible.filter((j) => !String(j.url || "").startsWith("http://127.0.0.1"));
-      const localFallback = eligible.filter((j) => String(j.url || "").startsWith("http://127.0.0.1"));
-      return [...realLiveFirst, ...localFallback].slice(0, 5);
-    }
-
-    function updateLiveFeedTelemetryBar() {
-      const freshUnappliedCount = allJobs.filter((j) => !isJobStartedOrApplied(j)).length;
-      const appliedHiddenCount = Math.max(0, allJobs.length - freshUnappliedCount);
-      const navJobsEl = document.getElementById("nav-badge-jobs");
-      if (navJobsEl && allJobs.length > 0) {
-        navJobsEl.textContent = String(freshUnappliedCount);
-      }
-      const toggleBtn = document.getElementById("btn-toggle-fresh-only");
-      if (toggleBtn) {
-        toggleBtn.classList.toggle("active", Boolean(showFreshUnappliedOnly));
-        toggleBtn.textContent = showFreshUnappliedOnly
-          ? `Fresh unapplied only (${freshUnappliedCount})`
-          : `Showing all incl. applied (${allJobs.length})`;
-      }
-      const top5StatusEl = document.getElementById("top5-live-status");
-      const breakdown = liveFeedMeta.sourcesBreakdown || {};
-      const boardNames = Object.keys(breakdown).filter((k) => Number(breakdown[k]) > 0);
-      const liveCount = Number(liveFeedMeta.liveFetchedCount || 0);
-      const relRef = liveFeedMeta.lastRefreshedIso ? formatWebRelativeRaw(liveFeedMeta.lastRefreshedIso) : "just now";
-      if (top5StatusEl) {
-        if (isRefreshingLiveJobs) {
-          top5StatusEl.textContent = "Pulling fresh jobs across 9 live boards…";
-        } else if (allJobs.length > 0) {
-          top5StatusEl.textContent =
-            liveCount > 0
-              ? `${freshUnappliedCount} fresh unapplied · ${liveCount} live across ${boardNames.length} boards · updated ${relRef}`
-              : `${freshUnappliedCount} fresh unapplied roles ready`;
-        }
-      }
-      const barEl = document.getElementById("web-live-sources-bar");
-      const textEl = document.getElementById("web-live-sources-text");
-      if (!barEl || !textEl) return;
-      barEl.classList.toggle("is-loading", Boolean(isRefreshingLiveJobs));
-      if (isRefreshingLiveJobs) {
-        textEl.innerHTML = `<strong>Refreshing live boards…</strong> <span class="live-sources-note">Pulling fresh openings from Greenhouse, Ashby, Workday, Lever, SmartRecruiters, LinkedIn, Dice, BuiltIn &amp; Jobicy…</span>`;
-        return;
-      }
-      const pillsHtml = boardNames
-        .slice(0, 9)
-        .map((b) => `<span class="live-board-pill">${escapeHtml(b)} <b>${Number(breakdown[b])}</b></span>`)
-        .join("");
-      const hiddenNote =
-        showFreshUnappliedOnly && appliedHiddenCount > 0
-          ? `<span class="live-sources-note">· ${appliedHiddenCount} already-applied hidden (in Tracker)</span>`
-          : "";
-      textEl.innerHTML =
-        liveCount > 0
-          ? `<strong>Live feed</strong> <span class="live-sources-count">${liveCount} live · ${freshUnappliedCount} fresh unapplied</span> ${pillsHtml} <span class="live-sources-note">· Updated ${escapeHtml(relRef)}</span> ${hiddenNote}`
-          : `<strong>Multi-platform feed</strong> <span class="live-sources-count">${freshUnappliedCount} fresh unapplied</span> <span class="live-sources-note">Click <strong>Pull fresh jobs</strong> to refresh live boards</span> ${hiddenNote}`;
-    }
-
-    function renderTopMatchesDashboard() {
-      const box = document.getElementById("web-top5-matches-list");
-      if (!box) return;
-      const top5 = getTop5FilteredJobs();
-      const applyTop5Btn = document.getElementById("web-btn-apply-top5");
-      if (applyTop5Btn) {
-        if (top5.length > 0) {
-          applyTop5Btn.classList.remove("btn-started");
-          applyTop5Btn.classList.add("btn-emerald");
-          applyTop5Btn.disabled = false;
-          applyTop5Btn.textContent = `⚡ Apply to All ${top5.length}`;
-        } else {
-          applyTop5Btn.disabled = true;
-          applyTop5Btn.textContent = allJobs.length === 0 ? "⚡ Apply to All 5" : "✓ All Filtered Matches Applied";
-        }
-      }
-      updateLiveFeedTelemetryBar();
-      if (top5.length === 0) {
-        box.innerHTML =
-          allJobs.length === 0 && !liveFeedMeta.lastRefreshedIso
-            ? `<div class="top5-skeleton" aria-busy="true" aria-label="Loading live matches">${'<div class="top5-skel"><span class="skel skel-avatar"></span><span class="skel-lines"><span class="skel skel-line"></span><span class="skel skel-line is-short"></span></span><span class="skel skel-btn"></span></div>'.repeat(5)}</div>`
-            : allJobs.length === 0
-            ? `<div class="empty-state"><div class="empty-state-ic">📡</div><div class="empty-state-title">No live roles yet</div><div class="empty-state-hint">Click <strong>Refresh matches</strong> to pull fresh openings from 9 job boards.</div></div>`
-            : `<div class="empty-state"><div class="empty-state-ic">🎉</div><div class="empty-state-title">You're all caught up</div><div class="empty-state-hint">Every match for these filters has been applied to or passed. Click <strong>Refresh matches</strong> or widen Location / Degree above.</div></div>`;
-        return;
-      }
-      box.innerHTML = top5
-        .map((j) => {
-          const started = isJobStartedOrApplied(j);
-          const passed = passedJobIds.has(j.id);
-          const drawerOpen = expandedJobIds.has("top5_" + j.id);
-          return `
-          <div class="top5-row ${passed ? "passed-dim" : ""}" data-top5-job-id="${escapeHtml(j.id)}">
-            <div class="top5-main">
-              <div class="co-avatar" aria-hidden="true">${escapeHtml(String(j.company || "?").trim().charAt(0).toUpperCase())}</div>
-              <div class="top5-body">
-                <div class="top5-title-row">
-                  <span class="top5-title">${escapeHtml(j.title)}</span>
-                  <span class="match-badge">${j.matchScore}% Match</span>
-                  ${j.isLiveFetched ? `<span class="live-origin-pill">Live ${escapeHtml(j.liveSource || j.ats)}</span>` : ""}
-                </div>
-                <div class="job-meta">
-                  <span class="jm-company">${escapeHtml(j.company)}</span>
-                  <span class="jm-sep" aria-hidden="true"></span>
-                  <span class="jm-item ic ic-pin">${escapeHtml(j.location)}</span>
-                  <span class="jm-sep" aria-hidden="true"></span>
-                  <span class="jm-item ic ic-cap">${escapeHtml(j.degreeLevel || "Bachelor's")}</span>
-                  ${j.compensation ? `<span class="jm-sep" aria-hidden="true"></span> <span class="jm-item jm-pay ic ic-cash">${escapeHtml(j.compensation)}</span>` : ""}
-                  <span class="jm-sep" aria-hidden="true"></span>
-                  <span class="jm-item">${escapeHtml(j.ats)}</span>
-                  <span class="jm-sep" aria-hidden="true"></span>
-                  <span class="jm-item ic ic-clock">${escapeHtml(j.postedLabel || "Recent")}</span>
-                </div>
-                <div class="web-job-details-drawer ${drawerOpen ? "open" : ""}" data-top5-drawer="${escapeHtml(j.id)}">
-                  <strong>Role &amp; Qualifications:</strong> ${escapeHtml(j.description || "")}
-                  <div class="drawer-meta">
-                    <span><strong>Degree:</strong> ${escapeHtml(j.degreeLevel || "Bachelor's")}</span>
-                    <span><strong>Work Mode:</strong> ${escapeHtml(j.workMode || "Hybrid")}</span>
-                    <span><strong>Key Stack:</strong> ${(j.matchedKeywords || []).map(escapeHtml).join(", ")}</span>
-                    <a href="${escapeHtml(j.url)}" target="_blank">↗ Original Posting</a>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div class="top5-actions">
-              <button type="button" class="btn btn-sm btn-ghost btn-top5-save" data-job-id="${escapeHtml(j.id)}">Save</button>
-              <button type="button" class="btn btn-sm btn-ghost btn-top5-details" data-job-id="${escapeHtml(j.id)}">Details</button>
-              <button type="button" class="btn btn-sm btn-pass btn-top5-pass" data-job-id="${escapeHtml(j.id)}">${passed ? "⏭ Passed" : "✕ Pass"}</button>
-              <button type="button" class="btn btn-sm ${started ? "btn-started" : "btn-primary"} btn-top5-apply" data-job-id="${escapeHtml(j.id)}">
-                ${started ? "✓ Application Started" : "⚡ Apply"}
-              </button>
-            </div>
-          </div>`;
-        })
-        .join("");
-
-      box.querySelectorAll(".btn-top5-save").forEach((btn) => {
-        btn.addEventListener("click", async (e) => {
-          const saveBtn = e.currentTarget;
-          const job = allJobs.find((x) => x.id === e.currentTarget.getAttribute("data-job-id"));
-          if (!job) return;
-          const queuedEntry = {
-            id: "trk_" + job.id,
-            company: job.company,
-            role: job.title,
-            location: job.location,
-            ats: job.ats,
-            url: job.url,
-            status: "Bookmarked",
-            pipelineStage: "queued",
-            stepLabel: "Saved · Ready for Auto-Apply",
-            detail: "Saved from Top Job Matches",
-            matchScore: job.matchScore,
-            resumeUsed: job.resumeFileName || `Raviteja_velanati_${job.company.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`
-          };
-          upsertLocalApplication(queuedEntry);
-          if (extensionConnected) {
-            await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: queuedEntry }, 3000).catch(() => null);
-          }
-          saveBtn.textContent = "✓ Saved";
-          saveBtn.disabled = true;
-        });
-      });
-
-      box.querySelectorAll(".btn-top5-details").forEach((btn) => {
-        btn.addEventListener("click", (e) => {
-          const jid = e.currentTarget.getAttribute("data-job-id");
-          const key = "top5_" + jid;
-          if (expandedJobIds.has(key)) expandedJobIds.delete(key);
-          else expandedJobIds.add(key);
-          const dr = box.querySelector(`[data-top5-drawer="${CSS.escape(jid)}"]`);
-          if (dr) dr.classList.toggle("open");
-        });
-      });
-
-      box.querySelectorAll(".btn-top5-pass").forEach((btn) => {
-        btn.addEventListener("click", async (e) => {
-          const job = allJobs.find((x) => x.id === e.currentTarget.getAttribute("data-job-id"));
-          await passJobToTracker(job, e.currentTarget);
-        });
-      });
-
-      box.querySelectorAll(".btn-top5-apply").forEach((btn) => {
-        btn.addEventListener("click", async (e) => {
-          const job = allJobs.find((x) => x.id === e.currentTarget.getAttribute("data-job-id"));
-          if (job) await triggerWebAutoApply(job, e.currentTarget);
-        });
-      });
-    }
-
-    function setRefreshButtonsLoading(loading) {
-      isRefreshingLiveJobs = Boolean(loading);
-      const defs = [
-        ["btn-refresh-jobs", "Refresh", "Refreshing…"],
-        ["btn-top5-refresh-live", "Refresh matches", "Pulling matches…"],
-        ["btn-browse-refresh-live", "Pull fresh jobs", "Pulling 9 boards…"]
-      ];
-      defs.forEach(([id, idleTxt, busyTxt]) => {
-        const b = document.getElementById(id);
-        if (!b) return;
-        b.disabled = Boolean(loading);
-        b.textContent = loading ? busyTxt : idleTxt;
-      });
-      updateLiveFeedTelemetryBar();
-    }
-
-    async function loadJobs(force = false) {
-      if (force) setRefreshButtonsLoading(true);
-      try {
-        const qs = force ? `?refresh=1&_t=${Date.now()}` : `?_t=${Date.now()}`;
-        const resp = await fetch(`/api/jobs${qs}`, { cache: "no-store" });
-        const data = await resp.json();
-        allJobs = data.jobs || [];
-        liveFeedMeta = {
-          liveFetchedCount: Number(data.liveFetchedCount || 0),
-          sourcesBreakdown: data.sourcesBreakdown || {},
-          lastRefreshedIso: data.lastRefreshedIso || new Date().toISOString(),
-          refreshSeq: Number(data.refreshSeq || 0)
-        };
-        document.getElementById("stat-live-jobs").textContent = String(allJobs.length);
-        if (data.staffingAgenciesCount) {
-          document.getElementById("nav-badge-staffing").textContent = String(data.staffingAgenciesCount);
-        }
-        renderTopMatchesDashboard();
-        renderJobs();
-      } catch (_) {
-      } finally {
-        if (force) setRefreshButtonsLoading(false);
-        else updateLiveFeedTelemetryBar();
-      }
-    }
-
-    async function loadStaffingAgencies() {
-      if (allStaffingAgencies.length > 0) return allStaffingAgencies;
-      try {
-        const resp = await fetch("/api/staffing-agencies");
-        const data = await resp.json();
-        allStaffingAgencies = data.agencies || [];
-        document.getElementById("nav-badge-staffing").textContent = String(allStaffingAgencies.length || 128);
-      } catch (_) {}
-      return allStaffingAgencies;
-    }
-
-    function renderJobs() {
-      const searchEl = document.getElementById("filter-search");
-      const qRaw = (searchEl?.value || "").trim();
-      const q = qRaw.toLowerCase();
-      const arch = document.getElementById("filter-archetype")?.value || "ALL";
-      const locVal = document.getElementById("filter-location")?.value || "ALL";
-      const degVal = document.getElementById("filter-degree")?.value || "ALL";
-      const ats = document.getElementById("filter-ats")?.value || "ALL";
-      const recencyVal = document.getElementById("filter-recency")?.value || "ALL";
-      const sponsorshipVal = document.getElementById("filter-sponsorship")?.value || "ALL";
-      const roleTypeVal = document.getElementById("filter-role-type")?.value || "ALL";
-      const expVal = document.getElementById("filter-experience")?.value || "ALL";
-      const workModeVal = document.getElementById("filter-work-mode")?.value || "ALL";
-
-      const filterDefs = [
-        { id: "filter-location", label: "Location", val: locVal },
-        { id: "filter-degree", label: "Degree", val: degVal },
-        { id: "filter-ats", label: "Platform", val: ats },
-        { id: "filter-recency", label: "Posted", val: recencyVal },
-        { id: "filter-sponsorship", label: "Visa", val: sponsorshipVal },
-        { id: "filter-role-type", label: "Role", val: roleTypeVal },
-        { id: "filter-experience", label: "Experience", val: expVal },
-        { id: "filter-work-mode", label: "Mode", val: workModeVal }
-      ];
-
-      const activePills = [];
-      if (qRaw) {
-        activePills.push({ id: "filter-search", text: `Search: "${qRaw}"` });
-      }
-      filterDefs.forEach((fd) => {
-        const el = document.getElementById(fd.id);
-        if (!el) return;
-        const isSet = fd.val && fd.val !== "ALL";
-        el.classList.toggle("has-value", Boolean(isSet));
-        if (isSet) {
-          const optText = el.options[el.selectedIndex]?.text || fd.val;
-          activePills.push({ id: fd.id, text: `${fd.label}: ${optText}` });
-        }
-      });
-
-      const resetBtn = document.getElementById("btn-reset-filters");
-      if (resetBtn) {
-        resetBtn.style.display = activePills.length > 0 ? "inline-flex" : "none";
-      }
-
-      const chipsBox = document.getElementById("active-filter-chips");
-      if (chipsBox) {
-        if (activePills.length === 0) {
-          chipsBox.style.display = "none";
-          chipsBox.innerHTML = "";
-        } else {
-          chipsBox.style.display = "flex";
-          chipsBox.innerHTML =
-            `<span class="chips-label">Active filters</span>` +
-            activePills
-              .map(
-                (p) =>
-                  `<span class="active-filter-pill">${escapeHtml(p.text)} <button type="button" data-clear-filter="${escapeHtml(p.id)}" title="Remove filter">✕</button></span>`
-              )
-              .join("");
-          chipsBox.querySelectorAll("[data-clear-filter]").forEach((btn) => {
-            btn.addEventListener("click", () => {
-              const targetId = btn.getAttribute("data-clear-filter");
-              const targetEl = document.getElementById(targetId);
-              if (targetEl) {
-                targetEl.value = targetId === "filter-search" ? "" : "ALL";
-                renderJobs();
-              }
-            });
-          });
-        }
-      }
-
-      const maxHours = recencyVal !== "ALL" ? Number(recencyVal) || 0 : 0;
-
-      const filtered = allJobs.filter((j) => {
-        if (showFreshUnappliedOnly && isJobStartedOrApplied(j)) return false;
-        if (arch !== "ALL" && j.archetype !== arch) return false;
-        if (!matchesLocationFilter(j.location, locVal)) return false;
-        if (degVal !== "ALL" && !String(j.degreeLevel || "Bachelor's").toLowerCase().includes(degVal.toLowerCase())) return false;
-        if (ats !== "ALL") {
-          const hayAts = `${j.ats || ""} ${j.platformCategory || ""}`.toLowerCase();
-          if (!hayAts.includes(ats.toLowerCase())) return false;
-        }
-        if (maxHours > 0 && Number(j.postedHoursAgo ?? 12) > maxHours) return false;
-        if (sponsorshipVal !== "ALL") {
-          if (sponsorshipVal === "H-1B Sponsor") {
-            if (!j.h1bSponsor) return false;
-          } else {
-            const vBlob = `${j.sponsorshipType || ""} ${(j.visaTags || []).join(" ")}`.toLowerCase();
-            if (!vBlob.includes(sponsorshipVal.toLowerCase())) return false;
-          }
-        }
-        if (roleTypeVal !== "ALL" && !String(j.roleType || "Full-Time").toLowerCase().includes(roleTypeVal.toLowerCase())) {
-          return false;
-        }
-        if (expVal !== "ALL" && String(j.experienceRange || "2-3").toLowerCase() !== expVal.toLowerCase()) {
-          return false;
-        }
-        if (workModeVal !== "ALL" && !String(j.workMode || "").toLowerCase().includes(workModeVal.toLowerCase())) {
-          return false;
-        }
-        if (q) {
-          const hay = `${j.title} ${j.company} ${j.location} ${j.degreeLevel || ""} ${j.ats} ${j.platformCategory || ""} ${j.roleType || ""} ${j.experienceLabel || ""} ${(j.matchedKeywords || []).join(" ")}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
-
-      updateLiveFeedTelemetryBar();
-      const summaryEl = document.getElementById("web-jobs-result-summary");
-      if (summaryEl) {
-        const platCount = new Set(allJobs.map((j) => j.platformCategory || j.ats)).size;
-        const modePrefix = showFreshUnappliedOnly ? "fresh unapplied" : "total";
-        summaryEl.textContent =
-          activePills.length === 0
-            ? `Showing ${filtered.length} ${modePrefix} roles across ${platCount} platforms`
-            : `Showing ${filtered.length} matching ${modePrefix} roles`;
-      }
-
-      const container = document.getElementById("jobs-feed-container");
-      if (filtered.length === 0) {
-        container.innerHTML = `<div class="job-card job-card-note"><div class="empty-state"><div class="empty-state-ic">🔍</div><div class="empty-state-title">No matching jobs</div><div class="empty-state-hint">No fresh roles match these filters. Click <strong>Pull fresh jobs</strong> or <strong>Reset Filters</strong> above to see more openings.</div></div></div>`;
-        return;
-      }
-
-      container.innerHTML = filtered.map((j) => {
-        const checked = selectedJobIds.has(j.id) ? "checked" : "";
-        const mb = j.matchBreakdown || { skills: 97, experience: 95, industry: 96 };
-        const startedOrApplied = isJobStartedOrApplied(j);
-        const passed = passedJobIds.has(j.id);
-        const drawerOpen = expandedJobIds.has(j.id);
-        return `
-          <div class="job-card ${passed ? "passed-dim" : ""}" data-job-id="${escapeHtml(j.id)}" data-job-company="${escapeHtml(j.company)}" data-job-ats="${escapeHtml(j.ats)}" data-degree-level="${escapeHtml(j.degreeLevel || "Bachelor's")}" data-posted-hours="${escapeHtml(j.postedHoursAgo)}" data-role-type="${escapeHtml(j.roleType || 'Full-Time')}" data-exp-range="${escapeHtml(j.experienceRange || '2-3')}">
-            <div class="jc-top">
-              <div class="jc-main">
-                <input type="checkbox" class="job-select-cb" data-id="${escapeHtml(j.id)}" ${checked} aria-label="Select ${escapeHtml(j.title)} at ${escapeHtml(j.company)}" />
-                <div class="co-avatar" aria-hidden="true">${escapeHtml(String(j.company || "?").trim().charAt(0).toUpperCase())}</div>
-                <div class="jc-head">
-                  <h2 class="jc-title">${escapeHtml(j.title)}</h2>
-                  <div class="job-meta">
-                    <span class="jm-company">${escapeHtml(j.company)}</span>
-                    <span class="jm-sep" aria-hidden="true"></span>
-                    <span class="jm-item ic ic-pin">${escapeHtml(j.location)}</span>
-                    ${j.compensation ? `<span class="jm-sep" aria-hidden="true"></span> <span class="jm-item jm-pay ic ic-cash">${escapeHtml(j.compensation)}</span>` : ""}
-                    <span class="jm-sep" aria-hidden="true"></span>
-                    <span class="jm-item">${escapeHtml(j.ats)}</span>
-                    <span class="jm-sep" aria-hidden="true"></span>
-                    <span class="jm-item ic ic-clock">${escapeHtml(j.postedLabel || "Recent")}</span>
-                    ${j.isLiveFetched ? `<span class="live-origin-pill">Live ${escapeHtml(j.liveSource || j.ats)}</span>` : ""}
-                  </div>
-                </div>
-              </div>
-              <div class="jc-score">
-                <div class="jc-score-badges">
-                  ${startedOrApplied ? `<span class="match-badge is-started">✓ Application Started</span>` : ""}
-                  <span class="match-badge">${j.matchScore}% Match</span>
-                </div>
-                <div class="jc-score-sub">Skills ${mb.skills}% · Exp ${mb.experience}% · Fit ${mb.industry}%</div>
-              </div>
-            </div>
-
-            <div class="jc-body">
-              <div class="kw-row">
-                <span class="kw-chip ic ic-cap">${escapeHtml(j.degreeLabel || (j.degreeLevel || "Bachelor's") + " Degree")}</span>
-                <span class="kw-chip ic ic-briefcase">${escapeHtml(j.roleType || "Full-Time")}</span>
-                <span class="kw-chip ic ic-chart">${escapeHtml(j.experienceLabel || (j.experienceRange || "2-3") + " Yrs")}</span>
-                <span class="kw-chip ic ic-home">${escapeHtml(j.workMode || "Hybrid")}</span>
-                ${
-                  j.h1bSponsor
-                    ? `<span class="kw-chip h1b ic ic-shield">${escapeHtml(j.sponsorshipType || "H-1B / STEM OPT Sponsor")}</span>`
-                    : ""
-                }
-                ${(j.matchedKeywords || []).slice(0, 5).map((k) => `<span class="kw-chip kw-skill">${escapeHtml(k)}</span>`).join("")}
-              </div>
-
-              <div class="jc-desc">
-                ${escapeHtml((j.description || "").length > 220 ? (j.description || "").slice(0, 220).replace(/[\s.,;:]+$/, "") + "…" : (j.description || ""))}
-              </div>
-
-              <div class="web-job-details-drawer ${drawerOpen ? "open" : ""}" data-jd-drawer="${escapeHtml(j.id)}">
-                <div class="drawer-title">Full job summary &amp; screening readiness — ${escapeHtml(j.company)}</div>
-                <div>${escapeHtml(j.description || "")}</div>
-                <div class="drawer-meta">
-                  <span><strong>Degree Requirement:</strong> ${escapeHtml(j.degreeLevel || "Bachelor's")}</span>
-                  <span><strong>Work Mode:</strong> ${escapeHtml(j.workMode || "Hybrid")}</span>
-                  <span><strong>Tailored PDF:</strong> <code>${escapeHtml(j.resumeFileName || "Raviteja_velanati.pdf")}</code></span>
-                  <a href="${escapeHtml(j.url)}" target="_blank">↗ Open Original Posting</a>
-                </div>
-              </div>
-
-              <div class="jc-actions">
-                <div class="jc-foot-note">
-                  <span>Auto-fills screening answers · attaches</span>
-                  <code class="file-chip" title="${escapeHtml(j.resumeFileName || ("Raviteja_velanati_" + j.company.replace(/[^a-zA-Z0-9]+/g, "_") + ".pdf"))}">${escapeHtml(j.resumeFileName || ("Raviteja_velanati_" + j.company.replace(/[^a-zA-Z0-9]+/g, "_") + ".pdf"))}</code>
-                </div>
-                <div class="jc-btns">
-                  <button type="button" class="btn btn-ghost btn-save-to-tracker" data-job-id="${escapeHtml(j.id)}">Save</button>
-                  <button type="button" class="btn btn-ghost btn-web-details" data-job-id="${escapeHtml(j.id)}">Details</button>
-                  <button type="button" class="btn btn-pass btn-web-pass" data-job-id="${escapeHtml(j.id)}">${passed ? "⏭ Passed" : "✕ Pass"}</button>
-                  <button type="button" class="btn ${startedOrApplied ? "btn-started" : "btn-primary"} btn-web-auto-apply" data-jobify-web-apply-btn="true" data-job-id="${escapeHtml(j.id)}" data-job-url="${escapeHtml(j.url)}">
-                    ${startedOrApplied ? "✓ Application Started" : "⚡ Apply"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        `;
-      }).join("");
-
-      container.querySelectorAll(".job-select-cb").forEach((cb) => {
-        cb.addEventListener("change", (e) => {
-          const id = e.currentTarget.getAttribute("data-id");
-          if (e.currentTarget.checked) selectedJobIds.add(id);
-          else selectedJobIds.delete(id);
-          document.getElementById("selected-count").textContent = String(selectedJobIds.size);
-        });
-      });
-
-      container.querySelectorAll(".btn-save-to-tracker").forEach((btn) => {
-        btn.addEventListener("click", async (e) => {
-          const saveBtn = e.currentTarget;
-          const jobId = e.currentTarget.getAttribute("data-job-id");
-          const job = allJobs.find((x) => x.id === jobId);
-          if (!job) return;
-          const queuedEntry = {
-            id: "trk_" + job.id,
-            company: job.company,
-            role: job.title,
-            location: job.location,
-            ats: job.ats,
-            url: job.url,
-            status: "Bookmarked",
-            pipelineStage: "queued",
-            stepLabel: "Saved · Ready for Auto-Apply",
-            detail: "Click ⚡ Apply in Tracker to execute in background",
-            matchScore: job.matchScore,
-            resumeUsed: job.resumeFileName || `Raviteja_velanati_${job.company.replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`
-          };
-          upsertLocalApplication(queuedEntry);
-          await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: queuedEntry }, 3000);
-          saveBtn.textContent = "✓ Saved";
-          saveBtn.disabled = true;
-        });
-      });
-
-      container.querySelectorAll(".btn-web-details").forEach((btn) => {
-        btn.addEventListener("click", (e) => {
-          const jid = e.currentTarget.getAttribute("data-job-id");
-          if (expandedJobIds.has(jid)) expandedJobIds.delete(jid);
-          else expandedJobIds.add(jid);
-          const dr = container.querySelector(`[data-jd-drawer="${CSS.escape(jid)}"]`);
-          if (dr) dr.classList.toggle("open");
-        });
-      });
-
-      container.querySelectorAll(".btn-web-pass").forEach((btn) => {
-        btn.addEventListener("click", async (e) => {
-          const jobId = e.currentTarget.getAttribute("data-job-id");
-          const job = allJobs.find((x) => x.id === jobId);
-          await passJobToTracker(job, e.currentTarget);
-        });
-      });
-
-      container.querySelectorAll(".btn-web-auto-apply").forEach((btn) => {
-        btn.addEventListener("click", async (e) => {
-          const jobId = e.currentTarget.getAttribute("data-job-id");
-          const job = allJobs.find((x) => x.id === jobId);
-          if (!job) return;
-          await triggerWebAutoApply(job, e.currentTarget);
-        });
-      });
-    }
-
-    async function triggerWebAutoApply(job, btnEl) {
-      const safeComp = String(job.company || "Company").replace(/[^a-zA-Z0-9]+/g, "_");
-      const resumeFile = job.resumeFileName || `Raviteja_velanati_${safeComp}.pdf`;
-      const appId =
-        job.id && /^(app_|trk_|skip_)/.test(String(job.id))
-          ? job.id
-          : `app_${safeComp.toLowerCase()}_${Date.now()}`;
-
-      // Immediately turn button green with exact confirmation "✓ Application Started"
-      if (btnEl) {
-        btnEl.classList.remove("btn-primary", "btn-emerald");
-        btnEl.classList.add("btn-started");
-        btnEl.disabled = true;
-        btnEl.innerHTML = "✓ Application Started";
-      }
-      if (job.id) {
-        document.querySelectorAll(`[data-job-id="${CSS.escape(job.id)}"].btn-web-auto-apply, [data-job-id="${CSS.escape(job.id)}"].btn-top5-apply`).forEach((b) => {
-          b.classList.remove("btn-primary", "btn-emerald");
-          b.classList.add("btn-started");
-          b.innerHTML = "✓ Application Started";
-        });
-      }
-
-      // 1. Immediately pop into Tracker / Pipeline as IN FLIGHT ("Application Started")
-      const initialInFlight = {
-        id: appId,
-        company: job.company,
-        role: job.title || job.role || "AI / Software Engineer",
-        location: job.location || "United States",
-        ats: job.ats || "Career Portal",
-        url: job.url,
-        status: "In Flight",
-        pipelineStage: "in_flight",
-        stepLabel: "Application Started",
-        detail: `Application Started · Reading JD & Tailoring ${resumeFile} in background...`,
-        matchScore: job.matchScore || 95,
-        resumeUsed: resumeFile,
-        resumeStatus: "Tailoring 1-Page PDF...",
-        coverLetterStatus: "Tailoring..."
-      };
-      upsertLocalApplication(initialInFlight);
-      if (extensionConnected) {
-        await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: initialInFlight }, 2500).catch(() => null);
-      }
-
-      renderLiveProgress({
-        stage: "extracting_job",
-        pipelineStage: "in_flight",
-        stepLabel: `✓ Application Started: ${job.company} (${job.title || job.role})`,
-        detail: "Executing silently in background — tracked live in Tracker above!"
-      });
-
-      const backendPromise = fetch("/api/autonomous-apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ job })
-      })
-        .then((r) => r.json())
-        .catch(() => null);
-
-      // 2. Real Chrome Extension Execution (preserves real Submitted vs. Needs You + workerTabId!)
-      if (extensionConnected) {
-        const extRes = await sendExtensionRpc(
-          "JOBIFY_WEB_AUTO_APPLY",
-          {
-            applicationId: appId,
-            url: job.url,
-            active: false,
-            awaitCompletion: true,
-            options: {
-              autoSubmit: true,
-              tailorResume: true,
-              jobMeta: {
-                title: job.title || job.role,
-                company: job.company,
-                location: job.location,
-                ats: job.ats,
-                url: job.url,
-                description: job.description || ""
-              }
-            }
-          },
-          90000
-        ).catch(() => null);
-
-        if (extRes?.alreadyApplied) {
-          // The extension refused a duplicate. Drop the placeholder row added above (unless it
-          // is the original application itself) and show the real record instead.
-          if (extRes.application?.id !== appId) {
-            await sendExtensionRpc("JOBIFY_WEB_DELETE_APPLICATION", { id: appId }, 3000).catch(() => null);
-          }
-          await syncExtensionState();
-          renderLiveProgress({
-            completed: true,
-            stage: "already_applied",
-            pipelineStage: "submitted",
-            application: extRes.application || null,
-            stepLabel: `✓ Already applied: ${job.company} (${job.title || job.role})`,
-            detail: extRes.error || "This job is already in your tracker as applied."
-          });
-          if (btnEl) {
-            btnEl.disabled = true;
-            btnEl.classList.add("btn-started");
-            btnEl.innerHTML = "✓ Already Applied";
-          }
-          return;
-        }
-
-        const backendRes = await backendPromise;
-        const receipt = backendRes?.receipt || {};
-        await syncExtensionState();
-
-        const synced = allApplications.find(
-          (a) =>
-            a.id === appId ||
-            (job.url && String(a.url || "").split("#")[0] === String(job.url || "").split("#")[0])
-        );
-        const finalStage = synced ? classifyPipelineStage(synced) : extRes?.submitted ? "submitted" : extRes?.needsReview ? "needs_you" : "in_flight";
-
-        if (extRes?.submitted || finalStage === "submitted") {
-          const enrichedSubmitted = {
-            ...(synced || initialInFlight),
-            id: synced?.id || appId,
-            status: "Applied",
-            pipelineStage: "submitted",
-            appliedAt: synced?.appliedAt || new Date().toISOString(),
-            stepLabel: "Submitted",
-            resumeUsed: synced?.resumeUsed || resumeFile,
-            resumeStatus: "Attached",
-            coverLetterStatus: "Attached",
-            fieldsReceipt: synced?.fieldsReceipt?.length ? synced.fieldsReceipt : (receipt.fieldsReceipt || []),
-            resumeDiff: synced?.resumeDiff?.length ? synced.resumeDiff : (receipt.resumeDiff || []),
-            filledCount: synced?.filledCount || receipt.filledCount || 11
-          };
-          upsertLocalApplication(enrichedSubmitted);
-          await sendExtensionRpc("JOBIFY_WEB_UPSERT_APPLICATION", { application: enrichedSubmitted }, 3000).catch(() => null);
-          renderLiveProgress({
-            completed: true,
-            stage: "completed",
-            pipelineStage: "submitted",
-            stepLabel: `✅ Submitted to ${job.company} (${job.title || job.role})!`,
-            detail: `Tracked in Submitted (${enrichedSubmitted.filledCount} verified fields & tailored ${enrichedSubmitted.resumeUsed}).`
-          });
-        } else if (extRes?.needsReview || finalStage === "needs_you") {
-          renderLiveProgress({
-            stage: "needs_review",
-            pipelineStage: "needs_you",
-            application: synced || extRes?.application || null,
-            stepLabel: `🎯 Needs Your Input: ${job.company} (${job.title || job.role})`,
-            detail:
-              synced?.detail ||
-              "Pre-filled tab kept open — click 🎯 Open & Fix to jump to the exact field & auto-submit once fixed!"
-          });
-        }
-
-        if (btnEl) {
-          btnEl.disabled = false;
-          btnEl.classList.add("btn-started");
-          btnEl.innerHTML =
-            extRes?.needsReview || finalStage === "needs_you"
-              ? "🎯 Needs Input"
-              : "✓ Application Started";
-        }
-        return;
-      }
-
-      // 3. Standalone Web App fallback when Chrome Extension is not connected
-      await new Promise((r) => setTimeout(r, 140));
-      const backendRes = await backendPromise;
-      const receipt = backendRes?.receipt || {};
-
-      upsertLocalApplication({
-        id: appId,
-        company: job.company,
-        role: job.title || job.role || "AI / Software Engineer",
-        location: job.location || "United States",
-        ats: job.ats || "Career Portal",
-        url: job.url,
-        status: "Filled",
-        pipelineStage: "filled",
-        stepLabel: `Filled · ${receipt.filledCount || 11} of ${receipt.filledCount || 11} fields populated`,
-        detail: `Attached ${resumeFile} + answered Workday Yes/No screening — submitting...`,
-        resumeUsed: resumeFile,
-        resumeStatus: "Attached",
-        coverLetterStatus: "Attached",
-        fieldsReceipt: receipt.fieldsReceipt || [],
-        resumeDiff: receipt.resumeDiff || [],
-        filledCount: receipt.filledCount || 11
-      });
-
-      renderLiveProgress({
-        stage: "filling_fields",
-        pipelineStage: "filled",
-        stepLabel: `✍️ Filled ${receipt.filledCount || 11} of ${receipt.filledCount || 11} Fields for ${job.company}`,
-        detail: `Attached ${resumeFile} & screening answers — finalizing submission...`
-      });
-
-      await new Promise((r) => setTimeout(r, 160));
-
-      const finalAppRecord = {
-        id: appId,
-        company: job.company,
-        role: job.title || job.role || "AI / Software Engineer",
-        location: job.location || "United States",
-        ats: job.ats || "Career Portal",
-        url: job.url,
-        status: "Applied",
-        pipelineStage: "submitted",
-        appliedAt: new Date().toISOString(),
-        stepLabel: "Submitted",
-        detail: `Submitted via ${job.ats || "Career Portal"} · ${receipt.filledCount || 11} fields filled · 0 skipped`,
-        matchScore: job.matchScore || 95,
-        resumeUsed: resumeFile,
-        resumeStatus: "Attached",
-        coverLetterStatus: "Attached",
-        fieldsReceipt: receipt.fieldsReceipt || [],
-        resumeDiff: receipt.resumeDiff || [],
-        filledCount: receipt.filledCount || 11,
-        notes: `Autonomous background Auto-Apply submitted (${receipt.filledCount || 11} fields filled cleanly).`
-      };
-
-      upsertLocalApplication(finalAppRecord);
-
-      renderLiveProgress({
-        completed: true,
-        stage: "completed",
-        pipelineStage: "submitted",
-        stepLabel: `✅ Submitted to ${job.company} (${job.title || job.role})!`,
-        detail: `Tracked in Submitted (${receipt.filledCount || 11} verified fields & tailored ${resumeFile}).`
-      });
-
-      if (btnEl) {
-        btnEl.disabled = false;
-        btnEl.classList.add("btn-started");
-        btnEl.innerHTML = "✓ Application Started";
-      }
-    }
-
-    // Horizontal Top Nav View Switcher
-    async function switchWebView(viewName) {
-      activeWebView = viewName;
-      document.querySelectorAll("#web-sidebar-nav .web-nav-btn").forEach((b) => {
-        b.classList.toggle("active", b.getAttribute("data-web-view") === viewName);
-      });
-      // On narrow screens the nav scrolls sideways: bring the active tab into view
-      // by scrolling only the nav strip, never the page.
-      const navScroller = document.querySelector("#web-sidebar-nav .nav-inner");
-      const activeBtn = navScroller?.querySelector(".web-nav-btn.active");
-      if (navScroller && activeBtn && navScroller.scrollWidth > navScroller.clientWidth) {
-        const sRect = navScroller.getBoundingClientRect();
-        const bRect = activeBtn.getBoundingClientRect();
-        const delta = bRect.left + bRect.width / 2 - (sRect.left + sRect.width / 2);
-        const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-        navScroller.scrollBy({ left: delta, behavior: reduceMotion ? "auto" : "smooth" });
-      }
-      const heroSec = document.getElementById("web-hero-launcher");
-      const top5Sec = document.getElementById("tsenta-top-matches-section");
-      const pipeSec = document.getElementById("tsenta-pipeline-section");
-      const jobsSec = document.getElementById("web-jobs-section");
-      const auxSec = document.getElementById("web-aux-view-container");
-      const kbBoard = document.getElementById("tracker-kanban-board");
-
-      if (viewName === "dashboard") {
-        if (heroSec) heroSec.style.display = "block";
-        if (top5Sec) top5Sec.style.display = "block";
-        if (pipeSec) pipeSec.style.display = "block";
-        jobsSec.style.display = "block";
-        auxSec.style.display = "none";
-        kbBoard.style.display = "none";
-        renderTopMatchesDashboard();
-      } else if (viewName === "jobs") {
-        if (heroSec) heroSec.style.display = "none";
-        if (top5Sec) top5Sec.style.display = "none";
-        if (pipeSec) pipeSec.style.display = "none";
-        jobsSec.style.display = "block";
-        auxSec.style.display = "none";
-        kbBoard.style.display = "none";
-        renderJobs();
-      } else if (viewName === "autopilot") {
-        if (heroSec) heroSec.style.display = "block";
-        if (top5Sec) top5Sec.style.display = "none";
-        if (pipeSec) pipeSec.style.display = "block";
-        jobsSec.style.display = "none";
-        kbBoard.style.display = "none";
-        auxSec.style.display = "block";
-        renderAuxAutopilot(auxSec);
-      } else if (viewName === "tracker") {
-        if (heroSec) heroSec.style.display = "none";
-        if (top5Sec) top5Sec.style.display = "none";
-        if (pipeSec) pipeSec.style.display = "block";
-        jobsSec.style.display = "none";
-        auxSec.style.display = "none";
-        kbBoard.style.display = "grid";
-        renderApplicationsPipeline();
-      } else if (viewName === "profile") {
-        if (heroSec) heroSec.style.display = "none";
-        if (top5Sec) top5Sec.style.display = "none";
-        if (pipeSec) pipeSec.style.display = "none";
-        jobsSec.style.display = "none";
-        kbBoard.style.display = "none";
-        auxSec.style.display = "block";
-        await renderAuxProfile(auxSec);
-      } else if (viewName === "staffing") {
-        if (heroSec) heroSec.style.display = "none";
-        if (top5Sec) top5Sec.style.display = "none";
-        if (pipeSec) pipeSec.style.display = "none";
-        jobsSec.style.display = "none";
-        kbBoard.style.display = "none";
-        auxSec.style.display = "block";
-        await renderAuxStaffingAgencies(auxSec);
-      } else if (viewName === "resume") {
-        if (heroSec) heroSec.style.display = "none";
-        if (top5Sec) top5Sec.style.display = "none";
-        if (pipeSec) pipeSec.style.display = "none";
-        jobsSec.style.display = "none";
-        kbBoard.style.display = "none";
-        auxSec.style.display = "block";
-        renderAuxResumeDiffStudio(auxSec);
-      } else if (viewName === "interview") {
-        if (heroSec) heroSec.style.display = "none";
-        if (top5Sec) top5Sec.style.display = "none";
-        if (pipeSec) pipeSec.style.display = "none";
-        jobsSec.style.display = "none";
-        kbBoard.style.display = "none";
-        auxSec.style.display = "block";
-        renderAuxInterviewPrepStudio(auxSec);
-      } else if (viewName === "insider") {
-        if (heroSec) heroSec.style.display = "none";
-        if (top5Sec) top5Sec.style.display = "none";
-        if (pipeSec) pipeSec.style.display = "none";
-        jobsSec.style.display = "none";
-        kbBoard.style.display = "none";
-        auxSec.style.display = "block";
-        renderAuxInsiderConnections(auxSec);
-      } else if (viewName === "inbox") {
-        if (heroSec) heroSec.style.display = "none";
-        if (top5Sec) top5Sec.style.display = "none";
-        if (pipeSec) pipeSec.style.display = "none";
-        jobsSec.style.display = "none";
-        kbBoard.style.display = "none";
-        auxSec.style.display = "block";
-        renderAuxRecruiterInbox(auxSec);
-      }
-    }
-
-    function renderAuxAutopilot(container) {
-      container.innerHTML = `
-        <div class="tsenta-panel" id="web-autopilot-panel">
-          <div class="panel-head">
-            <div class="sec-head">
-              <h2 class="section-title">Bulk auto-apply queue <span class="badge">FIFO</span></h2>
-              <p class="section-sub">Paste Workday, Greenhouse, Lever, Ashby, LinkedIn or staffing URLs, one per line. They run hands-free, in order.</p>
-            </div>
-            <button type="button" class="btn btn-emerald" id="web-ap-run-bulk">⚡ Launch Bulk Auto Apply</button>
-          </div>
-          <textarea id="web-ap-bulk-urls" class="url-input mono-input" rows="5" style="width:100%;" aria-label="Job URLs, one per line" placeholder="https://nvidia.wd5.myworkdayjobs.com/...\nhttps://boards.greenhouse.io/anthropic/jobs/...\nhttps://jobs.lever.co/..."></textarea>
-          <div class="ap-foot">
-            <div class="check-row">
-              <span class="check-item">Workday yes/no screening <b>On</b></span>
-              <span class="check-item">1-page LaTeX tailoring <b>On</b></span>
-              <span class="check-item">SSO &amp; Gmail OTP verification <b>On</b></span>
-            </div>
-            <span class="ap-hint">Leave it empty to run your top 3 jobs.</span>
-          </div>
-        </div>
-      `;
-      document.getElementById("web-ap-run-bulk")?.addEventListener("click", async (e) => {
-        const raw = document.getElementById("web-ap-bulk-urls")?.value || "";
-        const urls = raw.split(/\r?\n/).map((u) => u.trim()).filter(Boolean);
-        const btn = e.currentTarget;
-        if (urls.length === 0) {
-          const top3 = allJobs.slice(0, 3);
-          btn.classList.add("btn-started");
-          btn.textContent = "✓ Application Started (Top 3)";
-          await Promise.all(top3.map((j) => triggerWebAutoApply(j, null)));
-          return;
-        }
-        btn.classList.add("btn-started");
-        btn.textContent = `✓ Application Started (${urls.length} URLs)`;
-        for (const u of urls) {
-          let comp = "Career Portal";
-          try { comp = new URL(u).hostname.replace(/^www\./, "").split(".")[0]; } catch (_) {}
-          await triggerWebAutoApply({ id: "bulk_" + Date.now() + "_" + Math.random().toString(36).slice(2, 5), title: "Software / AI Engineer", company: comp, url: u, ats: "Auto-Detected Portal", location: "United States" }, null);
-        }
-      });
-    }
-
-    async function renderAuxProfile(container) {
-      if (extensionConnected && !webProfileState) {
-        await syncExtensionState();
-      }
-      let savedLocal = {};
-      try { savedLocal = JSON.parse(localStorage.getItem("jobify_web_profile_v5") || "{}"); } catch (_) {}
-      const p = webProfileState?.personal || savedLocal.personal || {};
-      const w = webProfileState?.workAuthAndEEO || savedLocal.workAuthAndEEO || {};
-      const activeRes = webSettingsState?.defaultResumeVariant || savedLocal.defaultResumeVariant || "1page";
-
-      container.innerHTML = `
-        <div class="tsenta-panel" id="web-profile-standard-resume-card">
-          <div class="panel-head">
-            <div class="sec-head">
-              <h2 class="section-title">My Standard Resume</h2>
-              <p class="section-sub">Attached automatically when a portal asks for your standard résumé, and used as the base for role-specific LaTeX tailoring.</p>
-            </div>
-            <label class="btn btn-primary ic ic-upload" style="cursor:pointer;">
-              Upload Standard Resume PDF
-              <input type="file" id="web-pf-upload-pdf" accept=".pdf" style="display:none;" />
-            </label>
-          </div>
-
-          <div class="resume-grid">
-            <div class="resume-card ${activeRes === "1page" ? "is-active" : ""}">
-              <div class="resume-card-main">
-                <div class="file-ic" aria-hidden="true">PDF</div>
-                <div style="min-width:0;">
-                  <div class="resume-name">Raviteja_<wbr>Velanati_<wbr>Resume_<wbr>1Page.pdf ${activeRes === "1page" ? `<span class="nav-badge green">★ Active Standard</span>` : ""}</div>
-                  <div class="resume-desc">1-Page Publication ATS Standard Resume • GlobalLogic (Google AI) + Clark Univ. M.S. CS</div>
-                </div>
-              </div>
-              <div class="resume-actions">
-                <a href="/api/resume/standard?variant=1page" target="_blank" class="btn btn-sm btn-secondary ic ic-eye">Preview</a>
-                <a href="/api/resume/standard?variant=1page&amp;download=1" class="btn btn-sm btn-secondary ic ic-download">Download</a>
-              </div>
-            </div>
-
-            <div class="resume-card ${activeRes === "master" ? "is-active" : ""}">
-              <div class="resume-card-main">
-                <div class="file-ic" aria-hidden="true">PDF</div>
-                <div style="min-width:0;">
-                  <div class="resume-name">Raviteja_<wbr>Velanati_<wbr>Master_<wbr>Resume.pdf ${activeRes === "master" ? `<span class="nav-badge green">★ Active Standard</span>` : ""}</div>
-                  <div class="resume-desc">Comprehensive Detailed Engineering Resume • Full Project &amp; Stack Breakdown</div>
-                </div>
-              </div>
-              <div class="resume-actions">
-                <a href="/api/resume/standard?variant=master" target="_blank" class="btn btn-sm btn-secondary ic ic-eye">Preview</a>
-                <a href="/api/resume/standard?variant=master&amp;download=1" class="btn btn-sm btn-secondary ic ic-download">Download</a>
-              </div>
-            </div>
-          </div>
-          <div id="web-pf-upload-status" class="status-line"></div>
-        </div>
-
-        <div class="tsenta-panel" id="web-profile-fields-card">
-          <div class="panel-head">
-            <div class="sec-head">
-              <h2 class="section-title">Candidate Profile &amp; Screening Defaults</h2>
-              <p class="section-sub">Every field below powers zero-touch autofill across Workday, Greenhouse, Lever, Ashby, iCIMS &amp; 128 staffing portals.</p>
-            </div>
-            <button type="button" class="btn btn-emerald ic ic-save" id="web-pf-save-btn">Save Complete Profile</button>
-          </div>
-
-          <div class="form-grid">
-            <div><label class="web-filter-lbl" for="wpf-fname">First Name</label><input id="wpf-fname" class="search-in" style="width:100%;" value="${escapeHtml(p.firstName || "Raviteja")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-lname">Last Name</label><input id="wpf-lname" class="search-in" style="width:100%;" value="${escapeHtml(p.lastName || "Velanati")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-email">Email</label><input id="wpf-email" class="search-in" style="width:100%;" value="${escapeHtml(p.email || "ravitejavelanati11@gmail.com")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-phone">Phone</label><input id="wpf-phone" class="search-in" style="width:100%;" value="${escapeHtml(p.phone || "(774) 418-6241")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-city">City</label><input id="wpf-city" class="search-in" style="width:100%;" value="${escapeHtml(p.city || "Sunnyvale")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-state">State</label><input id="wpf-state" class="search-in" style="width:100%;" value="${escapeHtml(p.state || "CA")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-zip">Postal Code</label><input id="wpf-zip" class="search-in" style="width:100%;" value="${escapeHtml(p.postalCode || "94086")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-degree">Highest Degree</label><input id="wpf-degree" class="search-in" style="width:100%;" value="${escapeHtml(p.highestDegree || "Master's Degree (M.S. CS)")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-linkedin">LinkedIn URL</label><input id="wpf-linkedin" class="search-in" style="width:100%;" value="${escapeHtml(p.linkedin || "https://www.linkedin.com/in/ravitejavelanati")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-github">GitHub URL</label><input id="wpf-github" class="search-in" style="width:100%;" value="${escapeHtml(p.github || "https://github.com/ravitejav-dev")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-title">Current Title</label><input id="wpf-title" class="search-in" style="width:100%;" value="${escapeHtml(p.currentTitle || "AI Solutions Engineer")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-comp">Current Company</label><input id="wpf-comp" class="search-in" style="width:100%;" value="${escapeHtml(p.currentCompany || "GlobalLogic (Client: Google)")}" /></div>
-          </div>
-
-          <div class="sub-title">Workday &amp; universal screening — yes/no defaults (100% automatic)</div>
-          <div class="form-grid">
-            <div><label class="web-filter-lbl" for="wpf-auth">Authorized to Work in US?</label><select id="wpf-auth" class="web-select-clean"><option value="Yes" ${(w.authorizedUS || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.authorizedUS === "No" ? "selected" : ""}>No</option></select></div>
-            <div><label class="web-filter-lbl" for="wpf-spons">Require Visa Sponsorship?</label><select id="wpf-spons" class="web-select-clean"><option value="Yes" ${(w.requireSponsorship || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.requireSponsorship === "No" ? "selected" : ""}>No</option></select></div>
-            <div><label class="web-filter-lbl" for="wpf-visa">Current Visa Status</label><input id="wpf-visa" class="search-in" style="width:100%;" value="${escapeHtml(w.visaStatus || "H-1B")}" /></div>
-            <div><label class="web-filter-lbl" for="wpf-yn-18">At Least 18 Years Old?</label><select id="wpf-yn-18" class="web-select-clean"><option value="Yes" ${(w.over18 || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.over18 === "No" ? "selected" : ""}>No</option></select></div>
-            <div><label class="web-filter-lbl" for="wpf-yn-bg">Background / Drug Check Consent?</label><select id="wpf-yn-bg" class="web-select-clean"><option value="Yes" ${(w.backgroundCheckConsent || "Yes") === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.backgroundCheckConsent === "No" ? "selected" : ""}>No</option></select></div>
-            <div><label class="web-filter-lbl" for="wpf-yn-prev">Previously Employed at Target Co?</label><select id="wpf-yn-prev" class="web-select-clean"><option value="No" ${(w.previouslyEmployedAtCompany || "No") === "No" ? "selected" : ""}>No</option><option value="Yes" ${w.previouslyEmployedAtCompany === "Yes" ? "selected" : ""}>Yes</option></select></div>
-            <div><label class="web-filter-lbl" for="wpf-yn-rel">Relatives Employed at Target Co?</label><select id="wpf-yn-rel" class="web-select-clean"><option value="No" ${(w.relativesAtCompany || "No") === "No" ? "selected" : ""}>No</option><option value="Yes" ${w.relativesAtCompany === "Yes" ? "selected" : ""}>Yes</option></select></div>
-            <div><label class="web-filter-lbl" for="wpf-yn-nc">Bound by Non-Compete Agreement?</label><select id="wpf-yn-nc" class="web-select-clean"><option value="No" ${(w.nonCompeteRestriction || "No") === "No" ? "selected" : ""}>No</option><option value="Yes" ${w.nonCompeteRestriction === "Yes" ? "selected" : ""}>Yes</option></select></div>
-          </div>
-          <div id="web-pf-save-banner" class="status-line"></div>
-        </div>
-      `;
-
-      document.getElementById("web-pf-upload-pdf")?.addEventListener("change", async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const buf = await file.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        let bin = "";
-        for (let i = 0; i < bytes.length; i += 0x8000) {
-          bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        }
-        const b64 = btoa(bin);
-        const customId = "custom_" + Date.now();
-        if (extensionConnected && webProfileState) {
-          const next = structuredClone(webProfileState);
-          if (!Array.isArray(next.resumes)) next.resumes = [];
-          next.resumes.unshift({ id: customId, name: file.name, label: `Standard Resume: ${file.name}`, customBase64: b64 });
-          webProfileState = next;
-          await sendExtensionRpc("JOBIFY_WEB_UPDATE_PROFILE", { profile: next }, 4000);
-          await sendExtensionRpc("JOBIFY_WEB_UPDATE_SETTINGS", { settings: { defaultResumeVariant: customId } }, 4000);
-        }
-        const stEl = document.getElementById("web-pf-upload-status");
-        if (stEl) stEl.textContent = `✓ Uploaded & activated ${file.name} as your Standard Resume!`;
-      });
-
-      document.getElementById("web-pf-save-btn")?.addEventListener("click", async () => {
-        const nextPersonal = {
-          ...(webProfileState?.personal || {}),
-          firstName: document.getElementById("wpf-fname").value.trim(),
-          lastName: document.getElementById("wpf-lname").value.trim(),
-          email: document.getElementById("wpf-email").value.trim(),
-          phone: document.getElementById("wpf-phone").value.trim(),
-          city: document.getElementById("wpf-city").value.trim(),
-          state: document.getElementById("wpf-state").value.trim(),
-          postalCode: document.getElementById("wpf-zip").value.trim(),
-          highestDegree: document.getElementById("wpf-degree").value.trim(),
-          linkedin: document.getElementById("wpf-linkedin").value.trim(),
-          github: document.getElementById("wpf-github").value.trim(),
-          currentTitle: document.getElementById("wpf-title").value.trim(),
-          currentCompany: document.getElementById("wpf-comp").value.trim()
-        };
-        const nextWorkAuth = {
-          ...(webProfileState?.workAuthAndEEO || {}),
-          authorizedUS: document.getElementById("wpf-auth").value,
-          requireSponsorship: document.getElementById("wpf-spons").value,
-          visaStatus: document.getElementById("wpf-visa").value.trim(),
-          over18: document.getElementById("wpf-yn-18").value,
-          backgroundCheckConsent: document.getElementById("wpf-yn-bg").value,
-          previouslyEmployedAtCompany: document.getElementById("wpf-yn-prev").value,
-          relativesAtCompany: document.getElementById("wpf-yn-rel").value,
-          nonCompeteRestriction: document.getElementById("wpf-yn-nc").value
-        };
-        const merged = { ...(webProfileState || {}), personal: nextPersonal, workAuthAndEEO: nextWorkAuth };
-        webProfileState = merged;
-        try { localStorage.setItem("jobify_web_profile_v5", JSON.stringify(merged)); } catch (_) {}
-        if (extensionConnected) {
-          await sendExtensionRpc("JOBIFY_WEB_UPDATE_PROFILE", { profile: merged }, 4000);
-        }
-        const b = document.getElementById("web-pf-save-banner");
-        if (b) b.textContent = "✅ Profile & Workday Yes/No Screening Defaults saved and synced!";
-      });
-    }
-
-    async function renderAuxStaffingAgencies(container) {
-      const agencies = await loadStaffingAgencies();
-      container.innerHTML = `
-        <div class="tsenta-panel" id="staffing-agencies-directory-panel">
-          <div class="panel-head">
-            <div class="sec-head">
-              <h2 class="section-title">IT &amp; Engineering Staffing Agencies <span class="badge">Synced from Google Sheet</span></h2>
-              <p class="section-sub">All <strong id="staffing-total-count">${agencies.length}</strong> staffing firms from your sheet supporting <strong>H-1B transfer, F-1 OPT / STEM OPT E-Verify, W2 &amp; C2C</strong> placements.</p>
-            </div>
-            <div class="sec-tools staffing-tools">
-              <input type="text" id="staffing-search-in" class="search-in" aria-label="Search staffing agencies" placeholder="Search agencies, e.g. TEKsystems" />
-              <select id="staffing-portal-filter" class="select-in" aria-label="Portal type">
-                <option value="ALL">All Portal Types (${agencies.length})</option>
-                <option value="JobDiva">JobDiva Staffing Portal</option>
-                <option value="iCIMS">iCIMS Portal</option>
-                <option value="Direct">Direct Staffing Portal</option>
-              </select>
-            </div>
-          </div>
-          <div id="staffing-cards-grid"></div>
-        </div>
-      `;
-
-      const renderGrid = () => {
-        const q = (document.getElementById("staffing-search-in")?.value || "").trim().toLowerCase();
-        const pFilter = document.getElementById("staffing-portal-filter")?.value || "ALL";
-        const list = agencies.filter((a) => {
-          if (pFilter !== "ALL" && !String(a.portalType || "").toLowerCase().includes(pFilter.toLowerCase())) return false;
-          if (q && !`${a.name} ${a.portalType} ${a.url}`.toLowerCase().includes(q)) return false;
-          return true;
-        });
-        const grid = document.getElementById("staffing-cards-grid");
-        grid.innerHTML = list
-          .map(
-            (a, idx) => `
-          <div class="job-card staffing-card" data-staffing-card="${escapeHtml(a.name)}">
-            <div class="sc-head">
-              <div class="co-avatar sc-avatar" aria-hidden="true">${escapeHtml(String(a.name || "?").trim().charAt(0).toUpperCase())}</div>
-              <div class="sc-head-text">
-                <div class="sc-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</div>
-                <div class="sc-portal">${escapeHtml(a.portalType)}</div>
-              </div>
-            </div>
-            <div class="sc-tags">H-1B sponsor · STEM OPT · W2 / C2C</div>
-            <div class="sc-actions">
-              <button type="button" class="btn btn-sm btn-emerald btn-staffing-auto-apply" data-idx="${idx}" data-name="${escapeHtml(a.name)}" data-url="${escapeHtml(a.url)}" data-portal="${escapeHtml(a.portalType)}">⚡ Apply</button>
-              <button type="button" class="btn btn-sm btn-secondary btn-staffing-pull-jobs" data-name="${escapeHtml(a.name)}">Pull Jobs</button>
-              <a href="${escapeHtml(a.url)}" target="_blank" class="btn btn-sm btn-ghost">↗ Portal</a>
-            </div>
-          </div>`
-          )
-          .join("");
-
-        grid.querySelectorAll(".btn-staffing-pull-jobs").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const name = btn.getAttribute("data-name") || "";
-            switchWebView("jobs");
-            document.getElementById("filter-ats").value = "Staffing";
-            document.getElementById("filter-search").value = name.split(",")[0].split("(")[0].trim();
-            renderJobs();
-          });
-        });
-
-        grid.querySelectorAll(".btn-staffing-auto-apply").forEach((btn) => {
-          btn.addEventListener("click", async () => {
-            const name = btn.getAttribute("data-name") || "Staffing Agency";
-            const url = btn.getAttribute("data-url") || "";
-            const portal = btn.getAttribute("data-portal") || "Staffing Portal";
-            await triggerWebAutoApply(
-              {
-                id: "staffing_" + name.replace(/[^a-zA-Z0-9]+/g, "_").toLowerCase(),
-                title: "AI / Full-Stack Software Engineer (W2 / C2C / H-1B)",
-                company: `${name} (Staffing Sheet)`,
-                location: "Remote / United States",
-                ats: `Staffing Agency (${portal})`,
-                url,
-                description: `Direct staffing placement via ${name} supporting H-1B Transfer, STEM OPT E-Verify, W2, and C2C for AI/ML, Python, TypeScript, React, and Cloud Engineering.`
-              },
-              btn
-            );
-          });
-        });
-      };
-
-      renderGrid();
-      document.getElementById("staffing-search-in")?.addEventListener("input", renderGrid);
-      document.getElementById("staffing-portal-filter")?.addEventListener("change", renderGrid);
-    }
-
-    function renderAuxResumeDiffStudio(container) {
-      const sampleApp = allApplications[0] || {
-        company: "Microsoft",
-        role: "Senior AI Agents & Copilot Runtime Engineer",
-        resumeUsed: "Raviteja_velanati_Microsoft.pdf"
-      };
-      container.innerHTML = `
-        <div class="tsenta-panel">
-          <div class="panel-head">
-            <div class="sec-head">
-              <h2 class="section-title">Résumé Diff Studio <span class="badge badge-brand">1-page LaTeX</span></h2>
-              <p class="section-sub">Every role gets its own 1-page PDF (<code>Raviteja_velanati_&lt;Company&gt;.pdf</code>) with exact keyword injection &amp; bullet restructuring.</p>
-            </div>
-          </div>
-          <div class="diff-grid">
-            <div class="diff-pane is-before">
-              <div class="diff-pane-label">− Baseline master bullet (before)</div>
-              <div class="diff-pane-text">Built sandboxed web applications and evaluation tools for testing AI agents at Google AI.</div>
-            </div>
-            <div class="diff-pane is-after">
-              <div class="diff-pane-label">+ Tailored role-specific bullet (${escapeHtml(sampleApp.resumeUsed)})</div>
-              <div class="diff-pane-text">Architected 13 full-stack React &amp; TypeScript sandboxed web applications for autonomous browser AI agent evaluation across 460+ workflows, cutting initialization latency by 70%.</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="tsenta-panel" id="web-tailored-resumes-panel">
-          <div class="panel-head">
-            <div class="sec-head">
-              <h2 class="section-title">Tailored résumés <span class="nav-badge">${allApplications.filter((a) => a.resumeUsed).length}</span></h2>
-              <p class="section-sub">The 1-page PDF attached to each application, same order as the Tracker.</p>
-            </div>
-          </div>
-          ${
-            allApplications.filter((a) => a.resumeUsed).length
-              ? `<div class="file-list">${allApplications
-                  .filter((a) => a.resumeUsed)
-                  .slice(0, 12)
-                  .map(
-                    (a) => `
-                <div class="file-row">
-                  <div class="file-ic" aria-hidden="true">PDF</div>
-                  <div class="file-row-main">
-                    <div class="file-row-name" title="${escapeHtml(a.resumeUsed)}">${escapeHtml(a.resumeUsed)}</div>
-                    <div class="file-row-sub">${escapeHtml(a.company || "")}${a.role ? ` — ${escapeHtml(a.role)}` : ""}</div>
-                  </div>
-                </div>`
-                  )
-                  .join("")}</div>`
-              : `<div class="empty-state"><div class="empty-state-ic">📄</div><div class="empty-state-title">No tailored résumés yet</div><div class="empty-state-hint">Each application gets its own 1-page PDF, and it will show up here.</div></div>`
-          }
-        </div>
-      `;
-    }
-
-    function renderAuxInterviewPrepStudio(container) {
-      const topJob = allJobs[0] || { company: "Anthropic", title: "AI Platform & Evaluation Engineer", description: "" };
-      container.innerHTML = `
-        <div class="tsenta-panel">
-          <div class="panel-head">
-            <div class="sec-head">
-              <h2 class="section-title">Interview Prep Studio</h2>
-              <p class="section-sub">Generate a tailored 60-second pitch, technical architecture Q&amp;As and quantified STAR stories for any role.</p>
-            </div>
-          </div>
-          <div class="prep-form">
-            <div><label class="web-filter-lbl" for="web-prep-comp">Company</label><input type="text" id="web-prep-comp" class="search-in" style="width:100%;" value="${escapeHtml(topJob.company)}" placeholder="Company Name" /></div>
-            <div><label class="web-filter-lbl" for="web-prep-role">Role</label><input type="text" id="web-prep-role" class="search-in" style="width:100%;" value="${escapeHtml(topJob.title)}" placeholder="Role Title" /></div>
-            <button type="button" class="btn btn-primary ic ic-sparkles" id="web-btn-gen-prep">Generate cheat-sheet</button>
-          </div>
-          <div id="web-prep-out" class="output-box">
-            <div class="empty-state">
-              <div class="empty-state-ic">🎤</div>
-              <div class="empty-state-title">Your cheat-sheet will appear here</div>
-              <div class="empty-state-hint">Click <strong>Generate cheat-sheet</strong> for role-specific Q&amp;As grounded in your Google AI agent evaluation &amp; 48-persona synthetic pipeline metrics.</div>
-              <div class="empty-state-chips"><span class="kw-chip">60-second pitch</span><span class="kw-chip">Technical Q&amp;As</span><span class="kw-chip">STAR stories</span></div>
-            </div>
-          </div>
-        </div>
-      `;
-      document.getElementById("web-btn-gen-prep")?.addEventListener("click", async (ev) => {
-        const btn = ev.currentTarget;
-        const comp = document.getElementById("web-prep-comp")?.value.trim() || "Anthropic";
-        const role = document.getElementById("web-prep-role")?.value.trim() || "AI Platform Engineer";
-        btn.disabled = true;
-        btn.textContent = "Generating…";
-        const res = extensionConnected
-          ? await sendExtensionRpc("JOBIFY_WEB_GENERATE_INTERVIEW_PREP", { jobMeta: { company: comp, title: role } }, 15000)
-          : null;
-        btn.disabled = false;
-        btn.textContent = "Generate cheat-sheet";
-        const p = res?.prep;
-        const out = document.getElementById("web-prep-out");
-        if (p && out) {
-          out.innerHTML = `
-            <div style="margin-bottom:12px;"><div class="output-label">60-second elevator pitch</div><div style="margin-top:4px;color:var(--text);">${escapeHtml(p.elevatorPitch)}</div></div>
-            <div><div class="output-label">Key technical questions</div>
-              <ul>
-                ${(p.technicalQuestions || []).map((q) => `<li><strong style="color:var(--text);">${escapeHtml(q.question)}</strong> — ${escapeHtml(q.keyPoints)}</li>`).join("")}
-              </ul>
-            </div>
-          `;
-        }
-      });
-    }
-
-    function renderAuxInsiderConnections(container) {
-      container.innerHTML = `
-        <div class="tsenta-panel">
-          <div class="panel-head">
-            <div class="sec-head">
-              <h2 class="section-title">Insider Connections &amp; Warm Referrals</h2>
-              <p class="section-sub">Verified alumni (Clark University), hiring managers and technical recruiters at your target companies.</p>
-            </div>
-          </div>
-          <div class="insider-grid">
-            ${allJobs.slice(0, 6).map((j) => `
-              <div class="insider-card">
-                <div class="insider-card-head">
-                  <div class="co-avatar" aria-hidden="true">${escapeHtml(String(j.company || "?").trim().charAt(0).toUpperCase())}</div>
-                  <div class="insider-card-text">
-                    <div class="insider-card-title">${escapeHtml(j.company)}</div>
-                    <div class="insider-card-sub" title="${escapeHtml(j.title)}">${escapeHtml(j.title)}</div>
-                  </div>
-                </div>
-                ${(j.insiderConnections || []).map((ic) => `
-                  <div class="insider-conn">
-                    <span class="insider-person ic ic-user" aria-hidden="true"></span>
-                    <div class="insider-conn-main">
-                      <div class="insider-role">${escapeHtml(ic.role)}</div>
-                      <span class="badge ${/alumni/i.test(ic.badge || "") ? "badge-info" : /recruit/i.test(ic.badge || "") ? "badge-success" : "badge-brand"}">${escapeHtml(ic.badge)}</span>
-                      <div class="insider-hook">${escapeHtml(ic.hook)}</div>
-                    </div>
-                  </div>
-                `).join("")}
-              </div>
-            `).join("")}
-          </div>
-        </div>
-      `;
-    }
-
-    function renderAuxRecruiterInbox(container) {
-      container.innerHTML = `
-        <div class="tsenta-panel">
-          <div class="panel-head">
-            <div class="sec-head">
-              <h2 class="section-title">Recruiter &amp; OTP Email Router <span class="live-chip">Active</span></h2>
-              <p class="section-sub">Gmail IMAP plus your Chrome session handle verification emails and recruiter replies automatically.</p>
-            </div>
-          </div>
-          <div class="inbox-account">
-            <span class="notice-ic ic ic-mail" aria-hidden="true"></span>
-            <div class="inbox-account-main">
-              <div class="inbox-account-email">ravitejavelanati11@gmail.com</div>
-              <div class="inbox-account-sub">Gmail IMAP + Chrome session reader</div>
-            </div>
-            <span class="badge badge-success">Auto-verified</span>
-          </div>
-          <div class="cap-grid">
-            <div class="cap-card">
-              <span class="cap-ic ic ic-link" aria-hidden="true"></span>
-              <div class="cap-title">Workday activation links</div>
-              <div class="cap-text">Candidate account activation emails are picked up and opened for you.</div>
-            </div>
-            <div class="cap-card">
-              <span class="cap-ic ic ic-shield" aria-hidden="true"></span>
-              <div class="cap-title">Greenhouse security codes</div>
-              <div class="cap-text">Security codes are read straight from your inbox.</div>
-            </div>
-            <div class="cap-card">
-              <span class="cap-ic ic ic-mail" aria-hidden="true"></span>
-              <div class="cap-title">Recruiter replies</div>
-              <div class="cap-text">Replies from recruiters are picked up automatically.</div>
-            </div>
-          </div>
-          <div class="notice is-info">
-            <span class="notice-ic ic ic-key" aria-hidden="true"></span>
-            <div>
-              <div class="notice-title">Google &amp; Microsoft OAuth SSO</div>
-              Automatic account chooser &amp; privacy consent handler active for Microsoft Careers, Workday, Ashby &amp; Greenhouse
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    document.querySelectorAll("#web-sidebar-nav .web-nav-btn").forEach((btn) => {
-      btn.addEventListener("click", () => switchWebView(btn.getAttribute("data-web-view")));
-    });
-    document.getElementById("btn-open-staffing-view")?.addEventListener("click", () => switchWebView("staffing"));
-
-    ["dash-filter-location", "dash-filter-degree", "dash-filter-visa"].forEach((id) => {
-      document.getElementById(id)?.addEventListener("change", renderTopMatchesDashboard);
-    });
-
-    document.getElementById("web-btn-apply-top5")?.addEventListener("click", async (e) => {
-      const top5 = getTop5FilteredJobs();
-      if (top5.length === 0) return;
-      const mainBtn = e.currentTarget;
-      mainBtn.classList.remove("btn-emerald");
-      mainBtn.classList.add("btn-started");
-      mainBtn.textContent = `✓ Application Started (${top5.length})`;
-      document.querySelectorAll(".btn-top5-apply").forEach((b) => {
-        b.classList.remove("btn-primary", "btn-emerald");
-        b.classList.add("btn-started");
-        b.textContent = "✓ Application Started";
-      });
-      await Promise.all(top5.map((jb) => triggerWebAutoApply(jb, null)));
-      renderTopMatchesDashboard();
-      renderJobs();
-    });
-
-    document.querySelectorAll("#pipeline-filter-tabs .tsenta-tab").forEach((tab) => {
-      tab.addEventListener("click", () => {
-        activePipeFilter = tab.getAttribute("data-pipe-filter") || "ALL";
-        document.querySelectorAll("#pipeline-filter-tabs .tsenta-tab").forEach((t) =>
-          t.classList.toggle("active", t === tab)
-        );
-        renderApplicationsPipeline();
-      });
-    });
-
-    document.getElementById("btn-launch-custom-url").addEventListener("click", async () => {
-      const url = document.getElementById("custom-job-url").value.trim();
-      if (!url) return;
-      let inferredCompany = "Target Company";
-      try {
-        const host = new URL(url).hostname.replace(/^www\./, "");
-        inferredCompany = host.split(".")[0].charAt(0).toUpperCase() + host.split(".")[0].slice(1);
-      } catch (_) {}
-      await triggerWebAutoApply(
-        {
-          id: "custom_" + Date.now(),
-          title: "AI / Software Engineer",
-          company: inferredCompany,
-          location: "United States",
-          ats: "Career Portal",
-          url,
-          description: `Software & AI Engineering role at ${inferredCompany}`
-        },
-        document.getElementById("btn-launch-custom-url")
-      );
-    });
-
-    document.getElementById("btn-submit-all-matches").addEventListener("click", async () => {
-      const topJobs = getTop5FilteredJobs();
-      if (topJobs.length === 0) return;
-      await Promise.all(topJobs.map((jb) => triggerWebAutoApply(jb, null)));
-      renderTopMatchesDashboard();
-      renderJobs();
-    });
-
-    document.getElementById("btn-batch-apply").addEventListener("click", async () => {
-      const chosen = allJobs.filter((j) => selectedJobIds.has(j.id));
-      const freshFallback = allJobs.filter((j) => !isJobStartedOrApplied(j)).slice(0, 2);
-      const listToRun = chosen.length > 0 ? chosen : freshFallback;
-      await Promise.all(listToRun.map((jb) => triggerWebAutoApply(jb, null)));
-      renderTopMatchesDashboard();
-      renderJobs();
-    });
-
-    document.getElementById("btn-stop-web-apply").addEventListener("click", async () => {
-      await sendExtensionRpc("JOBIFY_WEB_STOP_AUTO_APPLY", {}, 5000);
-      document.getElementById("web-live-hud").classList.remove("active");
-    });
-
-    document.getElementById("btn-refresh-jobs")?.addEventListener("click", () => loadJobs(true));
-    document.getElementById("btn-top5-refresh-live")?.addEventListener("click", () => loadJobs(true));
-    document.getElementById("btn-browse-refresh-live")?.addEventListener("click", () => loadJobs(true));
-    document.getElementById("btn-toggle-fresh-only")?.addEventListener("click", () => {
-      showFreshUnappliedOnly = !showFreshUnappliedOnly;
-      renderJobs();
-    });
-    document.getElementById("btn-open-ext-hub").addEventListener("click", () => {
-      sendExtensionRpc("JOBIFY_WEB_OPEN_HUB", { tab: "overview" }, 5000);
-    });
-
-    // Clean Structured Filter Listeners
-    ["filter-search", "filter-location", "filter-degree", "filter-ats", "filter-recency", "filter-sponsorship", "filter-role-type", "filter-experience", "filter-work-mode"].forEach((id) => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      el.addEventListener(id === "filter-search" ? "input" : "change", renderJobs);
-    });
-
-    document.getElementById("btn-reset-filters")?.addEventListener("click", () => {
-      const sEl = document.getElementById("filter-search");
-      if (sEl) sEl.value = "";
-      ["filter-location", "filter-degree", "filter-ats", "filter-recency", "filter-sponsorship", "filter-role-type", "filter-experience", "filter-work-mode"].forEach((id) => {
-        const el = document.getElementById(id);
-        if (el) el.value = "ALL";
-      });
-      renderJobs();
-    });
-
-    // Orion AI Copilot Drawer Handlers
-    document.getElementById("btn-toggle-orion").addEventListener("click", () => {
-      document.getElementById("orion-copilot-drawer").classList.toggle("open");
-    });
-    document.getElementById("btn-close-orion").addEventListener("click", () => {
-      document.getElementById("orion-copilot-drawer").classList.remove("open");
-    });
-    document.getElementById("btn-send-orion").addEventListener("click", async () => {
-      const inp = document.getElementById("orion-chat-input");
-      const q = inp.value.trim();
-      if (!q) return;
-      inp.value = "";
-      const box = document.getElementById("orion-chat-messages");
-      box.innerHTML += `<div class="orion-msg orion-msg-user">${escapeHtml(q)}</div>`;
-      const resp = await fetch("/api/orion-chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: q, topJob: getTop5FilteredJobs()[0] || allJobs[0] || {} })
-      }).then((r) => r.json()).catch(() => ({ reply: "You are a 96% match based on your 13 AI evaluation sandboxes and 48-persona synthetic pipelines at Google AI!" }));
-      box.innerHTML += `<div class="orion-msg orion-msg-bot">${escapeHtml(resp.reply || "")}</div>`;
-      box.scrollTop = box.scrollHeight;
-    });
-
-    (async () => {
-      await loadJobs(false);
-      if (!liveFeedMeta.liveFetchedCount) {
-        setTimeout(() => {
-          if (!liveFeedMeta.liveFetchedCount && !isRefreshingLiveJobs) loadJobs(false);
-        }, 2800);
-      }
-      loadStaffingAgencies();
-      if (document.documentElement.getAttribute("data-jobify-extension-connected") === "true") {
-        markExtensionConnected();
-      }
-      const ping = await sendExtensionRpc("JOBIFY_WEB_PING", {}, 2000);
-      if (ping?.ok) {
-        markExtensionConnected();
-        await syncExtensionState();
-      }
-    })().catch(() => {});
-  </script>
-</body>
-</html>
-"""
 
 UNIVERSAL_AUTH_GAUNTLET_HTML = r"""<!DOCTYPE html>
 <html lang="en">
@@ -7375,7 +2798,8 @@ UNIVERSAL_AUTH_GAUNTLET_HTML = r"""<!DOCTYPE html>
   <div class="card" id="gauntlet-root">
     <div style="font-size:12px;font-weight:700;color:#0284c7;margin-bottom:4px;">ENTERPRISE CAREER PORTAL</div>
     <h1 style="font-size:20px;margin:0 0 6px;">Senior AI Platform Engineer</h1>
-    <div style="font-size:13px;color:#475569;margin-bottom:18px;">San Francisco, CA • Full-Time • $190,000 - $230,000</div>
+    <div style="font-size:13px;color:#475569;margin-bottom:10px;">San Francisco, CA • Full-Time • $190,000 - $230,000</div>
+    <p data-jobify-jd style="font-size:13px;color:#475569;margin:0 0 16px;">Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation and agent sandbox pipelines.</p>
     <div id="gauntlet-stage"></div>
     <div id="gauntlet-app" data-automation-id="applyFlowPage" style="display:none;">
       <h2 style="margin-top:0;">Candidate Application</h2>
@@ -7581,6 +3005,7 @@ UNIVERSAL_AUTH_GAUNTLET_HTML = r"""<!DOCTYPE html>
       });
       document.getElementById("sap-accept-btn").addEventListener("click", () => {
         window.__GAUNTLET_AUDIT__.privacyModalAccepted = true;
+        document.getElementById("sap-open-privacy").textContent = "Data privacy statement accepted";
         const cb = document.getElementById("sap-priv-cb");
         cb.disabled = false;
         cb.checked = true;
@@ -7836,187 +3261,6 @@ PORTAL_ADVANCED_SANDBOX_HTML = r"""<!DOCTYPE html>
 </html>
 """
 
-HUMAN_ASSIST_SANDBOX_HTML = r"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <title>Staff Agentic Systems &amp; Evaluation Engineer — xAI</title>
-  <style>
-    body { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #ffffff; color: #0f172a; margin: 0; padding: 36px 18px 96px; }
-    .ha-card { max-width: 720px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 28px 32px; box-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.08); }
-    .ha-badge { display: inline-flex; align-items: center; gap: 6px; background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; font-size: 11px; font-weight: 800; padding: 4px 11px; border-radius: 999px; margin-bottom: 10px; }
-    h1 { font-size: 22px; font-weight: 800; margin: 0 0 4px; color: #0f172a; }
-    .ha-sub { font-size: 13px; color: #64748b; margin-bottom: 22px; }
-    .ha-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .field-box { margin-bottom: 16px; }
-    .field-box label { display: block; font-size: 13px; font-weight: 700; color: #1e293b; margin-bottom: 6px; }
-    .field-box input[type="text"],
-    .field-box input[type="email"],
-    .field-box input[type="tel"],
-    .field-box select {
-      width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 9px;
-      font-size: 13.5px; color: #0f172a; background: #ffffff; box-sizing: border-box;
-    }
-    .submit-primary {
-      width: 100%; padding: 12px 18px; border-radius: 10px; border: none;
-      background: linear-gradient(135deg, #4f46e5, #6366f1); color: #ffffff;
-      font-size: 14px; font-weight: 800; cursor: pointer; margin-top: 8px;
-    }
-    .submit-primary:hover { background: linear-gradient(135deg, #4338ca, #4f46e5); }
-  </style>
-</head>
-<body>
-  <div class="ha-card" id="ha_form_card">
-    <div class="ha-badge">⚡ xAI Talent Portal · Palo Alto, CA ($195K - $255K)</div>
-    <h1>Staff Agentic Systems &amp; Evaluation Engineer</h1>
-    <div class="ha-sub">xAI — Autonomous Grok Agent Harnesses, Evaluation Sandboxes &amp; Distributed Inference</div>
-
-    <div class="ha-grid">
-      <div class="field-box">
-        <label for="first_name">First Name *</label>
-        <input id="first_name" name="first_name" type="text" autocomplete="given-name" />
-      </div>
-      <div class="field-box">
-        <label for="last_name">Last Name *</label>
-        <input id="last_name" name="last_name" type="text" autocomplete="family-name" />
-      </div>
-    </div>
-
-    <div class="ha-grid">
-      <div class="field-box">
-        <label for="email">Email *</label>
-        <input id="email" name="email" type="email" autocomplete="email" />
-      </div>
-      <div class="field-box">
-        <label for="phone">Phone *</label>
-        <input id="phone" name="phone" type="tel" autocomplete="tel" />
-      </div>
-    </div>
-
-    <div class="field-box">
-      <label for="linkedin_url">LinkedIn Profile</label>
-      <input id="linkedin_url" name="linkedin_url" type="text" placeholder="https://www.linkedin.com/in/..." />
-    </div>
-
-    <div class="field-box">
-      <label for="resume_file">Resume/CV *</label>
-      <input id="resume_file" name="resume" type="file" accept=".pdf,.doc,.docx" />
-    </div>
-
-    <div class="field-box">
-      <label for="us_auth">Are you legally authorized to work in the United States? *</label>
-      <select id="us_auth" name="us_work_auth">
-        <option value="">Select...</option>
-        <option value="Yes">Yes</option>
-        <option value="No">No</option>
-      </select>
-    </div>
-
-    <div class="field-box" id="ha_pin_group" style="padding:14px;border-radius:11px;background:#fffbeb;border:1px solid #fde68a;">
-      <label for="ha_security_pin">Candidate Live Verification Code *</label>
-      <input
-        id="ha_security_pin"
-        name="candidate_verification_code"
-        type="text"
-        data-jobify-needs-human="true"
-        data-min-length="6"
-        placeholder="Enter your 6+ character live code (e.g. JB-2026)"
-        autocomplete="off"
-      />
-      <div id="ha_pin_error" class="field-error" role="alert" style="display:none;color:rgb(220, 38, 38);font-size:12.5px;font-weight:700;margin-top:6px;">
-        Error: Candidate Live Verification Code is required (minimum 6 characters).
-      </div>
-      <div id="ha_general_error" class="field-error" role="alert" style="display:none;color:rgb(220, 38, 38);font-size:12.5px;font-weight:700;margin-top:6px;"></div>
-    </div>
-
-    <button type="button" class="submit-primary" id="ha_submit_btn">Submit Application</button>
-  </div>
-
-  <div class="ha-card" id="submit-banner" data-submission-complete="true" style="display:none;background:#ecfdf5;border-color:#10b981;color:#065f46;">
-    <h2 style="margin-top:0;">Thank you for applying to xAI!</h2>
-    <p style="margin-bottom:0;">Application Confirmed — Your application for Staff Agentic Systems &amp; Evaluation Engineer has been submitted (#XAI-2026).</p>
-  </div>
-
-  <script>
-    window.__HUMAN_ASSIST_AUDIT__ = {
-      submitAttempts: 0,
-      firstAttemptBlockedOnPin: false,
-      prefilledBeforePause: null,
-      finalSubmitted: false,
-      finalValues: null
-    };
-
-    const pinInput = document.getElementById("ha_security_pin");
-    const pinErr = document.getElementById("ha_pin_error");
-    const genErr = document.getElementById("ha_general_error");
-
-    const clearPinErrIfValid = () => {
-      if (pinInput.value.trim().length >= 6) {
-        pinInput.removeAttribute("aria-invalid");
-        pinErr.style.display = "none";
-      }
-    };
-    pinInput.addEventListener("input", clearPinErrIfValid);
-    pinInput.addEventListener("change", clearPinErrIfValid);
-
-    document.getElementById("ha_submit_btn").addEventListener("click", () => {
-      window.__HUMAN_ASSIST_AUDIT__.submitAttempts += 1;
-      const firstName = document.getElementById("first_name").value.trim();
-      const lastName = document.getElementById("last_name").value.trim();
-      const email = document.getElementById("email").value.trim();
-      const phone = document.getElementById("phone").value.trim();
-      const linkedin = document.getElementById("linkedin_url").value.trim();
-      const resumeFile = document.getElementById("resume_file").files?.[0]?.name || "";
-      const usAuth = document.getElementById("us_auth").value.trim();
-      const pinVal = pinInput.value.trim();
-
-      if (!firstName || !lastName || !email || !resumeFile || !usAuth) {
-        genErr.textContent = "Please complete your name, email, resume upload, and US work authorization.";
-        genErr.style.display = "block";
-        return;
-      }
-      genErr.style.display = "none";
-
-      if (pinVal.length < 6) {
-        window.__HUMAN_ASSIST_AUDIT__.firstAttemptBlockedOnPin = true;
-        if (!window.__HUMAN_ASSIST_AUDIT__.prefilledBeforePause) {
-          window.__HUMAN_ASSIST_AUDIT__.prefilledBeforePause = {
-            firstName,
-            lastName,
-            email,
-            phone,
-            linkedin,
-            resumeFile,
-            usAuth,
-            pinVal
-          };
-        }
-        pinInput.setAttribute("aria-invalid", "true");
-        pinErr.style.display = "block";
-        return;
-      }
-
-      pinInput.removeAttribute("aria-invalid");
-      pinErr.style.display = "none";
-      window.__HUMAN_ASSIST_AUDIT__.finalSubmitted = true;
-      window.__HUMAN_ASSIST_AUDIT__.finalValues = {
-        firstName,
-        lastName,
-        email,
-        phone,
-        linkedin,
-        resumeFile,
-        usAuth,
-        pinVal
-      };
-      document.getElementById("ha_form_card").style.display = "none";
-      document.getElementById("submit-banner").style.display = "block";
-    });
-  </script>
-</body>
-</html>
-"""
-
 WORKDAY_YESNO_SANDBOX_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -8055,6 +3299,7 @@ WORKDAY_YESNO_SANDBOX_HTML = """<!DOCTYPE html>
     <span class="wd-badge">WORKDAY APPLICATION QUESTIONS GAUNTLET</span>
     <h1 data-automation-id="jobPostingHeader">Senior AI Agents Engineer — CloudScale AI</h1>
     <div class="sub">San Francisco, CA · Full-Time · Step 2 of 2: Application &amp; Compliance Questions</div>
+    <p data-jobify-jd style="font-size:13px;color:#475569;margin-bottom:16px;">Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation and agent sandbox pipelines.</p>
 
     <div id="wd-yesno-errors" data-automation-id="errorBanner" role="alert"></div>
 
@@ -8359,13 +3604,24 @@ class JobifyHandler(BaseHTTPRequestHandler):
         self.send_response(code)
         self._send_cors()
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Cache-Control", "no-store, max-age=0")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _send_static(self, target: Path | None):
+        if target is None or not target.is_file() or target.suffix not in STATIC_TYPES:
+            return self._send_json(404, {"ok": False, "error": "Not found"})
+        raw = target.read_bytes()
+        self.send_response(200)
+        self._send_cors()
+        self.send_header("Content-Type", STATIC_TYPES[target.suffix])
+        self.send_header("Cache-Control", "no-cache")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
 
     def _send_html(self, html: str):
-        raw = html.encode("utf-8")
+        raw = personalize_sandbox_html(html).encode("utf-8")
         self.send_response(200)
         self._send_cors()
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -8379,7 +3635,15 @@ class JobifyHandler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         query = self.path.split("?")[1] if "?" in self.path else ""
         if path in ("/", "/app"):
-            return self._send_html(JOBIFY_WEBAPP_HTML)
+            return self._send_static(WEB_ROOT / "index.html")
+        if path == "/legacy":
+            if not seed_jobs_enabled():
+                return self._send_json(404, {"ok": False, "error": "Development route is disabled"})
+            return self._send_html((DEV_ROOT / "legacy_webapp.html").read_text(encoding="utf-8"))
+        if path.startswith("/hub/"):
+            return self._send_static(safe_child(WEB_ROOT, path[len("/hub/"):]))
+        if path.startswith("/shared/"):
+            return self._send_static(safe_shared_asset(path[len("/shared/"):]))
         if path in ("/health", "/api/health"):
             return self._send_json(200, {"status": "ok", "pdflatex": bool(shutil.which("pdflatex"))})
         if path == "/api/resume/standard":
@@ -8387,14 +3651,10 @@ class JobifyHandler(BaseHTTPRequestHandler):
             variant = (params.get("variant", ["1page"])[0] or "1page").strip().lower()
             download = (params.get("download", ["0"])[0] or "0").strip() == "1"
             assets_dir = Path(__file__).resolve().parent.parent / "extension" / "assets"
-            fname = (
-                "Raviteja_Velanati_Master_Resume.pdf"
-                if variant == "master"
-                else "Raviteja_Velanati_Resume_1Page.pdf"
-            )
+            fname = "standard_resume_master.pdf" if variant == "master" else "standard_resume_1page.pdf"
             pdf_path = assets_dir / fname
             if not pdf_path.exists():
-                fallback = assets_dir / "Raviteja_Velanati_Resume_1Page.pdf"
+                fallback = assets_dir / "standard_resume_1page.pdf"
                 pdf_path = fallback if fallback.exists() else pdf_path
             if not pdf_path.exists():
                 return self._send_json(404, {"ok": False, "error": "Standard resume PDF not found"})
@@ -8409,8 +3669,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             self.wfile.write(raw_pdf)
             return
         if path == "/api/jobs":
-            force = "refresh=1" in query
-            all_jobs = aggregate_live_jobs(force_refresh=force)
+            all_jobs = development_seed_jobs()
             filtered = filter_jobs_list(all_jobs, query)
             return self._send_json(
                 200,
@@ -8418,14 +3677,24 @@ class JobifyHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "count": len(filtered),
                     "totalPool": len(all_jobs),
-                    "liveFetchedCount": int(LIVE_JOBS_CACHE.get("liveFetchedCount", 0)),
-                    "sourcesBreakdown": dict(LIVE_JOBS_CACHE.get("sourcesBreakdown", {})),
-                    "lastRefreshedIso": str(LIVE_JOBS_CACHE.get("lastRefreshedIso", "")),
-                    "refreshSeq": int(LIVE_JOBS_CACHE.get("refreshSeq", 0)),
+                    "seedMode": seed_jobs_enabled(),
                     "staffingAgenciesCount": len(STAFFING_AGENCIES_DIRECTORY),
                     "jobs": filtered,
                 },
             )
+        if path == "/api/source-proxy":
+            target = (urllib.parse.parse_qs(query).get("url") or [""])[0]
+            if not is_allowed_source_url(target):
+                return self._send_json(403, {"ok": False, "error": "Source URL is not allowed"})
+            status, raw = proxy_source_request(target)
+            self.send_response(status)
+            self._send_cors()
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         if path == "/api/staffing-agencies":
             params = urllib.parse.parse_qs(query)
             q = (params.get("q", [""])[0] or "").strip().lower()
@@ -8481,8 +3750,6 @@ class JobifyHandler(BaseHTTPRequestHandler):
             return self._send_html(UNIVERSAL_AUTH_GAUNTLET_HTML)
         if path == "/sandbox/portal-advanced":
             return self._send_html(PORTAL_ADVANCED_SANDBOX_HTML)
-        if path == "/sandbox/human-assist":
-            return self._send_html(HUMAN_ASSIST_SANDBOX_HTML)
         if path == "/api/sandbox-otp":
             return self._send_json(200, {"ok": True, **SANDBOX_OTP_STORE})
         return self._send_json(
@@ -8502,7 +3769,6 @@ class JobifyHandler(BaseHTTPRequestHandler):
                     f"http://127.0.0.1:{PORT}/sandbox/ai-error-heal",
                     f"http://127.0.0.1:{PORT}/sandbox/universal-auth-gauntlet",
                     f"http://127.0.0.1:{PORT}/sandbox/portal-advanced",
-                    f"http://127.0.0.1:{PORT}/sandbox/human-assist",
                 ],
             },
         )
@@ -8520,6 +3786,21 @@ class JobifyHandler(BaseHTTPRequestHandler):
 
     def _handle_post(self):
         route = self.path.split("?")[0]
+        if route == "/api/source-proxy":
+            query = self.path.split("?", 1)[1] if "?" in self.path else ""
+            target = (urllib.parse.parse_qs(query).get("url") or [""])[0]
+            if not is_allowed_source_url(target) or "/wday/cxs/" not in target:
+                return self._send_json(403, {"ok": False, "error": "Source URL is not allowed"})
+            length = min(int(self.headers.get("Content-Length") or 0), 4096)
+            status, raw = proxy_source_request(target, self.rfile.read(length))
+            self.send_response(status)
+            self._send_cors()
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
         try:
             length = int(self.headers.get("Content-Length") or 0)
             if length < 0 or length > MAX_POST_BYTES:
@@ -8538,13 +3819,10 @@ class JobifyHandler(BaseHTTPRequestHandler):
         if route == "/api/orion-chat":
             q = (body.get("question") or "").strip()
             top_job = body.get("topJob") or {}
-            comp = top_job.get("company") or "Microsoft & Anthropic"
-            role = top_job.get("title") or "Senior AI Agents Engineer"
+            comp = top_job.get("company") or "Target Company"
+            role = top_job.get("title") or "AI Engineer"
             reply = (
-                f"Orion AI Analysis for {comp} ({role}): Your background at GlobalLogic (Client: Google AI) — where you architected "
-                f"13 full-stack sandboxed web applications for autonomous browser AI agents and built a 48-persona synthetic data pipeline "
-                f"across 9 cloud services — gives you a 96%+ match. Click '⚡ Auto-Apply (Background)' on any role and I will tailor "
-                f"Raviteja_velanati_{re.sub(r'[^a-zA-Z0-9]+', '_', comp)}.pdf, bypass SSO/login in the background, and log the full receipt in your Tracker."
+                f"Orion AI Analysis for {comp} ({role}): matches are mapped strictly from your evidence bank before any tailoring."
             )
             return self._send_json(200, {"ok": True, "reply": reply})
 
@@ -8660,21 +3938,11 @@ class JobifyHandler(BaseHTTPRequestHandler):
         pass
 
 
-class ReusableThreadingHTTPServer(ThreadingHTTPServer):
-    allow_reuse_address = True
-
-
 if __name__ == "__main__":
-    with _BG_REFRESH_LOCK:
-        if not LIVE_JOBS_CACHE.get("jobs"):
-            LIVE_JOBS_CACHE["jobs"] = _build_seeded_multi_platform_jobs()
-            LIVE_JOBS_CACHE["ts"] = time.time()
     try:
-        server = ReusableThreadingHTTPServer(("127.0.0.1", PORT), JobifyHandler)
+        server = ThreadingHTTPServer(("127.0.0.1", PORT), JobifyHandler)
     except OSError as exc:
         raise SystemExit(f"Jobify Companion Server could not bind 127.0.0.1:{PORT} ({exc}). Is another copy already running?")
-    # Bind first, then crawl: a port clash exits immediately instead of after a live pull.
-    threading.Thread(target=aggregate_live_jobs, kwargs={"force_refresh": True}, daemon=True).start()
     print(f"⚡ Jobify Companion Server listening on http://127.0.0.1:{PORT}", flush=True)
     try:
         server.serve_forever()
@@ -8682,5 +3950,4 @@ if __name__ == "__main__":
         pass  # Ctrl+C: exit quietly instead of printing a traceback.
     finally:
         server.server_close()
-
 

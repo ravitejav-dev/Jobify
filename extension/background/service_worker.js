@@ -1,3 +1,4 @@
+import { noteIgnoredError } from "../shared/diagnostics.js";
 // Jobify MV3 Background Service Worker — Autonomous Full Auto-Apply, Dual-Engine Gmail OTP & Multi-Frame Autofill
 import {
   STORAGE_KEYS,
@@ -12,6 +13,7 @@ import {
   deleteSavedAnswer,
   saveTailoredResume,
   saveCoverLetter,
+  saveAuditRecord,
   saveInterviewPrep,
   restoreStateBackup,
   updateAutopilotQueue,
@@ -20,21 +22,41 @@ import {
 } from "../shared/storage.js";
 import { analyzeJobKeywords, scoreResumeATS, evaluateJobMatch } from "../shared/ats_analyzer.js";
 import {
-  tailorResumeWithGemini,
-  generateCoverLetterWithGemini,
+  callGemini,
   generateInterviewPrepWithGemini,
-  answerApplicationQuestionWithGemini,
   generateNetworkOutreachWithGemini,
   diagnoseFormErrorsWithGemini,
   onGeminiKeyHealthChange,
   testGeminiApiKey
 } from "../shared/gemini_client.js";
+import { countPdfPages, verifyTailoredResume } from "../shared/resume_verifier.js";
+import {
+  loadLocalEvidenceBank,
+  resolveRuntimeEvidenceBank,
+  loadVerifiedStandardResumePdfBase64,
+  runVerifiedTailoringPipeline,
+  generateVerifiedCoverLetter,
+  answerVerifiedApplicationQuestion,
+  evaluateFinalSubmitGate,
+  sha256HexFromBase64,
+  sha256HexFromText,
+  analyzeJobPosting,
+  mapRequirementsToEvidence,
+  evaluateEligibility
+} from "../shared/verified_tailor.js";
 import {
   generateTailoredResumePdf,
   generateCoverLetterPdf,
   formatCompanyResumeFileName
 } from "../shared/pdf_generator.js";
-import { fetchPersonalizedRecommendations, buildNetworkCopilotPathways } from "../shared/job_feeds.js";
+import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
+import { createRunLedger, jobKeyFromUrl } from "../shared/run_ledger.js";
+import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
+import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
+import { feedSummary } from "../shared/jobs/pipeline.js";
+import { JOB_SOURCES, isAggregatorJob } from "../shared/jobs/registry.js";
+import { isJobExcluded } from "../shared/jobs/applied_match.js";
+import { PORTAL_ACCOUNTS_KEY, applyPortalEvent, forgetPortal, listPortals } from "../shared/portal_accounts.js";
 import {
   TRUSTED_ATS_HOST_SUFFIXES,
   hostFromUrl,
@@ -50,7 +72,7 @@ import { findSubmittedApplication, describeDuplicate } from "../shared/applicati
 function saveGeminiKeyHealth(state, message = "") {
   return chrome.storage.local
     .set({ [STORAGE_KEYS.GEMINI_KEY_HEALTH]: { state, message, checkedAt: Date.now() } })
-    .catch(() => {});
+    .catch((err) => noteIgnoredError("worker:merged", err));
 }
 onGeminiKeyHealthChange((health) => saveGeminiKeyHealth(health.state, health.message));
 
@@ -91,6 +113,61 @@ let currentAutoApplyStatus = {
   updatedAt: 0
 };
 
+const runLedger = createRunLedger();
+const CONSENT_CONFIRMATIONS_KEY = "jobify_consent_confirmations";
+const recoveryReady = recoverInterruptedAutoApply();
+
+async function getConsentConfirmations() {
+  const stored = await chrome.storage.local.get(CONSENT_CONFIRMATIONS_KEY);
+  return Array.isArray(stored?.[CONSENT_CONFIRMATIONS_KEY]) ? stored[CONSENT_CONFIRMATIONS_KEY] : [];
+}
+
+async function syncConsentConfirmations(tabId) {
+  await executeAdapterAcrossTab(tabId, "setConsentConfirmations", [await getConsentConfirmations()], { timeoutMs: 2500 });
+}
+
+async function recoverInterruptedAutoApply() {
+  try {
+    const recovery = await runLedger.recoverAfterRestart();
+    // Rows left "In Flight" by an earlier worker cannot still be running after a restart.
+    const queuedIds = new Set(recovery.pausedQueue.map((item) => item.id));
+    const orphanedApps = ((await getAllState()).applications || []).filter((app) => app.status === "In Flight" && !queuedIds.has(app.id));
+    for (const app of orphanedApps) {
+      await upsertApplication({
+        id: app.id,
+        status: "Needs You",
+        pipelineStage: "needs_you",
+        stepLabel: "Held: interrupted_by_restart",
+        holdReason: "interrupted_by_restart",
+        detail: "This run stopped when the browser restarted Jobify. Start it again when ready."
+      });
+    }
+    const run = recovery.interruptedRun;
+    if (run) {
+      const unconfirmed = recovery.unresolvedSubmissions.some((item) => item.runId === run.runId);
+      const detail = unconfirmed
+        ? "The browser stopped Jobify after a submit attempt. Check the site before trying again."
+        : "The browser stopped Jobify before this run finished. Review the page, then start it again.";
+      if (run.url) await upsertApplication({
+        url: run.url,
+        company: run.company,
+        role: run.title,
+        status: "Needs You",
+        pipelineStage: "needs_you",
+        stepLabel: unconfirmed ? "Held: submission_unconfirmed" : "Held: interrupted_by_restart",
+        holdReason: unconfirmed ? "submission_unconfirmed" : "interrupted_by_restart",
+        detail
+      });
+      currentAutoApplyStatus = { ...currentAutoApplyStatus, running: false, stage: "needs_review", stepLabel: "Run interrupted", detail, updatedAt: Date.now() };
+      await chrome.storage.local.set({ [STORAGE_KEYS.AUTO_APPLY_SESSION]: currentAutoApplyStatus });
+    }
+    return recovery;
+  } catch (err) {
+    noteIgnoredError("worker:recoverInterruptedAutoApply", err);
+    return null;
+  }
+}
+
 function enqueueAutoApplyTask(taskFn) {
   const scheduledGen = autoApplyQueueGeneration;
   const wasBusy = Boolean(autoApplyRunning || pendingAutoApplyCount > 0);
@@ -107,7 +184,7 @@ function enqueueAutoApplyTask(taskFn) {
   };
 
   const nextPromise = autoApplyExecutionChain.then(runNext, runNext);
-  autoApplyExecutionChain = nextPromise.catch(() => {});
+  autoApplyExecutionChain = nextPromise.catch((err) => noteIgnoredError("worker:runNext", err));
   return nextPromise;
 }
 
@@ -143,14 +220,14 @@ async function resolveSafeLaunchJobUrl(rawUrl = "", jbMeta = {}) {
         return viewMatch[0];
       }
     }
-  } catch (_) {}
+  } catch (err) { noteIgnoredError("worker:merged", err); }
   return `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(kw)}&location=United%20States`;
 }
 
 chrome.tabs.onCreated.addListener((tab) => {
   const createdUrl = tab.pendingUrl || tab.url || "";
   if (autoApplyRunning && tab.openerTabId === activeAutoApplyTabId && isLinkedInCompanyOrNonJobUrl(createdUrl)) {
-    chrome.tabs.remove(tab.id).catch(() => {});
+    chrome.tabs.remove(tab.id).catch((err) => noteIgnoredError("worker:merged", err));
     return;
   }
   recentSpawnedTabs.push({
@@ -165,7 +242,7 @@ chrome.tabs.onCreated.addListener((tab) => {
 chrome.tabs.onRemoved.addListener((closedTabId) => {
   const idx = recentSpawnedTabs.findIndex((t) => t.id === closedTabId);
   if (idx >= 0) recentSpawnedTabs.splice(idx, 1);
-  clearWorkerTabReferences(closedTabId).catch(() => {});
+  clearWorkerTabReferences(closedTabId).catch((err) => noteIgnoredError("worker:merged", err));
 });
 
 // Career portals open SSO / "Apply" windows as popups. Allow popups only on known
@@ -184,7 +261,9 @@ async function allowCareerPortalPopups() {
     try {
       const st = await getAllState();
       approved = normalizeApprovedHosts(st?.credentials?.trustedPasswordHosts);
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:allowCareerPortalPopups", err);
+}
     // Drops every rule this extension set before, including the old browser-wide <all_urls> allow.
     await new Promise((resolve) => popups.clear({}, () => { void chrome.runtime.lastError; resolve(); }));
     const patterns = [
@@ -195,7 +274,9 @@ async function allowCareerPortalPopups() {
     for (const primaryPattern of new Set(patterns)) {
       popups.set({ primaryPattern, setting: "allow" }, () => { void chrome.runtime.lastError; });
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("worker:allowCareerPortalPopups", err);
+}
 }
 allowCareerPortalPopups();
 
@@ -203,10 +284,10 @@ chrome.runtime.onInstalled.addListener(async () => {
   await ensureInitialized();
   allowCareerPortalPopups();
   if (chrome.sidePanel?.setPanelBehavior) {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => {});
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch((err) => noteIgnoredError("worker:allowCareerPortalPopups", err));
   }
   try {
-    const tabs = await chrome.tabs.query({ url: ["http://*/*", "https://*/*"] });
+    const tabs = await chrome.tabs.query({ url: chrome.runtime.getManifest().content_scripts[0].matches });
     for (const t of tabs) {
       if (t.id && !/^https:\/\/mail\.google\.com/i.test(t.url || "")) {
         chrome.scripting
@@ -214,13 +295,85 @@ chrome.runtime.onInstalled.addListener(async () => {
             target: { tabId: t.id, allFrames: true },
             files: ["content/ats_adapters.js", "content/copilot_widget.js"]
           })
-          .catch(() => {});
+          .catch((err) => noteIgnoredError("worker:allowCareerPortalPopups", err));
       }
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("worker:allowCareerPortalPopups", err);
+}
 });
 
+// ===== Auto Apply: picks fitting jobs from the live feed on a schedule =====
+const AUTO_APPLY_CONFIG_KEY = "jobify_auto_apply_config";
+const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
+const AUTO_APPLY_ALARM = "jobify_auto_discovery";
+const DEFAULT_AUTO_APPLY_CONFIG = { enabled: false, minScore: 70, dailyCap: 10, intervalMinutes: 60, filters: {}, lastRun: null };
+
+async function getAutoApplyConfig() {
+  const stored = (await chrome.storage.local.get(AUTO_APPLY_CONFIG_KEY))[AUTO_APPLY_CONFIG_KEY];
+  return { ...DEFAULT_AUTO_APPLY_CONFIG, ...(stored || {}) };
+}
+
+async function scheduleAutoApply(config) {
+  await chrome.alarms.clear(AUTO_APPLY_ALARM);
+  if (config.enabled) await chrome.alarms.create(AUTO_APPLY_ALARM, { delayInMinutes: 1, periodInMinutes: Math.max(15, Number(config.intervalMinutes) || 60) });
+}
+
+function launchJobInBackground(job, appId) {
+  return enqueueAutoApplyTask(async () => {
+    await runLedger.dequeue(appId);
+    const latest = await getAllState();
+    const tab = await chrome.tabs.create({ url: job.url, active: false });
+    try {
+      await waitForTabComplete(tab.id, 18000);
+      await ensureTabScripts(tab.id);
+      const out = await runFullAutoApplyWorkflow(tab.id, {
+        _fromQueue: true,
+        silentBackground: true,
+        applicationId: appId,
+        autoSubmit: latest.settings?.tailoringDryRun === false && latest.settings?.autoSubmitEnabled !== false,
+        tailorResume: true,
+        jobMeta: { company: job.company, title: job.title, location: job.location, ats: job.ats, url: job.url, description: job.description, matchScore: job.matchScore ?? null }
+      });
+      if (!out?.blockedByCaptcha && !out?.pausedForOtp) chrome.tabs.remove(out?.tabId || tab.id).catch((err) => noteIgnoredError("worker:launchJobInBackground", err));
+      return out;
+    } catch (err) {
+      await upsertApplication({ id: appId, status: "Failed", pipelineStage: "failed", stepLabel: "Failed", detail: err?.message || "The job page could not be opened." });
+      chrome.tabs.remove(tab.id).catch((closeErr) => noteIgnoredError("worker:launchJobInBackground", closeErr));
+      return { ok: false, error: err?.message };
+    }
+  });
+}
+
+async function runAutoApplyDiscovery({ manual = false } = {}) {
+  const config = await getAutoApplyConfig();
+  if (!config.enabled && !manual) return { queued: 0, reason: "Auto Apply is off." };
+  const state = await getAllState();
+  const lists = (await chrome.storage.local.get(HUB_LISTS_KEY))[HUB_LISTS_KEY] || {};
+  const evidenceBank = resolveRuntimeEvidenceBank(await loadLocalEvidenceBank(), state);
+  const { jobs } = await getRankedJobs(state.profile, { ...(config.filters || {}), limit: 400 }, evidenceBank);
+  const today = new Date().toDateString();
+  const usedToday = (state.applications || []).filter((app) => app.autoDiscovered && new Date(app.createdAt || 0).toDateString() === today).length;
+  const room = Math.max(0, Number(config.dailyCap) - usedToday);
+  const picks = jobs
+    .filter((job) => !isAggregatorJob(job) && !job.match?.blockers?.length && Number.isFinite(job.matchScore) && job.matchScore >= Number(config.minScore))
+    .filter((job) => !isJobExcluded(job, { applications: state.applications || [], manualApplied: lists.manualApplied || [], hiddenIds: lists.hiddenIds || [] }).excluded)
+    .slice(0, room);
+  for (const job of picks) {
+    const app = await upsertApplication({ company: job.company, role: job.title, location: job.location, ats: job.ats, url: job.url, status: "In Flight", pipelineStage: "in_flight", stepLabel: "Queued by Auto Apply", detail: `Picked automatically: ${job.matchScore}% evidence match.`, matchScore: job.matchScore, autoDiscovered: true });
+    await runLedger.enqueue({ id: app.id, url: job.url, jobMeta: { company: job.company, title: job.title, url: job.url }, options: {} });
+    launchJobInBackground(job, app.id).catch((err) => noteIgnoredError("worker:runAutoApplyDiscovery", err));
+  }
+  const lastRun = { at: new Date().toISOString(), considered: jobs.length, queued: picks.length, usedToday: usedToday + picks.length, reason: picks.length ? "" : room ? "No unapplied jobs met the match threshold." : "Daily limit reached." };
+  await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: { ...config, lastRun } });
+  return lastRun;
+}
+
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === AUTO_APPLY_ALARM) {
+    runAutoApplyDiscovery().catch((err) => noteIgnoredError("worker:autoApplyAlarm", err));
+    return;
+  }
   if (alarm.name === "jobify_autopilot_schedule") {
     await appendAutopilotLog("Scheduled Autopilot alarm triggered — processing queue.", "info");
     runAutopilotQueue().catch((err) => appendAutopilotLog(`Autopilot error: ${err.message}`, "error"));
@@ -237,11 +390,13 @@ async function broadcastAutoApplyProgress(tabId, patch) {
   };
   try {
     await chrome.storage.local.set({ [STORAGE_KEYS.AUTO_APPLY_SESSION]: currentAutoApplyStatus });
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("worker:broadcastAutoApplyProgress", err);
+}
   if (tabId) {
     chrome.tabs
       .sendMessage(tabId, { type: "AUTO_APPLY_PROGRESS", payload: currentAutoApplyStatus })
-      .catch(() => {});
+      .catch((err) => noteIgnoredError("worker:broadcastAutoApplyProgress", err));
   }
   try {
     const webTabs = await chrome.tabs.query({
@@ -251,10 +406,12 @@ async function broadcastAutoApplyProgress(tabId, patch) {
       if (wt.id && wt.id !== tabId) {
         chrome.tabs
           .sendMessage(wt.id, { type: "AUTO_APPLY_PROGRESS", payload: currentAutoApplyStatus })
-          .catch(() => {});
+          .catch((err) => noteIgnoredError("worker:broadcastAutoApplyProgress", err));
       }
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("worker:broadcastAutoApplyProgress", err);
+}
 }
 
 async function arrayBufferToBase64(buffer) {
@@ -268,42 +425,35 @@ async function arrayBufferToBase64(buffer) {
 }
 
 async function getResumePdfPayload(variantOrId, state, companyName = "") {
+  const personal = state?.profile?.personal || null;
   if (variantOrId && variantOrId.startsWith("tr_")) {
     const tr = (state.tailoredResumes || []).find((r) => r.id === variantOrId);
-    if (tr?.pdfBase64) {
-      return {
-        fileName: formatCompanyResumeFileName(companyName || tr.company),
-        mimeType: "application/pdf",
-        base64: tr.pdfBase64
-      };
+    if (!tr?.pdfBase64 || tr?.verification?.passed !== true || countPdfPages(tr.pdfBase64) !== 1) {
+      throw new Error("Refusing unverified or multi-page tailored resume PDF.");
     }
-  }
-  const selectedVariant = variantOrId || state.settings?.defaultResumeVariant || "one_page";
-  const resumeEntry =
-    (state.profile?.resumes || []).find((r) => r.id === selectedVariant) ||
-    (state.profile?.resumes || [])[0];
-
-  if (resumeEntry?.customBase64) {
     return {
-      fileName: companyName ? formatCompanyResumeFileName(companyName) : resumeEntry.name || "Raviteja_velanati_Resume.pdf",
+      fileName: formatCompanyResumeFileName(companyName || tr.company, "Resume", personal),
       mimeType: "application/pdf",
-      base64: resumeEntry.customBase64
+      base64: tr.pdfBase64
     };
   }
 
-  const assetPath =
-    selectedVariant === "master"
-      ? "assets/Raviteja_Velanati_Master_Resume.pdf"
-      : "assets/Raviteja_Velanati_Resume_1Page.pdf";
-  const fileName = formatCompanyResumeFileName(
-    companyName,
-    selectedVariant === "master" ? "Master_Resume" : "Resume"
-  );
-
-  const resp = await fetch(chrome.runtime.getURL(assetPath));
-  const buf = await resp.arrayBuffer();
-  const base64 = await arrayBufferToBase64(buf);
-  return { fileName, mimeType: "application/pdf", base64 };
+  // Standard resume is the ONLY allowed non-tailored PDF, strictly gated by SHA-256 hash.
+  const evidenceBank = await loadLocalEvidenceBank();
+  const expectedSha = evidenceBank?.standardResume?.sha256;
+  const base64 = await loadVerifiedStandardResumePdfBase64(evidenceBank);
+  if (!base64 || !expectedSha) {
+    throw new Error("Verified standard resume or expected SHA-256 missing.");
+  }
+  const actualSha = await sha256HexFromBase64(base64);
+  if (actualSha !== expectedSha || countPdfPages(base64) !== 1) {
+    throw new Error("Verified standard resume integrity check (SHA-256 / 1-page) failed.");
+  }
+  return {
+    fileName: formatCompanyResumeFileName(companyName, "AI_Engineer_Resume", personal),
+    mimeType: "application/pdf",
+    base64
+  };
 }
 
 function waitForTabComplete(tabId, timeoutMs = 15000) {
@@ -355,7 +505,9 @@ async function waitForTabSettle(tabId, minWaitMs = 380, maxWaitMs = 5000) {
     } else if (minWaitMs > 500) {
       await sleep(Math.min(220, minWaitMs - 420));
     }
-  } catch (_) {}
+  } catch (err) {
+  noteIgnoredError("worker:waitForTabSettle", err);
+}
 }
 
 async function ensureTabScripts(tabId) {
@@ -421,11 +573,15 @@ async function installWindowOpenCaptureHook(tabId) {
                   const abs = new URL(String(url), location.href).href;
                   document.documentElement.setAttribute("data-jobify-last-window-open", abs);
                 }
-              } catch (_) {}
+              } catch (err) {
+  noteIgnoredError("worker:installWindowOpenCaptureHook", err);
+}
               return typeof origOpen === "function" ? origOpen.call(this, url, ...rest) : null;
             };
           }
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("worker:installWindowOpenCaptureHook", err);
+}
       }
     }),
     900,
@@ -433,127 +589,219 @@ async function installWindowOpenCaptureHook(tabId) {
   );
 }
 
-async function buildAndSaveTailoredResume(jobMeta, state, preferredModel = null) {
-  const compLow = String(jobMeta.company || "").trim().toLowerCase();
-  const roleLow = String(jobMeta.title || "").trim().toLowerCase();
-  if (compLow && compLow !== "company" && compLow !== "target company") {
-    const existing = (state.tailoredResumes || []).find(
-      (r) =>
-        r.pdfBase64 &&
-        String(r.company || "").trim().toLowerCase() === compLow &&
-        (!roleLow || String(r.role || "").trim().toLowerCase() === roleLow) &&
-        r.createdAt &&
-        Date.now() - Date.parse(r.createdAt) < 20 * 60 * 1000
-    );
-    if (existing) {
-      return { record: existing, postScore: { totalScore: existing.atsScore || 98 } };
-    }
+async function buildAndSaveTailoredResume(jobMeta, state, preferredModel = null, extraOpts = {}) {
+  const rawBank = extraOpts.evidenceBank || (await loadLocalEvidenceBank());
+  const evidenceBank = resolveRuntimeEvidenceBank(rawBank, state);
+  const result = await runVerifiedTailoringPipeline(jobMeta, state, {
+    evidenceBank,
+    preferredModel,
+    callGeminiFn: extraOpts.callGeminiFn || callGemini,
+    url: jobMeta.url || "",
+    applicationId: extraOpts.applicationId || null
+  });
+
+  const savedAudit = await saveAuditRecord(result.auditRecord).catch(() => result.auditRecord);
+
+  if (!result.ok || result.decision !== "ready") {
+    const err = new Error(result.detail || `Tailoring held (${result.holdReason || "verification_failed"})`);
+    err.holdReason = result.holdReason || "verification_failed";
+    err.isTruthFailure = result.isTruthFailure !== false;
+    err.auditRecord = savedAudit;
+    err.verificationResult = result;
+    throw err;
   }
 
-  const kw = analyzeJobKeywords(jobMeta.description || "", state.profile);
-  const missingList = kw.missing.map((m) => m.keyword);
-  let aiRes = null;
-
-  try {
-    aiRes = await tailorResumeWithGemini(
-      jobMeta,
-      state.profile,
-      missingList,
-      state.settings,
-      preferredModel
+  if (result.usedStandardResumeFallback) {
+    await appendAutopilotLog(
+      `Used SHA-256 verified standard resume fallback for ${jobMeta.company || "Target Company"}`,
+      "info"
     );
-  } catch (_) {}
-
-  if (!aiRes?.tailored) {
-    const prof = state.profile || {};
-    aiRes = {
-      tailored: {
-        targetJobTitle: String(jobMeta.title || "Software Engineer").trim(),
-        summary: prof.summaryShort || prof.summary || "",
-        skillsCategories: prof.skillsCategories || {},
-        experience: (prof.workExperience || []).map((w, idx) => ({
-          company: w.company,
-          title: w.title,
-          location: w.location,
-          period: `${w.startDateDisplay || ""} - ${w.endDateDisplay || ""}`.trim(),
-          bullets: (w.bullets || w.highlights || []).slice(0, idx === 0 ? 5 : idx === 1 ? 3 : 2)
-        })),
-        projects: (prof.projects || []).slice(0, 2)
-      },
-      modelUsed: "profile-fallback",
-      requestedModel: preferredModel || state.settings?.primaryModel || "gemini-3.5-flash",
-      fellBack: true
-    };
   }
 
-  const pdfOut = await generateTailoredResumePdf(aiRes.tailored, state.profile, state.settings);
-  const postScore = scoreResumeATS(state.profile, jobMeta.description || "", aiRes.tailored);
-  const fileName = formatCompanyResumeFileName(jobMeta.company);
+  const postScore = scoreResumeATS(state.profile, jobMeta.description || "", result.tailored, evidenceBank);
+  const fileName = formatCompanyResumeFileName(jobMeta.company, "Resume", state.profile?.personal);
 
   const saved = await saveTailoredResume({
     company: jobMeta.company || "Target Company",
-    role: jobMeta.title || "AI / Software Engineer",
+    role: jobMeta.title || "AI Engineer",
     url: jobMeta.url || "",
     fileName,
-    modelUsed: aiRes.modelUsed,
-    requestedModel: aiRes.requestedModel,
-    fellBack: aiRes.fellBack,
-    pdfEngine: pdfOut.engine,
-    atsScore: postScore.totalScore,
-    tailored: aiRes.tailored,
-    pdfBase64: pdfOut.pdfBase64
+    modelUsed: result.modelUsed,
+    requestedModel: preferredModel || state.settings?.primaryModel || "gemini-3.5-flash",
+    fellBack: Boolean(result.usedStandardResumeFallback),
+    usedStandardResumeFallback: Boolean(result.usedStandardResumeFallback),
+    pdfEngine: result.pdfEngine,
+    atsScore: postScore.mustHaveCoveragePct,
+    mustHaveCoveragePct: result.requirementMap?.mustHaveCoveragePct ?? postScore.mustHaveCoveragePct,
+    keywordCoveragePct: result.requirementMap?.keywordCoveragePct ?? postScore.keywordCoveragePct,
+    gaps: result.requirementMap?.gaps || [],
+    verification: result.verification,
+    auditRecordId: savedAudit?.id || null,
+    tailored: result.tailored,
+    pdfBase64: result.pdfBase64
   });
 
-  return { record: saved, postScore };
+  return { record: saved, postScore, verificationResult: result, auditRecord: savedAudit };
 }
 
-async function buildAndSaveCoverLetter(jobMeta, state, tone = "Concise & Technical") {
-  let coverLetterText = "";
-  let modelUsed = "fallback-template";
-  let fellBack = false;
+async function prepareVerifiedStandardResumeRecord(jobMeta, state, evidenceBank, extraOpts = {}) {
+  const analysis = analyzeJobPosting(jobMeta, evidenceBank, state.settings || {});
+  const requirementMap = mapRequirementsToEvidence(analysis, evidenceBank);
+  const eligibility = evaluateEligibility(analysis, requirementMap, state, {
+    url: jobMeta.url || "",
+    applicationId: extraOpts.applicationId || null
+  });
 
-  try {
-    const aiCl = await generateCoverLetterWithGemini(jobMeta, state.profile, tone, state.settings);
-    if (aiCl?.coverLetter?.trim()) {
-      coverLetterText = aiCl.coverLetter.trim();
-      modelUsed = aiCl.modelUsed || "gemini";
-      fellBack = Boolean(aiCl.fellBack);
-    }
-  } catch (_) {}
+  const baseAudit = {
+    url: jobMeta.url || "",
+    company: analysis.company,
+    title: analysis.title,
+    jdSha256: await sha256HexFromText(analysis.description),
+    descriptionSnapshot: analysis.description.slice(0, 12000),
+    requirementMap,
+    mustHaveCoveragePct: requirementMap.mustHaveCoveragePct,
+    keywordCoveragePct: requirementMap.keywordCoveragePct,
+    gaps: requirementMap.gaps,
+    eligibility,
+    evidenceBankVersion: evidenceBank.version || 1,
+    modelUsed: "verified-standard-resume",
+    repairs: [],
+    usedStandardResumeFallback: true,
+    decision: "hold",
+    holdReason: null
+  };
 
-  if (!coverLetterText) {
-    const p = state.profile?.personal || {};
-    const comp = jobMeta.company || "your engineering team";
-    const role = jobMeta.title || "Software & AI Engineer";
-    coverLetterText =
-      `Dear ${jobMeta.company ? jobMeta.company + " Hiring Team," : "Hiring Team,"}\n\n` +
-      `I am writing to apply for the ${role} role at ${comp}. As a ${p.currentTitle || "Senior AI Solutions Engineer"} at ${p.currentCompany || "GlobalLogic (Client: Google AI)"}, I architect autonomous browser-agent evaluation sandboxes, synthetic multi-service test pipelines across 48 personas and 9 cloud services, and high-throughput LLM regression infrastructure.\n\n` +
-      `Over the past two years supporting Google AI, I built 13 full-stack sandboxed web applications for agentic testing, delivered 19 Side-by-Side (SxS) evaluation plugins, and ranked #1 of 11 engineers in platform throughput across 2,000+ batches and 460+ workflows while reducing sandbox initialization latency by 70%.\n\n` +
-      `With an M.S. in Computer Science from Clark University and hands-on production experience across Python, TypeScript, React, FastAPI, LangGraph, Docker, Kubernetes, and GCP, I would welcome the opportunity to contribute to ${comp}'s engineering roadmap.\n\n` +
-      `Best regards,\n${p.fullName || "Raviteja Velanati"}`;
-    fellBack = true;
+  if (!eligibility.eligible) {
+    const savedAudit = await saveAuditRecord({
+      ...baseAudit,
+      decision: eligibility.decision,
+      holdReason: eligibility.holdReason
+    }).catch(() => baseAudit);
+    return {
+      ok: false,
+      decision: eligibility.decision,
+      holdReason: eligibility.holdReason,
+      detail: eligibility.detail,
+      isTruthFailure: eligibility.isTruthFailure,
+      requirementMap,
+      eligibility,
+      auditRecord: savedAudit
+    };
   }
 
-  const pdfOut = await generateCoverLetterPdf(
-    coverLetterText,
-    { company: jobMeta.company, role: jobMeta.title },
-    state.profile,
-    state.settings
+  const stdBase64 = await loadVerifiedStandardResumePdfBase64(evidenceBank);
+  const expectedSha = evidenceBank?.standardResume?.sha256;
+  const actualSha = stdBase64 ? await sha256HexFromBase64(stdBase64) : "";
+  const pages = stdBase64 ? countPdfPages(stdBase64) : 0;
+
+  if (!stdBase64 || !expectedSha || actualSha !== expectedSha || pages !== 1) {
+    const savedAudit = await saveAuditRecord({
+      ...baseAudit,
+      decision: "hold",
+      holdReason: "standard_resume_hash_mismatch"
+    }).catch(() => baseAudit);
+    return {
+      ok: false,
+      decision: "hold",
+      holdReason: "standard_resume_hash_mismatch",
+      detail: "Verified standard resume failed SHA-256 or 1-page check.",
+      isTruthFailure: true,
+      requirementMap,
+      eligibility,
+      auditRecord: savedAudit
+    };
+  }
+
+  const verification = {
+    passed: true,
+    blockers: [],
+    warnings: [],
+    verifiedStandardResumeSha256: actualSha
+  };
+  const savedAudit = await saveAuditRecord({
+    ...baseAudit,
+    verification,
+    pdfSha256: actualSha,
+    decision: "ready"
+  }).catch(() => baseAudit);
+
+  const fileName = formatCompanyResumeFileName(jobMeta.company, "AI_Engineer_Resume", state.profile?.personal);
+  const saved = await saveTailoredResume({
+    company: jobMeta.company || "Target Company",
+    role: jobMeta.title || "AI Engineer",
+    url: jobMeta.url || "",
+    fileName,
+    modelUsed: "verified-standard-resume",
+    requestedModel: "verified-standard-resume",
+    fellBack: true,
+    usedStandardResumeFallback: true,
+    pdfEngine: "verified-standard-resume",
+    atsScore: requirementMap.mustHaveCoveragePct,
+    mustHaveCoveragePct: requirementMap.mustHaveCoveragePct,
+    keywordCoveragePct: requirementMap.keywordCoveragePct,
+    gaps: requirementMap.gaps,
+    verification,
+    auditRecordId: savedAudit?.id || null,
+    tailored: evidenceBank.standardResume?.tailored || null,
+    pdfBase64: stdBase64
+  });
+
+  await appendAutopilotLog(
+    `Verified standard resume attached for ${jobMeta.company || "Target Company"} (SHA-256 confirmed)`,
+    "info"
   );
+
+  return {
+    ok: true,
+    decision: "ready",
+    usedStandardResumeFallback: true,
+    record: saved,
+    verification,
+    requirementMap,
+    eligibility,
+    auditRecord: savedAudit
+  };
+}
+
+async function buildAndSaveCoverLetter(jobMeta, state, tone = "Concise & Technical", extraOpts = {}) {
+  const rawBank = extraOpts.evidenceBank || (await loadLocalEvidenceBank());
+  const evidenceBank = resolveRuntimeEvidenceBank(rawBank, state);
+  const clRes = await generateVerifiedCoverLetter({
+    jobMeta,
+    evidenceBank,
+    settings: state.settings,
+    tone,
+    callGeminiFn: extraOpts.callGeminiFn || callGemini
+  });
+
+  if (!clRes.ok) {
+    const err = new Error(clRes.detail || "Cover letter failed verification");
+    err.holdReason = clRes.holdReason || "cover_letter_verification_failed";
+    err.isTruthFailure = clRes.isTruthFailure !== false;
+    err.verification = clRes.verification;
+    throw err;
+  }
+
   const safeComp = String(jobMeta.company || "Target")
     .replace(/[^a-zA-Z0-9]+/g, "_")
     .replace(/^_|_$/g, "")
     .slice(0, 24);
-  const fileName = `Raviteja_Velanati_${safeComp || "Cover"}_Cover_Letter.pdf`;
+  const first = String(state.profile?.personal?.firstName || "Candidate").replace(/[^a-zA-Z0-9]+/g, "");
+  const last = String(state.profile?.personal?.lastName || "").replace(/[^a-zA-Z0-9]+/g, "");
+  const prefix = last ? `${first}_${last}` : first;
+  const fileName = `${prefix}_${safeComp || "Cover"}_Cover_Letter.pdf`;
   const saved = await saveCoverLetter({
     company: jobMeta.company || "Target Company",
-    role: jobMeta.title || "AI / Software Engineer",
+    role: jobMeta.title || "AI Engineer",
     url: jobMeta.url || "",
     fileName,
-    coverLetter: coverLetterText,
-    modelUsed,
-    fellBack,
-    pdfBase64: pdfOut.pdfBase64
+    coverLetter: clRes.coverLetter,
+    modelUsed: clRes.modelUsed,
+    fellBack: false,
+    pdfEngine: clRes.pdfEngine,
+    evidenceIds: clRes.evidenceIds || [],
+    verification: clRes.verification,
+    pdfBase64: clRes.pdfBase64
   });
   return saved;
 }
@@ -575,16 +823,24 @@ function buildResumeDiffForJob(state, tailoredObj) {
     });
   }
 
+  const extractBulletStrings = (expEntry) => {
+    if (!expEntry) return [];
+    if (Array.isArray(expEntry.subProjects) && expEntry.subProjects.length > 0) {
+      return expEntry.subProjects.flatMap((sp) => (sp.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || "")));
+    }
+    return (expEntry.bullets || expEntry.highlights || []).map((b) => (typeof b === "string" ? b : b?.text || ""));
+  };
+
   const baseExp = Array.isArray(prof.workExperience) ? prof.workExperience : [];
   const tailExp = Array.isArray(t.experience) ? t.experience : [];
   for (let i = 0; i < Math.min(baseExp.length, tailExp.length, 3); i++) {
-    const bList = baseExp[i]?.bullets || baseExp[i]?.highlights || [];
-    const aList = tailExp[i]?.bullets || [];
+    const bList = extractBulletStrings(baseExp[i]);
+    const aList = extractBulletStrings(tailExp[i]);
     for (let j = 0; j < Math.min(bList.length, aList.length, 2); j++) {
       if (bList[j] && aList[j]) {
         diffs.push({
           section: "Experience",
-          role: tailExp[i].title || baseExp[i].title || "Software Engineer",
+          role: tailExp[i].title || baseExp[i].title || "Software Developer",
           company: tailExp[i].company || baseExp[i].company || "Company",
           before: String(bList[j]),
           after: String(aList[j])
@@ -606,7 +862,7 @@ function buildSubmissionReceipt(
 ) {
   const p = state?.profile?.personal || {};
   const w = state?.profile?.workAuthAndEEO || {};
-  const resumeName = tailoredResume?.fileName || formatCompanyResumeFileName(jobMeta?.company);
+  const resumeName = tailoredResume?.fileName || formatCompanyResumeFileName(jobMeta?.company, "Resume", p);
   const seenLabels = new Set();
   const fields = [];
 
@@ -629,18 +885,20 @@ function buildSubmissionReceipt(
     }
   }
 
-  pushField("Full name", p.fullName || "Raviteja Velanati");
-  pushField("Email", state?.credentials?.portalEmail || p.email || "ravitejavelanati11@gmail.com");
-  pushField("Phone", p.phone || "(774) 418-6241");
-  pushField("Location", p.locationDisplay || "Sunnyvale, CA");
-  pushField("LinkedIn", p.linkedin || "linkedin.com/in/ravitejavelanati");
-  pushField("GitHub", p.github || "github.com/ravitejav-dev");
+  if (p.fullName) pushField("Full name", p.fullName);
+  if (state?.credentials?.portalEmail || p.email) pushField("Email", state?.credentials?.portalEmail || p.email);
+  if (p.phone) pushField("Phone", p.phone);
+  if (p.locationDisplay) pushField("Location", p.locationDisplay);
+  if (p.linkedin) pushField("LinkedIn", p.linkedin);
+  if (p.github) pushField("GitHub", p.github);
   pushField("Résumé", resumeName);
   if (tailoredCoverLetter?.fileName) {
     pushField("Cover letter", tailoredCoverLetter.fileName);
   }
-  pushField("Authorized to work in US", w.authorizedToWorkInUS !== false ? "Yes" : "No");
-  pushField("Requires visa sponsorship", w.requiresSponsorship ? "Yes (STEM OPT)" : "No");
+  if (w.workAuthConfirmed === true) {
+    if (w.authorizedUS) pushField("Authorized to work in US", w.authorizedUS);
+    if (w.requireSponsorship) pushField("Requires visa sponsorship", w.requireSponsorship);
+  }
 
   const elapsedSeconds = Math.max(1, Math.round((Date.now() - (startedAtMs || Date.now())) / 1000));
   return {
@@ -654,12 +912,12 @@ function buildSubmissionReceipt(
 
 
 // Extract 6-8 digit numeric OTP OR Greenhouse 8-char alphanumeric security code from email text
-function extractOtpCodeFromRawText(subj, bodyText) {
+function extractOtpCodeFromRawText(subj, bodyText, ignoredCodes = []) {
   const combined = `${subj || ""}\n${bodyText || ""}`;
   const ghMatch = combined.match(
     /(?:security\s*code|verification\s*code|paste\s*this\s*code[^:]*:|passcode\s*(?:is|:))\s*([A-Za-z0-9]{6,8})\b/i
   );
-  if (ghMatch && /\d/.test(ghMatch[1]) && ghMatch[1] !== "94560") {
+  if (ghMatch && /\d/.test(ghMatch[1]) && !ignoredCodes.includes(ghMatch[1])) {
     return ghMatch[1];
   }
   const ctxNum = combined.match(/(?:code|otp|passcode|verify|verification|pin)[^0-9]{0,40}\b(\d{6,8})\b/i);
@@ -678,6 +936,8 @@ function extractOtpCodeFromRawText(subj, bodyText) {
 
 // Engine 1: Zero-Backend Signed-In Chrome Gmail Reader (reads Atom feed / basic inbox using existing Chrome session cookies)
 async function fetchOtpFromSignedInChromeGmail({ targetEmail = "", sinceEpochMs = 0, senderFilter = "" } = {}) {
+  // The user's own postal code can look like a code in emails, so it is never treated as one.
+  const ignoredCodes = await getAllState().then((s) => [s.profile?.personal?.postalCode].filter(Boolean)).catch(() => []);
   let gmailTabId = null;
   let createdTempTab = false;
   try {
@@ -710,7 +970,9 @@ async function fetchOtpFromSignedInChromeGmail({ targetEmail = "", sinceEpochMs 
               const txt = await r.text();
               if (txt && txt.includes("<feed")) xmlPayloads.push(txt);
             }
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("worker:fetchOtpFromSignedInChromeGmail", err);
+}
         }
         const domPreview = (document.body?.innerText || "").slice(0, 8000);
         return { xmlPayloads, domPreview };
@@ -739,7 +1001,7 @@ async function fetchOtpFromSignedInChromeGmail({ targetEmail = "", sinceEpochMs 
         if (senderFilter && !`${author} ${title} ${summary}`.toLowerCase().includes(senderFilter.toLowerCase())) {
           continue;
         }
-        const otp = extractOtpCodeFromRawText(title, summary);
+        const otp = extractOtpCodeFromRawText(title, summary, ignoredCodes);
         if (otp) {
           return { ok: true, otp, subject: title, from: author, source: "chrome_gmail_session" };
         }
@@ -747,7 +1009,7 @@ async function fetchOtpFromSignedInChromeGmail({ targetEmail = "", sinceEpochMs 
     }
 
     if (domPreview) {
-      const domOtp = extractOtpCodeFromRawText("Gmail Inbox", domPreview);
+      const domOtp = extractOtpCodeFromRawText("Gmail Inbox", domPreview, ignoredCodes);
       if (domOtp) {
         return { ok: true, otp: domOtp, subject: "Gmail Web Session", from: "Gmail", source: "chrome_gmail_dom" };
       }
@@ -757,7 +1019,7 @@ async function fetchOtpFromSignedInChromeGmail({ targetEmail = "", sinceEpochMs 
     return { ok: false, otp: null };
   } finally {
     if (createdTempTab && gmailTabId) {
-      chrome.tabs.remove(gmailTabId).catch(() => {});
+      chrome.tabs.remove(gmailTabId).catch((err) => noteIgnoredError("worker:issued", err));
     }
   }
 }
@@ -775,7 +1037,9 @@ async function fetchOtpDualEngine(state, { tabUrl = "", sinceEpochMs = 0, sender
           return { ok: true, otp: sData.otp, subject: sData.subject, from: sData.from, source: "sandbox" };
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:fetchOtpDualEngine", err);
+}
   }
 
   // 2. Companion Python IMAP OTP Endpoint (when Gmail App Password is active)
@@ -801,7 +1065,9 @@ async function fetchOtpDualEngine(state, { tabUrl = "", sinceEpochMs = 0, sender
           return { ok: true, otp: data.otp, subject: data.subject, from: data.from, source: "imap" };
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:fetchOtpDualEngine", err);
+}
   }
 
   // 3. Zero-Backend Signed-In Chrome Gmail Session Reader
@@ -862,7 +1128,9 @@ async function fetchVerificationLinkDualEngine(state, { tabUrl = "", sinceEpochM
           };
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:fetchVerificationLinkDualEngine", err);
+}
   }
 
   // 2. Companion Python IMAP Endpoint
@@ -894,7 +1162,9 @@ async function fetchVerificationLinkDualEngine(state, { tabUrl = "", sinceEpochM
           };
         }
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:fetchVerificationLinkDualEngine", err);
+}
   }
 
   // 3. Zero-Backend Signed-In Chrome Gmail Session Reader
@@ -925,7 +1195,9 @@ async function fetchVerificationLinkDualEngine(state, { tabUrl = "", sinceEpochM
               const t = await r.text();
               if (t && t.includes("<feed")) xmlPayloads.push(t);
             }
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("worker:fetchVerificationLinkDualEngine", err);
+}
         }
         const domHrefs = Array.from(document.querySelectorAll("a[href^='http']"))
           .map((a) => a.href)
@@ -957,10 +1229,11 @@ async function fetchVerificationLinkDualEngine(state, { tabUrl = "", sinceEpochM
         return { ok: true, verificationUrl: domUrl, subject: "Gmail Session", source: "chrome_gmail_dom" };
       }
     }
-  } catch (_) {
-  } finally {
+  } catch (err) {
+  noteIgnoredError("worker:issued", err);
+} finally {
     if (createdTempTab && gmailTabId) {
-      chrome.tabs.remove(gmailTabId).catch(() => {});
+      chrome.tabs.remove(gmailTabId).catch((err) => noteIgnoredError("worker:issued", err));
     }
   }
 
@@ -980,7 +1253,7 @@ async function activateEmailVerificationLink(verificationUrl) {
     return false;
   } finally {
     if (tempTabId) {
-      chrome.tabs.remove(tempTabId).catch(() => {});
+      chrome.tabs.remove(tempTabId).catch((err) => noteIgnoredError("worker:activateEmailVerificationLink", err));
     }
   }
 }
@@ -1018,8 +1291,14 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
   let clickedApplyGate = false;
   let submittedAuthWall = false;
   let requiresCoverLetter = false;
+  let attachedResume = false;
+  let resumeAttachFailed = false;
+  let hasResumeInput = false;
+  let resumeUploaded = false;
   let bestMeta = null;
   const filledFieldsLog = [];
+  const fieldResults = [];
+  let adapter = null;
   const savedDomainPasswords = [];
 
   for (const entry of results || []) {
@@ -1030,10 +1309,16 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
     if (r.clickedApplyGate) clickedApplyGate = true;
     if (r.submittedAuthWall) submittedAuthWall = true;
     if (r.requiresCoverLetter) requiresCoverLetter = true;
+    if (r.attachedResume) attachedResume = true;
+    if (r.resumeAttachFailed) resumeAttachFailed = true;
+    if (r.hasResumeInput) hasResumeInput = true;
+    if (r.resumeUploaded) resumeUploaded = true;
     if (r.savedDomainPassword?.host && r.savedDomainPassword?.password) {
       savedDomainPasswords.push(r.savedDomainPassword);
     }
     if (Array.isArray(r.filledFieldsLog)) filledFieldsLog.push(...r.filledFieldsLog);
+    if (Array.isArray(r.fieldResults)) fieldResults.push(...r.fieldResults);
+    if (r.adapter && !adapter) adapter = r.adapter;
     if (r.jobMeta && (!bestMeta || r.filledCount > 0)) bestMeta = r.jobMeta;
   }
 
@@ -1045,16 +1330,24 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
         nextMap[item.host] = item.password;
       }
       await updateCredentials({ domainPasswords: nextMap });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:execFn", err);
+}
   }
 
   return {
     filledCount,
     filledFieldsLog,
+    fieldResults,
+    adapter,
     openQuestionsCount,
     clickedApplyGate,
     submittedAuthWall,
     requiresCoverLetter,
+    attachedResume,
+    resumeAttachFailed,
+    hasResumeInput,
+    resumeUploaded,
     jobMeta: bestMeta
   };
 }
@@ -1088,6 +1381,10 @@ async function executeMultiFrameAutofill(tabId, opts = {}) {
       clickedApplyGate: pass.clickedApplyGate || nextPass.clickedApplyGate,
       submittedAuthWall: nextPass.submittedAuthWall,
       requiresCoverLetter: pass.requiresCoverLetter || nextPass.requiresCoverLetter,
+      attachedResume: Boolean(pass.attachedResume || nextPass.attachedResume),
+      resumeAttachFailed: Boolean(pass.resumeAttachFailed || nextPass.resumeAttachFailed),
+      hasResumeInput: Boolean(pass.hasResumeInput || nextPass.hasResumeInput),
+      resumeUploaded: Boolean(pass.resumeUploaded || nextPass.resumeUploaded),
       jobMeta: nextPass.jobMeta || pass.jobMeta
     };
   }
@@ -1211,6 +1508,7 @@ async function waitForActionableJobScreen(tabId, topJobMeta = null, maxWaitMs = 
 
 async function inspectTabFrames(tabId, topJobMeta = null) {
   const state = await getAllState();
+  await syncConsentConfirmations(tabId);
   const frameResults = await executeAdapterAcrossTab(
     tabId,
     "inspectAutonomousScreenState",
@@ -1246,6 +1544,10 @@ async function inspectTabFrames(tabId, topJobMeta = null) {
       hasNextButton: false,
       hasSubmitButton: false,
       hasDisabledSubmit: false,
+      consentRequired: false,
+      consentButtonText: null,
+      hasResumeInput: false,
+      resumeUploaded: false,
       jobMeta: topJobMeta || {}
     };
   }
@@ -1285,6 +1587,9 @@ async function inspectTabFrames(tabId, topJobMeta = null) {
     hasValidationErrors: validationErrors.length > 0,
     validationErrors,
     hardBlocker: hardBlockerFrame?.hardBlocker || { blocked: false, reason: null },
+    consentRequired: valid.some((v) => Boolean(v.consentRequired)),
+    consentButtonText: valid.find((v) => v.consentButtonText)?.consentButtonText || null,
+    captchaPresent: valid.some((v) => Boolean(v.captchaPresent || v.hardBlocker?.blocked)),
     isStandaloneAuthWall:
       Boolean(authFrame) &&
       !hasApplyChoiceModal &&
@@ -1314,6 +1619,8 @@ async function inspectTabFrames(tabId, topJobMeta = null) {
     hasNextButton: valid.some((v) => v.hasNextButton),
     hasSubmitButton: valid.some((v) => v.hasSubmitButton),
     hasDisabledSubmit: valid.some((v) => v.hasDisabledSubmit),
+    hasResumeInput: valid.some((v) => Boolean(v.hasResumeInput)),
+    resumeUploaded: valid.some((v) => Boolean(v.resumeUploaded)),
     jobMeta: richestMetaFrame?.jobMeta || topFrame.jobMeta || topJobMeta || {}
   };
 }
@@ -1376,7 +1683,7 @@ function findSpawnedChildTab(openerTabId, sinceMs) {
     for (let j = 1; j < matched.length; j++) {
       const dup = matched[j];
       if (dup.id && dup.id !== primary.id) {
-        chrome.tabs.remove(dup.id).catch(() => {});
+        chrome.tabs.remove(dup.id).catch((err) => noteIgnoredError("worker:findSpawnedChildTab", err));
         const idx = recentSpawnedTabs.findIndex((t) => t.id === dup.id);
         if (idx >= 0) recentSpawnedTabs.splice(idx, 1);
       }
@@ -1400,11 +1707,13 @@ async function notifyOpenerTabHandoff(prevTabId, newTabId, silentBackground = fa
         updatedAt: Date.now()
       }
     })
-    .catch(() => {});
+    .catch((err) => noteIgnoredError("worker:notifyOpenerTabHandoff", err));
   if (!silentBackground) {
     try {
       await chrome.tabs.update(newTabId, { active: true });
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:notifyOpenerTabHandoff", err);
+}
   }
 }
 
@@ -1456,7 +1765,9 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
       if (tInfo?.status === "loading") {
         await waitForTabComplete(tabId, 5500);
       }
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:bestApply", err);
+}
 
     await ensureTabScripts(tabId);
     const screen = await inspectTabFrames(tabId, jobMeta);
@@ -1477,7 +1788,7 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
       modalClicksInTransition++;
       await broadcastAutoApplyProgress(tabId, {
         stage: "clicking_apply",
-        stepLabel: "🖱️ Step 2: Selecting 'Apply Manually' in Modal",
+        stepLabel: "Step 2: Selecting 'Apply Manually' in Modal",
         detail: "Choosing manual application workflow..."
       });
       const modalExec = await executeAdapterAcrossTab(tabId, "clickApplyEntryButton", [], {
@@ -1525,7 +1836,9 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
         try {
           await chrome.tabs.update(tabId, { url: candidateHref });
           await waitForTabComplete(tabId, 9500);
-        } catch (_) {}
+        } catch (err) {
+  noteIgnoredError("worker:mRes", err);
+}
       }
     }
   }
@@ -1539,7 +1852,49 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
 
 // End-to-End Autonomous Full Auto-Apply Workflow:
 // Pull Job Details -> Tailor Resume (+ Cover Letter if needed) -> Click Apply / Modal Apply Manually -> SSO Email Gate -> Create Account / Login (+ Verify Password + Email Link/OTP) -> Extract & Cleanly Fill 1-by-1 -> Next -> Auto-Submit
+const RUN_TIMEOUT_MS = 8 * 60 * 1000;
+
+// Remember how signing in went on this company's career site (status only, no secrets).
+async function recordPortalEvent(url, event, company = "") {
+  try {
+    const current = (await chrome.storage.local.get(PORTAL_ACCOUNTS_KEY))[PORTAL_ACCOUNTS_KEY] || {};
+    const next = applyPortalEvent(current, { url, event, company });
+    if (next !== current) await chrome.storage.local.set({ [PORTAL_ACCOUNTS_KEY]: next });
+  } catch (err) {
+    noteIgnoredError("worker:recordPortalEvent", err);
+  }
+}
+
 async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
+  await recoveryReady;
+  let timer = null;
+  const timedOut = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      autoApplyAbortFlag = true;
+      resolve({ ok: false, timedOut: true });
+    }, RUN_TIMEOUT_MS);
+  });
+  const result = await Promise.race([runFullAutoApplyWorkflowInner(initialTabId, options), timedOut]).finally(() => clearTimeout(timer));
+  if (result?.timedOut) {
+    const url = options.jobMeta?.url || "";
+    if (url || options.applicationId) {
+      await upsertApplication({
+        ...(options.applicationId ? { id: options.applicationId } : {}),
+        url,
+        status: "Needs You",
+        pipelineStage: "needs_you",
+        stepLabel: "Held: run_timed_out",
+        holdReason: "run_timed_out",
+        detail: "This run took longer than 8 minutes and was stopped. Open the page to check its state."
+      });
+    }
+    return { ok: false, held: true, holdReason: "run_timed_out", submitted: false };
+  }
+  if (result?.submitted) await runLedger.confirmLastRun();
+  return result;
+}
+
+async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
   if (!initialTabId) {
     return { ok: false, error: "No active job tab provided." };
   }
@@ -1562,21 +1917,39 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   autoApplyRunning = true;
   activeAutoApplyTabId = initialTabId;
   autoApplyAbortFlag = false;
+  const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  await runLedger.beginRun({
+    runId,
+    tabId: initialTabId,
+    url: options.jobMeta?.url || "",
+    company: options.jobMeta?.company || "",
+    title: options.jobMeta?.title || ""
+  });
   const silentBackground = Boolean(options.silentBackground);
   const startedAtMs = Date.now();
   let tabId = initialTabId;
   let totalFilledFields = 0;
   const collectedFieldsLog = [];
+  let latestFieldResults = [];
+  let latestAdapter = null;
+  let state = null;
   let tailoredResume = null;
   let tailoredCoverLetter = null;
+  let verificationRecord = null;
+  let eligibility = null;
+  let evidenceBank = null;
   let resumeDiffItems = [];
+  let resumeUploadedInSession = false;
+  let resumeUploadFailedInSession = false;
   let authOrSubmitTriggerMs = Date.now();
   let activeJobMeta = options.jobMeta || {};
   const authHistory = { triedSignIn: false, createdAccount: false, verifiedEmailLink: false };
   const swKeepAliveTimer = setInterval(() => {
     try {
       chrome.runtime.getPlatformInfo(() => {});
-    } catch (_) {}
+    } catch (err) {
+  noteIgnoredError("worker:runFullAutoApplyWorkflow", err);
+}
   }, 12000);
 
   const syncInFlightApplication = async (appPatch = {}, progressPatch = null) => {
@@ -1588,7 +1961,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
     const resumeFile =
       appPatch.resumeUsed ||
       tailoredResume?.fileName ||
-      formatCompanyResumeFileName(comp);
+      formatCompanyResumeFileName(comp, "Resume", state?.profile?.personal);
 
     const liveTab = tabId ? await chrome.tabs.get(tabId).catch(() => null) : null;
     const isSubmittedState =
@@ -1638,7 +2011,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       if (autoApplyAbortFlag) throw new Error("Stopped by user.");
       await broadcastAutoApplyProgress(tabId, {
         stage: "verifying_email_link",
-        stepLabel: `📧 Checking Email for Verification Link (${poll}/10)`,
+        stepLabel: `Checking Email for Verification Link (${poll}/10)`,
         detail: `Looking for account activation email in ${currentState.credentials.portalEmail}...`
       });
       const linkRes = await fetchVerificationLinkDualEngine(currentState, {
@@ -1648,7 +2021,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       if (linkRes?.ok && linkRes.verificationUrl) {
         await broadcastAutoApplyProgress(tabId, {
           stage: "activating_email_link",
-          stepLabel: "🔗 Activating Candidate Account via Email Link",
+          stepLabel: "Activating Candidate Account via Email Link",
           detail: `Verified via ${linkRes.source} — completing portal sign-in...`
         });
         await activateEmailVerificationLink(linkRes.verificationUrl);
@@ -1662,11 +2035,13 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   };
 
   try {
-    let state = await getAllState();
+    state = await getAllState();
     if (!silentBackground) {
       try {
         await chrome.tabs.update(tabId, { active: true });
-      } catch (_) {}
+      } catch (err) {
+  noteIgnoredError("worker:pollAndActivateVerificationLink", err);
+}
     }
     await ensureTabScripts(tabId);
     // The human-fix watcher may be clicking Submit on this tab right now. Let it finish
@@ -1690,81 +2065,199 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         completed: false,
         error: null,
         stage: "extracting_job",
-        stepLabel: "🤖 Taking Control — Pulling Job Details & Requirements",
+        stepLabel: "Taking Control — Pulling Job Details & Requirements",
         detail: "Scanning job description, posted salary & application portal controls..."
       }
     );
 
     const initialScreen = await waitForActionableJobScreen(tabId, options.jobMeta || null, 6500);
-    const jobMeta =
-      initialScreen.jobMeta?.description?.length >= (options.jobMeta?.description?.length || 0)
-        ? initialScreen.jobMeta
-        : options.jobMeta || initialScreen.jobMeta || {};
+    const screenMeta = initialScreen.jobMeta || {};
+    const optMeta = options.jobMeta || {};
+    const optDesc = String(optMeta.description || "").trim();
+    const screenDesc = String(screenMeta.description || "").trim();
+    const useOptDesc =
+      optDesc.length >= 60 && (!screenDesc || !screenDesc.includes(optDesc.slice(0, 50)));
+    const jobMeta = {
+      ...screenMeta,
+      ...optMeta,
+      description: useOptDesc
+        ? optDesc
+        : screenDesc.length >= optDesc.length
+          ? screenDesc
+          : optDesc,
+      company: optMeta.company || screenMeta.company || "",
+      title: optMeta.title || screenMeta.title || "",
+      location: optMeta.location || screenMeta.location || "",
+      url: optMeta.url || screenMeta.url || ""
+    };
     activeJobMeta = jobMeta;
 
-    // Step 1: Tailor ATS Resume PDF & Requested Cover Letter PDF in Parallel
-    const needResumeTailor = options.tailorResume !== false && (jobMeta.description || "").length > 40;
-    const needCoverLetter = Boolean(jobMeta.mentionsCoverLetter || initialScreen.inventory?.requiresCoverLetter);
-
-    if (needResumeTailor || needCoverLetter) {
-      await syncInFlightApplication(
+    const holdCurrentJob = async ({
+      decision = "hold",
+      holdReason = "verification_failed",
+      detail = "Held for review.",
+      isTruthFailure = true,
+      requirementMap = null,
+      auditRecord = null,
+      stage = "needs_review",
+      extraReturn = {}
+    }) => {
+      const isSkip = decision === "skip";
+      const stepLabel = isSkip
+        ? `Skipped (${holdReason})`
+        : holdReason === "dry_run"
+          ? "Dry-Run Ready (Review before submit)"
+          : `Held: ${holdReason}`;
+      const savedApp = await syncInFlightApplication(
         {
-          status: "In Flight",
-          pipelineStage: "in_flight",
-          stepLabel: `Tailoring résumé (${formatCompanyResumeFileName(jobMeta.company)})...`,
-          detail: "Injecting ATS keywords & compiling publication-grade 1-page PDF...",
-          resumeStatus: "Tailoring...",
-          coverLetterStatus: needCoverLetter ? "Tailoring..." : "Optional"
+          url: jobMeta.url || initialScreen.url || "",
+          status: isSkip ? "Skipped" : "Needs You",
+          pipelineStage: isSkip ? "skipped" : "needs_you",
+          stepLabel,
+          detail,
+          holdReason,
+          fieldResults: latestFieldResults,
+          adapter: latestAdapter,
+          consentItems: extraReturn.consentItems || [],
+          isTruthFailure: Boolean(isTruthFailure),
+          mustHaveCoveragePct: requirementMap?.mustHaveCoveragePct ?? auditRecord?.mustHaveCoveragePct ?? null,
+          keywordCoveragePct: requirementMap?.keywordCoveragePct ?? auditRecord?.keywordCoveragePct ?? null,
+          gaps: requirementMap?.gaps || auditRecord?.gaps || [],
+          auditRecordId: auditRecord?.id || null,
+          resumeStatus: tailoredResume ? "Verified" : "Held",
+          coverLetterStatus: tailoredCoverLetter ? "Verified" : "Optional",
+          notes: detail
         },
         {
-          stage: needResumeTailor ? "tailoring_resume" : "tailoring_cover_letter",
-          stepLabel:
-            needResumeTailor && needCoverLetter
-              ? `✨ Step 1: Tailoring Resume & Cover Letter for ${jobMeta.company || "Role"}`
-              : needResumeTailor
-                ? `✨ Step 1: Tailoring Resume for ${jobMeta.company || "Role"}`
-                : "📝 Step 1: Tailoring Cover Letter PDF",
-          detail: "Injecting ATS keywords & compiling publication-grade PDF documents..."
+          running: false,
+          completed: false,
+          stage,
+          stepLabel: isSkip ? `${stepLabel}` : holdReason === "dry_run" ? `${stepLabel}` : `${stepLabel}`,
+          detail,
+          holdReason,
+          isTruthFailure: Boolean(isTruthFailure)
         }
       );
+      return {
+        ok: true,
+        submitted: false,
+        held: !isSkip,
+        skipped: isSkip,
+        decision,
+        holdReason,
+        isTruthFailure: Boolean(isTruthFailure),
+        dryRun: holdReason === "dry_run",
+        tabId,
+        totalFilledFields,
+        tailoredResumeFile: tailoredResume?.fileName || null,
+        coverLetterFile: tailoredCoverLetter?.fileName || null,
+        auditRecord,
+        application: savedApp,
+        ...extraReturn
+      };
+    };
 
-      const tasks = [];
-      if (needResumeTailor) {
-        tasks.push(
-          buildAndSaveTailoredResume(jobMeta, state, options.preferredModel || null)
-            .then((trOut) => {
-              tailoredResume = trOut.record;
-              resumeDiffItems = buildResumeDiffForJob(state, tailoredResume);
-            })
-            .catch((tailorErr) =>
-              appendAutopilotLog(`Resume tailor fallback to default PDF: ${tailorErr.message}`, "warn")
-            )
-        );
-      }
-      if (needCoverLetter) {
-        tasks.push(
-          buildAndSaveCoverLetter(jobMeta, state, "Concise & Technical")
-            .then((clRec) => {
-              tailoredCoverLetter = clRec;
-            })
-            .catch(() => {})
-        );
-      }
-      await Promise.all(tasks);
-      // Reload state after parallel storage writes so both tailoredResume & tailoredCoverLetter are reflected
-      state = await getAllState();
-      if (!resumeDiffItems.length && tailoredResume) {
-        resumeDiffItems = buildResumeDiffForJob(state, tailoredResume);
-      }
-      await syncInFlightApplication({
-        status: "In Flight",
-        pipelineStage: "in_flight",
-        stepLabel: "Résumé tailored · Opening application form...",
-        resumeStatus: "Ready",
-        coverLetterStatus: tailoredCoverLetter ? "Ready" : "Optional",
-        resumeDiff: resumeDiffItems
+    try {
+      evidenceBank = resolveRuntimeEvidenceBank(await loadLocalEvidenceBank(), state);
+    } catch (evErr) {
+      return await holdCurrentJob({
+        holdReason: "missing_evidence_bank",
+        detail: evErr?.message || "Local evidence bank could not be loaded.",
+        isTruthFailure: true
       });
     }
+
+    // Step 1: Verified Eligibility + Tailor ATS Resume (or Verified Standard Resume when tailorResume === false)
+    const needResumeTailor = options.tailorResume !== false;
+    const needCoverLetter = Boolean(jobMeta.mentionsCoverLetter || initialScreen.inventory?.requiresCoverLetter);
+
+    await syncInFlightApplication(
+      {
+        status: "In Flight",
+        pipelineStage: "in_flight",
+        stepLabel: needResumeTailor
+          ? `Tailoring & verifying résumé (${formatCompanyResumeFileName(jobMeta.company, "Resume", state.profile?.personal)})...`
+          : "Verifying job eligibility & standard résumé...",
+        detail: "Mapping requirements to evidence bank and verifying facts...",
+        resumeStatus: needResumeTailor ? "Tailoring..." : "Verifying...",
+        coverLetterStatus: needCoverLetter ? "Tailoring..." : "Optional"
+      },
+      {
+        stage: needResumeTailor ? "tailoring_resume" : "verifying_eligibility",
+        stepLabel: needResumeTailor
+          ? `Step 1: Verified Tailoring for ${jobMeta.company || "Role"}`
+          : `Step 1: Verifying Eligibility & Standard Resume`,
+        detail: "Checking knockouts, evidence coverage & factual claims..."
+      }
+    );
+
+    if (needResumeTailor) {
+      try {
+        const trOut = await buildAndSaveTailoredResume(jobMeta, state, options.preferredModel || null, {
+          applicationId: options.applicationId,
+          evidenceBank
+        });
+        tailoredResume = trOut.record;
+        verificationRecord = { ...trOut.verificationResult, auditRecord: trOut.auditRecord || trOut.verificationResult?.auditRecord };
+        eligibility = trOut.verificationResult?.eligibility;
+        resumeDiffItems = buildResumeDiffForJob(state, tailoredResume);
+      } catch (tailorErr) {
+        return await holdCurrentJob({
+          decision: tailorErr?.auditRecord?.decision || "hold",
+          holdReason: tailorErr?.holdReason || "verification_failed",
+          detail: tailorErr?.message || "Verified resume tailoring failed.",
+          isTruthFailure: tailorErr?.isTruthFailure !== false,
+          requirementMap: tailorErr?.auditRecord?.requirementMap || null,
+          auditRecord: tailorErr?.auditRecord || null
+        });
+      }
+    } else {
+      const stdOut = await prepareVerifiedStandardResumeRecord(jobMeta, state, evidenceBank, {
+        applicationId: options.applicationId
+      });
+      if (!stdOut.ok || stdOut.decision !== "ready") {
+        return await holdCurrentJob({
+          decision: stdOut.decision || "hold",
+          holdReason: stdOut.holdReason || "verification_failed",
+          detail: stdOut.detail || "Job did not pass eligibility or standard resume verification.",
+          isTruthFailure: stdOut.isTruthFailure !== false,
+          requirementMap: stdOut.requirementMap || null,
+          auditRecord: stdOut.auditRecord || null
+        });
+      }
+      tailoredResume = stdOut.record;
+      verificationRecord = stdOut;
+      eligibility = stdOut.eligibility;
+      resumeDiffItems = buildResumeDiffForJob(state, tailoredResume);
+    }
+
+    if (needCoverLetter) {
+      try {
+        tailoredCoverLetter = await buildAndSaveCoverLetter(jobMeta, state, "Concise & Technical", { evidenceBank });
+      } catch (clErr) {
+        return await holdCurrentJob({
+          holdReason: clErr?.holdReason || "cover_letter_verification_failed",
+          detail: clErr?.message || "Cover letter failed factual verification.",
+          isTruthFailure: clErr?.isTruthFailure !== false,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
+    }
+
+    state = await getAllState();
+    await syncInFlightApplication({
+      status: "In Flight",
+      pipelineStage: "in_flight",
+      stepLabel: "Verified résumé ready · Opening application form...",
+      matchScore: verificationRecord?.requirementMap?.mustHaveCoveragePct ?? 90,
+      mustHaveCoveragePct: verificationRecord?.requirementMap?.mustHaveCoveragePct ?? null,
+      keywordCoveragePct: verificationRecord?.requirementMap?.keywordCoveragePct ?? null,
+      gaps: verificationRecord?.requirementMap?.gaps || [],
+      auditRecordId: verificationRecord?.auditRecord?.id || null,
+      resumeStatus: "Verified",
+      coverLetterStatus: tailoredCoverLetter ? "Verified" : "Optional",
+      resumeDiff: resumeDiffItems
+    });
 
     if (autoApplyAbortFlag) throw new Error("Stopped by user.");
 
@@ -1791,8 +2284,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         {
           stage: "clicking_apply",
           stepLabel: preApplyCheck.hasApplyChoiceModal
-            ? "🖱️ Step 2: Selecting 'Apply Manually' in Modal"
-            : "🖱️ Step 2: Clicking Apply & Selecting Manual Flow",
+            ? "Step 2: Selecting 'Apply Manually' in Modal"
+            : "Step 2: Clicking Apply & Selecting Manual Flow",
           detail: "Opening candidate application portal..."
         }
       );
@@ -1803,13 +2296,15 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
 
     // Step 3..6: Autonomous Modal/Apply Gate + Multi-Stage Auth + Email OTP/Link + Clean 1-by-1 Fill + Next + Self-Healing Auto-Submit Loop
     let authAttempts = 0;
+    let portalAuthKind = "";
+    let portalFormRecorded = false;
     let nextHealAttempts = 0;
     let submitHealAttempts = 0;
     let skipNextCleanFillOnce = false;
 
     const buildHealOptions = (currentState) => ({
       resumeChoice: tailoredResume?.id || currentState.settings?.defaultResumeVariant || "one_page",
-      topJobMeta: jobMeta,
+      topJobMeta: { ...jobMeta, eligible: Boolean(eligibility?.eligible) },
       coverLetterRecord: tailoredCoverLetter,
       coverLetterText: tailoredCoverLetter?.coverLetter || "",
       coverLetterPdfPayload: tailoredCoverLetter?.pdfBase64
@@ -1845,7 +2340,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         if (childScreen.isOAuthProviderPage || childScreen.isStandaloneAuthWall) {
           await broadcastAutoApplyProgress(openerTabId, {
             stage: "portal_auth",
-            stepLabel: `🔐 Completing OAuth Sign-In Window (Step ${oauthStep})`,
+            stepLabel: `Completing OAuth Sign-In Window (Step ${oauthStep})`,
             detail: `Selecting ${currentState.credentials.portalEmail} & authorizing portal access...`
           });
           await executeAdapterAcrossTab(
@@ -1904,7 +2399,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       ) {
         await broadcastAutoApplyProgress(tabId, {
           stage: "loading_form",
-          stepLabel: "⏳ Step 3: Loading Application Form Controls...",
+          stepLabel: "Step 3: Loading Application Form Controls...",
           detail: "Waiting for portal fields & embedded form sections to hydrate..."
         });
         for (let h = 0; h < 9; h++) {
@@ -1941,6 +2436,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             status: "Applied",
             pipelineStage: "submitted",
             stepLabel: "Submitted",
+            holdReason: null,
+            isTruthFailure: false,
             detail: `Submitted via ${jobMeta.ats || "Career Portal"} · ${receipt.totalFields} fields filled · 0 skipped`,
             resumeStatus: "Attached",
             coverLetterStatus: tailoredCoverLetter ? "Attached" : "Not Required",
@@ -1954,12 +2451,12 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             running: false,
             completed: true,
             stage: "completed",
-            stepLabel: "✅ Application Submitted!",
+            stepLabel: "Application Submitted!",
             detail: `Logged ${jobMeta.company || "Role"} as Applied (${receipt.totalFields} fields filled).`
           }
         );
-        chrome.action.setBadgeText({ text: "✓", tabId }).catch(() => {});
-        chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId }).catch(() => {});
+        chrome.action.setBadgeText({ text: "✓", tabId }).catch((err) => noteIgnoredError("worker:driveChildOAuthOrPortalTab", err));
+        chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId }).catch((err) => noteIgnoredError("worker:driveChildOAuthOrPortalTab", err));
         return {
           ok: true,
           submitted: true,
@@ -1988,8 +2485,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         await broadcastAutoApplyProgress(tabId, {
           stage: "clicking_apply",
           stepLabel: screen.hasApplyChoiceModal
-            ? "🖱️ Selecting 'Apply Manually' in Modal"
-            : "🖱️ Clicking Apply Entry Button",
+            ? "Selecting 'Apply Manually' in Modal"
+            : "Clicking Apply Entry Button",
           detail: "Advancing past portal entry gate..."
         });
         authOrSubmitTriggerMs = Date.now();
@@ -2015,7 +2512,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             },
             {
               stage: "waiting_otp",
-              stepLabel: `📨 Reading Email OTP (Attempt ${poll}/14)`,
+              stepLabel: `Reading Email OTP (Attempt ${poll}/14)`,
               detail: `Checking ${state.credentials.portalEmail} for verification code...`
             }
           );
@@ -2043,7 +2540,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               running: false,
               completed: false,
               stage: "paused_otp",
-              stepLabel: "⏸️ Waiting for Verification Code",
+              stepLabel: "Waiting for Verification Code",
               detail: `No recent OTP found in ${state.credentials.portalEmail} yet — enter code to finish.`
             }
           );
@@ -2052,7 +2549,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
 
         await broadcastAutoApplyProgress(tabId, {
           stage: "filling_otp",
-          stepLabel: `🔐 Filling OTP Code (${otpCode})`,
+          stepLabel: `Filling OTP Code (${otpCode})`,
           detail: `Retrieved via ${otpSource} — verifying code & continuing...`
         });
 
@@ -2071,6 +2568,27 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         }
       }
 
+      // Hold immediately on CAPTCHA or explicit GDPR consent gates before attempting auth or submission
+      if (screen.hardBlocker?.blocked) {
+        return await holdCurrentJob({
+          holdReason: "captcha_blocked",
+          detail: screen.hardBlocker.reason || "CAPTCHA challenge requires manual verification.",
+          isTruthFailure: false,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
+
+      if (screen.consentRequired && !screen.isSubmittedConfirmation) {
+        return await holdCurrentJob({
+          holdReason: "consent_required",
+          detail: `Explicit GDPR / data-privacy consent${screen.consentButtonText ? ` ('${screen.consentButtonText}')` : ""} is required before proceeding.`,
+          isTruthFailure: false,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
+
       // Check C: Standalone Portal Auth (Guest Bypass -> Multi-Provider SSO "Sign in with Google" -> OAuth Account Chooser -> Email Gate -> Create Account <-> Sign In!)
       if (screen.isStandaloneAuthWall && authAttempts < 8) {
         const hasPortalPassword = Boolean(String(state.credentials?.portalPassword || "").trim());
@@ -2081,6 +2599,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             screen.hasEmailAuthGate
         );
         if (!hasPortalPassword && !canProceedWithoutPassword) {
+          await recordPortalEvent(screen.url, "needs_password", jobMeta?.company);
           const vaultDetail = "Open Hub → Vault once to save your portal password for automatic login & signup.";
           await syncInFlightApplication(
             {
@@ -2098,7 +2617,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               running: false,
               completed: false,
               stage: "needs_review",
-              stepLabel: "🔐 Set Portal Password in Vault",
+              stepLabel: "Set Portal Password in Vault",
               detail: vaultDetail
             }
           );
@@ -2114,19 +2633,20 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
 
         authAttempts++;
         authOrSubmitTriggerMs = Date.now();
+        if (!portalAuthKind || portalAuthKind === "guest") portalAuthKind = screen.hasGuestAuthBypass ? "guest" : "account";
         const authStepLbl = screen.hasGuestAuthBypass
-          ? "🔓 Bypassing Login Gate ('Apply as Guest')"
+          ? "Bypassing Login Gate ('Apply as Guest')"
           : screen.isOAuthProviderPage
-          ? `🔐 Completing OAuth Account Selection (${state.credentials.portalEmail})`
+          ? `Completing OAuth Account Selection (${state.credentials.portalEmail})`
           : screen.hasSsoAuthGate
-          ? "🔐 Selecting 'Sign in with Google' on SSO Portal"
+          ? "Selecting 'Sign in with Google' on SSO Portal"
           : screen.hasEmailAuthGate
-          ? "🔐 Selecting 'Sign in with Email' & Authenticating"
+          ? "Selecting 'Sign in with Email' & Authenticating"
           : authHistory.createdAccount
-          ? "🔐 Completing Post-Signup Portal Sign In"
+          ? "Completing Post-Signup Portal Sign In"
           : screen.authMode === "create"
-          ? "🔐 Creating Candidate Account (Filling All Registration Fields)"
-          : "🔐 Portal Sign In / Create Account";
+          ? "Creating Candidate Account (Filling All Registration Fields)"
+          : "Portal Sign In / Create Account";
 
         await syncInFlightApplication(
           {
@@ -2155,9 +2675,13 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         let ssoPopupUrl = "";
         const domainPwUpdates = {};
         let unapprovedPasswordHost = "";
+        let needsGdprConsentApproval = false;
+        let captchaBlockedAuth = false;
         for (const entry of authExec || []) {
           const r = entry?.result;
           if (!r) continue;
+          if (r.captchaBlocked) captchaBlockedAuth = true;
+          if (r.needsGdprConsentApproval) needsGdprConsentApproval = true;
           if (r.needsPasswordHostApproval && !unapprovedPasswordHost) unapprovedPasswordHost = r.host || "this site";
           if (r.savedDomainPassword?.host && r.savedDomainPassword?.password) {
             domainPwUpdates[r.savedDomainPassword.host] = r.savedDomainPassword.password;
@@ -2174,7 +2698,22 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           }
         }
 
+        if (captchaBlockedAuth || needsGdprConsentApproval) {
+          await recordPortalEvent(screen.url, captchaBlockedAuth ? "captcha" : "needs_consent", jobMeta?.company);
+          return await holdCurrentJob({
+            holdReason: captchaBlockedAuth ? "captcha_blocked" : "consent_required",
+            detail: captchaBlockedAuth
+              ? "CAPTCHA challenge detected on portal login/auth screen."
+              : "This sign-in step needs your explicit consent.",
+            isTruthFailure: false,
+            extraReturn: { consentItems: (authExec || []).flatMap((e) => e?.result?.consentItems || []) },
+            requirementMap: verificationRecord?.requirementMap || null,
+            auditRecord: verificationRecord?.auditRecord || null
+          });
+        }
+
         if (unapprovedPasswordHost && !(authExec || []).some((e) => e?.result?.handled)) {
+          await recordPortalEvent(screen.url, "needs_approval", jobMeta?.company);
           const approvalDetail = `Jobify does not recognise ${unapprovedPasswordHost} as a known careers portal, so it did not type your password. Open the Jobify drawer on that tab and click Login to approve it.`;
           await syncInFlightApplication(
             {
@@ -2193,7 +2732,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               running: false,
               completed: false,
               stage: "needs_review",
-              stepLabel: "🔐 Approve this site for password entry",
+              stepLabel: "Approve this site for password entry",
               detail: approvalDetail
             }
           );
@@ -2215,7 +2754,17 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               ...domainPwUpdates
             };
             state.credentials = await updateCredentials({ domainPasswords: nextDomainPasswords });
-          } catch (_) {}
+          } catch (err) {
+  noteIgnoredError("worker:module", err);
+}
+        }
+
+        if (portalAuthKind === "account") {
+          await recordPortalEvent(
+            screen.url,
+            needsVerifyLinkNow ? "verify_email" : authHistory.createdAccount ? "account_created" : "sign_in_attempted",
+            jobMeta?.company
+          );
         }
 
         // Wait briefly in case clicking "Sign in with Google" spawns an OAuth popup window/tab
@@ -2242,7 +2791,9 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
                 active: !silentBackground
               });
               childTabAfterAuth = { id: openedPopup.id, openerTabId: tabId, createdAt: Date.now() };
-            } catch (_) {}
+            } catch (err) {
+  noteIgnoredError("worker:module", err);
+}
           }
         }
 
@@ -2262,15 +2813,26 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
 
       // Check D: Application Form Step — Extract Inventory -> On-Demand Cover Letter if Required -> Fill 1-by-1 Cleanly
       if (screen.inventory.totalFields > 0 && !skipNextCleanFillOnce) {
+        if (!portalFormRecorded) {
+          portalFormRecorded = true;
+          await recordPortalEvent(screen.url, portalAuthKind === "account" ? "signed_in" : "guest", jobMeta?.company);
+        }
         if (screen.inventory.requiresCoverLetter && !tailoredCoverLetter) {
           await broadcastAutoApplyProgress(tabId, {
             stage: "tailoring_cover_letter",
-            stepLabel: "📝 Required Cover Letter Detected",
-            detail: "Tailoring custom cover letter PDF for this form..."
+            stepLabel: "Required Cover Letter Detected",
+            detail: "Tailoring verified cover letter PDF for this form..."
           });
           try {
-            tailoredCoverLetter = await buildAndSaveCoverLetter(jobMeta, state, "Concise & Technical");
-          } catch (_) {}
+            tailoredCoverLetter = await buildAndSaveCoverLetter(jobMeta, state, "Concise & Technical", { evidenceBank });
+          } catch (clErr) {
+            return await holdCurrentJob({
+              holdReason: clErr?.holdReason || "cover_letter_verification_failed",
+              detail: clErr?.message || "Required cover letter failed factual verification.",
+              isTruthFailure: clErr?.isTruthFailure !== false,
+              auditRecord: verificationRecord?.auditRecord || null
+            });
+          }
         }
 
         await syncInFlightApplication(
@@ -2282,7 +2844,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           },
           {
             stage: "filling_fields",
-            stepLabel: `✍️ Filling ${screen.inventory.totalFields} Fields Cleanly (1 by 1)`,
+            stepLabel: `Filling ${screen.inventory.totalFields} Fields Cleanly (1 by 1)`,
             detail: `Step ${stepIdx}: Filling needed fields, checkboxes & required questions...`
           }
         );
@@ -2298,9 +2860,20 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         });
 
         totalFilledFields += Number(fillPass?.filledCount || 0);
+        if (fillPass?.resumeAttachFailed) {
+          resumeUploadFailedInSession = true;
+        } else if (fillPass?.attachedResume) {
+          resumeUploadedInSession = true;
+          resumeUploadFailedInSession = false;
+        }
+        if (fillPass?.resumeUploaded) {
+          resumeUploadedInSession = true;
+        }
         if (Array.isArray(fillPass?.filledFieldsLog)) {
           collectedFieldsLog.push(...fillPass.filledFieldsLog);
         }
+        if (Array.isArray(fillPass?.fieldResults)) latestFieldResults = fillPass.fieldResults;
+        if (fillPass?.adapter) latestAdapter = fillPass.adapter;
         const partialReceipt = buildSubmissionReceipt(
           jobMeta,
           state,
@@ -2315,7 +2888,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           pipelineStage: "filled",
           stepLabel: `Filled ${totalFilledFields} of ${Math.max(totalFilledFields, screen.inventory.totalFields)} fields`,
           detail: "All required fields & tailored résumé populated — preparing submission...",
-          resumeStatus: "Attached",
+          resumeStatus:
+            (resumeUploadedInSession || screen.resumeUploaded) && !resumeUploadFailedInSession ? "Attached" : "Pending",
           coverLetterStatus: tailoredCoverLetter ? "Attached" : "Optional",
           fieldsReceipt: partialReceipt.fields,
           filledCount: totalFilledFields
@@ -2326,7 +2900,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       if (autoApplyAbortFlag) throw new Error("Stopped by user.");
 
       // Advance Wizard ("Next / Continue") OR Final "Submit Application"
-      const allowFinalSubmit =
+      const requestedAutoSubmit =
         options.autoSubmit !== undefined
           ? Boolean(options.autoSubmit)
           : state.settings?.autoSubmitEnabled !== false;
@@ -2339,7 +2913,39 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       const unresolvedQuestions = [
         ...new Set((unresolvedExec || []).flatMap((e) => (Array.isArray(e?.result) ? e.result : [])))
       ];
+
+      // Enforce mandatory final submit gate immediately before any Submit/Next action
+      state = await getAllState();
+      const realAtsSupported = Boolean(
+        screen.hasCandidateForm ||
+          (screen.inventory?.totalFields || 0) > 0 ||
+          screen.hasNextButton ||
+          screen.hasSubmitButton
+      );
+      const needResumeHere = Boolean(screen.hasResumeInput || screen.hasSubmitButton || !screen.hasNextButton);
+      const realResumeUploaded = Boolean(
+        !resumeUploadFailedInSession && (resumeUploadedInSession || screen.resumeUploaded || !needResumeHere)
+      );
+      const submitGateInput = {
+        jobMeta,
+        state,
+        evidenceBank,
+        verificationRecord,
+        coverLetterRequired: Boolean(needCoverLetter || screen.inventory.requiresCoverLetter),
+        coverLetterRecord: tailoredCoverLetter,
+        eligibility,
+        unresolvedQuestions,
+        captchaBlocked: Boolean(screen.hardBlocker?.blocked),
+        atsSupported: realAtsSupported,
+        resumeUploaded: realResumeUploaded,
+        options: { autoSubmit: requestedAutoSubmit }
+      };
+      const submitGate = evaluateFinalSubmitGate(submitGateInput);
+
       if (unresolvedQuestions.length) {
+        // Arm "submit once answered" only if the same gate would allow submitting once these
+        // questions are answered; the resume path relies on this stored verdict.
+        const allowFinalSubmit = Boolean(evaluateFinalSubmitGate({ ...submitGateInput, unresolvedQuestions: [] }).allowSubmit);
         const qList = unresolvedQuestions.slice(0, 3).map((q) => `“${q}”`).join(", ");
         const more = unresolvedQuestions.length > 3 ? ` +${unresolvedQuestions.length - 3} more` : "";
         const detail = allowFinalSubmit
@@ -2362,6 +2968,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             notes: detail,
             workerTabId: tabId,
             needsYouReason: "unanswered_questions",
+            holdReason: "unanswered_questions",
+            isTruthFailure: false,
             autoSubmitArmed: allowFinalSubmit,
             errorFields: unresolvedQuestions.map((q) => ({
               label: q,
@@ -2371,7 +2979,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             })),
             validationErrors: []
           },
-          { running: false, completed: false, stage: "needs_review", stepLabel: `❓ ${stepLabel}`, detail }
+          { running: false, completed: false, stage: "needs_review", stepLabel: `${stepLabel}`, detail }
         );
         if (reviewApp?.id && !options.applicationId) {
           await armQuestions(reviewApp.id, false);
@@ -2379,6 +2987,9 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         return {
           ok: true,
           submitted: false,
+          held: true,
+          holdReason: "unanswered_questions",
+          isTruthFailure: false,
           pausedForUnansweredQuestions: true,
           unansweredQuestions: unresolvedQuestions,
           tabId,
@@ -2389,11 +3000,54 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         };
       }
 
+      if (!submitGate.allowSubmit && !["dry_run", "safe_review_mode"].includes(submitGate.holdReason)) {
+        return await holdCurrentJob({
+          decision: submitGate.decision,
+          holdReason: submitGate.holdReason,
+          detail: submitGate.detail,
+          isTruthFailure: submitGate.isTruthFailure,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
+
+      const allowFinalSubmit = Boolean(submitGate.allowSubmit);
+
+      const submitJobKey = allowFinalSubmit ? jobKeyFromUrl(jobMeta.url || screen.url || "") : "";
+      if (submitJobKey) {
+        const intent = await runLedger.markSubmitIntent(runId, submitJobKey, jobMeta.url || screen.url || "");
+        if (!intent.allowed) {
+          return await holdCurrentJob({
+            holdReason: "submission_unconfirmed",
+            detail: "An earlier run may already have submitted this application. Check the site before trying again.",
+            isTruthFailure: false,
+            requirementMap: verificationRecord?.requirementMap || null,
+            auditRecord: verificationRecord?.auditRecord || null
+          });
+        }
+      }
+
       const navExec = await executeAdapterAcrossTab(tabId, "clickWizardNextOrSubmit", [
-        { allowFinalSubmit }
+        { allowFinalSubmit, gateDecision: submitGate }
       ]);
 
       const actions = (navExec || []).map((e) => e?.result).filter(Boolean);
+      if (submitJobKey) {
+        if (actions.some((a) => a.action === "submit")) await runLedger.markSubmitClicked(runId, submitJobKey);
+        else await runLedger.clearPendingIntent(runId, submitJobKey);
+      }
+      const consentBlockedAct = actions.find((a) => a.action === "blocked_consent");
+      if (consentBlockedAct) {
+        return await holdCurrentJob({
+          decision: "hold",
+          holdReason: consentBlockedAct.holdReason || "consent_required",
+          detail: `Your consent is required for "${consentBlockedAct.buttonText || "this agreement"}".`,
+          isTruthFailure: false,
+          extraReturn: { consentItems: consentBlockedAct.consentItems || [] },
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
       const nextAct = actions.find((a) => a.action === "next");
       const submitAct = actions.find((a) => a.action === "submit");
       const hasDisabledSubmit = actions.some((a) => a.hasDisabledSubmit);
@@ -2401,7 +3055,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       if (nextAct) {
         await broadcastAutoApplyProgress(tabId, {
           stage: "advancing_step",
-          stepLabel: `➡️ Advancing Wizard ('${nextAct.buttonText}')`,
+          stepLabel: `Advancing Wizard ('${nextAct.buttonText}')`,
           detail: `Filled ${totalFilledFields} fields so far — checking next step...`
         });
         await waitForTabSettle(tabId, 1100, 6500);
@@ -2417,7 +3071,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           nextHealAttempts++;
           await broadcastAutoApplyProgress(tabId, {
             stage: "healing_validation",
-            stepLabel: `🧠 AI Analyzing Wizard Error (${nextHealAttempts}/4)`,
+            stepLabel: `AI Analyzing Wizard Error (${nextHealAttempts}/4)`,
             detail:
               afterNext.validationErrors?.[0] ||
               "Scanning form errors & missing fields with Gemini AI to advance step..."
@@ -2427,7 +3081,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           if (healRes.analysisSummary) {
             await broadcastAutoApplyProgress(tabId, {
               stage: "healing_validation",
-              stepLabel: `🔧 AI Repaired ${healRes.healedCount || 1} Field(s) — Retrying Step`,
+              stepLabel: `AI Repaired ${healRes.healedCount || 1} Field(s) — Retrying Step`,
               detail: healRes.analysisSummary
             });
           }
@@ -2449,7 +3103,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           },
           {
             stage: "submitting",
-            stepLabel: `🚀 Submitting Application ('${submitAct.buttonText}')`,
+            stepLabel: `Submitting Application ('${submitAct.buttonText}')`,
             detail: "Verifying submission confirmation or post-submit security code..."
           }
         );
@@ -2483,6 +3137,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               status: "Applied",
               pipelineStage: "submitted",
               stepLabel: "Submitted",
+              holdReason: null,
+              isTruthFailure: false,
               detail: `Submitted via ${jobMeta.ats || "Career Portal"} · ${receipt.totalFields} fields filled · 0 skipped`,
               resumeStatus: "Attached",
               coverLetterStatus: tailoredCoverLetter ? "Attached" : "Not Required",
@@ -2496,13 +3152,13 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               running: false,
               completed: true,
               stage: "completed",
-              stepLabel: "✅ Application Submitted!",
+              stepLabel: "Application Submitted!",
               detail: `Logged ${jobMeta.company || "Role"} as Applied (${receipt.totalFields} fields filled).`
             }
           );
 
-          chrome.action.setBadgeText({ text: "✓", tabId }).catch(() => {});
-          chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId }).catch(() => {});
+          chrome.action.setBadgeText({ text: "✓", tabId }).catch((err) => noteIgnoredError("worker:actions", err));
+          chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId }).catch((err) => noteIgnoredError("worker:actions", err));
 
           return {
             ok: true,
@@ -2543,7 +3199,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               running: false,
               completed: false,
               stage: "paused_captcha",
-              stepLabel: "🧩 Complete CAPTCHA to Finish Submit",
+              stepLabel: "Complete CAPTCHA to Finish Submit",
               detail: "All fields are filled — solve the CAPTCHA checkbox and click Submit."
             }
           );
@@ -2568,12 +3224,14 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           ) {
             try {
               tailoredCoverLetter = await buildAndSaveCoverLetter(jobMeta, state, "Concise & Technical");
-            } catch (_) {}
+            } catch (err) {
+  noteIgnoredError("worker:module", err);
+}
           }
 
           await broadcastAutoApplyProgress(tabId, {
             stage: "healing_validation",
-            stepLabel: `🧠 AI Analyzing Form Error (${submitHealAttempts}/4)`,
+            stepLabel: `AI Analyzing Form Error (${submitHealAttempts}/4)`,
             detail:
               postSubmit.validationErrors?.[0] ||
               "Diagnosing missing/rejected fields with Gemini AI & repairing automatically..."
@@ -2586,7 +3244,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             if (healRes.analysisSummary) {
               await broadcastAutoApplyProgress(tabId, {
                 stage: "healing_validation",
-                stepLabel: `🔧 AI Fixed ${healedNow} Field(s) — Re-Submitting`,
+                stepLabel: `AI Fixed ${healedNow} Field(s) — Re-Submitting`,
                 detail: healRes.analysisSummary
               });
             }
@@ -2634,8 +3292,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
             running: false,
             completed: false,
             stage: "needs_review",
-            stepLabel: `⚠️ ${stepSummary}`,
-            detail: `${blockerMsg} (Auto-Submit armed)`
+            stepLabel: `${stepSummary}`,
+            detail: allowFinalSubmit ? `${blockerMsg} (Auto-Submit armed)` : blockerMsg
           }
         );
 
@@ -2647,7 +3305,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
               focusNow: false,
               autoSubmitOnResolve: true
             }
-          ]).catch(() => {});
+          ]).catch((err) => noteIgnoredError("worker:merged", err));
         }
 
         return {
@@ -2669,7 +3327,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         submitHealAttempts++;
         await broadcastAutoApplyProgress(tabId, {
           stage: "healing_validation",
-          stepLabel: `🔓 AI Unlocking Disabled Submit (${submitHealAttempts}/3)`,
+          stepLabel: `AI Unlocking Disabled Submit (${submitHealAttempts}/3)`,
           detail: "Analyzing & fulfilling remaining unmarked fields to enable Submit..."
         });
         const healRes = await executeMultiFrameValidationHeal(tabId, buildHealOptions(state));
@@ -2679,7 +3337,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         continue;
       }
 
-      // Neither Next nor Submit clicked
+      // Neither Next nor Submit clicked (includes Dry-Run and Safe Review holds before final submit)
       const receipt = buildSubmissionReceipt(
         jobMeta,
         state,
@@ -2689,13 +3347,30 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
         totalFilledFields,
         startedAtMs
       );
+      if (submitGate.holdReason === "dry_run") {
+        return await holdCurrentJob({
+          holdReason: "dry_run",
+          detail: submitGate.detail,
+          isTruthFailure: false,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null,
+          extraReturn: {
+            fieldsReceipt: receipt.fields,
+            resumeDiff: resumeDiffItems
+          }
+        });
+      }
       await syncInFlightApplication(
         {
           status: "Filled",
           pipelineStage: "filled",
-          stepLabel: `Autofilled ${totalFilledFields} fields cleanly`,
-          detail: allowFinalSubmit
-            ? "All visible fields filled — ready in tracker."
+          holdReason: submitGate.holdReason || null,
+          isTruthFailure: Boolean(submitGate.isTruthFailure),
+          stepLabel: totalFilledFields ? `Filled ${totalFilledFields} fields` : "No fields filled",
+          detail: !totalFilledFields
+            ? "Jobify found no fields it could fill. The page may need sign-in or may not be an application form."
+            : allowFinalSubmit
+            ? "Filled every field Jobify could verify. Review it in the tracker."
             : "Paused before final submit (Safe Review Mode).",
           workerTabId: tabId,
           fieldsReceipt: receipt.fields,
@@ -2705,7 +3380,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
           running: false,
           completed: true,
           stage: "ready_for_review",
-          stepLabel: `✅ Autofilled ${totalFilledFields} Fields Cleanly`,
+          stepLabel: `Autofilled ${totalFilledFields} Fields Cleanly`,
           detail: allowFinalSubmit
             ? "All visible fields filled — review final screen if custom submit control is present."
             : "Paused before final submit (Auto-Submit toggle is OFF)."
@@ -2714,6 +3389,8 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       return {
         ok: true,
         submitted: false,
+        held: Boolean(submitGate.holdReason),
+        holdReason: submitGate.holdReason || null,
         tabId,
         totalFilledFields,
         tailoredResumeFile: tailoredResume?.fileName || null,
@@ -2730,12 +3407,13 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       completed: false,
       error: err?.message || String(err),
       stage: "error",
-      stepLabel: "⚠️ Auto-Apply Paused",
+      stepLabel: "Auto-Apply Paused",
       detail: err?.message || String(err)
     });
     return { ok: false, error: err?.message || String(err), totalFilledFields };
   } finally {
     clearInterval(swKeepAliveTimer);
+    await runLedger.finishRun(runId);
     autoApplyRunning = false;
     activeAutoApplyTabId = null;
   }
@@ -2803,20 +3481,20 @@ async function runAutopilotQueue() {
             location: item.location,
             ats: item.ats,
             url: safeUrl,
-            matchScore: item.matchScore || 92
+            matchScore: item.matchScore ?? null
           }
         });
 
-        if (execResp?.submitted) {
+        if (execResp?.submitted || execResp?.skipped) {
           if (execResp?.tabId && execResp.tabId !== workerTabId) {
-            chrome.tabs.remove(execResp.tabId).catch(() => {});
+            chrome.tabs.remove(execResp.tabId).catch((err) => noteIgnoredError("worker:merged", err));
           }
           if (workerTabId) {
-            chrome.tabs.remove(workerTabId).catch(() => {});
+            chrome.tabs.remove(workerTabId).catch((err) => noteIgnoredError("worker:merged", err));
           }
         } else if (execResp?.tabId && execResp.tabId !== workerTabId && workerTabId) {
           // Close only the initial launcher tab if it spawned a child portal tab, keeping the filled child portal tab open!
-          chrome.tabs.remove(workerTabId).catch(() => {});
+          chrome.tabs.remove(workerTabId).catch((err) => noteIgnoredError("worker:merged", err));
         }
 
         const updatedState = await getAllState();
@@ -2832,23 +3510,33 @@ async function runAutopilotQueue() {
           );
           q2[i2].status = execResp?.submitted
             ? "Submitted"
-            : waitsOnUser
-              ? "Needs Your Input"
-              : execResp?.totalFilledFields > 0
-                ? "Autofilled (Ready)"
-                : "Opened / Needs Review";
+            : execResp?.skipped
+              ? `Skipped (${execResp.holdReason || "ineligible"})`
+              : waitsOnUser
+                ? "Needs Your Input"
+                : execResp?.held
+                  ? `Held (${execResp.holdReason || "needs_review"})`
+                  : execResp?.totalFilledFields > 0
+                    ? "Autofilled (Ready)"
+                    : "Opened / Needs Review";
+          q2[i2].holdReason = execResp?.holdReason || null;
+          q2[i2].isTruthFailure = Boolean(execResp?.isTruthFailure);
           q2[i2].filledCount = execResp?.totalFilledFields || 0;
           q2[i2].completedAt = new Date().toISOString();
           await updateAutopilotQueue(q2);
         }
 
         await appendAutopilotLog(
-          `Completed ${item.company} — ${execResp?.totalFilledFields || 0} fields autofilled${execResp?.submitted ? " & submitted!" : " (tab kept open for 1-click Open & auto-submit)."}`,
-          "success"
+          execResp?.submitted
+            ? `Completed ${item.company} — ${execResp?.totalFilledFields || 0} fields autofilled & submitted!`
+            : execResp?.skipped
+              ? `Skipped ${item.company} (${execResp?.holdReason || "ineligible"}) — continuing queue.`
+              : `Held ${item.company} (${execResp?.holdReason || "review"}) — tab kept open for Open & Fix; continuing queue.`,
+          execResp?.submitted ? "success" : "warn"
         );
       } catch (stepErr) {
         if (workerTabId) {
-          chrome.tabs.remove(workerTabId).catch(() => {});
+          chrome.tabs.remove(workerTabId).catch((err) => noteIgnoredError("worker:runAutopilotQueue", err));
         }
         const updatedState = await getAllState();
         const q2 = [...updatedState.autopilotQueue];
@@ -2882,8 +3570,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           ? state
           : {
               ...state,
+              auditRecords: [],
               credentials: scopeCredentialsForHost(state.credentials, hostFromUrl(sender.url || sender.tab?.url || "")),
-              settings: { ...state.settings, geminiApiKey: state.settings?.geminiApiKey ? "(set)" : "" }
+              settings: { ...state.settings, geminiApiKey: state.settings?.geminiApiKey ? "(set)" : "", usajobsApiKey: state.settings?.usajobsApiKey ? "(set)" : "", usajobsEmail: "" }
             };
         return { ok: true, state: visibleState, autoApplyStatus: scopedStatus, queueLength: pendingAutoApplyCount };
       }
@@ -2907,7 +3596,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         let nextSettings = payload.settings;
         if (!isExtensionPageSender(sender)) {
           // Web pages may toggle preferences, never secrets or where secrets are sent.
-          const { geminiApiKey: _k, companionServerUrl: _u, ...safeSettings } = nextSettings || {};
+          const { geminiApiKey: _k, companionServerUrl: _u, usajobsApiKey: _j, usajobsEmail: _e, ...safeSettings } = nextSettings || {};
           nextSettings = safeSettings;
         }
         const keyChanged =
@@ -2918,7 +3607,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           // A new key gets checked right away so the Hub's warning clears (or appears) without
           // waiting for the next AI call.
           await saveGeminiKeyHealth("unknown");
-          checkAndSaveGeminiKey(settings.geminiApiKey).catch(() => {});
+          checkAndSaveGeminiKey(settings.geminiApiKey).catch((err) => noteIgnoredError("worker:merged", err));
         }
         return { ok: true, settings };
       }
@@ -2963,20 +3652,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case "ANALYZE_JOB_PAGE": {
         const jobMeta = payload.jobMeta || {};
-        const match = evaluateJobMatch(jobMeta, state.profile);
-        const atsScore = scoreResumeATS(state.profile, jobMeta.description || "");
-        const referrals = buildNetworkCopilotPathways(jobMeta.company, jobMeta.title);
+        const rawBank = await loadLocalEvidenceBank().catch(() => null);
+        const evidenceBank = rawBank ? resolveRuntimeEvidenceBank(rawBank, state) : null;
+        const match = evaluateJobMatch(jobMeta, state.profile, evidenceBank);
+        const atsScore = scoreResumeATS(state.profile, jobMeta.description || "", null, evidenceBank);
+        const referrals = buildNetworkCopilotPathways(jobMeta.company, jobMeta.title, state.profile);
         if (sender?.tab?.id) {
           if (jobMeta.pageType === "job_board" || jobMeta.pageType === "other") {
-            chrome.action.setBadgeText({ text: "", tabId: sender.tab.id }).catch(() => {});
+            chrome.action.setBadgeText({ text: "", tabId: sender.tab.id }).catch((err) => noteIgnoredError("worker:ANALYZE_JOB_PAGE", err));
           } else {
-            chrome.action.setBadgeText({ text: `${match.matchScore}%`, tabId: sender.tab.id }).catch(() => {});
+            chrome.action
+              .setBadgeText({ text: match.holdReason ? "HOLD" : `${match.matchScore}%`, tabId: sender.tab.id })
+              .catch((err) => noteIgnoredError("worker:ANALYZE_JOB_PAGE", err));
             chrome.action
               .setBadgeBackgroundColor({
-                color: match.matchScore >= 80 ? "#10b981" : match.matchScore >= 60 ? "#f59e0b" : "#ef4444",
+                color: match.holdReason ? "#ef4444" : match.matchScore >= 80 ? "#10b981" : match.matchScore >= 60 ? "#f59e0b" : "#ef4444",
                 tabId: sender.tab.id
               })
-              .catch(() => {});
+              .catch((err) => noteIgnoredError("worker:ANALYZE_JOB_PAGE", err));
           }
         }
         return { ok: true, match, atsScore, referrals };
@@ -2988,12 +3681,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "TAILOR_RESUME": {
-        const out = await buildAndSaveTailoredResume(
-          payload.jobMeta || {},
-          state,
-          payload.preferredModel || null
-        );
-        return { ok: true, ...out };
+        try {
+          const out = await buildAndSaveTailoredResume(
+            payload.jobMeta || {},
+            state,
+            payload.preferredModel || null
+          );
+          return { ok: true, ...out };
+        } catch (err) {
+          if (err?.holdReason) {
+            return {
+              ok: false,
+              held: true,
+              holdReason: err.holdReason,
+              isTruthFailure: Boolean(err.isTruthFailure),
+              error: err.message,
+              auditRecord: err.auditRecord || null
+            };
+          }
+          throw err;
+        }
       }
 
       case "COMPILE_TAILORED_RESUME_PDF": {
@@ -3001,12 +3708,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!tailored || typeof tailored !== "object") {
           return { ok: false, error: "Tailored resume payload is required." };
         }
+        const rawBank = await loadLocalEvidenceBank().catch(() => null);
+        const evidenceBank = rawBank ? resolveRuntimeEvidenceBank(rawBank, state) : null;
+        if (!evidenceBank) {
+          return { ok: false, error: "Local evidence bank unavailable for verification." };
+        }
         const comp = payload.company || payload.jobMeta?.company || "Target Company";
-        const role = payload.role || payload.jobMeta?.title || tailored.targetJobTitle || "AI / Software Engineer";
+        const role = payload.role || payload.jobMeta?.title || tailored.targetJobTitle || "AI Engineer";
         const jobDesc = payload.jobDescription || payload.jobMeta?.description || "";
         const pdfOut = await generateTailoredResumePdf(tailored, state.profile, state.settings);
-        const postScore = scoreResumeATS(state.profile, jobDesc, tailored);
-        const fileName = formatCompanyResumeFileName(comp);
+        const verification = verifyTailoredResume(tailored, evidenceBank, {
+          jobDescription: jobDesc,
+          pdfBase64: pdfOut.pdfBase64
+        });
+        if (!verification.passed) {
+          return {
+            ok: false,
+            error: `Resume failed verification: ${verification.blockers.map((b) => b.message).join("; ")}`,
+            verification
+          };
+        }
+        const postScore = scoreResumeATS(state.profile, jobDesc, tailored, evidenceBank);
+        const fileName = formatCompanyResumeFileName(comp, "Resume", state.profile?.personal);
         const saved = await saveTailoredResume({
           ...(payload.recordId ? { id: payload.recordId } : {}),
           company: comp,
@@ -3016,7 +3739,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           modelUsed: payload.modelUsed || "interactive-studio",
           fellBack: false,
           pdfEngine: pdfOut.engine,
-          atsScore: postScore.totalScore,
+          atsScore: postScore.mustHaveCoveragePct,
+          mustHaveCoveragePct: postScore.mustHaveCoveragePct,
+          keywordCoveragePct: postScore.keywordCoveragePct,
+          verification,
           tailored,
           pdfBase64: pdfOut.pdfBase64
         });
@@ -3024,6 +3750,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           ok: true,
           record: saved,
           postScore,
+          verification,
           pdfBase64: pdfOut.pdfBase64,
           fileName,
           engine: pdfOut.engine
@@ -3076,7 +3803,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           .replace(/[^a-zA-Z0-9]+/g, "_")
           .replace(/^_|_$/g, "")
           .slice(0, 24);
-        const fileName = `Raviteja_Velanati_${safeComp || "Cover"}_Cover_Letter.pdf`;
+        const firstCl = String(state.profile?.personal?.firstName || "Candidate").replace(/[^a-zA-Z0-9]+/g, "");
+        const lastCl = String(state.profile?.personal?.lastName || "").replace(/[^a-zA-Z0-9]+/g, "");
+        const prefixCl = lastCl ? `${firstCl}_${lastCl}` : firstCl;
+        const fileName = `${prefixCl}_${safeComp || "Cover"}_Cover_Letter.pdf`;
         const saved = await saveCoverLetter({
           ...(payload.recordId ? { id: payload.recordId } : {}),
           company: comp,
@@ -3099,45 +3829,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "ANSWER_APPLICATION_QUESTION": {
-        const { questionCtx, jobMeta, saveToVault } = payload;
-        if (!payload.forceAi) {
-          const labelLow = (questionCtx?.label || "").toLowerCase();
-          for (const sa of state.savedAnswers || []) {
-            if (sa.questionPattern) {
-              try {
-                const re = new RegExp(sa.questionPattern, "i");
-                if (re.test(labelLow) && !questionCtx?.options?.length) {
-                  return {
-                    ok: true,
-                    answer: sa.answer,
-                    source: "saved_vault",
-                    matchedLabel: sa.questionLabel
-                  };
-                }
-              } catch (_) {}
-            }
-          }
+        const { questionCtx, jobMeta } = payload;
+        const rawBank = await loadLocalEvidenceBank().catch(() => null);
+        const evidenceBank = rawBank ? resolveRuntimeEvidenceBank(rawBank, state) : null;
+        if (!evidenceBank) {
+          return { ok: false, held: true, holdReason: "missing_evidence_bank", error: "Evidence bank unavailable." };
         }
-        const aiAns = await answerApplicationQuestionWithGemini(
+        const res = await answerVerifiedApplicationQuestion({
           questionCtx,
-          jobMeta || {},
-          state.profile,
-          state.savedAnswers || [],
-          state.settings
-        );
-        if (saveToVault && questionCtx?.label && aiAns.answer) {
-          await upsertSavedAnswer({
-            questionLabel: questionCtx.label,
-            answer: aiAns.answer,
-            tags: ["ai-learned"]
-          });
+          jobMeta: jobMeta || {},
+          eligibility: payload.eligibility || null,
+          evidenceBank,
+          savedAnswers: payload.forceAi ? [] : state.savedAnswers || [],
+          settings: state.settings,
+          callGeminiFn: callGemini
+        });
+        if (!res.ok) {
+          return {
+            ok: false,
+            held: true,
+            holdReason: res.holdReason,
+            isTruthFailure: Boolean(res.isTruthFailure),
+            error: res.detail || "Screening answer could not be verified."
+          };
         }
         return {
           ok: true,
-          answer: aiAns.answer,
-          source: "gemini",
-          modelUsed: aiAns.modelUsed,
-          fellBack: aiAns.fellBack
+          answer: res.answer,
+          source: res.source,
+          matchedLabel: res.matchedLabel || null,
+          modelUsed: res.modelUsed || null,
+          verification: res.verification
         };
       }
 
@@ -3184,8 +3906,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "FETCH_RECOMMENDED_JOBS": {
-        const jobs = await fetchPersonalizedRecommendations(state.profile, payload);
-        return { ok: true, jobs };
+        const evidenceBank = resolveRuntimeEvidenceBank(await loadLocalEvidenceBank(), state);
+        const result = await getRankedJobs(state.profile, payload, evidenceBank);
+        return { ok: true, ...result };
+      }
+
+      case "GET_JOB_FEED_HEALTH": {
+        const { feed, stale, refreshing } = await getJobFeed({ forceRefresh: Boolean(payload?.forceRefresh) });
+        return { ok: true, stale, refreshing, summary: feedSummary(feed), health: feed.health };
+      }
+
+      case "REFRESH_JOB_FEED": {
+        const extra = customSourcesFrom(payload?.customSources);
+        const existingIds = new Set(JOB_SOURCES.map((s) => s.id));
+        const mergedSources = [...JOB_SOURCES, ...extra.filter((s) => !existingIds.has(s.id))];
+        let lastWrittenAt = 0;
+        const { feed } = await getJobFeed({
+          forceRefresh: true,
+          sources: mergedSources,
+          onProgress: (progress) => {
+            const now = Date.now();
+            if (now - lastWrittenAt > 250 || progress.completed === progress.total) {
+              lastWrittenAt = now;
+              chrome.storage.local.set({ jobify_feed_progress: progress }).catch((err) => noteIgnoredError("worker:feedProgress", err));
+            }
+          }
+        });
+        return { ok: true, feed, summary: feedSummary(feed) };
+      }
+
+      case "GET_DIAGNOSTICS_LOG": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Diagnostics are only available in extension pages." };
+        return { ok: true, entries: getIgnoredErrors() };
       }
 
       case "ENQUEUE_AUTOPILOT": {
@@ -3210,7 +3962,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               location: jb.location || "",
               ats: jb.ats || "ATS",
               url: jb.url,
-              matchScore: jb.matchScore || 85,
+              matchScore: jb.matchScore ?? null,
               tailorFirst: jb.tailorFirst !== false,
               status: "Queued",
               addedAt: new Date().toISOString()
@@ -3227,6 +3979,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "RUN_AUTOPILOT_NOW": {
+        if (payload?.awaitCompletion) {
+          const out = await runAutopilotQueue();
+          return { ok: true, message: "Autopilot finished.", ...(out || {}) };
+        }
         runAutopilotQueue().catch((err) => appendAutopilotLog(`Autopilot error: ${err?.message || err}`, "error"));
         return { ok: true, message: "Autopilot started." };
       }
@@ -3315,7 +4071,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           detail: isCurrentlyBusy
             ? "Application started — queued in sequential FIFO worker pipeline."
             : "Application started — initializing headless worker & reading job description...",
-          matchScore: jbMeta.matchScore || 94,
+          matchScore: jbMeta.matchScore ?? null,
           resumeStatus: "Queued",
           coverLetterStatus: "Optional"
         });
@@ -3323,7 +4079,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // If user explicitly requested foreground tab focus, create tab immediately; otherwise create when FIFO slot starts so background tabs never pile up!
         let preCreatedTab = shouldFocusTab ? await chrome.tabs.create({ url: jobUrl, active: true }) : null;
 
+        const queueId = queuedApp?.id || `queue_${Date.now()}`;
+        await runLedger.enqueue({ id: queueId, url: jobUrl, jobMeta: jbMeta, options: payload.options || {}, active: shouldFocusTab });
         const runTask = async () => {
+          await runLedger.dequeue(queueId);
           const latestState = await getAllState();
           const createdTab = preCreatedTab || (await chrome.tabs.create({ url: jobUrl, active: shouldFocusTab }));
           try {
@@ -3344,13 +4103,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             const finalWorkerTabId = out?.tabId || createdTab.id;
             if (silentBackground && payload.keepTabOpen !== true && out?.submitted === true) {
               if (out?.tabId && out.tabId !== createdTab.id) {
-                chrome.tabs.remove(out.tabId).catch(() => {});
+                chrome.tabs.remove(out.tabId).catch((err) => noteIgnoredError("worker:runTask", err));
               }
-              chrome.tabs.remove(createdTab.id).catch(() => {});
+              chrome.tabs.remove(createdTab.id).catch((err) => noteIgnoredError("worker:merged", err));
             } else {
               // Keep the already-filled worker tab open whenever Needs You / OTP / CAPTCHA / Review occurs!
               if (out?.tabId && out.tabId !== createdTab.id) {
-                chrome.tabs.remove(createdTab.id).catch(() => {});
+                chrome.tabs.remove(createdTab.id).catch((err) => noteIgnoredError("worker:merged", err));
               }
               const keptTab = await chrome.tabs.get(finalWorkerTabId).catch(() => null);
               if (queuedApp?.id && keptTab?.id) {
@@ -3359,7 +4118,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                   workerTabId: keptTab.id,
                   workerWindowId: keptTab.windowId || null,
                   currentTabUrl: keptTab.url || jobUrl
-                }).catch(() => {});
+                }).catch((err) => noteIgnoredError("worker:merged", err));
               }
             }
             return { ...out, tabId: finalWorkerTabId };
@@ -3371,10 +4130,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 pipelineStage: "failed",
                 stepLabel: "Failed",
                 detail: err?.message || "Portal navigation failed"
-              }).catch(() => {});
+              }).catch((err) => noteIgnoredError("worker:runTask", err));
             }
             if (silentBackground && payload.keepTabOpen !== true) {
-              chrome.tabs.remove(createdTab.id).catch(() => {});
+              chrome.tabs.remove(createdTab.id).catch((err) => noteIgnoredError("worker:runTask", err));
             }
             throw err;
           }
@@ -3384,7 +4143,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const out = await enqueueAutoApplyTask(runTask);
           return { ...out, tabId: out?.tabId || preCreatedTab?.id || null, application: out?.application || queuedApp };
         }
-        enqueueAutoApplyTask(runTask).catch(() => {});
+        enqueueAutoApplyTask(runTask).catch((err) => noteIgnoredError("worker:runTask", err));
         return {
           ok: true,
           started: true,
@@ -3423,7 +4182,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         if (existingTab?.id) {
           if (existingTab.windowId) {
-            await chrome.windows.update(existingTab.windowId, { focused: true }).catch(() => {});
+            await chrome.windows.update(existingTab.windowId, { focused: true }).catch((err) => noteIgnoredError("worker:merged", err));
           }
           await chrome.tabs.update(existingTab.id, { active: true });
           await ensureTabScripts(existingTab.id);
@@ -3447,8 +4206,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               applicationId: app?.id || null,
               stepLabel:
                 needsYouReason === "password_host_approval"
-                  ? `🔐 Click Login in the drawer to approve ${app?.needsYouHost || "this site"}`
-                  : "🔐 Save your portal password in Hub → Vault",
+                  ? `Click Login in the drawer to approve ${app?.needsYouHost || "this site"}`
+                  : "Save your portal password in Hub → Vault",
               detail:
                 needsYouReason === "password_host_approval"
                   ? "Jobify only types your password on sites you approve. Then click Tailor & Apply to continue."
@@ -3460,7 +4219,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 applicationId: app?.id || appId || "",
                 focusNow: true,
                 // Keep the run's choice: a review-mode application is highlighted, never auto-submitted.
-                autoSubmitOnResolve: app?.autoSubmitArmed !== false
+                autoSubmitOnResolve: app?.autoSubmitArmed === true
               }
             ]);
             const assistResults = (assistExec || []).map((e) => e?.result).filter((r) => r?.count > 0);
@@ -3473,9 +4232,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 completed: false,
                 stage: "needs_review",
                 applicationId: app?.id || null,
-                stepLabel: primaryField ? `🎯 Fill "${primaryField}"` : "🎯 Fill Highlighted Field",
+                stepLabel: primaryField ? `Fill "${primaryField}"` : "Fill Highlighted Field",
                 detail:
-                  app?.autoSubmitArmed === false
+                  app?.autoSubmitArmed !== true
                     ? "Jobify focused the exact field. Auto-submit is off, so review and submit when ready."
                     : "Jobify focused the exact field — once you finish, Submit clicks automatically!"
               });
@@ -3488,7 +4247,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               workerTabId: existingTab.id,
               workerWindowId: existingTab.windowId || null,
               currentTabUrl: existingTab.url || app.currentTabUrl || app.url
-            }).catch(() => {});
+            }).catch((err) => noteIgnoredError("worker:merged", err));
           }
 
           return {
@@ -3509,7 +4268,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         const newTab = await chrome.tabs.create({ url: fallbackUrl, active: true });
         if (newTab.windowId) {
-          await chrome.windows.update(newTab.windowId, { focused: true }).catch(() => {});
+          await chrome.windows.update(newTab.windowId, { focused: true }).catch((err) => noteIgnoredError("worker:merged", err));
         }
         const shouldRefill =
           app &&
@@ -3534,7 +4293,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 matchScore: app.matchScore || 92
               }
             });
-          })().catch(() => {});
+          })().catch((err) => noteIgnoredError("worker:merged", err));
         }
 
         return {
@@ -3579,7 +4338,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           matchScore: app?.matchScore || 94
         };
         // "Submit Now" is an explicit click; otherwise submit only if this run was allowed to.
-        const allowFinalSubmit = Boolean(payload.manualOverride) || app?.autoSubmitArmed !== false;
+        // Only a run whose submit gate allowed it records autoSubmitArmed: true. Records without
+        // the flag (password, approval and other pauses) never auto-submit on resume.
+        const allowFinalSubmit = Boolean(payload.manualOverride) || app?.autoSubmitArmed === true;
 
         humanFixResumeTabs.add(targetTabId);
         try {
@@ -3600,7 +4361,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               completed: false,
               stage: "needs_review",
               applicationId: app?.id || null,
-              stepLabel: `❓ Answer ${stillUnanswered.length} Yes/No question(s)`,
+              stepLabel: `Answer ${stillUnanswered.length} Yes/No question(s)`,
               detail
             });
             return {
@@ -3617,7 +4378,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             completed: false,
             stage: "submitting",
             applicationId: app?.id || null,
-            stepLabel: allowFinalSubmit ? "🚀 Field Fixed — Auto-Clicking Submit..." : "➡️ Field Fixed — Continuing...",
+            stepLabel: allowFinalSubmit ? "Field Fixed — Auto-Clicking Submit..." : "Field Fixed — Continuing...",
             detail: allowFinalSubmit
               ? "Submitting your completed application & verifying confirmation..."
               : "Moving to the next step. Auto-submit is off, so Jobify stops before the final Submit."
@@ -3641,7 +4402,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             const postSubmit = postRes.screen || (await inspectTabFrames(targetTabId, jobMeta));
 
             if (postRes.outcome === "confirmed" || postSubmit.isSubmittedConfirmation) {
-              await executeAdapterAcrossTab(targetTabId, "clearHumanAssistHighlights", []).catch(() => {});
+              await executeAdapterAcrossTab(targetTabId, "clearHumanAssistHighlights", []).catch((err) => noteIgnoredError("worker:merged", err));
               const nowIso = new Date().toISOString();
               const submittedApp = await upsertApplication({
                 ...(app?.id ? { id: app.id } : {}),
@@ -3667,12 +4428,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 stage: "completed",
                 applicationId: submittedApp?.id || null,
                 application: submittedApp,
-                stepLabel: "✅ Application Submitted!",
+                stepLabel: "Application Submitted!",
                 detail: `Auto-clicked Submit for ${jobMeta.company} — logged as Applied just now.`
               });
 
-              chrome.action.setBadgeText({ text: "✓", tabId: targetTabId }).catch(() => {});
-              chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId: targetTabId }).catch(() => {});
+              chrome.action.setBadgeText({ text: "✓", tabId: targetTabId }).catch((err) => noteIgnoredError("worker:merged", err));
+              chrome.action.setBadgeBackgroundColor({ color: "#10b981", tabId: targetTabId }).catch((err) => noteIgnoredError("worker:merged", err));
 
               return { ok: true, submitted: true, application: submittedApp };
             }
@@ -3684,7 +4445,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 autoSubmit: true,
                 tailorResume: false,
                 jobMeta
-              }).catch(() => {});
+              }).catch((err) => noteIgnoredError("worker:merged", err));
               return { ok: true, submitted: false, resumedOtp: true };
             }
 
@@ -3694,7 +4455,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               completed: false,
               stage: "needs_review",
               applicationId: app?.id || null,
-              stepLabel: "⚠️ Portal Requested Additional Check",
+              stepLabel: "Portal Requested Additional Check",
               detail: remErr
             });
             return {
@@ -3706,7 +4467,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
 
           if (nextAct) {
-            await executeAdapterAcrossTab(targetTabId, "clearHumanAssistHighlights", []).catch(() => {});
+            await executeAdapterAcrossTab(targetTabId, "clearHumanAssistHighlights", []).catch((err) => noteIgnoredError("worker:merged", err));
             await waitForTabSettle(targetTabId, 900, 5000);
             runFullAutoApplyWorkflow(targetTabId, {
               silentBackground: false,
@@ -3714,7 +4475,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               autoSubmit: allowFinalSubmit,
               tailorResume: false,
               jobMeta
-            }).catch(() => {});
+            }).catch((err) => noteIgnoredError("worker:merged", err));
             return { ok: true, submitted: false, advancedStep: true };
           }
 
@@ -3723,7 +4484,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             completed: false,
             stage: "needs_review",
             applicationId: app?.id || null,
-            stepLabel: "⚠️ Ready to Submit",
+            stepLabel: "Ready to Submit",
             detail: "Click the portal's Submit button if visible."
           });
           return { ok: false, submitted: false, error: "No active Submit button detected on page." };
@@ -3736,7 +4497,129 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         autoApplyAbortFlag = true;
         autoApplyQueueGeneration++;
         pendingAutoApplyCount = 0;
+        await runLedger.clearQueue();
         return { ok: true, stopping: true };
+      }
+
+      case "GET_PORTAL_ACCOUNTS": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const registry = (await chrome.storage.local.get(PORTAL_ACCOUNTS_KEY))[PORTAL_ACCOUNTS_KEY] || {};
+        const creds = (await getAllState())?.credentials || {};
+        return {
+          ok: true,
+          portals: listPortals(registry, {
+            passwordHosts: Object.keys(creds.domainPasswords || {}).map((h) => String(h).toLowerCase().replace(/^www\./, "")),
+            isTrusted: (host) => isPasswordTrustedHost(host, creds)
+          }),
+          hasPortalPassword: Boolean(String(creds.portalPassword || "").trim())
+        };
+      }
+
+      case "FORGET_PORTAL_ACCOUNT": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const registry = (await chrome.storage.local.get(PORTAL_ACCOUNTS_KEY))[PORTAL_ACCOUNTS_KEY] || {};
+        await chrome.storage.local.set({ [PORTAL_ACCOUNTS_KEY]: forgetPortal(registry, String(payload?.host || "")) });
+        return { ok: true };
+      }
+
+      case "GET_AUTO_APPLY_CONFIG": {
+        return { ok: true, config: await getAutoApplyConfig() };
+      }
+
+      case "SET_AUTO_APPLY_CONFIG": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const current = await getAutoApplyConfig();
+        const next = {
+          ...current,
+          enabled: Boolean(payload.enabled),
+          minScore: Math.min(100, Math.max(0, Number(payload.minScore ?? current.minScore))),
+          dailyCap: Math.min(50, Math.max(1, Number(payload.dailyCap ?? current.dailyCap))),
+          intervalMinutes: Math.min(1440, Math.max(15, Number(payload.intervalMinutes ?? current.intervalMinutes))),
+          filters: payload.filters && typeof payload.filters === "object" ? payload.filters : current.filters
+        };
+        await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: next });
+        await scheduleAutoApply(next);
+        return { ok: true, config: next };
+      }
+
+      case "RUN_AUTO_APPLY_NOW": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        return { ok: true, result: await runAutoApplyDiscovery({ manual: true }) };
+      }
+
+      case "CLEAR_APPLICATIONS": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const current = await getAllState();
+        const lists = (await chrome.storage.local.get(HUB_LISTS_KEY))[HUB_LISTS_KEY] || {};
+        // Cleared jobs stay hidden from Browse so nothing already applied to comes back.
+        const remembered = [...(lists.manualApplied || [])];
+        for (const app of current.applications || []) {
+          if (app.url || app.company) remembered.push({ id: app.id, url: app.url || "", company: app.company || "", title: app.role || "", markedAt: new Date().toISOString(), fromClear: true });
+        }
+        await chrome.storage.local.set({ [HUB_LISTS_KEY]: { ...lists, manualApplied: remembered }, [STORAGE_KEYS.APPLICATIONS]: [] });
+        return { ok: true, cleared: (current.applications || []).length };
+      }
+
+      case "GET_RUN_RECOVERY": {
+        await recoveryReady;
+        const ledger = await runLedger.read();
+        return { ok: true, activeRun: ledger.activeRun, queue: ledger.queue, unresolvedSubmissions: Object.entries(ledger.submitIntents).map(([jobKey, item]) => ({ jobKey, ...item })) };
+      }
+
+      case "RESUME_PAUSED_QUEUE": {
+        await recoveryReady;
+        const items = await runLedger.takePausedQueue();
+        for (const item of items) {
+          await runLedger.enqueue(item);
+          enqueueAutoApplyTask(async () => {
+            await runLedger.dequeue(item.id);
+            const tab = await chrome.tabs.create({ url: item.url, active: Boolean(item.active) });
+            await waitForTabComplete(tab.id, 18000);
+            await ensureTabScripts(tab.id);
+            return runFullAutoApplyWorkflow(tab.id, { ...item.options, _fromQueue: true, applicationId: item.id, jobMeta: item.jobMeta });
+          }).catch((err) => noteIgnoredError("worker:RESUME_PAUSED_QUEUE", err));
+        }
+        return { ok: true, resumed: items.length };
+      }
+
+      case "RESOLVE_SUBMISSION_UNCERTAINTY": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        await runLedger.clearSubmitIntent(String(payload.jobKey || ""));
+        return { ok: true };
+      }
+
+      case "CONFIRM_CONSENT": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Consent can only be confirmed in Jobify." };
+        const key = String(payload.key || "");
+        if (!/^[a-z0-9.:-]+\|.{3,}$/.test(key)) return { ok: false, error: "Invalid consent item." };
+        const next = [...new Set([...(await getConsentConfirmations()), key])];
+        await chrome.storage.local.set({ [CONSENT_CONFIRMATIONS_KEY]: next });
+        return { ok: true, confirmations: next.length };
+      }
+
+      case "GET_DIAGNOSTICS": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const ledger = await runLedger.read();
+        const { feed } = await getJobFeed();
+        return {
+          ok: true,
+          version: chrome.runtime.getManifest().version,
+          status: { running: currentAutoApplyStatus.running, stage: currentAutoApplyStatus.stage, detail: redactDiagnosticText(currentAutoApplyStatus.detail || "") },
+          recovery: { active: Boolean(ledger.activeRun), queued: ledger.queue.length, unresolvedSubmissions: Object.keys(ledger.submitIntents).length },
+          feed: feedSummary(feed),
+          ignoredErrors: getIgnoredErrors()
+        };
+      }
+
+      case "ENABLE_SITE_ACCESS": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const origin = new URL(String(payload.url || "")).origin;
+        const id = `jobify_${origin.replace(/[^a-z0-9]/gi, "_")}`;
+        const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
+        if (!existing.length) {
+          await chrome.scripting.registerContentScripts([{ id, matches: [`${origin}/*`], js: ["content/ats_adapters.js", "content/copilot_widget.js"], allFrames: true, runAt: "document_idle", persistAcrossSessions: true }]);
+        }
+        return { ok: true, origin };
       }
 
       case "GET_AUTO_APPLY_STATUS": {
@@ -3753,9 +4636,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "OPEN_DASHBOARD": {
-        const dashUrl = chrome.runtime.getURL(
-          `dashboard/dashboard.html${payload.tab ? "#" + payload.tab : ""}`
-        );
+        const hubRoutes = { jobs: "jobs", tracker: "tracker", overview: "today", autopilot: "tracker" };
+        const dashUrl = payload.legacy || (payload.tab && !hubRoutes[payload.tab])
+          ? chrome.runtime.getURL(`dashboard/dashboard.html${payload.tab ? "#" + payload.tab : ""}`)
+          : chrome.runtime.getURL(`hub/index.html#/${hubRoutes[payload.tab] || "today"}`);
         await chrome.tabs.create({ url: dashUrl });
         return { ok: true };
       }
@@ -3793,7 +4677,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await adapters.attachBase64PdfToInput(target, base64, fileName);
             return 1;
           },
-          args: [payload.pdfBase64, payload.fileName || formatCompanyResumeFileName(payload.company)]
+          args: [payload.pdfBase64, payload.fileName || formatCompanyResumeFileName(payload.company, "Resume", state.profile?.personal)]
         });
         const attached = (results || []).reduce((acc, r) => acc + Number(r?.result || 0), 0);
         return { ok: attached > 0, attached };
