@@ -1,4 +1,5 @@
-// Deterministic + Semantic ATS Keyword Scanner, 100-Pt Resume Scorer & Dealbreaker Engine
+// Deterministic + Semantic ATS Keyword Scanner, Evidence-Grounded Coverage Scorer & Dealbreaker Engine
+import { analyzeJobPosting, mapRequirementsToEvidence } from "./verified_tailor.js";
 
 export const TECH_KEYWORD_DICTIONARY = [
   // Languages
@@ -186,7 +187,7 @@ export function analyzeJobKeywords(jobDescription, profile, customResumeObj = nu
   missing.sort((a, b) => b.mentions - a.mentions);
 
   const total = matched.length + missing.length;
-  const keywordCoveragePct = total === 0 ? 85 : Math.round((matched.length / total) * 100);
+  const keywordCoveragePct = total === 0 ? 0 : Math.round((matched.length / total) * 100);
 
   return {
     totalDetected: total,
@@ -196,31 +197,90 @@ export function analyzeJobKeywords(jobDescription, profile, customResumeObj = nu
   };
 }
 
-export function scoreResumeATS(profile, jobDescription = "", tailoredResume = null) {
-  const kw = analyzeJobKeywords(jobDescription, profile, tailoredResume);
+function buildEvidenceFromProfileFallback(profile = {}) {
+  const skills = (profile.allSkillsFlat || []).map((name) => ({
+    name,
+    aliases: [],
+    status: "confirmed"
+  }));
+  const expTexts = (profile.workExperience || []).flatMap((w, wi) => [
+    ...(w.highlights || []).map((text, bi) => ({ id: `prof_${wi}_${bi}`, roleId: w.id || `role_${wi}`, text })),
+    ...(w.subProjects || []).flatMap((sp, si) =>
+      (sp.bullets || []).map((text, bi) => ({ id: `prof_${wi}_${si}_${bi}`, roleId: w.id || `role_${wi}`, text }))
+    )
+  ]);
+  const projTexts = (profile.projects || []).flatMap((p, pi) =>
+    (p.bullets || []).map((text, bi) => ({ id: `proj_${pi}_${bi}`, roleId: "projects", text: `${text} ${p.stack || ""}` }))
+  );
+  const expEvidence = [...expTexts, ...projTexts].map((item) => ({
+    ...item,
+    tools: skills.filter((s) => matchesAlias(` ${item.text.toLowerCase()} `, s.name.toLowerCase())).map((s) => s.name),
+    keywords: [],
+    status: "confirmed"
+  }));
+  return {
+    workAuthorization: {
+      status: profile?.workAuthAndEEO?.workAuthConfirmed === true ? "confirmed" : "unconfirmed",
+      requiresSponsorship: profile?.workAuthAndEEO?.requireSponsorship === "Yes"
+    },
+    skills,
+    evidence: expEvidence
+  };
+}
 
-  // 1. Keyword Alignment (35 pts)
-  const keywordScore = Math.round((kw.keywordCoveragePct / 100) * 35);
+export function scoreResumeATS(profile, jobDescription = "", tailoredResume = null, evidenceBank = null) {
+  // Always compute keyword coverage against verified base profile/evidence (never reward newly added JD keywords).
+  const kw = analyzeJobKeywords(jobDescription, profile, null);
+  const bank = evidenceBank || buildEvidenceFromProfileFallback(profile);
+  const analysis = analyzeJobPosting({ description: jobDescription }, bank);
+  const reqMap = mapRequirementsToEvidence(analysis, bank);
 
-  // 2. Quantified Impact & Metrics Density (20 pts)
+  const badExtraction = analysis.knockouts.find(
+    (k) => k.code === "missing_or_short_jd" || k.code === "extraction_failed"
+  );
+  if (badExtraction || kw.totalDetected === 0) {
+    return {
+      totalScore: 0,
+      mustHaveCoveragePct: 0,
+      keywordCoveragePct: 0,
+      gaps: reqMap.gaps,
+      holdReason: badExtraction?.code || "no_keywords_detected",
+      breakdown: {
+        mustHaveEvidenceCoverage: { score: 0, max: 50, pct: 0 },
+        quantifiedImpact: { score: 0, max: 20, quantifiedBullets: 0, totalBullets: 0 },
+        actionVerbsAndClarity: { score: 0, max: 15 },
+        atsParseability: { score: 0, max: 15 }
+      },
+      keywords: kw,
+      suggestions: [badExtraction?.message || "No verifiable technical requirements detected in job description; holding for review."]
+    };
+  }
+
+  // 1. Evidence-Based Must-Have Coverage (50 pts)
+  const mustHaveScore = Math.round((reqMap.mustHaveCoveragePct / 100) * 50);
+
+  // 2. Quantified Impact & Metrics Density from verified bullets (20 pts)
   const bullets = tailoredResume?.experience
     ? [
-        ...tailoredResume.experience.flatMap((e) => e.bullets || []),
+        ...tailoredResume.experience.flatMap((e) => [
+          ...(e.bullets || []),
+          ...(e.subProjects || []).flatMap((sp) => sp.bullets || [])
+        ]),
         ...(tailoredResume.projects || []).flatMap((p) => p.bullets || [])
-      ]
+      ].map((b) => (typeof b === "string" ? b : b?.text || ""))
     : [
         ...(profile.workExperience || []).flatMap((w) => w.highlights || []),
         ...(profile.projects || []).flatMap((p) => p.bullets || [])
       ];
 
-  const metricRegex = /(\d+%|\d+x|\d+\+|\$[\d,]+|#\d+|\d{2,})/i;
+  const metricRegex = /(\d+%|\d+x|\d+\+|#\d+|\d{2,})/i;
   const quantifiedCount = bullets.filter((b) => metricRegex.test(b)).length;
   const metricRatio = bullets.length > 0 ? Math.min(1, quantifiedCount / Math.max(4, bullets.length * 0.6)) : 0.7;
   const impactScore = Math.round(metricRatio * 20);
 
   // 3. Action Verbs & Bullet Clarity (15 pts)
   const strongVerbs =
-    /^(architected|engineered|built|designed|spearheaded|orchestrated|optimized|automated|developed|implemented|streamlined|delivered|launched|scaled|accelerated|constructed|integrated|modernized|established|pioneered|owned|re-engineered|ranked|created|led|reduced|cut|authored|deployed|configured|hardened)/i;
+    /^(architected|engineered|built|designed|orchestrated|optimized|automated|developed|implemented|streamlined|delivered|scaled|accelerated|constructed|integrated|established|hardened|re-engineered|ranked|created|led|reduced|cut|authored|deployed|configured|maintained|ran|wrote|profiled)/i;
   const strongCount = bullets.filter((b) => strongVerbs.test((b || "").trim())).length;
   const verbScore = bullets.length > 0 ? Math.min(15, Math.round((strongCount / bullets.length) * 15) + 2) : 12;
 
@@ -231,57 +291,63 @@ export function scoreResumeATS(profile, jobDescription = "", tailoredResume = nu
   if ((profile?.education || []).length > 0) formatScore += 4;
   if ((profile?.workExperience || []).length > 0) formatScore += 3;
 
-  // 5. Role & Seniority Fit (15 pts)
-  let fitScore = 13;
-  const jdLow = (jobDescription || "").toLowerCase();
-  if (/10\+\s*years|12\+\s*years|staff|principal/i.test(jdLow)) {
-    fitScore = tailoredResume?.targetJobTitle ? 12 : 9;
-  } else if (
-    tailoredResume?.targetJobTitle ||
-    /ai|llm|machine learning|platform|python|typescript|full-stack|software engineer/i.test(jdLow)
-  ) {
-    fitScore = 15;
-  }
-
-  const totalScore = Math.min(100, keywordScore + impactScore + verbScore + formatScore + fitScore);
+  const totalScore = Math.min(100, mustHaveScore + impactScore + verbScore + formatScore);
 
   const suggestions = [];
-  if (kw.missing.length > 0) {
+  if (reqMap.gaps.length > 0) {
     suggestions.push(
-      `Add missing JD keywords where truthful: ${kw.missing
-        .slice(0, 5)
-        .map((m) => m.keyword)
-        .join(", ")}.`
+      `Gaps (excluded from resume unless confirmed in evidence): ${reqMap.gaps.slice(0, 6).join(", ")}.`
     );
   }
-  if (quantifiedCount < bullets.length * 0.7) {
-    suggestions.push("Ensure at least 75% of experience bullets include concrete throughput, latency, or scale metrics.");
-  }
-  if (fitScore < 12) {
-    suggestions.push("Target JD requests Staff/10+ YoE; emphasize your #1/11 throughput rank and 0-to-1 Google AI architecture ownership.");
+  if (analysis.knockouts.length > 0) {
+    suggestions.push(...analysis.knockouts.map((k) => k.message));
   }
   if (suggestions.length === 0) {
-    suggestions.push("Strong ATS alignment! Ready for 1-click upload and submission.");
+    suggestions.push("Evidence coverage and resume formatting meet verified auto-submit requirements.");
   }
 
   return {
     totalScore,
+    mustHaveCoveragePct: reqMap.mustHaveCoveragePct,
+    keywordCoveragePct: kw.keywordCoveragePct,
+    gaps: reqMap.gaps,
     breakdown: {
-      keywordAlignment: { score: keywordScore, max: 35 },
+      mustHaveEvidenceCoverage: { score: mustHaveScore, max: 50, pct: reqMap.mustHaveCoveragePct },
       quantifiedImpact: { score: impactScore, max: 20, quantifiedBullets: quantifiedCount, totalBullets: bullets.length },
       actionVerbsAndClarity: { score: verbScore, max: 15 },
-      atsParseability: { score: formatScore, max: 15 },
-      roleAndSeniorityFit: { score: fitScore, max: 15 }
+      atsParseability: { score: formatScore, max: 15 }
     },
     keywords: kw,
     suggestions
   };
 }
 
-export function evaluateJobMatch(jobMeta, profile) {
+export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   const title = (jobMeta.title || "").toLowerCase();
   const jd = (jobMeta.description || "").toLowerCase();
   const loc = (jobMeta.location || "").toLowerCase();
+
+  const bank = evidenceBank || buildEvidenceFromProfileFallback(profile);
+  const analysis = analyzeJobPosting(jobMeta, bank);
+  const reqMap = mapRequirementsToEvidence(analysis, bank);
+  const kw = analyzeJobKeywords(jobMeta.description || title, profile);
+
+  const badExtraction = analysis.knockouts.find(
+    (k) => k.code === "missing_or_short_jd" || k.code === "extraction_failed"
+  );
+  if (badExtraction) {
+    return {
+      matchScore: 0,
+      mustHaveCoveragePct: 0,
+      keywordCoveragePct: 0,
+      gaps: reqMap.gaps,
+      eligible: false,
+      holdReason: badExtraction.code,
+      extractedSalaryMax: null,
+      dealbreakers: [badExtraction.message],
+      keywords: kw
+    };
+  }
 
   const dealbreakers = [];
   for (const phrase of profile?.preferences?.dealbreakerExcludeKeywords || []) {
@@ -289,9 +355,9 @@ export function evaluateJobMatch(jobMeta, profile) {
       dealbreakers.push(`Dealbreaker detected: "${phrase}"`);
     }
   }
-  if (/do not provide sponsorship|cannot sponsor|no visa sponsorship|must be a u\.s\. citizen/i.test(jd)) {
-    if (profile?.workAuthAndEEO?.requireSponsorship === "Yes") {
-      dealbreakers.push("Sponsorship warning: JD mentions no visa sponsorship / citizenship requirement.");
+  for (const ko of analysis.knockouts || []) {
+    if (ko.code !== "missing_or_short_jd") {
+      dealbreakers.push(ko.message);
     }
   }
 
@@ -302,29 +368,35 @@ export function evaluateJobMatch(jobMeta, profile) {
     const nums = salMatches.map((m) => parseInt(m[1] + m[2], 10)).filter((n) => n >= 50000 && n <= 900000);
     if (nums.length > 0) {
       extractedSalaryMax = Math.max(...nums);
-      if (extractedSalaryMax < (profile?.preferences?.minSalary || 140000)) {
-        dealbreakers.push(`Listed max salary ($${extractedSalaryMax.toLocaleString()}) is below your $${(profile.preferences.minSalary || 145000).toLocaleString()} minimum.`);
+      if (extractedSalaryMax < (profile?.preferences?.minSalary || 115000)) {
+        dealbreakers.push(
+          `Listed max salary ($${extractedSalaryMax.toLocaleString()}) is below your $${(profile.preferences.minSalary || 115000).toLocaleString()} minimum.`
+        );
       }
     }
   }
 
-  // Score role match + keyword match + location match
-  const kw = analyzeJobKeywords(jobMeta.description || title, profile);
-  let roleBonus = 15;
-  if (/ai|llm|ml|machine learning|genai|agent|platform|evaluation|python|full stack|fullstack|software engineer/i.test(title)) {
-    roleBonus = 30;
+  // Score strictly from evidence-backed must-have coverage (never keyword stuffing)
+  let matchScore = reqMap.mustHaveCoveragePct;
+  if (kw.totalDetected === 0 && analysis.mustHaves.length === 0) {
+    matchScore = 0;
   }
-  let locBonus = 15;
-  const prefLocs = (profile?.preferences?.preferredLocations || []).map((l) => l.toLowerCase());
-  if (!loc || prefLocs.some((pl) => loc.includes(pl)) || /united states|us|remote|hybrid/i.test(loc)) {
-    locBonus = 20;
-  }
+  if (dealbreakers.length > 0) matchScore = Math.min(matchScore, Math.max(15, matchScore - dealbreakers.length * 25));
 
-  let rawScore = Math.round(kw.keywordCoveragePct * 0.5 + roleBonus + locBonus);
-  if (dealbreakers.length > 0) rawScore = Math.max(25, rawScore - dealbreakers.length * 20);
+  const prefLocs = (profile?.preferences?.preferredLocations || []).map((l) => l.toLowerCase());
+  const locationMatch = !loc || prefLocs.some((pl) => loc.includes(pl)) || /united states|us|remote|hybrid/i.test(loc);
+  if (!locationMatch) matchScore = Math.max(15, matchScore - 15);
+
+  const primaryHoldReason =
+    analysis.knockouts?.[0]?.code || (reqMap.mustHaveCoveragePct < 75 ? "low_must_have_coverage" : null);
 
   return {
-    matchScore: Math.min(99, Math.max(20, rawScore)),
+    matchScore: Math.min(100, Math.max(0, Math.round(matchScore))),
+    mustHaveCoveragePct: reqMap.mustHaveCoveragePct,
+    keywordCoveragePct: kw.keywordCoveragePct,
+    gaps: reqMap.gaps,
+    eligible: dealbreakers.length === 0 && reqMap.mustHaveCoveragePct >= 75,
+    holdReason: primaryHoldReason,
     extractedSalaryMax,
     dealbreakers,
     keywords: kw

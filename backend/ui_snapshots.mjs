@@ -111,7 +111,7 @@ function demoApplications() {
     location: "San Francisco, CA",
     ats: "Greenhouse",
     matchScore: 92,
-    resumeUsed: `Raviteja_velanati_${o.company.replace(/\W+/g, "_")}.pdf`,
+    resumeUsed: `Jordan_Example_${o.company.replace(/\W+/g, "_")}.pdf`,
     filledCount: 18,
     elapsedSeconds: 74,
     timeline: [],

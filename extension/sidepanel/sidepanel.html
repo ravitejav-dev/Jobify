@@ -2,261 +2,97 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Jobify Quick-Copy SidePanel</title>
+  <title>Jobify Panel</title>
+  <link rel="stylesheet" href="../shared/ui/tokens.css" />
   <style>
-    /* Jobify side panel — Design System v2 ("Clean Pro") */
-    :root {
-      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Inter", "Adwaita Sans", Roboto,
-        "Helvetica Neue", Arial, "Noto Sans", system-ui, sans-serif;
-      --bg: #f6f7f9;
-      --surface: #ffffff;
-      --surface-2: #f9fafb;
-      --surface-3: #f3f4f6;
-      --border: #e5e7eb;
-      --border-strong: #d1d5db;
-      --text: #0b1220;
-      --text-2: #374151;
-      --muted: #6b7280;
-      --faint: #9ca3af;
-      --brand: #4f46e5;
-      --brand-hover: #4338ca;
-      --brand-soft: #eef2ff;
-      --brand-border: #c7d2fe;
-      --brand-ring: rgba(79, 70, 229, 0.18);
-      --brand-gradient: linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #06b6d4 100%);
-      --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
-      --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
-      --shadow-lg: 0 24px 48px -12px rgba(16, 24, 40, 0.22);
-      --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-    }
-
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-    body {
-      min-width: 280px;
-      background: var(--bg);
-      color: var(--text-2);
-      font-family: var(--font-sans);
-      font-size: 13px;
-      line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-      text-rendering: optimizeLegibility;
-    }
-
-    button { font: inherit; color: inherit; }
-
-    /* Header */
-    .hdr {
-      position: sticky;
-      top: 0;
-      z-index: 5;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 12px 14px;
-      background: rgba(255, 255, 255, 0.9);
-      -webkit-backdrop-filter: saturate(180%) blur(12px);
-      backdrop-filter: saturate(180%) blur(12px);
-      border-bottom: 1px solid var(--border);
-    }
-    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--jf-font); }
+    html { background: var(--jf-bg); }
+    body { min-width: 0; overflow-x: hidden; background: var(--jf-bg); color: var(--jf-ink); padding: 14px; font-size: 13px; line-height: 1.45; }
+    .hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 11px; margin-bottom: 12px; border-bottom: 1px solid var(--jf-line); gap: 8px; }
+    .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
     .logo {
-      width: 30px; height: 30px; flex-shrink: 0; border-radius: 9px;
-      background: var(--brand-gradient); color: #ffffff;
-      display: flex; align-items: center; justify-content: center;
-      font-size: 14px; font-weight: 750;
-      box-shadow: 0 1px 2px rgba(16, 24, 40, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      width: 28px; height: 28px; border-radius: 8px; flex: none;
+      background: var(--jf-accent); color: var(--jf-on-accent);
+      font-weight: 760; font-size: 13.5px; display: grid; place-items: center;
     }
-    .brand-text { min-width: 0; }
-    .title { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; color: var(--text); line-height: 1.25; }
-    .sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-    .ico {
-      width: 14px; height: 14px; flex-shrink: 0;
-      fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
-    }
-
-    .content { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 72px; }
-
-    /* Sections */
-    .section {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 14px;
-      box-shadow: var(--shadow-xs);
-    }
-    .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-    .sec-title { font-size: 13.5px; font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
-    .sec-hint { font-size: 12px; color: var(--muted); }
-
-    /* Buttons */
+    .title { font-size: 14.5px; font-weight: 720; color: var(--jf-ink); font-family: var(--jf-font-display); }
+    .sub { font-size: 11px; color: var(--jf-muted); }
     .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      min-height: 36px; padding: 0 14px;
-      border: 1px solid transparent; border-radius: 10px;
-      background: var(--brand); color: #ffffff;
-      font-size: 13px; font-weight: 600; line-height: 1.2; white-space: nowrap;
-      cursor: pointer; box-shadow: var(--shadow-xs);
-      transition: background-color 0.16s var(--ease), border-color 0.16s var(--ease), color 0.16s var(--ease),
-        box-shadow 0.16s var(--ease), transform 0.16s var(--ease);
+      background: var(--jf-accent); color: var(--jf-on-accent); border: 1px solid var(--jf-accent);
+      border-radius: 9px; padding: 8px 11px; min-height: 36px; font-size: 12px; font-weight: 640; cursor: pointer;
+      transition: background var(--jf-fast) var(--jf-ease);
     }
-    .btn:hover { background: var(--brand-hover); }
-    .btn:focus-visible, .copy-card:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-ring); }
-    .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; box-shadow: none; }
-    .btn.hero { width: 100%; min-height: 40px; font-size: 13.5px; }
-    .btn.hero:hover { transform: translateY(-1px); box-shadow: var(--shadow-sm); }
-    .btn.sec { background: var(--surface); color: var(--text-2); border-color: var(--border-strong); }
-    .btn.sec:hover { background: var(--surface-2); color: var(--text); }
-    .btn.sm { min-height: 30px; padding: 0 10px; font-size: 12px; border-radius: 8px; box-shadow: none; }
-    .btn.hub {
-      min-height: 28px; padding: 0 10px; font-size: 12px; border-radius: 8px; box-shadow: none;
-      background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand-hover);
-    }
-    .btn.hub:hover { background: #e0e7ff; }
-
-    .actions { display: flex; flex-direction: column; gap: 8px; }
-    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .grid > .btn { width: 100%; }
-
-    .live-status {
-      display: flex; align-items: center; gap: 8px;
-      min-height: 30px; padding: 6px 10px;
-      border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border);
-      font-size: 12px; font-weight: 560; color: var(--text-2);
-    }
-    .live-status::before {
-      content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%;
-      background: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft);
-    }
-    .live-status:empty { display: none; }
-
-    /* Tap-to-copy identity grid */
+    .btn:hover { background: var(--jf-accent-hover); }
+    .btn.sec { background: var(--jf-surface); color: var(--jf-ink); border-color: var(--jf-line-strong); }
+    .btn.sec:hover { background: var(--jf-surface-2); }
+    .btn.hub { background: var(--jf-accent-soft); color: var(--jf-accent); border-color: transparent; padding: 5px 10px; min-height: 30px; font-size: 11.5px; }
+    :focus-visible { outline: 2px solid var(--jf-focus); outline-offset: 2px; }
+    .section { background: var(--jf-surface); border: 1px solid var(--jf-line); border-radius: 12px; padding: 12px; margin-bottom: 11px; box-shadow: var(--jf-shadow-1); }
+    .sec-title { font-size: 10.5px; font-weight: 700; color: var(--jf-muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .ctx-badge { padding: 2px 7px; border-radius: 5px; background: var(--jf-accent-soft); color: var(--jf-accent); font-size: 10.5px; text-transform: none; letter-spacing: 0; }
+    .ctx-title { font-weight: 660; font-size: 13px; color: var(--jf-ink); margin-bottom: 2px; overflow-wrap: anywhere; }
+    .ctx-sub { font-size: 11.5px; color: var(--jf-muted); margin-bottom: 9px; overflow-wrap: anywhere; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
     .copy-card {
-      position: relative;
-      display: block; width: 100%; min-width: 0;
-      padding: 8px 10px;
-      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-      text-align: left; color: var(--text); cursor: pointer;
-      transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+      background: var(--jf-bg); border: 1px solid var(--jf-line); border-radius: 9px; padding: 8px 9px;
+      text-align: left; color: var(--jf-ink); cursor: pointer; min-width: 0;
+      transition: border-color var(--jf-fast) var(--jf-ease), background var(--jf-fast) var(--jf-ease);
     }
-    .copy-card::after {
-      content: ""; position: absolute; top: 8px; right: 8px; width: 13px; height: 13px;
-      background: var(--brand);
-      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'/%3E%3C/svg%3E") center / contain no-repeat;
-      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1'/%3E%3C/svg%3E") center / contain no-repeat;
-      opacity: 0; transition: opacity 0.15s var(--ease);
+    .copy-card:hover { border-color: var(--jf-accent); background: var(--jf-accent-soft); }
+    .k { font-size: 9.5px; color: var(--jf-muted); font-weight: 700; text-transform: uppercase; display: block; letter-spacing: 0.03em; }
+    .v { font-size: 12px; font-weight: 600; color: var(--jf-ink); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+    .exp-block, .sa-block {
+      background: var(--jf-bg); border: 1px solid var(--jf-line); border-radius: 9px; padding: 10px; margin-bottom: 8px;
     }
-    .copy-card:hover { border-color: var(--brand-border); background: #f8f9ff; box-shadow: var(--shadow-xs); }
-    .copy-card:hover::after, .copy-card:focus-visible::after { opacity: 1; }
-    .copy-card:active { background: var(--brand-soft); }
-    .k {
-      display: block; padding-right: 16px;
-      font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted);
-    }
-    .v {
-      display: block; margin-top: 2px;
-      font-size: 12.5px; font-weight: 600; color: var(--text);
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-
-    /* Experience + saved-answer lists */
-    .exp-block, .sa-block { padding: 12px 0; }
-    .exp-block:first-child, .sa-block:first-child { padding-top: 2px; }
-    .exp-block:last-child, .sa-block:last-child { padding-bottom: 0; }
-    .exp-block + .exp-block, .sa-block + .sa-block { border-top: 1px solid var(--border); }
-    .blk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-    .blk-main { min-width: 0; flex: 1; }
-    .blk-title { font-size: 13px; font-weight: 650; color: var(--text); line-height: 1.35; }
-    .blk-sub { margin-top: 2px; font-size: 12px; color: var(--muted); line-height: 1.4; }
-    .blk-head .btn { flex-shrink: 0; }
-    .sa-answer {
-      margin-top: 6px; font-size: 12.5px; line-height: 1.5; color: var(--text-2);
-      display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
-    }
-    #sp-exp-list:empty::before { content: "No work experience saved yet."; }
-    #sp-sa-list:empty::before { content: "No saved answers yet."; }
-    #sp-exp-list:empty::before, #sp-sa-list:empty::before { display: block; font-size: 12.5px; color: var(--muted); }
-
-    /* Toast */
     .toast {
-      position: fixed; bottom: 14px; left: 14px; right: 14px; z-index: 10;
-      display: none;
-      padding: 10px 14px; border-radius: 12px;
-      background: #111827; color: #ffffff;
-      font-size: 12.5px; font-weight: 600; text-align: center;
-      box-shadow: var(--shadow-lg);
-      animation: spToastIn 0.2s var(--ease);
-    }
-    @keyframes spToastIn {
-      from { opacity: 0; transform: translateY(6px); }
-      to { opacity: 1; transform: translateY(0); }
-    }
-
-    ::-webkit-scrollbar { width: 10px; height: 10px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; border: 2px solid transparent; background-clip: padding-box; }
-
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+      position: fixed; bottom: 12px; left: 12px; right: 12px; background: var(--jf-ink); color: var(--jf-bg);
+      padding: 8px 12px; border-radius: 9px; font-size: 12px; font-weight: 650; display: none; text-align: center;
+      box-shadow: var(--jf-shadow-2);
     }
   </style>
 </head>
 <body>
+<main>
   <div class="hdr">
     <div class="brand">
       <div class="logo" aria-hidden="true">J</div>
-      <div class="brand-text">
-        <div class="title">Jobify</div>
-        <div class="sub">Autofill &amp; quick copy</div>
+      <div>
+        <h1 class="title">Jobify Panel</h1>
+        <div class="sub" id="sp-safety-pill">Dry run safety active</div>
       </div>
     </div>
-    <button class="btn hub" id="sp-hub" title="Open Career Hub">
-      <span>Hub</span>
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg>
-    </button>
+    <button class="btn hub" id="sp-hub">Open Hub</button>
   </div>
 
-  <main class="content">
-    <section class="section">
-      <div class="sec-head">
-        <div class="sec-title">Active tab</div>
-        <div class="sec-hint">Runs on the focused job tab</div>
+  <div class="section" id="sp-page-context">
+    <div class="sec-title"><span>Current Tab</span><span class="ctx-badge" id="sp-ctx-ats">Checking</span></div>
+    <div class="ctx-title" id="sp-ctx-title">Reading active tab...</div>
+    <div class="ctx-sub" id="sp-ctx-sub">Open any job application to tailor, fill, and copy details.</div>
+    <div style="display:flex;flex-direction:column;gap:7px;">
+      <button class="btn" id="sp-full-auto" style="width:100%;">Tailor and prepare</button>
+      <div class="grid">
+        <button class="btn sec" id="sp-fill-only" style="width:100%;">Fill this page</button>
+        <button class="btn sec" id="sp-fast-auto" style="width:100%;color:var(--jf-accent);">Use standard PDF</button>
       </div>
-      <div class="actions">
-        <button class="btn hero" id="sp-full-auto">Tailor &amp; Auto-Apply</button>
-        <div class="grid">
-          <button class="btn sec" id="sp-fill-only">⚡ Autofill Page</button>
-          <button class="btn sec" id="sp-fast-auto">⚡ Fast Apply</button>
-        </div>
-        <div class="live-status" id="sp-live-status" role="status" aria-live="polite"></div>
-      </div>
-    </section>
+      <div id="sp-live-status" role="status" aria-live="polite" style="font-size:11.5px;color:var(--jf-accent);font-weight:650;min-height:16px;"></div>
+    </div>
+  </div>
 
-    <section class="section">
-      <div class="sec-head">
-        <div class="sec-title">Tap a field to copy</div>
-      </div>
-      <div class="grid" id="sp-identity-grid"></div>
-    </section>
+  <div class="section">
+    <div class="sec-title"><span>Verified Profile (Tap to Copy)</span></div>
+    <div class="grid" id="sp-identity-grid"></div>
+  </div>
 
-    <section class="section">
-      <div class="sec-head">
-        <div class="sec-title">Experience bullets</div>
-      </div>
-      <div id="sp-exp-list"></div>
-    </section>
+  <div class="section">
+    <div class="sec-title"><span>Work Experience Bullets</span></div>
+    <div id="sp-exp-list"></div>
+  </div>
 
-    <section class="section">
-      <div class="sec-head">
-        <div class="sec-title">Saved answers</div>
-      </div>
-      <div id="sp-sa-list"></div>
-    </section>
-  </main>
-
+  <div class="section">
+    <div class="sec-title"><span>Saved Common Answers</span></div>
+    <div id="sp-sa-list"></div>
+  </div>
+</main>
   <div class="toast" id="sp-toast" role="status" aria-live="polite">Copied!</div>
   <script type="module" src="sidepanel.js"></script>
 </body>

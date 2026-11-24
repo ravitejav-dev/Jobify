@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Jobify Copilot - 1-Click Autofill, AI Resumes & Job Tracker",
+  "name": "Jobify",
   "short_name": "Jobify",
-  "version": "1.0.0",
-  "description": "Autofill job applications in 1 click across Workday, Greenhouse, Lever & Ashby, tailor ATS resumes with Gemini AI, check missing keywords, run Autopilot, and track every application.",
+  "version": "2.0.0",
+  "description": "Find live jobs, verify fit and prepare applications with clear review before anything is sent.",
   "icons": {
     "16": "assets/icon16.png",
     "32": "assets/icon32.png",
@@ -36,16 +36,95 @@
     "tabs",
     "sidePanel",
     "alarms",
-    "notifications",
-    "clipboardWrite",
-    "contentSettings"
+    "contentSettings",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
-    "<all_urls>"
+    "https://*.myworkdayjobs.com/*",
+    "https://*.myworkdaysite.com/*",
+    "https://*.myworkday.com/*",
+    "https://*.workday.com/*",
+    "https://*.greenhouse.io/*",
+    "https://*.lever.co/*",
+    "https://*.ashbyhq.com/*",
+    "https://*.smartrecruiters.com/*",
+    "https://*.icims.com/*",
+    "https://*.rippling.com/*",
+    "https://*.bamboohr.com/*",
+    "https://*.taleo.net/*",
+    "https://*.successfactors.com/*",
+    "https://*.successfactors.eu/*",
+    "https://*.jobvite.com/*",
+    "https://*.workable.com/*",
+    "https://*.ultipro.com/*",
+    "https://*.ukg.com/*",
+    "https://*.paylocity.com/*",
+    "https://*.dayforcehcm.com/*",
+    "https://*.eightfold.ai/*",
+    "https://*.avature.net/*",
+    "https://*.breezy.hr/*",
+    "https://*.recruitee.com/*",
+    "https://*.teamtailor.com/*",
+    "https://*.applytojob.com/*",
+    "https://*.pinpointhq.com/*",
+    "https://*.phenompeople.com/*",
+    "https://accounts.google.com/*",
+    "https://login.live.com/*",
+    "https://login.microsoftonline.com/*",
+    "https://appleid.apple.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://boards-api.greenhouse.io/*",
+    "https://api.ashbyhq.com/*",
+    "https://api.lever.co/*",
+    "https://api.smartrecruiters.com/*",
+    "https://www.amazon.jobs/*",
+    "https://remotive.com/*",
+    "https://remoteok.com/*",
+    "https://himalayas.app/*",
+    "https://jobicy.com/*",
+    "https://hn.algolia.com/*",
+    "https://data.usajobs.gov/*",
+    "https://generativelanguage.googleapis.com/*"
   ],
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
+      "matches": [
+        "https://*.myworkdayjobs.com/*",
+        "https://*.myworkdaysite.com/*",
+        "https://*.myworkday.com/*",
+        "https://*.workday.com/*",
+        "https://*.greenhouse.io/*",
+        "https://*.lever.co/*",
+        "https://*.ashbyhq.com/*",
+        "https://*.smartrecruiters.com/*",
+        "https://*.icims.com/*",
+        "https://*.rippling.com/*",
+        "https://*.bamboohr.com/*",
+        "https://*.taleo.net/*",
+        "https://*.successfactors.com/*",
+        "https://*.successfactors.eu/*",
+        "https://*.jobvite.com/*",
+        "https://*.workable.com/*",
+        "https://*.ultipro.com/*",
+        "https://*.ukg.com/*",
+        "https://*.paylocity.com/*",
+        "https://*.dayforcehcm.com/*",
+        "https://*.eightfold.ai/*",
+        "https://*.avature.net/*",
+        "https://*.breezy.hr/*",
+        "https://*.recruitee.com/*",
+        "https://*.teamtailor.com/*",
+        "https://*.applytojob.com/*",
+        "https://*.pinpointhq.com/*",
+        "https://*.phenompeople.com/*",
+        "https://accounts.google.com/*",
+        "https://login.live.com/*",
+        "https://login.microsoftonline.com/*",
+        "https://appleid.apple.com/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
       "js": [
         "content/ats_adapters.js",
         "content/copilot_widget.js"
@@ -54,14 +133,8 @@
       "all_frames": true
     }
   ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "assets/*",
-        "dashboard/dashboard.html",
-        "sandbox/*"
-      ],
-      "matches": ["<all_urls>"]
-    }
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
   ]
 }
