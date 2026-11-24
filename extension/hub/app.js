@@ -461,9 +461,14 @@ function jobsFilterSubtitle(jobs, hiddenAppliedCount) {
   return `${refreshed} · ${plural(jobs.length, "live role")} across ${plural(healthy, "source")}${hiddenNote}`;
 }
 
+// Reads every live board again now, instead of waiting for the next automatic refresh.
+function pullJobsButton(extraClass = "") {
+  return `<button class="btn small ${extraClass}" data-action="refresh" ${state.loading ? "disabled aria-busy=\"true\"" : ""}>${icon("refresh", 14)}${state.loading ? "Pulling live jobs..." : "Pull live jobs"}</button>`;
+}
+
 function jobsResultsHtml(jobs, hiddenAppliedCount) {
   const visible = jobs.slice(0, state.visible);
-  return `<p class="result-count">${plural(jobs.length, "job")}${hiddenAppliedCount ? ` · ${hiddenAppliedCount} applied or hidden not shown` : ""} · ${state.filters.sortBy === "match" ? "best match first" : "newest first"}</p>
+  return `<div class="result-head"><p class="result-count">${plural(jobs.length, "job")}${hiddenAppliedCount ? ` · ${hiddenAppliedCount} applied or hidden not shown` : ""} · ${state.filters.sortBy === "match" ? "best match first" : "newest first"}</p>${pullJobsButton("primary")}</div>
     <div class="job-grid">${addLinkCard()}${visible.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : "")}</div>
     ${!jobs.length && !state.loading ? emptyFilters() : ""}${jobs.length > visible.length ? `<p class="more-row"><button class="btn" data-action="more">Show ${Math.min(40, jobs.length - visible.length)} more</button></p>` : ""}`;
 }
@@ -506,7 +511,7 @@ const views = {
     const top = rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5);
     const autoNow = canAutoSubmitNow();
     return `<h1 class="sr-only">Dashboard</h1>${connectNote()}${filterBar()}${feedBanner()}${progressBar()}${liveRunCard()}
-      <div class="section-head"><h2>Top job matches</h2><div class="head-actions">${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 14)}Add your own</button>` : ""}<a class="btn" href="#/jobs">${icon("jobs", 14)}Browse jobs</a><button class="btn dark" data-action="bulk-top" ${top.length && state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}</button></div></div>
+      <div class="section-head"><h2>Top job matches</h2><div class="head-actions">${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 14)}Add your own</button>` : ""}${pullJobsButton()}<a class="btn" href="#/jobs">${icon("jobs", 14)}Browse jobs</a><button class="btn dark" data-action="bulk-top" ${top.length && state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}</button></div></div>
       <div class="top-row">${top.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : emptyFilters())}</div>
       ${needs.length ? `<div class="section-head"><h2>Needs your decision <span class="count-inline">${needs.length}</span></h2>${needs.length > 3 ? `<a class="link" href="#/tracker" data-tracker-tab="Needs You">See all</a>` : ""}</div><div class="decisions">${needs.slice(0, 3).map(decisionCard).join("")}</div>` : ""}
       <div class="section-head"><h2>All applications</h2><a class="link" href="#/tracker">Open tracker</a></div>${applicationsTable(10)}`;
