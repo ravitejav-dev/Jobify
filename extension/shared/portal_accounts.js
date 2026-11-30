@@ -16,11 +16,12 @@ export const PORTAL_EVENTS = {
   needs_password: "needs_password",
   needs_approval: "needs_approval",
   needs_consent: "needs_consent",
+  needs_sign_in: "needs_sign_in",
   captcha: "captcha"
 };
 
 // Statuses that need the user to do something on that site.
-export const PORTAL_ACTION_STATUSES = new Set(["needs_password", "needs_approval", "needs_consent", "captcha", "verify_email", "sign_in_attempted"]);
+export const PORTAL_ACTION_STATUSES = new Set(["needs_password", "needs_approval", "needs_consent", "needs_sign_in", "captcha", "verify_email", "sign_in_attempted"]);
 
 export function portalKeyFromUrl(url) {
   try {

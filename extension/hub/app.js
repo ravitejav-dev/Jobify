@@ -38,6 +38,7 @@ const DEFAULT_FILTERS = {
 };
 const HOLD_TEXT = {
   consent_required: "Needs your consent",
+  sign_in_required: "Sign in yourself",
   dry_run: "Ready for your review",
   seniority_conflict: "Above your level",
   seniority_review: "Senior title, check fit",
@@ -277,6 +278,7 @@ const PORTAL_STATUS = {
   needs_password: ["Password needed", "warn", "Save a portal password in Profile → Portal logins."],
   needs_approval: ["Site not approved", "warn", "Open the site, then click Login in the Jobify drawer to approve it for your password."],
   needs_consent: ["Terms need you", "warn", "Open the site and accept its sign-up or privacy terms yourself."],
+  needs_sign_in: ["Sign in yourself", "warn", "This site uses Google, Microsoft or another sign-in provider. Sign in there yourself, then retry the run."],
   captcha: ["CAPTCHA", "danger", "Open the site and sign in yourself. Jobify never solves CAPTCHAs."]
 };
 

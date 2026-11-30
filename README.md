@@ -29,7 +29,8 @@ It polls `origin/main` every 5 seconds and fast-forwards when new commits land. 
 - Agreement buttons and consent checkboxes hold unless you confirmed that exact consent.
 - Worker restarts stop safely, and an uncertain submission is not retried.
 - Other sites require per-site permission.
-- The portal password is typed only on known ATS and sign-in hosts, local sandboxes, or sites you approve. On an unknown site the run pauses as **Needs You**, and **Open & Fix** opens the drawer to approve it.
+- The portal password is typed only on known ATS hosts, local sandboxes, or sites you approve. Never on Google, Microsoft, Apple or other sign-in provider pages: when a portal sends you there, the run pauses as **Needs You** and you sign in yourself.
+- An email verification link is opened only when it points at the portal's own site, a known ATS, or a site you approved. On an unknown site the run pauses as **Needs You**, and **Open & Fix** opens the drawer to approve it.
 - A Yes/No question your profile can't answer is left blank and the run pauses as **Needs You**. Once you answer it, Jobify clicks Submit only if Auto-Submit is on.
 - Launching, queueing or running Autopilot on a job you already applied to (same posting, or same company and title within 90 days) is skipped, and an Applied record never flips back to In Flight. Turn this off in **Hub → Vault → Duplicate-Application Guard**.
 - If Google rejects your Gemini key, the Hub shows a warning. Use **Vault → Test Key** after saving a new one.

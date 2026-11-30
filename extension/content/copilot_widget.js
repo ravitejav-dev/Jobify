@@ -1809,7 +1809,7 @@
   // and then read saved state, launch auto-apply or receive progress updates.
   function isJobifyWebAppPage() {
     const p = location.pathname;
-    const onAppPath = p === "/legacy" || p === "/" || p.startsWith("/app");
+    const onAppPath = p === "/" || p.startsWith("/app");
     return (
       IS_TOP_FRAME &&
       (location.hostname === "127.0.0.1" || location.hostname === "localhost") &&
