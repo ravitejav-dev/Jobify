@@ -490,6 +490,15 @@ export function applyDraftToProfile(profile = {}, draft = {}, sections = {}) {
   const d = normalizeDraft(draft);
   const next = structuredClone(profile || {});
   const want = (key) => sections[key] !== false;
+  next.userEditedAt = new Date().toISOString();
+  next.userEditedSections = {
+    ...(next.userEditedSections || {}),
+    ...Object.fromEntries(
+      ["personal", "summary", "experience", "education", "skills", "projects", "certifications"]
+        .filter((key) => want(key))
+        .map((key) => [key, true])
+    )
+  };
   if (want("personal")) {
     next.personal = { ...(next.personal || {}) };
     for (const k of PERSONAL_KEYS) if (d.personal[k] !== undefined && d.personal[k] !== "") next.personal[k] = cleanLine(d.personal[k]);

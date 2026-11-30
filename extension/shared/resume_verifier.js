@@ -950,7 +950,9 @@ export function verifyTailoredResume(resume, evidenceBank, options = {}) {
         }
       }
     }
-    if (refPr.affiliationStatus === "unconfirmed") {
+    // A project confirmed as personal is held to the same rule as an unconfirmed one:
+    // it must never be presented as employer or client work.
+    if (refPr.affiliationStatus === "unconfirmed" || refPr.affiliation === "personal") {
       const prText = [pr.name, pr.stack, ...(pr.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || ""))].join(" ");
       const employerNames = (evidenceBank?.roles || []).flatMap((role) => String(role.company || "").split(/\s*\(Client:\s*|\)/i)).map((name) => name.trim()).filter((name) => name.length > 1);
       const affiliationRe = new RegExp(`\\b(${[...employerNames.map(escapeRe), "at work", "work project"].join("|")})\\b`, "i");

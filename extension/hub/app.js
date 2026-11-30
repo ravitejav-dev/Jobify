@@ -614,8 +614,8 @@ const views = {
       <div class="review-grid">
         <section class="panel checklist"><div class="panel-head"><h2>Final checklist</h2>${ring(Math.round((done / checks.length) * 100), 48)}</div><ul class="checks">${checks.map(([label, ok]) => `<li class="${ok ? "ok" : ""}">${icon(ok ? "check" : "clock")}<span>${esc(label)}</span></li>`).join("")}</ul></section>
         ${section("Requirements", job ? `${job.match.blockers.length ? `<h3>Blockers</h3>${listItems(job.match.blockers, "", "bad")}` : ""}<div class="two-col"><div><h3>Matched</h3>${listItems(job.match.matched, "No verified matches yet.")}</div><div><h3>Gaps</h3>${listItems(job.match.gaps, "No gaps found.", "bad")}</div></div>` : "<p class='caption'>Open this role from Jobs to view live posting requirements.</p>")}
-        ${section("Resolve Unanswered Questions", unresolved.length ? `<div class="stack-sm">${unresolved.map((field, idx) => `<form class="inline-resolve" data-save-field-answer><input type="hidden" name="questionLabel" value="${esc(field.label)}"><label class="stack-label"><span>${esc(field.label)} <small>(${esc(field.reason || "Needs answer")})</small></span><div class="inline-row"><input name="answer" placeholder="Type your verified answer to save to Vault" required><button class="btn small primary" type="submit" ${IN_EXTENSION ? "" : "disabled"}>Save</button></div></label></form>`).join("")}</div>` : "<p class='caption'>No unresolved screening questions right now.</p>")}
-        ${section("Consent items", (app?.consentItems || []).map((item) => `<div class="kv"><span>${esc(item.label)}</span>${IN_EXTENSION ? `<button class="btn small" data-consent="${esc(item.key)}">I consent</button>` : "<small>Confirm in the extension Hub</small>"}</div>`).join("") || "<p class='caption'>None recorded. Consent is never accepted automatically.</p>")}
+        ${section("Resolve Unanswered Questions", unresolved.length ? `<div class="stack-sm">${unresolved.map((field) => `<form class="inline-resolve" data-save-field-answer><input type="hidden" name="questionLabel" value="${esc(field.label)}"><input type="hidden" name="appId" value="${esc(app?.id || "")}"><label class="stack-label"><span>${esc(field.label)} <small>(${esc(field.reason || "Needs answer")})</small></span><div class="inline-row"><input name="answer" placeholder="Type your verified answer to save to Vault" required><button class="btn small primary" type="submit" value="save" ${state.connected && canUse("JOBIFY_WEB_UPSERT_SAVED_ANSWER") ? "" : "disabled"}>Save</button>${app?.url && canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn small" type="submit" value="rerun" ${state.connected ? "" : "disabled"}>Save &amp; re-run</button>` : ""}</div></label></form>`).join("")}</div>` : "<p class='caption'>No unresolved screening questions right now.</p>")}
+        ${section("Consent items", (app?.consentItems || []).map((item) => `<div class="kv"><span>${esc(item.label)}</span>${state.connected && canUse("JOBIFY_WEB_CONFIRM_CONSENT") ? `<button class="btn small" data-consent="${esc(item.key)}">I consent</button>` : "<small>Confirm in the extension Hub</small>"}</div>`).join("") || "<p class='caption'>None recorded. Consent is never accepted automatically.</p>")}
         ${section("Resume changes", (app?.resumeDiff || []).slice(0, 8).map((item) => `<div class="diff"><del>${esc(item.before || item.original || "")}</del><ins>${esc(item.after || item.tailored || item.text || "")}</ins></div>`).join("") || "<p class='caption'>No tailored resume yet. Prepare a dry run or tailor in Resume &amp; Cover.</p>")}
         ${section("Submission receipt", (app?.receipt?.fields || app?.fieldsReceipt || []).map((field) => `<div class="kv"><span>${esc(field.label)}</span><strong>${esc(field.value)}</strong></div>`).join("") || "<p class='caption'>A receipt appears after a verified submission.</p>")}
       </div>`;
@@ -818,9 +818,9 @@ const views = {
         <form id="saved-answer-form" class="panel"><div class="panel-head"><h2>Add Screening Answer</h2></div>
           <label class="stack-label"><span>Question / keyword label</span><input name="questionLabel" placeholder="e.g. Why are you interested in this role?" required></label>
           <label class="stack-label"><span>Verified answer</span><textarea name="answer" rows="5" placeholder="Write the exact answer Jobify should reuse..." required></textarea></label>
-          <div class="form-actions"><button class="btn primary small" type="submit" ${IN_EXTENSION ? "" : "disabled"}>${icon("plus", 14)}Save answer</button></div>
+          <div class="form-actions"><button class="btn primary small" type="submit" ${state.connected && canUse("JOBIFY_WEB_UPSERT_SAVED_ANSWER") ? "" : "disabled"}>${icon("plus", 14)}Save answer</button></div>
         </form>
-        ${section("Saved Answers Vault", savedAnswers.length ? `<div class="stack-sm">${savedAnswers.map((sa) => `<article class="sa-item"><div><strong>${esc(sa.questionLabel || "Question")}</strong><p class="caption">${esc(sa.answer || "")}</p></div>${IN_EXTENSION ? `<button class="icon-btn ghost small" data-del-answer="${esc(sa.id)}" aria-label="Delete saved answer">${icon("trash", 15)}</button>` : ""}</article>`).join("")}</div>` : "<p class='caption'>No saved screening answers yet.</p>")}
+        ${section("Saved Answers Vault", savedAnswers.length ? `<div class="stack-sm">${savedAnswers.map((sa) => `<article class="sa-item"><div><strong>${esc(sa.questionLabel || "Question")}</strong><p class="caption">${esc(sa.answer || "")}</p></div>${state.connected && canUse("JOBIFY_WEB_DELETE_SAVED_ANSWER") ? `<button class="icon-btn ghost small" data-del-answer="${esc(sa.id)}" aria-label="Delete saved answer">${icon("trash", 15)}</button>` : ""}</article>`).join("")}</div>` : "<p class='caption'>No saved screening answers yet.</p>")}
       </div>`;
     } else {
       tabBody = `<div class="two-pane"><div class="pane-col">
@@ -1466,7 +1466,7 @@ document.addEventListener("click", async (event) => {
     if (d.resumeTab) { state.resumeTab = d.resumeTab; render(); }
     if (d.profileTab) { state.profileTab = d.profileTab; render(); }
     if (d.delAnswer) {
-      await extensionRequest("DELETE_SAVED_ANSWER", { id: d.delAnswer });
+      await extensionRequest("JOBIFY_WEB_DELETE_SAVED_ANSWER", { id: d.delAnswer });
       toast("Deleted saved answer");
       await syncExtension();
     }
@@ -1500,7 +1500,7 @@ document.addEventListener("click", async (event) => {
     if ("closeDetail" in d) { state.mobileDetailOpen = false; $("#modal").close(); }
     if ("closeModal" in d) $("#modal").close();
     if (d.consent) {
-      const result = await extensionRequest("CONFIRM_CONSENT", { key: d.consent });
+      const result = await extensionRequest("JOBIFY_WEB_CONFIRM_CONSENT", { key: d.consent });
       if (!result?.ok) throw new Error(result?.error || "Consent could not be saved.");
       toast("Saved for this exact consent on this site. Start the job again to continue.");
     }
@@ -1762,11 +1762,16 @@ document.addEventListener("submit", async (event) => {
       await syncExtension();
     } else if (form.matches("[data-save-field-answer]")) {
       const fd = new FormData(form);
-      await extensionRequest("UPSERT_SAVED_ANSWER", {
+      await extensionRequest("JOBIFY_WEB_UPSERT_SAVED_ANSWER", {
         savedAnswer: { questionLabel: String(fd.get("questionLabel") || "").trim(), answer: String(fd.get("answer") || "").trim() }
       });
-      toast("Saved answer to Vault");
-      await syncExtension();
+      const appId = String(fd.get("appId") || "").trim();
+      if (event.submitter?.value === "rerun" && appId) {
+        await retryApplication(appId);
+      } else {
+        toast("Saved answer to Vault");
+        await syncExtension();
+      }
     } else if (form.matches("[data-add-source]")) {
       const fd = new FormData(form);
       const type = String(fd.get("type") || "greenhouse");
@@ -1824,7 +1829,7 @@ document.addEventListener("submit", async (event) => {
       }
     } else if (form.id === "saved-answer-form") {
       const fd = new FormData(form);
-      await extensionRequest("UPSERT_SAVED_ANSWER", {
+      await extensionRequest("JOBIFY_WEB_UPSERT_SAVED_ANSWER", {
         savedAnswer: { questionLabel: String(fd.get("questionLabel") || "").trim(), answer: String(fd.get("answer") || "").trim() }
       });
       toast("Saved answer added");
@@ -1894,6 +1899,36 @@ document.addEventListener("submit", async (event) => {
       const cur = profile() || {};
       const firstName = String(fd.get("firstName") || "").trim();
       const lastName = String(fd.get("lastName") || "").trim();
+      const desiredSalaryDisplay = String(fd.get("desiredSalaryDisplay") || "").trim();
+      const salaryNums = (desiredSalaryDisplay.match(/\d[\d,]*/g) || [])
+        .map((n) => Number(n.replace(/,/g, "")))
+        .filter((n) => n >= 1000);
+      const salaryPatch = desiredSalaryDisplay
+        ? {
+            desiredSalaryDisplay,
+            ...(salaryNums.length >= 2
+              ? {
+                  desiredSalaryMin: salaryNums[0],
+                  desiredSalaryMax: salaryNums[1],
+                  desiredSalaryTarget: Math.round((salaryNums[0] + salaryNums[1]) / 2),
+                  desiredSalaryRangeNumeric: `${salaryNums[0]}-${salaryNums[1]}`
+                }
+              : salaryNums.length === 1
+              ? {
+                  desiredSalaryMin: salaryNums[0],
+                  desiredSalaryMax: salaryNums[0],
+                  desiredSalaryTarget: salaryNums[0],
+                  desiredSalaryRangeNumeric: String(salaryNums[0])
+                }
+              : {})
+          }
+        : {
+            desiredSalaryDisplay: "",
+            desiredSalaryMin: 0,
+            desiredSalaryMax: 0,
+            desiredSalaryTarget: 0,
+            desiredSalaryRangeNumeric: ""
+          };
       const updated = {
         ...cur,
         personal: {
@@ -1925,7 +1960,7 @@ document.addEventListener("submit", async (event) => {
           workAuthConfirmed: fd.get("workAuthConfirmed") === "true",
           visaStatus: String(fd.get("visaStatus") || "").trim(),
           requireSponsorship: String(fd.get("requireSponsorship") || "").trim(),
-          desiredSalaryDisplay: String(fd.get("desiredSalaryDisplay") || "").trim(),
+          ...salaryPatch,
           workArrangement: String(fd.get("workArrangement") || "").trim(),
           willingToRelocate: String(fd.get("willingToRelocate") || "").trim(),
           earliestStartDate: String(fd.get("earliestStartDate") || "").trim(),

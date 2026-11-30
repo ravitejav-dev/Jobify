@@ -1832,7 +1832,48 @@
       return null;
     }
     if (
-      /previously\s*(?:been\s+)?(worked|employed|contracted|interned)|ever\s+been\s+employed\s+by|former\s*(employee|contractor|intern|worker)|currently\s*(employed|working)\s*(at|by|for)|relativ|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor|\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student|hispanic|latino|transgender|disabil|veteran/i.test(
+      /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i.test(
+        q
+      ) ||
+      /relatives|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor/i.test(
+        q
+      )
+    ) {
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    if (/hispanic|latino/i.test(q)) {
+      if (eeo.hispanicOrLatino) return [eeo.hispanicOrLatino];
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    if (/transgender/i.test(q)) {
+      if (eeo.transgender) return [eeo.transgender];
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    if (/disabil/i.test(q)) {
+      if (eeo.disabilityStatus) return [eeo.disabilityStatus];
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    if (/veteran/i.test(q)) {
+      if (eeo.veteranStatus) return [eeo.veteranStatus];
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    if (
+      /\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student/i.test(
         q
       )
     ) {
@@ -2078,7 +2119,15 @@
         pLow
       )
     ) {
-      return ["Yes", eeo.workArrangement || "Hybrid"];
+      const arr = String(eeo.workArrangement || "").trim();
+      if (arr) {
+        if (/^remote(?:\s+only)?$/i.test(arr)) return ["No", "Remote"];
+        return ["Yes", arr];
+      }
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/notice\s*period|earliest.*start|when\s*can\s*you\s*start|start\s*date|available\s*to\s*start/i.test(pLow)) {
       if (eeo.earliestStartDate) return [eeo.earliestStartDate];
@@ -2106,9 +2155,16 @@
           if (isRange) return [comp.displayHourlyRange, comp.displayHourly, String(comp.targetHourly)];
           return [comp.displayHourly, String(comp.targetHourly), comp.displayHourlyRange];
         }
-        if (isNumericInput) return [String(eeo.desiredHourlyTarget || 50)];
-        if (isRange) return [eeo.desiredHourlyRangeDisplay || "$50/hr - $60/hr", "50-60", "$50/hr"];
-        return [eeo.desiredHourlyDisplay || "$50/hr", String(eeo.desiredHourlyTarget || 50), eeo.desiredHourlyRangeDisplay || "$50/hr - $60/hr"];
+        const savedHourly = eeo.desiredHourlyTarget || eeo.desiredHourlyDisplay || eeo.desiredHourlyRangeDisplay;
+        if (!savedHourly) {
+          const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+          if (userAns) return [userAns];
+          if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+          return { skip: true };
+        }
+        if (isNumericInput) return [String(eeo.desiredHourlyTarget || savedHourly)];
+        if (isRange) return [eeo.desiredHourlyRangeDisplay || eeo.desiredHourlyDisplay || String(savedHourly)].filter(Boolean);
+        return [eeo.desiredHourlyDisplay, eeo.desiredHourlyTarget ? String(eeo.desiredHourlyTarget) : "", eeo.desiredHourlyRangeDisplay].filter(Boolean);
       }
 
       if (comp?.type === "annual") {
@@ -2117,19 +2173,26 @@
         return [String(comp.targetAnnual), comp.displayAnnual, comp.displayAnnualRange];
       }
 
-      if (isNumericInput) return [String(eeo.desiredSalaryTarget || 120000)];
+      const savedSalary = eeo.desiredSalaryTarget || eeo.desiredSalaryDisplay || eeo.desiredSalaryRangeNumeric;
+      if (!savedSalary) {
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
+      if (isNumericInput) return [String(eeo.desiredSalaryTarget || savedSalary)];
       if (isRange) {
         return [
-          eeo.desiredSalaryRangeNumeric || "120000-140000",
-          eeo.desiredSalaryDisplay || "$120,000 - $140,000",
-          String(eeo.desiredSalaryTarget || 120000)
-        ];
+          eeo.desiredSalaryRangeNumeric,
+          eeo.desiredSalaryDisplay,
+          eeo.desiredSalaryTarget ? String(eeo.desiredSalaryTarget) : ""
+        ].filter(Boolean);
       }
       return [
-        String(eeo.desiredSalaryTarget || 120000),
-        eeo.desiredSalaryDisplay || "$120,000 - $140,000",
-        eeo.desiredSalaryRangeNumeric || "120000-140000"
-      ];
+        eeo.desiredSalaryTarget ? String(eeo.desiredSalaryTarget) : "",
+        eeo.desiredSalaryDisplay,
+        eeo.desiredSalaryRangeNumeric
+      ].filter(Boolean);
     }
 
     if ((/how\s*did\s*you\s*hear|referral\s*source|\bsource\b/i.test(pLow)) && !/open[- ]?source/i.test(pLow)) {
@@ -2165,58 +2228,99 @@
       return [p.fullName];
     }
 
-    // 3b. EEO / Demographic Self-Identification
-    if (/hispanic|latino/i.test(combinedLow)) return [eeo.hispanicOrLatino || "No", "No"];
+    // 3b. EEO / Demographic Self-Identification (answered ONLY when user saved values; blank holds/skips)
+    if (/hispanic|latino/i.test(combinedLow)) {
+      if (eeo.hispanicOrLatino) return [eeo.hispanicOrLatino];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
+    }
     if (/\brace\b|ethnicity/i.test(combinedLow)) {
-      return [eeo.raceEthnicity || "Asian", "Asian (Not Hispanic or Latino)", "Asian"];
+      if (eeo.raceEthnicity) return [eeo.raceEthnicity, ...( /^asian$/i.test(eeo.raceEthnicity) ? ["Asian (Not Hispanic or Latino)"] : [] )];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/lgbtq/i.test(combinedLow) && !/sexual\s*orientation/i.test(combinedLow)) {
-      return [eeo.lgbtq || "No", "No", "Heterosexual / Straight", "Straight"];
+      if (eeo.lgbtq) return [eeo.lgbtq, ...( /^no$/i.test(eeo.lgbtq) ? ["Heterosexual / Straight", "Straight"] : [] )];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/sexual\s*orientation/i.test(combinedLow)) {
-      return [
-        eeo.sexualOrientation || "Straight",
-        "Heterosexual / Straight",
-        "Straight / Heterosexual",
-        "Heterosexual",
-        "Straight",
-        "No"
-      ];
+      if (eeo.sexualOrientation) {
+        return [
+          eeo.sexualOrientation,
+          ...( /straight|heterosexual/i.test(eeo.sexualOrientation) ? ["Heterosexual / Straight", "Straight / Heterosexual", "Heterosexual", "Straight", "No"] : [] )
+        ];
+      }
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/transgender/i.test(combinedLow)) {
-      return [eeo.transgender || "No", "No"];
+      if (eeo.transgender) return [eeo.transgender];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/\bgender\b|\bsex\b/i.test(combinedLow)) {
-      return [eeo.gender || "Male", "Male", "Man"];
+      if (eeo.gender) return [eeo.gender, ...( /^male$/i.test(eeo.gender) ? ["Man"] : /^female$/i.test(eeo.gender) ? ["Woman"] : [] )];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (
       /veteran/i.test(combinedLow) &&
       !/^\s*(name|mm|dd|yyyy|month|day|year|date|employee\s*id)\s*\*?\s*$/i.test(pLow)
     ) {
-      return [
-        eeo.veteranStatus || "I am not a protected veteran",
-        "I am not a veteran",
-        "No"
-      ];
+      if (eeo.veteranStatus) {
+        return [
+          eeo.veteranStatus,
+          ...( /^no\b|not a/i.test(eeo.veteranStatus) ? ["I am not a protected veteran", "I am not a veteran", "No"] : [] )
+        ];
+      }
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (
       /disability|disabled|handicap/i.test(combinedLow) &&
       !/^\s*(name|mm|dd|yyyy|month|day|year|date|employee\s*id)\s*\*?\s*$/i.test(pLow)
     ) {
-      return [
-        eeo.disabilityStatus || "No, I do not have a disability and have not had one in the past",
-        "No, I do not have a disability",
-        "No, I don't have a disability",
-        "No"
-      ];
+      if (eeo.disabilityStatus) {
+        return [
+          eeo.disabilityStatus,
+          ...( /^no\b|do not have/i.test(eeo.disabilityStatus) ? ["No, I do not have a disability and have not had one in the past", "No, I do not have a disability", "No, I don't have a disability", "No"] : [] )
+        ];
+      }
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
 
     // 4. Name, Pronouns, Pronunciation, Contact & Location
-    if (/pronounc(e|iation)/i.test(`${pLow} ${hLow}`)) {
-      return ["Rah-vih-teh-jah Veh-lah-nah-tee (He/Him)"];
+    if (/pronounc(?:e|iation)|pronunciat/i.test(`${pLow} ${hLow}`)) {
+      if (p.pronunciation) return [p.pronunciation];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/\bpronouns?\b/i.test(`${pLow} ${hLow}`)) {
-      return [p.pronouns || "He/Him", "He/Him/His", "He/Him"];
+      if (p.pronouns) return [p.pronouns];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/preferred\s*(first\s*)?name|\bnickname\b|preferred_name/i.test(combinedLow)) {
       return [p.firstName || p.preferredName];

@@ -11,6 +11,7 @@ import {
   buildTechRegistry,
   resolveSkillEntry,
   findTechMentions,
+  extractNumericClaims,
   countPdfPages,
   normalizeWhitespace
 } from "./resume_verifier.js";
@@ -68,25 +69,25 @@ export async function loadLocalEvidenceBank() {
 }
 
 /**
- * Overlay confirmed runtime work authorization only when the user has explicitly checked `workAuthConfirmed`.
+ * Overlay confirmed runtime work authorization and any user-edited/imported Hub profile sections.
  */
 export function resolveRuntimeEvidenceBank(evidenceBank = {}, state = {}) {
   if (!evidenceBank || typeof evidenceBank !== "object") return evidenceBank;
+  let out = evidenceBank;
   const eeo = state?.profile?.workAuthAndEEO;
   if (eeo?.workAuthConfirmed === false) {
-    return {
-      ...evidenceBank,
+    out = {
+      ...out,
       workAuthorization: {
-        ...(evidenceBank.workAuthorization || {}),
+        ...(out.workAuthorization || {}),
         status: "unconfirmed"
       }
     };
-  }
-  if (eeo?.workAuthConfirmed === true && evidenceBank?.workAuthorization?.status !== "confirmed") {
+  } else if (eeo?.workAuthConfirmed === true && out?.workAuthorization?.status !== "confirmed") {
     const authVal = eeo.authorizedUS ?? eeo.authorizedToWorkInUS;
     const sponsorVal = eeo.requireSponsorship ?? eeo.requiresVisaSponsorship;
-    return {
-      ...evidenceBank,
+    out = {
+      ...out,
       workAuthorization: {
         status: "confirmed",
         authorizedToWorkInUS: authVal !== "No",
@@ -95,7 +96,182 @@ export function resolveRuntimeEvidenceBank(evidenceBank = {}, state = {}) {
       }
     };
   }
-  return evidenceBank;
+
+  const prof = state?.profile;
+  if (!prof?.userEditedAt) return out;
+
+  const sec = prof.userEditedSections || {};
+  out = { ...out };
+
+  if (sec.personal && prof.personal) {
+    const p = prof.personal;
+    const idPatch = {};
+    if (p.fullName) idPatch.fullName = p.fullName;
+    if (p.email) idPatch.email = p.email;
+    if (p.phone) idPatch.phone = p.phone;
+    if (p.locationDisplay) idPatch.location = p.locationDisplay;
+    if (p.linkedin) idPatch.linkedin = p.linkedin;
+    if (p.github) idPatch.github = p.github;
+    if (p.portfolio) idPatch.portfolio = p.portfolio;
+    if (p.headline) idPatch.headline = p.headline;
+    if (Object.keys(idPatch).length) {
+      out.identity = { ...(out.identity || {}), ...idPatch };
+    }
+  }
+
+  if (sec.skills) {
+    const flat = [
+      ...(Array.isArray(prof.allSkillsFlat) ? prof.allSkillsFlat : []),
+      ...Object.values(prof.skillsCategories || {}).flat()
+    ]
+      .map((s) => normalizeWhitespace(String(s || "")))
+      .filter(Boolean);
+    if (flat.length) {
+      const mergedSkills = Array.isArray(out.skills) ? out.skills.map((s) => ({ ...s })) : [];
+      const seen = new Set(mergedSkills.map((s) => normalizeWhitespace(s?.name || "").toLowerCase()));
+      for (const name of flat) {
+        const key = name.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          mergedSkills.push({ name, status: "confirmed", category: "Profile" });
+        }
+      }
+      out.skills = mergedSkills;
+    }
+  }
+
+  const registry = buildTechRegistry(out);
+  const existingEv = Array.isArray(out.evidence) ? [...out.evidence] : [];
+  const addedEv = [];
+  const evByNormText = new Map(existingEv.map((ev) => [`${ev.roleId || ev.projectId || ""}|${normalizeWhitespace(ev.text).toLowerCase()}`, ev]));
+
+  const buildEvEntry = (id, ownerPatch, rawText) => {
+    const text = normalizeWhitespace(typeof rawText === "string" ? rawText : rawText?.text || "");
+    if (!text) return null;
+    const tools = findTechMentions(text, registry).map((t) => t.canonical);
+    const numbers = extractNumericClaims(text).map((c) => ({
+      raw: c.raw,
+      text: c.raw,
+      value: c.value,
+      unit: c.unit,
+      hasPlus: c.hasPlus,
+      kind: "exact"
+    }));
+    return {
+      id,
+      ...ownerPatch,
+      type: ownerPatch.projectId ? "project" : "work",
+      status: "confirmed",
+      text,
+      tools,
+      keywords: tools,
+      numbers,
+      skills: tools
+    };
+  };
+
+  if (sec.experience && Array.isArray(prof.workExperience)) {
+    const prevRoles = Array.isArray(out.roles) ? out.roles : [];
+    const userRoles = prof.workExperience.map((w, idx) => {
+      const prevRole = prevRoles.find(
+        (r) =>
+          (w.id && r.id === w.id) ||
+          (normalizeWhitespace(r.company).toLowerCase() === normalizeWhitespace(w.company).toLowerCase() &&
+            normalizeWhitespace(r.title).toLowerCase() === normalizeWhitespace(w.title).toLowerCase())
+      );
+      const roleId = prevRole?.id || w.id || `role_user_${idx}`;
+      const startDate = w.startDateDisplay || w.startYear || prevRole?.startDate || "";
+      const endDate = w.currentlyWorking ? "Present" : (w.endDateDisplay || w.endYear || prevRole?.endDate || "");
+      const period = w.period || [startDate, endDate].filter(Boolean).join(" – ");
+      const roleObj = {
+        ...(prevRole || {}),
+        id: roleId,
+        company: w.company,
+        title: w.title,
+        startDate,
+        endDate,
+        period,
+        location: w.location || prevRole?.location || ""
+      };
+      const flatHighlights = Array.isArray(w.highlights) ? w.highlights : [];
+      if (flatHighlights.length > 0 && (!Array.isArray(w.subProjects) || w.subProjects.length === 0)) {
+        delete roleObj.projects;
+      }
+      flatHighlights.forEach((h, bIdx) => {
+        const text = normalizeWhitespace(typeof h === "string" ? h : h?.text || "");
+        if (!text) return;
+        const key = `${roleId}|${text.toLowerCase()}`;
+        if (!evByNormText.has(key)) {
+          const ev = buildEvEntry(`ev_user_${idx}_${bIdx}`, { roleId, company: w.company, title: w.title }, text);
+          if (ev) {
+            evByNormText.set(key, ev);
+            addedEv.push(ev);
+          }
+        }
+      });
+      return roleObj;
+    });
+    out.roles = userRoles;
+  }
+
+  if (sec.education && Array.isArray(prof.education)) {
+    out.education = prof.education.map((e, i) => ({
+      id: e.id || `edu_user_${i}`,
+      school: e.school,
+      degree: e.degree,
+      fieldOfStudy: e.fieldOfStudy,
+      startYear: e.startYear,
+      endYear: e.endYear,
+      period: e.period || [e.startYear, e.endYear].filter(Boolean).join(" – "),
+      location: e.location,
+      gpa: e.gpa
+    }));
+  }
+
+  if (sec.projects && Array.isArray(prof.projects)) {
+    const prevProjects = Array.isArray(out.personalProjects) ? out.personalProjects : [];
+    out.personalProjects = prof.projects.map((pr, idx) => {
+      const prevPr = prevProjects.find(
+        (x) =>
+          (pr.id && x.id === pr.id) ||
+          normalizeWhitespace(x.name).toLowerCase() === normalizeWhitespace(pr.name).toLowerCase()
+      );
+      const projectId = prevPr?.id || pr.id || `proj_user_${idx}`;
+      const bulletsText = (pr.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || ""));
+      const tools = findTechMentions([pr.name, pr.stack, ...bulletsText].join(" "), registry).map((t) => t.canonical);
+      bulletsText.forEach((bText, bIdx) => {
+        const text = normalizeWhitespace(bText);
+        if (!text) return;
+        const key = `${projectId}|${text.toLowerCase()}`;
+        if (!evByNormText.has(key)) {
+          const ev = buildEvEntry(`ev_proj_user_${idx}_${bIdx}`, { projectId, company: pr.name }, text);
+          if (ev) {
+            evByNormText.set(key, ev);
+            addedEv.push(ev);
+          }
+        }
+      });
+      return {
+        ...(prevPr || {}),
+        id: projectId,
+        name: pr.name,
+        stack: pr.stack,
+        period: pr.period,
+        tools: [...new Set([...(prevPr?.tools || []), ...tools])],
+        affiliationStatus: prevPr?.affiliationStatus || "confirmed",
+        affiliation: prevPr?.affiliation || "personal"
+      };
+    });
+  }
+
+  if (sec.certifications && Array.isArray(prof.certifications)) {
+    out.certifications = [...prof.certifications];
+  }
+
+  if (addedEv.length) {
+    out.evidence = [...existingEv, ...addedEv];
+  }
+  return out;
 }
 
 export async function loadVerifiedStandardResumePdfBase64(evidenceBank) {
