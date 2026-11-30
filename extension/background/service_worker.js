@@ -4696,6 +4696,41 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { ok: true, status: currentAutoApplyStatus, queueLength: pendingAutoApplyCount };
       }
 
+      case "TEST_GMAIL_READER": {
+        // Hub "Test Gmail reader": signs in to Gmail over IMAP through the local server and says
+        // only whether that worked. No code, subject or sender comes back to the page.
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const email = String(state.credentials?.portalEmail || "").trim();
+        const appPassword = String(state.credentials?.gmailAppPassword || "");
+        if (!email || !appPassword) return { ok: false, error: "Save your portal email and a Gmail app password first." };
+        if (!/@(gmail|googlemail)\.com$/i.test(email)) {
+          return { ok: false, error: "The Gmail reader signs in with your portal email, and that isn't a Gmail address. Use a Gmail address as your portal email, or leave this empty and Jobify reads codes from Gmail open in Chrome." };
+        }
+        const companionUrl = state.settings?.companionServerUrl || "http://127.0.0.1:18765";
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 20000);
+          const resp = await fetch(`${companionUrl}/api/imap-otp`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, appPassword, senderFilter: "", sinceEpochMs: Date.now() }),
+            signal: controller.signal
+          }).finally(() => clearTimeout(timer));
+          const data = await resp.json().catch(() => ({}));
+          if (resp.ok && data?.ok) return { ok: true, connected: true };
+          const raw = String(data?.error || `HTTP ${resp.status}`);
+          const refused = /auth|credential|password|login/i.test(raw);
+          return {
+            ok: false,
+            error: refused
+              ? "Gmail refused the app password. Check it's a 16-letter app password for this Gmail account (2-Step Verification must be on)."
+              : `Gmail could not be reached: ${redactDiagnosticText(raw).slice(0, 160)}`
+          };
+        } catch (_) {
+          return { ok: false, error: "The local Jobify server isn't running. Start it with python3 backend/server.py, then test again." };
+        }
+      }
+
       case "FETCH_IMAP_OTP": {
         const res = await fetchOtpDualEngine(state, {
           tabUrl: sender?.tab?.url || payload.tabUrl || "",

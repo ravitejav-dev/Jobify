@@ -92,6 +92,8 @@ const state = {
   importEditor: null, // a read resume waiting for review
   importBusy: false,
   importError: "",
+  gmailTest: null, // last "Test Gmail reader" result for the Portal logins tab
+  gmailTesting: false,
   tailorDraft: { company: "", title: "", description: "", busy: false, result: null, error: "" },
   coverDraft: { company: "", title: "", description: "", tone: "Concise & Technical", busy: false, text: "", record: null, error: "" },
   prepDraft: { company: "", title: "", description: "", busy: false, result: null, error: "" },
@@ -773,14 +775,27 @@ const views = {
         ${section("Saved Answers Vault", savedAnswers.length ? `<div class="stack-sm">${savedAnswers.map((sa) => `<article class="sa-item"><div><strong>${esc(sa.questionLabel || "Question")}</strong><p class="caption">${esc(sa.answer || "")}</p></div>${IN_EXTENSION ? `<button class="icon-btn ghost small" data-del-answer="${esc(sa.id)}" aria-label="Delete saved answer">${icon("trash", 15)}</button>` : ""}</article>`).join("")}</div>` : "<p class='caption'>No saved screening answers yet.</p>")}
       </div>`;
     } else {
-      tabBody = `<div class="two-pane">
+      tabBody = `<div class="two-pane"><div class="pane-col">
         <form id="credentials-form" class="panel"><div class="panel-head"><h2>Career Portal Account</h2></div>
           <p class="caption">Stored locally in Chrome extension storage. Never sent to web pages or tracked in git.</p>
           <label class="stack-label"><span>Portal email</span><input name="portalEmail" type="email" value="${esc(creds.portalEmail || p.email || "")}" placeholder="you@example.com"></label>
           <label class="stack-label"><span>Portal password</span><input name="portalPassword" type="password" placeholder="${creds.portalPassword ? "Saved — enter new password to update" : "Set portal password"}" autocomplete="new-password"></label>
           <div class="form-actions"><button class="btn primary small" type="submit" ${IN_EXTENSION ? "" : "disabled"}>Save credentials</button></div>
         </form>
+
         ${section("Trusted Password Hosts", (creds.trustedPasswordHosts || []).length ? `<div class="skill-row wrap">${creds.trustedPasswordHosts.map((h) => `<span class="skill">${esc(h)}</span>`).join("")}</div>` : "<p class='caption'>Standard ATS domains are trusted automatically. Custom career domains ask for approval first.</p>")}
+        </div>
+        <form id="gmail-reader-form" class="panel"><div class="panel-head"><h2>Verification emails</h2>${creds.gmailAppPassword ? badge("App password saved", "ok") : ""}</div>
+          <p class="caption">When a portal emails you a code, Jobify reads it from Gmail open in Chrome. For a steadier option, add a Gmail app password: the local Jobify server then reads the code from your inbox over IMAP. It signs in with your portal email, so that must be a Gmail address.</p>
+          <p class="caption">Create one at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">myaccount.google.com/apppasswords</a> (2-Step Verification must be on). It's stored only in Chrome on this computer and can read your whole inbox, so remove it when you're done job hunting.</p>
+          <label class="stack-label"><span>Gmail app password</span><input name="gmailAppPassword" type="password" placeholder="${creds.gmailAppPassword ? "Saved — enter a new one to replace" : "16 letters, e.g. abcd efgh ijkl mnop"}" autocomplete="new-password" spellcheck="false"></label>
+          ${state.gmailTest ? `<div class="notice ${state.gmailTest.ok ? "info" : "danger"}">${icon(state.gmailTest.ok ? "check" : "alert")}<div>${esc(state.gmailTest.message)}</div></div>` : ""}
+          <div class="form-actions gap-actions">
+            ${creds.gmailAppPassword ? `<button class="btn small" type="button" data-action="remove-gmail-app-password" ${IN_EXTENSION ? "" : "disabled"}>Remove</button>
+            <button class="btn small" type="button" data-action="test-gmail-reader" ${IN_EXTENSION && canUse("TEST_GMAIL_READER") && !state.gmailTesting ? "" : "disabled"}>${state.gmailTesting ? "Testing…" : "Test Gmail reader"}</button>` : ""}
+            <button class="btn primary small" type="submit" ${IN_EXTENSION ? "" : "disabled"}>Save app password</button>
+          </div>
+        </form>
       </div>`;
     }
 
@@ -1471,6 +1486,28 @@ document.addEventListener("click", async (event) => {
       await syncExtension();
     }
     if (action === "print") window.print();
+    if (action === "remove-gmail-app-password") {
+      const resp = await extensionRequest("UPDATE_CREDENTIALS", { credentials: { gmailAppPassword: "", gmailAppPasswordRemoved: true } });
+      if (!resp?.ok) throw new Error(resp?.error || "Could not remove the app password.");
+      state.gmailTest = null;
+      toast("Gmail app password removed");
+      await syncExtension();
+      render();
+    }
+    if (action === "test-gmail-reader") {
+      state.gmailTesting = true;
+      state.gmailTest = null;
+      render();
+      try {
+        const resp = await extensionRequest("TEST_GMAIL_READER", {}, 30000);
+        state.gmailTest = resp?.ok
+          ? { ok: true, message: "Connected. Jobify can read verification codes from this Gmail inbox." }
+          : { ok: false, message: resp?.error || "The test didn't finish." };
+      } finally {
+        state.gmailTesting = false;
+        render();
+      }
+    }
     if (action === "reset-profile-editor") { state.savedEditor = null; render(); }
     if (action === "discard-import") { state.importEditor = null; state.importError = ""; render(); }
     if (action === "save-profile-editor" || action === "save-import") {
@@ -1702,6 +1739,15 @@ document.addEventListener("submit", async (event) => {
       const resp = await extensionRequest("UPDATE_CREDENTIALS", { credentials: patch });
       if (!resp?.ok) throw new Error(resp?.error || "Could not save credentials.");
       toast("Portal credentials saved");
+      await syncExtension();
+    } else if (form.id === "gmail-reader-form") {
+      const fd = new FormData(form);
+      const appPassword = String(fd.get("gmailAppPassword") || "").replace(/\s+/g, "");
+      if (!/^[a-z]{16}$/i.test(appPassword)) throw new Error("A Gmail app password is 16 letters. Copy it from myaccount.google.com/apppasswords.");
+      const resp = await extensionRequest("UPDATE_CREDENTIALS", { credentials: { gmailAppPassword: appPassword, gmailAppPasswordRemoved: false } });
+      if (!resp?.ok) throw new Error(resp?.error || "Could not save the app password.");
+      state.gmailTest = null;
+      toast("Gmail app password saved");
       await syncExtension();
     } else if (form.id === "resume-import-form") {
       const fd = new FormData(form);

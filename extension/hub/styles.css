@@ -626,3 +626,7 @@ textarea.full { width: 100%; }
 .check-line { display: flex; gap: 9px; align-items: flex-start; font-size: .88rem; }
 .notice details { margin-top: 4px; }
 @media (max-width: 640px) { .form-pair { grid-template-columns: 1fr; } }
+.form-actions.gap-actions { gap: 8px; flex-wrap: wrap; }
+#gmail-reader-form { display: grid; gap: 10px; align-content: start; }
+#gmail-reader-form .form-actions { margin-top: 0; }
+.pane-col { display: grid; gap: 16px; align-content: start; }
