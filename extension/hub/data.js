@@ -55,7 +55,12 @@ export async function writeCachedFeed(feed) {
 }
 
 export const clearCachedFeed = () => (IN_EXTENSION ? chrome.storage.local.remove(FEED_KEY) : idb("readwrite", (store) => store.delete("latest")));
-export const isFeedFresh = (feed) => Boolean(feed?.fetchedAt) && !feed.partial && Date.now() - new Date(feed.fetchedAt).getTime() < HUB_FRESH_MS;
+export const isFeedFresh = (feed, extraCount = 0) => {
+  if (!feed?.fetchedAt || feed.partial) return false;
+  const isFixture = feed.health?.length === 1 && feed.health[0]?.sourceId === "greenhouse:fixture";
+  if (!isFixture && (feed.health?.length || 0) < JOB_SOURCES.length + extraCount) return false;
+  return Date.now() - new Date(feed.fetchedAt).getTime() < HUB_FRESH_MS;
+};
 
 export async function readUserLists() {
   const fallback = { manualApplied: [], hiddenIds: [], customSources: [] };
@@ -87,7 +92,7 @@ export async function writeUserLists(lists) {
 
 export async function loadLiveFeed(previous, onProgress, customSources = [], onPartial = null) {
   const extra = IN_EXTENSION
-    ? (customSources || []).filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && s?.slug)
+    ? (customSources || []).filter((s) => ["greenhouse", "ashby", "lever", "smartrecruiters"].includes(s?.type) && s?.slug)
     : [];
   if (IN_EXTENSION) {
     let listener = null;
@@ -137,10 +142,20 @@ export function externalSearchLinks(query = "", { workMode = "ALL", maxHoursAgo 
   if (remote) dice.set("filters.workplaceTypes", "Remote");
   const indeed = new URLSearchParams({ q: remote ? `${q} remote` : q, l: remote ? "Remote" : where });
   if (hours) indeed.set("fromage", String(Math.max(1, Math.ceil(hours / 24))));
+  const zip = new URLSearchParams({ search: q, location: remote ? "Remote" : where });
+  if (hours) zip.set("days", String(Math.max(1, Math.ceil(hours / 24))));
   return [
     { label: "LinkedIn", url: `https://www.linkedin.com/jobs/search/?${linkedin}` },
-    { label: "Dice", url: `https://www.dice.com/jobs?${dice}` },
     { label: "Indeed", url: `https://www.indeed.com/jobs?${indeed}` },
+    { label: "Glassdoor", url: `https://www.glassdoor.com/Job/jobs.htm?${new URLSearchParams({ sc: "0kf", occ: "", locKeyword: remote ? "Remote" : where, "typedKeyword": q })}` },
+    { label: "Wellfound", url: `https://wellfound.com/jobs?${new URLSearchParams({ q, l: remote ? "Remote" : where })}` },
+    { label: "Built In", url: `https://builtin.com/jobs${remote ? "/remote" : ""}?${new URLSearchParams({ search: q })}` },
+    { label: "YC Startup Jobs", url: `https://www.workatastartup.com/jobs?${new URLSearchParams({ query: q })}` },
+    { label: "Levels.fyi Jobs", url: `https://www.levels.fyi/jobs?${new URLSearchParams({ searchText: q })}` },
+    { label: "Dice", url: `https://www.dice.com/jobs?${dice}` },
+    { label: "ZipRecruiter", url: `https://www.ziprecruiter.com/jobs-search?${zip}` },
+    { label: "SimplyHired", url: `https://www.simplyhired.com/search?${new URLSearchParams({ q, l: remote ? "Remote" : where })}` },
+    { label: "Monster", url: `https://www.monster.com/jobs/search?${new URLSearchParams({ q, where: remote ? "Remote" : where })}` },
     { label: "Google Jobs", url: `https://www.google.com/search?${new URLSearchParams({ q: `${q} jobs ${remote ? "remote" : where}`, ibp: "htl;jobs" })}` }
   ];
 }
@@ -211,10 +226,15 @@ if (IN_EXTENSION) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.jobify_auto_apply_session?.newValue) emit("JOBIFY_EXT_PROGRESS", changes.jobify_auto_apply_session.newValue);
+    if (changes[FEED_KEY]?.newValue) {
+      emit("JOBIFY_EXT_FEED_UPDATED", changes[FEED_KEY].newValue);
+    }
     if (changes.jobify_applications?.newValue || changes.jobify_tailored_resumes?.newValue || changes.jobify_profile?.newValue || changes.jobify_settings?.newValue) {
       emit("JOBIFY_EXT_STATE_CHANGED", {
         applications: changes.jobify_applications?.newValue || null,
-        tailoredResumes: changes.jobify_tailored_resumes?.newValue || null
+        tailoredResumes: changes.jobify_tailored_resumes?.newValue || null,
+        profile: changes.jobify_profile?.newValue || null,
+        settings: changes.jobify_settings?.newValue || null
       });
     }
   });

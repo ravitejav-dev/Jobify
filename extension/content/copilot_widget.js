@@ -1951,6 +1951,16 @@
             "*"
           );
         }
+        if (changes.jobify_job_feed_v2?.newValue) {
+          window.postMessage(
+            {
+              source: "jobify-extension",
+              type: "JOBIFY_EXT_FEED_UPDATED",
+              payload: changes.jobify_job_feed_v2.newValue
+            },
+            "*"
+          );
+        }
         if (
           changes.jobify_applications?.newValue ||
           changes.jobify_tailored_resumes?.newValue ||
