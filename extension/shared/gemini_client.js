@@ -322,7 +322,7 @@ export async function callGemini({
   throw new Error(`All Gemini models failed. Trace: ${errors.join(" | ")}`);
 }
 
-function parseJsonResponse(rawText) {
+export function parseJsonResponse(rawText) {
   const cleaned = String(rawText || "")
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")

@@ -2863,3 +2863,201 @@ test("37. Match score: target roles cap off-target titles, blockers sink the sco
   const withMin = evaluateJobMatch({ title: "AI Engineer", location: "Seattle, WA", description: paid }, prefs({ minSalary: 150000 }), bank);
   assert.equal(withMin.dealbreakers.some((d) => /below your \$150,000 minimum/.test(d)), true);
 });
+
+// ---------- Resume import fixtures (synthetic, built here so nothing personal is in the repo) ----------
+const SYNTH_RESUME_LINES = [
+  "Avery Sample",
+  "Austin, TX | avery.sample@example.test | (512) 555-0147 | linkedin.com/in/avery-sample-test",
+  "SUMMARY",
+  "Backend engineer who builds data pipelines and APIs.",
+  "EXPERIENCE",
+  "Senior Software Engineer",
+  "Example Logistics Co | Austin, TX | Jan 2022 - Present",
+  "• Built an order routing service handling 2M requests per day",
+  "• Cut p95 latency by 40% with Redis caching",
+  "Software Engineer",
+  "Sample Health Inc | Remote | Jun 2019 - Dec 2021",
+  "• Wrote ETL jobs in Python and Airflow",
+  "EDUCATION",
+  "University of Testing",
+  "B.S. in Computer Science | 2015 - 2019",
+  "SKILLS",
+  "Languages: Python, Go, SQL",
+  "Cloud: AWS, Docker, Kubernetes",
+  "CERTIFICATIONS",
+  "AWS Certified Developer - Associate"
+];
+
+async function buildSyntheticPdf(lines) {
+  const zlib = await import("node:zlib");
+  const pdfStr = (s) => s.replace(/[\\()]/g, (c) => `\\${c}`).replace(/[^\x20-\x7e]/g, (c) => (c === "•" ? "\\225" : "?"));
+  const content = `BT /F1 11 Tf 14 TL 50 760 Td\n${lines.map((l) => `(${pdfStr(l)}) Tj T*`).join("\n")}\nET`;
+  const stream = zlib.deflateSync(Buffer.from(content, "latin1"));
+  const objs = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+    null,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+  ];
+  const parts = [Buffer.from("%PDF-1.4\n", "latin1")];
+  const offsets = [];
+  let pos = parts[0].length;
+  objs.forEach((body, i) => {
+    offsets.push(pos);
+    const chunk = body === null
+      ? Buffer.concat([Buffer.from(`${i + 1} 0 obj\n<< /Length ${stream.length} /Filter /FlateDecode >>\nstream\n`, "latin1"), stream, Buffer.from("\nendstream\nendobj\n", "latin1")])
+      : Buffer.from(`${i + 1} 0 obj\n${body}\nendobj\n`, "latin1");
+    parts.push(chunk);
+    pos += chunk.length;
+  });
+  const xref = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${pos}\n%%EOF\n`;
+  parts.push(Buffer.from(xref, "latin1"));
+  return new Uint8Array(Buffer.concat(parts));
+}
+
+async function buildSyntheticDocx(lines) {
+  const zlib = await import("node:zlib");
+  const xmlEsc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${lines.map((l) => `<w:p><w:r><w:t xml:space="preserve">${xmlEsc(l)}</w:t></w:r></w:p>`).join("")}</w:body></w:document>`;
+  const files = [
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>`],
+    ["word/document.xml", doc]
+  ];
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc32 = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [name, text] of files) {
+    const raw = Buffer.from(text, "utf8");
+    const comp = zlib.deflateRawSync(raw);
+    const nameBuf = Buffer.from(name, "utf8");
+    const crc = crc32(raw);
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0, 6); lh.writeUInt16LE(8, 8);
+    lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(raw.length, 22); lh.writeUInt16LE(nameBuf.length, 26);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(8, 10);
+    ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(raw.length, 24); ch.writeUInt16LE(nameBuf.length, 28); ch.writeUInt32LE(offset, 42);
+    locals.push(lh, nameBuf, comp);
+    centrals.push(ch, nameBuf);
+    offset += lh.length + nameBuf.length + comp.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return new Uint8Array(Buffer.concat([...locals, cd, end]));
+}
+
+test("38. Resume import: PDF/DOCX text is read locally, nothing invented survives, and saving keeps the profile shape", async () => {
+  const { extractResumeText } = await import("../extension/shared/resume_text.js");
+  const ri = await import("../extension/shared/resume_import.js");
+
+  // Text extraction from a compressed PDF and a Word file keeps every line in order.
+  const pdfText = await extractResumeText("resume.pdf", await buildSyntheticPdf(SYNTH_RESUME_LINES));
+  const docxText = await extractResumeText("resume.docx", await buildSyntheticDocx(SYNTH_RESUME_LINES));
+  for (const text of [pdfText, docxText]) {
+    for (const line of ["Avery Sample", "Senior Software Engineer", "Example Logistics Co | Austin, TX | Jan 2022 - Present", "Languages: Python, Go, SQL"]) {
+      assert.ok(text.includes(line), `extracted text keeps: ${line}`);
+    }
+    assert.ok(text.indexOf("EXPERIENCE") < text.indexOf("EDUCATION"), "reading order kept");
+  }
+  await assert.rejects(() => extractResumeText("resume.doc", new Uint8Array([0xd0, 0xcf, 0x11, 0xe0])), /docx or PDF/);
+  assert.equal(await extractResumeText("resume.txt", new TextEncoder().encode("Plain  text\r\nresume")), "Plain text\nresume");
+
+  // Rule-based reading fills what's there and leaves the rest empty.
+  const draft = ri.parseResumeText(docxText);
+  assert.equal(draft.personal.email, "avery.sample@example.test");
+  assert.equal(draft.workExperience.length, 2);
+  assert.equal(draft.workExperience[0].title, "Senior Software Engineer");
+  assert.equal(draft.workExperience[0].company, "Example Logistics Co");
+  assert.match(draft.workExperience[0].endDate, /present/i);
+  assert.equal(draft.workExperience[0].highlights.length, 2);
+  assert.equal(draft.education[0].school, "University of Testing");
+  assert.deepEqual(draft.skillsCategories.Languages, ["Python", "Go", "SQL"]);
+  assert.deepEqual(draft.certifications, ["AWS Certified Developer - Associate"]);
+  assert.equal(draft.personal.github || "", "", "no GitHub in the resume, so none is made up");
+
+  // Gemini output is checked against the resume: invented employers, bullets, skills and years are dropped.
+  const aiOut = {
+    personal: { fullName: "Avery Sample", email: "avery.sample@example.test", github: "github.com/made-up" },
+    workExperience: [
+      { title: "Senior Software Engineer", company: "Example Logistics Co", startDate: "Jan 2022", endDate: "Present", highlights: ["Cut p95 latency by 40% with Redis caching", "Led a team of 30 engineers"] },
+      { title: "Staff Engineer", company: "Invented Corp", startDate: "2010", endDate: "2012", highlights: [] }
+    ],
+    education: [{ school: "University of Testing", degree: "Ph.D.", startYear: "2015", endYear: "2030" }],
+    skillsCategories: { Languages: ["Python", "Rust"] },
+    certifications: ["Kubernetes Administrator"]
+  };
+  const checked = ri.verifyDraftAgainstText(aiOut, docxText);
+  const json = JSON.stringify(checked.draft);
+  for (const bad of ["made-up", "team of 30", "Invented Corp", "Staff Engineer", "Rust", "Ph.D.", "2030", "Kubernetes Administrator"]) {
+    assert.equal(json.includes(bad), false, `invented value dropped: ${bad}`);
+  }
+  assert.ok(json.includes("Cut p95 latency by 40% with Redis caching"));
+  assert.ok(checked.dropped.length >= 6, "dropped items are reported for review");
+
+  // Saving writes the profile's own shape, keeps untouched sections, and keeps fields of edited entries.
+  const before = {
+    personal: { firstName: "Avery", lastName: "Sample", email: "old@example.test" },
+    workExperience: [{ id: "exp_keep", company: "Example Logistics Co", title: "Software Engineer II", employmentType: "Full-time", subProjects: [{ name: "x" }], highlights: [] }],
+    projects: [{ id: "p1", name: "Kept project", stack: "Go", bullets: ["b"] }],
+    certifications: ["Old cert"]
+  };
+  const edited = ri.draftFromProfile(before);
+  edited.workExperience[0].title = "Senior Software Engineer";
+  edited.workExperience[0].startDate = "Jan 2022";
+  edited.workExperience[0].endDate = "Present";
+  const saved = ri.applyDraftToProfile(before, edited, { personal: false, experience: true, projects: false, certifications: true });
+  assert.equal(saved.workExperience[0].id, "exp_keep", "renaming a role keeps its id");
+  assert.equal(saved.workExperience[0].employmentType, "Full-time");
+  assert.equal(saved.workExperience[0].currentlyWorking, true);
+  assert.equal(saved.workExperience[0].startYear, "2022");
+  assert.equal(saved.personal.currentTitle, "Senior Software Engineer");
+  assert.equal(saved.personal.email, "old@example.test", "contact details untouched when not ticked");
+  assert.deepEqual(saved.projects, before.projects, "unticked sections are left alone");
+  assert.deepEqual(saved.certifications, ["Old cert"], "certifications stay plain strings");
+  const imported = ri.applyDraftToProfile(before, draft, { personal: true, experience: true, education: true, skills: true, projects: false, certifications: true, summary: true });
+  assert.equal(imported.personal.email, "avery.sample@example.test");
+  assert.equal(imported.personal.firstName, "Avery");
+  assert.ok(imported.allSkillsFlat.includes("Kubernetes"));
+  assert.equal(imported.education[0].school, "University of Testing");
+  assert.equal(imported.resumes, undefined, "import never touches the verified resume files used for applications");
+
+  // The service worker reads resumes only for Jobify's own pages, and checks Gemini output.
+  const sw = await loadServiceWorkerRuntime({
+    syntheticBank: makeSyntheticEvidenceBank(),
+    initialStorage: { [STORAGE_KEYS.SETTINGS]: { geminiApiKey: "TEST-KEY-NOT-REAL" } }
+  });
+  const swFetch = globalThis.fetch;
+  let geminiCalls = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("generativelanguage.googleapis.com")) {
+      geminiCalls++;
+      return { ok: true, status: 200, async json() { return { candidates: [{ content: { parts: [{ text: JSON.stringify(aiOut) }] } }] }; }, async text() { return ""; } };
+    }
+    return swFetch(url, init);
+  };
+  try {
+    const hub = { url: "https://ext.test/hub/index.html" };
+    const denied = await sw.sendMessage({ type: "PARSE_RESUME_TEXT", payload: { text: docxText } }, { tab: { id: 4 }, url: "https://evil.example/" });
+    assert.equal(denied.ok, false, "web pages cannot use resume import");
+    const short = await sw.sendMessage({ type: "PARSE_RESUME_TEXT", payload: { text: "too short" } }, hub);
+    assert.equal(short.ok, false);
+    const local = await sw.sendMessage({ type: "PARSE_RESUME_TEXT", payload: { text: docxText, useAi: false } }, hub);
+    assert.equal(local.ok, true);
+    assert.equal(local.source, "rules");
+    assert.equal(geminiCalls, 0, "nothing leaves the computer without the Gemini option");
+    const ai = await sw.sendMessage({ type: "PARSE_RESUME_TEXT", payload: { text: docxText, useAi: true } }, hub);
+    assert.equal(ai.ok, true);
+    assert.equal(ai.source, "gemini");
+    assert.equal(geminiCalls, 1);
+    assert.equal(JSON.stringify(ai.draft).includes("Invented Corp"), false);
+    assert.ok(ai.dropped.length > 0);
+    assert.equal(sw.store[STORAGE_KEYS.PROFILE]?.workExperience?.some?.((w) => w.company === "Invented Corp") || false, false, "parsing never saves");
+  } finally {
+    globalThis.fetch = swFetch;
+    sw.restore();
+  }
+});

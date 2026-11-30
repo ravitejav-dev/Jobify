@@ -605,3 +605,24 @@ dialog.drawer { position: fixed; inset: 0 0 0 auto; width: min(640px, 100vw); he
 .portal-table td small.caption { display: block; }
 .portal-table .row-actions { white-space: nowrap; display: flex; gap: 6px; justify-content: flex-end; }
 @media (max-width: 720px) { .portal-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Profile editor and resume import */
+.editor-stack { display: grid; gap: 14px; }
+.editor-stack .panel { margin: 0; }
+.editor-stack .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.edit-card { border: 1px solid var(--jf-line); border-radius: 11px; padding: 12px; background: var(--jf-surface); }
+.edit-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.edit-card-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.form-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+textarea.full { width: 100%; }
+.form-grid textarea { width: 100%; }
+.editor-actions { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--jf-line); border-radius: 11px; background: var(--jf-surface); box-shadow: 0 -4px 14px rgb(0 0 0 / 6%); }
+.import-toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.import-toggle { display: flex; gap: 9px; align-items: flex-start; padding: 9px 11px; border: 1px solid var(--jf-line); border-radius: 10px; cursor: pointer; }
+.import-toggle span { display: grid; gap: 2px; }
+.import-toggle:has(input:disabled) { opacity: .55; cursor: default; }
+.import-form { display: grid; gap: 12px; }
+.import-form .form-actions { margin-top: 0; }
+.check-line { display: flex; gap: 9px; align-items: flex-start; font-size: .88rem; }
+.notice details { margin-top: 4px; }
+@media (max-width: 640px) { .form-pair { grid-template-columns: 1fr; } }
