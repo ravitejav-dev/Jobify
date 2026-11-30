@@ -3124,3 +3124,73 @@ test("39. Gmail app password in the Hub: test says only connected or not, remova
     sw.restore();
   }
 });
+
+test("40. Pasted job links: parsed safely, named only from the link, and each one goes through the duplicate guard", async () => {
+  const { parseJobLinks, labelFromJobUrl, MAX_PASTED_LINKS } = await import("../extension/shared/job_links.js");
+  const { findSubmittedApplication } = await import("../extension/shared/application_dedupe.js");
+
+  const pasted = `Here are some:
+    https://job-boards.greenhouse.io/acme/jobs/123,
+    https://jobs.lever.co/beta-labs/abc-def; https://jobs.lever.co/beta-labs/abc-def
+    www.careers.example.test/jobs/9
+    javascript:alert(1)  ftp://files.example.test/x  notalink  example.test/jobs/1
+    https://jobs.ashbyhq.com/gamma/1#apply https://jobs.ashbyhq.com/gamma/1`;
+  const parsed = parseJobLinks(pasted);
+  assert.deepEqual(parsed.links, [
+    "https://job-boards.greenhouse.io/acme/jobs/123",
+    "https://jobs.lever.co/beta-labs/abc-def",
+    "https://www.careers.example.test/jobs/9",
+    "https://jobs.ashbyhq.com/gamma/1"
+  ]);
+  assert.equal(parsed.duplicates, 2, "repeats and #fragments count once");
+  assert.ok(parsed.invalid.includes("example.test/jobs/1"), "a bare host/path is flagged, not guessed");
+  assert.equal(parsed.links.some((l) => /^javascript:|^ftp:/i.test(l)), false, "only http(s) links");
+  const many = parseJobLinks(Array.from({ length: MAX_PASTED_LINKS + 5 }, (_, i) => `https://jobs.lever.co/acme/${i}`).join("\n"));
+  assert.equal(many.links.length, MAX_PASTED_LINKS);
+  assert.equal(many.overLimit, 5);
+
+  // Names come from the link itself, never a placeholder company.
+  assert.equal(labelFromJobUrl("https://job-boards.greenhouse.io/acme/jobs/123"), "Acme");
+  assert.equal(labelFromJobUrl("https://jobs.lever.co/beta-labs/abc"), "Beta Labs");
+  assert.equal(labelFromJobUrl("https://acme.wd5.myworkdayjobs.com/en-US/External/job/1"), "Acme");
+  assert.equal(labelFromJobUrl("https://careers-acme.icims.com/jobs/1/job"), "Acme");
+  assert.equal(labelFromJobUrl("https://www.careers.example.test/jobs/9"), "careers.example.test");
+  assert.equal(labelFromJobUrl("not a url"), "");
+
+  // A queued link has the placeholder title "Job posting": it must never match another job by name.
+  const applied = [{ id: "a1", company: "Acme", role: "Job posting", status: "Applied", pipelineStage: "submitted", url: "https://jobs.lever.co/acme/1", updatedAt: new Date().toISOString(), submittedAt: new Date().toISOString() }];
+  assert.equal(findSubmittedApplication(applied, { url: "https://jobs.lever.co/acme/2", company: "Acme", title: "Job posting" }), null);
+  assert.ok(findSubmittedApplication(applied, { url: "https://jobs.lever.co/acme/1" }), "the same link is still caught");
+
+  // The launch path refuses an already-applied link and a LinkedIn non-job link without opening a tab.
+  const sw = await loadServiceWorkerRuntime({
+    syntheticBank: makeSyntheticEvidenceBank(),
+    initialStorage: { [STORAGE_KEYS.APPLICATIONS]: applied }
+  });
+  try {
+    const hub = { url: "https://ext.test/hub/index.html" };
+    const tabsBefore = sw.openTabs.size;
+    const dup = await sw.sendMessage({ type: "LAUNCH_TAB_AND_AUTO_APPLY", payload: { url: "https://jobs.lever.co/acme/1?lever-source=x", options: {} } }, hub);
+    assert.equal(dup.ok, false, `already-applied link refused: ${JSON.stringify(dup).slice(0, 300)}`);
+    assert.equal(dup.alreadyApplied, true);
+    const li = await sw.sendMessage({ type: "LAUNCH_TAB_AND_AUTO_APPLY", payload: { url: "https://www.linkedin.com/jobs/search/?keywords=x", options: {} } }, hub);
+    assert.equal(li.ok, false, `LinkedIn search refused: ${JSON.stringify(li).slice(0, 300)}`);
+    assert.equal(sw.openTabs.size, tabsBefore);
+    // A real LinkedIn posting link (title slug + id) is still accepted; only lists are refused.
+    const swSrcLi = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+    const fnSrc = swSrcLi.slice(swSrcLi.indexOf("function isLinkedInCompanyOrNonJobUrl"), swSrcLi.indexOf("function resolveSafeLaunchJobUrl"));
+    const isNonJob = new Function(`${fnSrc}; return isLinkedInCompanyOrNonJobUrl;`)();
+    for (const u of ["https://www.linkedin.com/jobs/view/staff-ai-engineer-at-acme-4000000001", "https://www.linkedin.com/jobs/view/4000000001/", "https://www.linkedin.com/jobs/search/?currentJobId=55"]) assert.equal(isNonJob(u), false, u);
+    for (const u of ["https://www.linkedin.com/jobs/search/?keywords=x", "https://www.linkedin.com/jobs/", "https://www.linkedin.com/jobs/collections/recommended/", "https://www.linkedin.com/company/acme/"]) assert.equal(isNonJob(u), true, u);
+  } finally {
+    sw.restore();
+  }
+
+  // No placeholder company, role, location or match score is written for a pasted link.
+  const swSrc = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  const launchCase = swSrc.slice(swSrc.indexOf('case "LAUNCH_TAB_AND_AUTO_APPLY"'), swSrc.indexOf("const queueId = queuedApp?.id"));
+  assert.equal(/Target Company|AI \/ Software Engineer|"United States"/.test(launchCase), false);
+  assert.equal(/\|\| 94\b/.test(swSrc), false, "no invented match score");
+  const storageSrc = fs.readFileSync(path.join(ROOT, "extension/shared/storage.js"), "utf8");
+  assert.equal(/Software \/ AI Engineer|location: appEntry\.location \|\| "United States"/.test(storageSrc), false, "no invented role or location for new tracker entries");
+});

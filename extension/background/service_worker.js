@@ -52,6 +52,7 @@ import {
   formatCompanyResumeFileName
 } from "../shared/pdf_generator.js";
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
+import { labelFromJobUrl } from "../shared/job_links.js";
 import { createRunLedger, jobKeyFromUrl } from "../shared/run_ledger.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
@@ -201,7 +202,9 @@ function isLinkedInCompanyOrNonJobUrl(rawUrl = "") {
   if (/linkedin\.com\/(company|school|in|showcase|feed|pulse|groups|events|learning)\b/i.test(u)) {
     return true;
   }
-  if (/^https?:\/\/(www\.)?linkedin\.com\/jobs\/?(\?.*)?$/i.test(u) && !/currentJobId=\d+/i.test(u)) {
+  // LinkedIn job search, collections and the jobs home are lists, not postings. A posting is
+  // /jobs/view/<id or title-slug-id>, or a list with a selected job (currentJobId).
+  if (/^https?:\/\/([a-z]+\.)?linkedin\.com\/jobs(\/|\?|$)/i.test(u) && !/\/jobs\/view\/[^/?#]+/i.test(u) && !/currentJobId=\d+/i.test(u)) {
     return true;
   }
   return false;
@@ -1945,9 +1948,10 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
   }, 12000);
 
   const syncInFlightApplication = async (appPatch = {}, progressPatch = null) => {
-    const comp = appPatch.company || activeJobMeta.company || options.jobMeta?.company || "Target Company";
-    const role = appPatch.role || activeJobMeta.title || options.jobMeta?.title || "AI / Software Engineer";
-    const loc = appPatch.location || activeJobMeta.location || options.jobMeta?.location || "United States";
+    const linkUrl = appPatch.url || activeJobMeta.url || options.jobMeta?.url || "";
+    const comp = appPatch.company || activeJobMeta.company || options.jobMeta?.company || labelFromJobUrl(linkUrl) || "Job posting";
+    const role = appPatch.role || activeJobMeta.title || options.jobMeta?.title || "Job posting";
+    const loc = appPatch.location || activeJobMeta.location || options.jobMeta?.location || "";
     const ats = appPatch.ats || activeJobMeta.ats || options.jobMeta?.ats || "Career Portal";
     const url = appPatch.url || activeJobMeta.url || options.jobMeta?.url || "";
     const resumeFile =
@@ -1970,7 +1974,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       currentTabUrl: liveTab?.url || url,
       workerTabId: isSubmittedState && silentBackground ? null : liveTab?.id || tabId || null,
       workerWindowId: isSubmittedState && silentBackground ? null : liveTab?.windowId || null,
-      matchScore: appPatch.matchScore || activeJobMeta.matchScore || options.jobMeta?.matchScore || 94,
+      matchScore: appPatch.matchScore ?? activeJobMeta.matchScore ?? options.jobMeta?.matchScore ?? null,
       resumeUsed: resumeFile,
       tailoredResumeId: tailoredResume?.id || null,
       coverLetterId: tailoredCoverLetter?.id || null,
@@ -4128,9 +4132,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const queuedApp = await upsertApplication({
           ...(payload.applicationId ? { id: payload.applicationId } : {}),
           ...(allowReapply ? { allowReapply: true } : {}),
-          company: jbMeta.company || "Target Company",
-          role: jbMeta.title || "AI / Software Engineer",
-          location: jbMeta.location || "United States",
+          // Until the page is read, show only what the link says (no placeholder company or role).
+          company: jbMeta.company || labelFromJobUrl(jobUrl) || "Job posting",
+          role: jbMeta.title || "Job posting",
+          location: jbMeta.location || "",
           ats: jbMeta.ats || "Career Portal",
           url: jobUrl,
           status: "In Flight",
@@ -4397,12 +4402,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           null;
 
         const jobMeta = {
-          company: app?.company || "Target Company",
-          title: app?.role || "AI / Software Engineer",
-          location: app?.location || "United States",
+          company: app?.company || labelFromJobUrl(app?.url || tabUrl) || "Job posting",
+          title: app?.role || "Job posting",
+          location: app?.location || "",
           ats: app?.ats || "Career Portal",
           url: app?.url || tabUrl,
-          matchScore: app?.matchScore || 94
+          matchScore: app?.matchScore ?? null
         };
         // "Submit Now" is an explicit click; otherwise submit only if this run was allowed to.
         // Only a run whose submit gate allowed it records autoSubmitArmed: true. Records without

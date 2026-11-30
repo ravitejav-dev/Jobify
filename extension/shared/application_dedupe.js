@@ -21,8 +21,8 @@ export const SAME_ROLE_WINDOW_DAYS = 90;
 
 // Defaults the code fills in when a job's company or title is unknown. They say
 // nothing about the job, so they must never make two jobs look identical.
-const PLACEHOLDER_COMPANIES = new Set(["", "target company", "company", "unknown company", "career portal"]);
-const PLACEHOLDER_ROLES = new Set(["", "ai software engineer", "software ai engineer", "engineer"]);
+const PLACEHOLDER_COMPANIES = new Set(["", "target company", "company", "unknown company", "career portal", "job posting"]);
+const PLACEHOLDER_ROLES = new Set(["", "ai software engineer", "software ai engineer", "engineer", "job posting"]);
 
 // Query parameters that only record where a click came from.
 const TRACKING_PARAM_RE =
