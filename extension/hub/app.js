@@ -1,5 +1,5 @@
 import { icon } from "/shared/ui/icons.js";
-import { findTrackedApplication, isJobExcluded } from "/shared/jobs/applied_match.js";
+import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "/shared/jobs/applied_match.js";
 import { isAggregatorJob } from "/shared/jobs/registry.js";
 import { buildNetworkCopilotPathways } from "/shared/job_feeds.js";
 import AGENCIES, { AGENCY_CHECKED_AT } from "/shared/jobs/agency_status.js";
@@ -104,6 +104,7 @@ const state = {
   customSources: userLists.customSources || [],
   newJobIds: new Set(),
   launching: new Map(),
+  sessionAppliedIds: new Set(),
   selectedId: null,
   mobileDetailOpen: false,
   detailTab: "overview",
@@ -198,9 +199,17 @@ function rankWithStats(filters = {}, limit = 25000) {
 
   let hiddenAppliedCount = 0;
   const filtered = base.filter((job) => {
+    const isSessionActive = state.sessionAppliedIds.has(job.id) || state.launching.has(job.id);
     if (job.exclusion.excluded) {
-      hiddenAppliedCount += 1;
-      if (filters.hideApplied !== false) return false;
+      if (job.exclusion.reason === "in_progress") {
+        if (filters.excludeInProgress) return false;
+        // Keep in-flight applications visible right in the feed so users can watch live progress.
+      } else if (isSessionActive && filters.excludeInProgress !== true) {
+        // Keep jobs launched in this session visible with their green Applied / In flight state.
+      } else {
+        hiddenAppliedCount += 1;
+        if (filters.hideApplied !== false) return false;
+      }
     }
     if (filters.hideBlocked && job.match.blockers.length > 0) return false;
     if (filters.onlySaved && !state.savedJobs.includes(job.id)) return false;
@@ -249,9 +258,25 @@ function ring(score, size = 42) {
 function badge(text, tone = "neutral", title = "") {
   return `<span class="badge ${tone}"${title ? ` title="${esc(title)}"` : ""}>${esc(text)}</span>`;
 }
+function appLiveActivity(app) {
+  if (!app) return { stepLabel: "", detail: "", stage: "", isLive: false };
+  const run = state.run;
+  const appCanon = app.url ? canonicalJobUrl(app.url) : "";
+  const runCanon = run?.url ? canonicalJobUrl(run.url) : "";
+  const isLive = Boolean(
+    run?.running &&
+    ((run.applicationId && run.applicationId === app.id) || (appCanon && runCanon && appCanon === runCanon))
+  );
+  return {
+    isLive,
+    stage: (isLive && run?.stage) || app.pipelineStage || "",
+    stepLabel: (isLive && run?.stepLabel) || app.stepLabel || "",
+    detail: (isLive && run?.detail) || app.detail || ""
+  };
+}
 function pill(status) {
-  const tone = { "Needs You": "warn", "In Flight": "info", Submitted: "ok", Failed: "danger", Skipped: "neutral", Saved: "neutral" }[status];
-  return `<span class="pill ${tone}"><i></i>${esc(status)}</span>`;
+  const tone = { "Needs You": "warn", "In Flight": "ok", Submitted: "ok", Failed: "danger", Skipped: "neutral", Saved: "neutral" }[status];
+  return `<span class="pill ${tone}">${status === "In Flight" ? '<i class="spin-dot"></i>' : "<i></i>"}${esc(status)}</span>`;
 }
 function sponsorshipBadge(job) {
   if (job.sponsorship.status === "unknown") return "";
@@ -340,7 +365,10 @@ function applyButton(job, tracked, excl, blocker, autoNow) {
   const status = tracked ? statusOf(tracked) : "";
   const label = `${esc(job.title)} at ${esc(job.company)}`;
   if (status === "Submitted" || excl.reason === "applied") return `<span class="btn small state-btn ok" aria-label="Applied to ${label}">${icon("check", 14)}Applied</span>`;
-  if (status === "In Flight" || launchPending(job, tracked)) return `<span class="btn small state-btn info" aria-label="${label} is in flight"><i class="spin-dot" aria-hidden="true"></i>In flight</span>`;
+  if (status === "In Flight" || launchPending(job, tracked)) {
+    const stepText = appLiveActivity(tracked).stepLabel || "Preparing application...";
+    return `<span class="btn small state-btn ok in-flight-btn" aria-label="${label} is in flight" title="${esc(stepText)}"><i class="spin-dot" aria-hidden="true"></i>In flight</span>`;
+  }
   if (status === "Needs You") return `<a class="btn small state-btn warn" href="#/review/${encodeURIComponent(job.id)}" title="${esc(holdLabel(tracked) || "Waiting on you before final submit")}">${icon("alert", 14)}Needs you</a>`;
   if (isAggregatorJob(job)) return `<a class="btn small" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer" title="Listed on ${esc(job.ats || job.source)}: apply on the posting itself">Open posting</a>`;
   const retry = status === "Failed";
@@ -351,18 +379,26 @@ function applyButton(job, tracked, excl, blocker, autoNow) {
 function jobCard(job) {
   const saved = state.savedJobs.includes(job.id);
   const tracked = appFor(job);
+  const status = tracked ? statusOf(tracked) : launchPending(job, tracked) ? "In Flight" : "";
+  const activity = appLiveActivity(tracked);
   const isNew = state.newJobIds.has(job.id);
   const excl = job.exclusion || isJobExcluded(job, exclusionCtx());
   const blocker = job.match?.blockers?.[0];
   const skills = [...(job.match?.matched || []), ...(job.match?.gaps || [])].slice(0, 5);
   const where = String(job.location || "").split(/[•;|]/)[0].trim();
   const autoNow = canAutoSubmitNow();
-  return `<article class="jcard" style="--h:${hue(job.company)}" data-job="${esc(job.id)}">
+  const cardStateClass = status === "In Flight" ? " in-flight-card" : (status === "Submitted" || excl.reason === "applied") ? " applied-card" : "";
+  const statusLine = status === "In Flight"
+    ? `${sponsorshipBadge(job)}${pill("In Flight")}<span class="live-step-inline">${esc(activity.stepLabel || "Starting application...")}</span>`
+    : excl.reason === "applied" || status === "Submitted"
+    ? `${sponsorshipBadge(job)}${pill("Submitted")}${activity.stepLabel ? `<span class="live-step-inline">${esc(activity.stepLabel)}</span>` : ""}`
+    : `${sponsorshipBadge(job)}${excl.excluded && excl.reason !== "in_progress" ? badge(excl.reason === "skipped" ? "Skipped" : "Hidden", "warn") : status ? pill(status) : ""}${job.staleSince ? badge("Stale", "warn") : ""}`;
+  return `<article class="jcard${cardStateClass}" style="--h:${hue(job.company)}" data-job="${esc(job.id)}">
     <div class="jcard-body">
       <div class="jcard-top"><div class="jcard-meta"><span class="where">${esc(where)}</span><span class="when">${job.workMode !== "Unknown" ? `<em class="mode">${esc(job.workMode)}</em>` : ""}${isNew ? '<em class="mode new">New</em>' : ""}${esc(job.postedAt.label.replace(/^Posted /, ""))}</span></div>${ring(job.matchScore, 58)}</div>
       <h3><button class="jtitle" data-open="${esc(job.id)}">${esc(job.title)}</button></h3>
       <div class="skill-row">${skills.map((skill) => `<span class="skill">${esc(skill)}</span>`).join("")}${job.compensation ? `<span class="skill pay">${esc(job.compensation.text)}</span>` : ""}</div>
-      ${blocker ? `<p class="jblock">${icon("alert", 13)}${esc(blocker)}</p>` : `<p class="jstatus">${sponsorshipBadge(job)}${excl.excluded ? badge(excl.reason === "applied" ? "Already applied" : excl.reason === "skipped" ? "Skipped" : "Hidden", "warn") : tracked ? pill(statusOf(tracked)) : ""}${job.staleSince ? badge("Stale", "warn") : ""}</p>`}
+      ${blocker ? `<p class="jblock">${icon("alert", 13)}${esc(blocker)}</p>` : `<p class="jstatus">${statusLine}</p>`}
       <div class="jcard-tools"><button data-save="${esc(job.id)}" aria-pressed="${saved}">${icon("bookmark", 14)}${saved ? "Saved" : "Save"}</button><button data-open="${esc(job.id)}">${icon("review", 14)}Details</button>${excl.reason === "applied" ? "" : `<button data-mark-applied="${esc(job.id)}">${icon("check", 14)}Applied</button>`}</div>
     </div>
     <div class="jcard-foot">${avatar(job.company, "sm")}<strong>${esc(job.company)}</strong><span class="spacer"></span><a class="icon-btn small open-post" href="${esc(job.url)}" target="_blank" rel="noreferrer" aria-label="Open the original ${esc(job.company)} posting" title="Open original posting">${icon("external", 15)}</a><button class="btn small ghosted" data-hide-job="${esc(job.id)}">Pass</button>${applyButton(job, tracked, excl, blocker, autoNow)}</div>
@@ -483,7 +519,21 @@ function decisionCard(app) {
 function liveRunCard() {
   const run = state.run;
   if (!run?.running) return "";
-  return `<section class="live-run" aria-live="polite"><span class="pulse" aria-hidden="true"></span><div><strong>${esc(run.stepLabel || "Working")}</strong><p>${esc(run.detail || "")}</p></div>${canUse("JOBIFY_WEB_STOP_AUTO_APPLY") ? `<button class="btn small" data-action="stop">${icon("stop", 14)}Stop</button>` : ""}</section>`;
+  const stages = [
+    ["Reading JD", /extract/i],
+    ["Tailoring", /tailor|eligib/i],
+    ["Portal", /apply|auth|otp|link|load/i],
+    ["Filling", /fill|heal|advanc/i],
+    ["Submit", /submit|complet|ready/i]
+  ];
+  const currentStage = String(run.stage || "");
+  let activeIdx = stages.findIndex(([, re]) => re.test(currentStage));
+  if (activeIdx < 0) activeIdx = 0;
+  const headerName = [run.company, run.role].filter(Boolean).join(" — ");
+  const openTabBtn = (run.applicationId || run.url) && canUse("JOBIFY_WEB_OPEN_APP_TAB")
+    ? `<button class="btn small" data-open-app-tab="${esc(run.applicationId || "")}" data-app-url="${esc(run.url || "")}">${icon("external", 13)}Live tab</button>`
+    : "";
+  return `<section class="live-run" aria-live="polite"><span class="pulse ok" aria-hidden="true"></span><div><div class="live-run-top">${headerName ? `<strong>${esc(headerName)}</strong>` : ""}${pill("In Flight")}<span class="live-step-headline">${esc(run.stepLabel || "Working")}</span></div><p>${esc(run.detail || "")}</p><div class="live-stages" aria-label="Application steps">${stages.map(([label], idx) => `<span class="${idx < activeIdx ? "done" : idx === activeIdx ? "active" : ""}">${esc(label)}</span>`).join("")}</div></div><div class="live-run-actions">${openTabBtn}${canUse("JOBIFY_WEB_STOP_AUTO_APPLY") ? `<button class="btn small" data-action="stop">${icon("stop", 14)}Stop</button>` : ""}</div></section>`;
 }
 
 function jobsFilterSubtitle(jobs, hiddenAppliedCount) {
@@ -558,7 +608,7 @@ const views = {
     const { jobs: allJobs, hiddenAppliedCount } = allJobsWithStats();
     const top = rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5);
     const autoNow = canAutoSubmitNow();
-    return `<h1 class="sr-only">Dashboard</h1>${connectNote()}${filterBar()}${feedBanner()}${progressBar()}${liveRunCard()}
+    return `<h1 class="sr-only">Dashboard</h1>${connectNote()}${filterBar()}${feedBanner()}${progressBar()}<div id="live-run-slot">${liveRunCard()}</div>
       <div class="section-head"><h2>Top job matches</h2><div class="head-actions">${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 14)}Add your own</button>` : ""}${pullJobsButton()}<a class="btn" href="#/jobs">${icon("jobs", 14)}Browse jobs</a><button class="btn dark" data-action="bulk-top" ${top.length && state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}</button></div></div>
       <div class="top-row">${top.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : emptyFilters())}</div>
       ${needs.length ? `<div class="section-head"><h2>Needs your decision <span class="count-inline">${needs.length}</span></h2>${needs.length > 3 ? `<a class="link" href="#/tracker" data-tracker-tab="Needs You">See all</a>` : ""}</div><div class="decisions">${needs.slice(0, 3).map(decisionCard).join("")}</div>` : ""}
@@ -568,7 +618,7 @@ const views = {
   },
   jobs() {
     const { jobs, hiddenAppliedCount } = allJobsWithStats();
-    return `<h1 class="sr-only">Browse jobs</h1>${filterBar()}${feedBanner()}${progressBar()}<div id="jobs-dynamic-area">${jobsResultsHtml(jobs, hiddenAppliedCount)}</div>`;
+    return `<h1 class="sr-only">Browse jobs</h1>${filterBar()}${feedBanner()}${progressBar()}<div id="live-run-slot">${liveRunCard()}</div><div id="jobs-dynamic-area">${jobsResultsHtml(jobs, hiddenAppliedCount)}</div>`;
   },
   queue() {
     const flight = apps().filter((app) => statusOf(app) === "In Flight");
@@ -644,9 +694,9 @@ const views = {
     const autoSubmitOff = state.extension?.settings?.autoSubmitEnabled === false;
     const workAuthConfirmed = state.extension?.profile?.workAuthAndEEO?.workAuthConfirmed === true;
     const submitNote = state.connected && (dryRunOn || autoSubmitOff || !workAuthConfirmed)
-      ? `<div class="notice">${icon("shield")}<div>${dryRunOn ? `<strong>Dry run is on.</strong> Jobs are prepared and held in Needs you before final submit. Turn it off in <a href="#/settings">Settings</a> when you want Jobify to submit.` : autoSubmitOff ? `<strong>Auto-submit is off.</strong> Turn it on in <a href="#/settings">Settings</a> to allow verified submissions.` : `<strong>Work authorization is not confirmed.</strong> Confirm it in <a href="#/profile">Profile</a> so sponsorship questions do not hold.`}</div></div>`
+      ? `<div class="notice">${icon("shield")}<div>${dryRunOn ? `<strong>Dry run is on.</strong> Jobs are prepared and held in Needs you before final submit. <button class="link-btn" type="button" data-action="toggle-dry-run">Turn off Dry run &amp; enable Auto-submit</button> or edit in <a href="#/settings">Settings</a>.` : autoSubmitOff ? `<strong>Auto-submit is off.</strong> Turn it on in <a href="#/settings">Settings</a> to allow verified submissions.` : `<strong>Work authorization is not confirmed.</strong> Confirm it in <a href="#/profile">Profile</a> so sponsorship questions do not hold.`}</div></div>`
       : "";
-    const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${apps().filter((app) => statusOf(app) === status).length}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => `<article class="board-card">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${app.holdReason ? badge(holdLabel(app), "warn") : ""}</div></article>`).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
+    const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${apps().filter((app) => statusOf(app) === status).length}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => { const act = appLiveActivity(app); return `<article class="board-card">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${act.stepLabel ? `<small class="reason ${status === "In Flight" ? "live-step-text" : ""}">${esc(act.stepLabel)}</small>` : app.holdReason ? badge(holdLabel(app), "warn") : ""}</div></article>`; }).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
     const headActions = `${canUse("CLEAR_APPLICATIONS") && apps().length ? `<button class="btn small ghosted" data-action="clear-apps">${icon("trash", 14)}Clear all</button>` : ""}${canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small" data-action="open-log-app-modal">${icon("plus", 14)}Log application</button>` : ""}<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">Table</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`;
     return `${pageHead("Tracker", "Every application with its status, the reason and the next step.", headActions)}${connectNote()}${submitNote}${liveRunCard()}${failureInsights()}${state.trackerView === "board" ? `<div class="board">${board}</div>` : applicationsTable()}`;
   },
@@ -966,20 +1016,30 @@ function applicationsTable(limit = 0) {
 
 function applicationRow(app) {
   const status = statusOf(app);
+  const activity = appLiveActivity(app);
   const open = state.expanded.has(app.id);
   const timeline = (app.timeline || []).slice(0, 6);
   const fields = app.fieldResults || [];
   const autoNow = canAutoSubmitNow();
   const canRetry = status !== "Submitted" && status !== "In Flight" && Boolean(app.url) && canUse("JOBIFY_WEB_AUTO_APPLY");
+  const canOpenLive = (status === "In Flight" || status === "Needs You") && Boolean(app.workerTabId || app.url) && canUse("JOBIFY_WEB_OPEN_APP_TAB");
   const stageOptions = APP_STAGES.map((stage) => `<option value="${esc(stage)}" ${app.status === stage ? "selected" : ""}>${esc(stage)}</option>`).join("");
   const actions = [
     ...(app.consentItems || []).slice(0, 1).map((item) => (IN_EXTENSION ? `<button class="btn small" data-consent="${esc(item.key)}" title="${esc(item.label)}">I consent</button>` : "")),
+    canOpenLive ? `<button class="btn small" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}" title="Focus the live application tab">${icon("external", 13)}Live tab</button>` : "",
     canRetry ? `<button class="btn small ${autoNow ? "dark" : ""}" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 13)}${autoNow ? "Auto-apply" : "Re-run"}</button>` : "",
     canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<select class="stage-select" data-app-status="${esc(app.id)}" aria-label="Stage for ${esc(app.role || "application")} at ${esc(app.company || "")}">${stageOptions}</select>` : "",
     app.url ? `<a class="icon-btn small" href="${esc(app.url)}" target="_blank" rel="noreferrer" aria-label="Open ${esc(app.company || "")} posting">${icon("external", 15)}</a>` : "",
     canUse("JOBIFY_WEB_DELETE_APPLICATION") ? `<button class="icon-btn small" data-del-app="${esc(app.id)}" aria-label="Delete ${esc(app.role || "application")}">${icon("trash", 15)}</button>` : ""
   ].join("");
-  return `<div class="tr ${open ? "open" : ""}"><button class="cell company" data-expand="${esc(app.id)}" aria-expanded="${open}">${avatar(app.company, "sm")}<span><strong>${esc(app.company || "Company")}</strong><small>${esc(app.role || "")}</small></span></button><span class="cell resume">${app.resumeUsed ? `${icon("resume", 14)}<span>${esc(app.resumeUsed)}</span>` : "<small>—</small>"}</span><span class="cell status">${pill(status)}${app.holdReason ? `<small class="reason">${esc(holdLabel(app))}</small>` : ""}</span><span class="cell when">${esc(ago(app.updatedAt || app.createdAt))}</span><span class="cell acts">${actions}</span>
+  const statusReasonHtml = status === "In Flight"
+    ? `<small class="reason live-step-text">${esc(activity.stepLabel || "Starting application...")}</small>${activity.detail && activity.detail !== activity.stepLabel ? `<small class="reason live-detail-text">${esc(activity.detail)}</small>` : ""}`
+    : app.holdReason
+    ? `<small class="reason">${esc(holdLabel(app))}${activity.stepLabel && activity.stepLabel !== holdLabel(app) ? ` · ${esc(activity.stepLabel)}` : ""}</small>`
+    : (activity.stepLabel || app.detail)
+    ? `<small class="reason live-detail-text">${esc(activity.stepLabel || app.detail)}</small>`
+    : "";
+  return `<div class="tr ${open ? "open" : ""}${status === "In Flight" ? " in-flight-row" : ""}"><button class="cell company" data-expand="${esc(app.id)}" aria-expanded="${open}">${avatar(app.company, "sm")}<span><strong>${esc(app.company || "Company")}</strong><small>${esc(app.role || "")}</small></span></button><span class="cell resume">${app.resumeUsed ? `${icon("resume", 14)}<span>${esc(app.resumeUsed)}</span>` : "<small>—</small>"}</span><span class="cell status">${pill(status)}${statusReasonHtml}</span><span class="cell when">${esc(ago(app.updatedAt || app.createdAt))}</span><span class="cell acts">${actions}</span>
     ${open ? `<div class="tr-expand"><p>${esc(app.detail || "No details recorded.")}</p><div class="two-col"><div><h3>Timeline</h3>${timeline.length ? `<ol class="timeline">${timeline.map((item) => `<li><time>${esc(when(item.date))}</time>${esc(item.event)}</li>`).join("")}</ol>` : "<p class='caption'>No events yet.</p>"}</div><div><h3>Fields</h3>${fields.length ? `<p class="caption">${fields.filter((f) => f.status === "filled").length} filled · ${fields.filter((f) => f.status === "unresolved").length} need you</p>${fields.filter((f) => f.status === "unresolved").slice(0, 5).map((f) => `<div class="kv"><span>${esc(f.label)}</span><small>${esc(f.reason)}</small></div>`).join("")}` : "<p class='caption'>No field results recorded.</p>"}${(app.fieldsReceipt || []).length ? `<h3>Receipt</h3>${app.fieldsReceipt.slice(0, 6).map((f) => `<div class="kv"><span>${esc(f.label)}</span><strong>${esc(f.value)}</strong></div>`).join("")}` : ""}</div></div><div class="detail-actions"><a class="btn small" href="#/review/${encodeURIComponent(app.id)}">Open review</a></div></div>` : ""}</div>`;
 }
 
@@ -987,11 +1047,11 @@ function renderChrome() {
   const needs = apps().filter((app) => statusOf(app) === "Needs You").length;
   const dryRunOn = state.extension?.settings?.tailoringDryRun !== false;
   const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-  const dry = state.extension?.settings ? `<a class="badge ${dryRunOn ? "ok" : "warn"}" href="#/settings">${dryRunOn ? "Dry run on" : "Dry run off"}</a>` : "";
+  const dry = state.extension?.settings ? `<button type="button" class="badge ${dryRunOn ? "ok" : "warn"} dry-toggle-btn" data-action="toggle-dry-run" title="${dryRunOn ? "Dry run is ON (holds before submit) — click to turn OFF" : "Auto-submit is ON — click to turn Dry run ON"}">${dryRunOn ? "Dry run on" : "Dry run off"}</button>` : "";
   $("#sidebar").innerHTML = "";
   $("#topbar").innerHTML = `<a class="brand" href="#/today"><span class="brand-mark">${icon("logo", 16)}</span><span>Jobify</span></a>
     <nav class="topnav" aria-label="Main">${NAV.map(([id, label]) => `<a href="#/${id}" ${state.route === id ? 'aria-current="page"' : ""}>${label}${id === "tracker" && needs ? `<b class="count">${needs}</b>` : ""}</a>`).join("")}</nav>
-    <span class="top-right">${state.run?.running ? `<span class="badge info"><i class="pulse"></i>Running</span>` : ""}${dry}<button class="icon-btn" data-action="palette" aria-label="Search, shortcut Command K">${icon("search", 16)}</button>${UTIL.map(([id, label, name]) => `<a class="icon-btn" href="#/${id}" aria-label="${label}" ${state.route === id ? 'aria-current="page"' : ""}>${icon(name, 16)}</a>`).join("")}<span class="connection ${state.connected ? "on" : ""}" title="${state.connected ? "Extension connected" : "Extension offline"}"><i></i><span class="sr-only">${state.connected ? "Extension connected" : "Extension offline"}</span></span><button class="icon-btn" data-action="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon", 16)}</button></span>`;
+    <span class="top-right">${state.run?.running ? `<span class="badge ok"><i class="spin-dot"></i>In flight</span>` : ""}${dry}<button class="icon-btn" data-action="palette" aria-label="Search, shortcut Command K">${icon("search", 16)}</button>${UTIL.map(([id, label, name]) => `<a class="icon-btn" href="#/${id}" aria-label="${label}" ${state.route === id ? 'aria-current="page"' : ""}>${icon(name, 16)}</a>`).join("")}<span class="connection ${state.connected ? "on" : ""}" title="${state.connected ? "Extension connected" : "Extension offline"}"><i></i><span class="sr-only">${state.connected ? "Extension connected" : "Extension offline"}</span></span><button class="icon-btn" data-action="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon", 16)}</button></span>`;
 }
 
 let autoMoreObserver = null;
@@ -1384,13 +1444,57 @@ function bulkPreview(ids = [...state.checked]) {
 async function prepareJobs(ids) {
   const autoSubmit = canAutoSubmitNow();
   let queued = 0;
+  const jobsToRun = [];
   for (const id of ids) {
     const job = scoredJob(findJob(id));
     if (!job || job.match.blockers.length || isAggregatorJob(job)) continue;
-    const response = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url: job.url, options: { tailorResume: true, autoSubmit, jobMeta: { company: job.company, title: job.title, location: job.location, ats: job.ats, url: job.url, description: job.description, matchScore: job.matchScore ?? null } } }, 8000);
-    if (!response?.ok) throw new Error(response?.error || "The extension could not start this job.");
-    state.launching.set(job.id, Date.now());
-    queued++;
+    state.launching.set(id, Date.now());
+    state.sessionAppliedIds.add(id);
+    jobsToRun.push(job);
+  }
+  if (jobsToRun.length) {
+    if ($("#jobs-dynamic-area")) updateJobsPartial();
+    else render({ preserveFocus: true });
+  }
+  try {
+    for (const job of jobsToRun) {
+      let description = job.description || "";
+      if (description.trim().length < 140 && job.descriptionStatus !== "full") {
+        const detailed = await loadJobDetail(job).catch(() => null);
+        if (detailed?.description) {
+          description = detailed.description;
+          if (state.feed?.jobs) state.feed.jobs = state.feed.jobs.map((item) => (item.id === job.id ? detailed : item));
+        }
+      }
+      const response = await extensionRequest(
+        "JOBIFY_WEB_AUTO_APPLY",
+        {
+          url: job.url,
+          options: {
+            tailorResume: true,
+            autoSubmit,
+            jobMeta: {
+              company: job.company,
+              title: job.title,
+              location: job.location,
+              ats: job.ats,
+              url: job.url,
+              description,
+              matchScore: job.matchScore ?? null
+            }
+          }
+        },
+        8000
+      );
+      if (!response?.ok) throw new Error(response?.error || "The extension could not start this job.");
+      queued++;
+    }
+  } catch (err) {
+    for (const job of jobsToRun.slice(queued)) {
+      state.launching.delete(job.id);
+    }
+    render({ preserveFocus: true });
+    throw err;
   }
   toast(`${plural(queued, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}. Track progress in Tracker.`);
   state.checked.clear();
@@ -1568,6 +1672,13 @@ document.addEventListener("click", async (event) => {
     }
     if (d.skipApp) await updateApp(d.skipApp, { status: "Skipped", pipelineStage: "skipped", stepLabel: "Skipped by you" }, "Skipped");
     if (d.prepare) await prepareJobs([d.prepare]);
+    if (d.openAppTab !== undefined) {
+      const res = await extensionRequest("JOBIFY_WEB_OPEN_APP_TAB", {
+        applicationId: d.openAppTab || undefined,
+        url: d.appUrl || undefined
+      });
+      if (!res?.ok) toast(res?.error || "Could not focus the live application tab.");
+    }
     if (d.retryApp) await retryApplication(d.retryApp);
     if (d.forgetPortal) {
       const res = await extensionRequest("FORGET_PORTAL_ACCOUNT", { host: d.forgetPortal });
@@ -1613,7 +1724,17 @@ document.addEventListener("click", async (event) => {
     if (action === "palette") openPalette();
     if (action === "menu") document.body.classList.toggle("nav-open");
     if (action === "bulk") bulkPreview();
-    if (action === "bulk-top") await prepareJobs(rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5).map((job) => job.id));
+    if (action === "bulk-top") await prepareJobs(rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, excludeInProgress: true, sortBy: "match" }, 400).jobs.slice(0, 5).map((job) => job.id));
+    if (action === "toggle-dry-run") {
+      const cur = state.extension?.settings || {};
+      const nextDryRun = cur.tailoringDryRun === false;
+      const resp = await extensionRequest("JOBIFY_WEB_UPDATE_SETTINGS", {
+        settings: { ...cur, tailoringDryRun: nextDryRun, autoSubmitEnabled: true }
+      });
+      if (!resp?.ok) throw new Error(resp?.error || "Settings could not be saved.");
+      toast(nextDryRun ? "Dry run ON — applications will hold before final submit" : "Auto-submit ON — verified applications will submit automatically");
+      await syncExtension();
+    }
     if (action === "clear-apps") openClearAppsModal();
     if (action === "confirm-clear-apps") {
       const result = await extensionRequest("CLEAR_APPLICATIONS");
@@ -2114,7 +2235,17 @@ $("#modal").addEventListener("close", () => { state.mobileDetailOpen = false; })
 addEventListener("hashchange", () => { render(); $("#main").focus({ preventScroll: true }); scrollTo(0, 0); });
 onExtensionEvent((type, payload) => {
   if (type === "JOBIFY_EXT_READY") syncExtension();
-  if (type === "JOBIFY_EXT_PROGRESS") { state.run = payload; render({ preserveFocus: true }); }
+  if (type === "JOBIFY_EXT_PROGRESS") {
+    state.run = payload;
+    const slot = $("#live-run-slot");
+    if (slot && (state.route === "jobs" || state.route === "today")) {
+      slot.innerHTML = liveRunCard();
+      updateJobsPartial();
+      renderChrome();
+    } else {
+      render({ preserveFocus: true });
+    }
+  }
   if (type === "JOBIFY_EXT_FEED_UPDATED" && payload?.jobs?.length) {
     const prevIds = new Set(state.feed?.partial ? [] : (state.feed?.jobs || []).map((j) => j.id));
     const isNewer = !state.feed?.fetchedAt || new Date(payload.fetchedAt || 0) >= new Date(state.feed.fetchedAt || 0);
@@ -2133,7 +2264,12 @@ onExtensionEvent((type, payload) => {
     if (payload.tailoredResumes) state.extension.tailoredResumes = payload.tailoredResumes;
     if (payload.profile) state.extension.profile = payload.profile;
     if (payload.settings) state.extension.settings = payload.settings;
-    render({ preserveFocus: true });
+    if ((state.route === "jobs" || state.route === "today") && $("#jobs-dynamic-area")) {
+      renderChrome();
+      updateJobsPartial();
+    } else {
+      render({ preserveFocus: true });
+    }
   }
 });
 
