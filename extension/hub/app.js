@@ -80,6 +80,7 @@ const HOLD_TEXT = {
   work_authorization_unconfirmed: "Confirm work authorization"
 };
 
+const PAGE_SIZE = 120;
 const userLists = await readUserLists();
 
 const state = {
@@ -125,7 +126,7 @@ const state = {
   expanded: new Set(),
   detailLoading: false,
   detailError: "",
-  visible: 40,
+  visible: PAGE_SIZE,
   scores: new Map()
 };
 
@@ -187,7 +188,7 @@ function extraFilters(job, f = {}) {
   return true;
 }
 
-function rankWithStats(filters = {}, limit = 5000) {
+function rankWithStats(filters = {}, limit = 25000) {
   const base = queryJobs(state.feed, { ...filters, query: "", limit, skipScoring: true }, profile() || {}, evidenceStub()).filter((job) => extraFilters(job, filters)).map((job) => {
     const match = state.scores.get(job.id);
     const merged = match ? { ...job, match: { ...match, blockers: [...new Set([...job.match.blockers, ...(match.blockers || [])])] }, matchScore: match.score } : job;
@@ -228,7 +229,7 @@ function rankWithStats(filters = {}, limit = 5000) {
 
 const allJobsWithStats = () => rankWithStats(state.filters);
 const findJob = (id) => state.feed?.jobs.find((job) => job.id === id);
-const scoredJob = (job) => (job ? rankWithStats({ hideApplied: false }, 5000).jobs.find((item) => item.id === job.id) || { ...job, match: { score: null, matched: [], gaps: [], blockers: [] } } : null);
+const scoredJob = (job) => (job ? rankWithStats({ hideApplied: false }, 25000).jobs.find((item) => item.id === job.id) || { ...job, match: { score: null, matched: [], gaps: [], blockers: [] } } : null);
 const appFor = (job) => findTrackedApplication(job, apps());
 
 function hue(text = "") {
@@ -497,11 +498,26 @@ function pullJobsButton(extraClass = "") {
   return `<button class="btn small ${extraClass}" data-action="refresh" ${state.loading ? "disabled aria-busy=\"true\"" : ""}>${icon("refresh", 14)}${state.loading ? "Pulling live jobs..." : "Pull live jobs"}</button>`;
 }
 
+function hasActiveUserFilters(f = state.filters) {
+  const changed = (key) => (Array.isArray(DEFAULT_FILTERS[key]) ? (f[key] || []).length > 0 : String(f[key]) !== String(DEFAULT_FILTERS[key]));
+  return ["maxHoursAgo", "workMode", "sponsorship", "platform", "experienceRange", "degreeLevel", "exclude", "locations", "companies", "roles", "query"].some(changed)
+    || Boolean(f.hideBlocked || f.onlySaved || f.onlyNew);
+}
+
 function jobsResultsHtml(jobs, hiddenAppliedCount) {
   const visible = jobs.slice(0, state.visible);
-  return `<div class="result-head"><p class="result-count">${plural(jobs.length, "job")}${hiddenAppliedCount ? ` · ${hiddenAppliedCount} applied or hidden not shown` : ""} · ${state.filters.sortBy === "match" ? "best match first" : "newest first"}</p>${pullJobsButton("primary")}</div>
+  const totalLoaded = (state.feed?.jobs || []).length;
+  const filteredOutCount = Math.max(0, totalLoaded - jobs.length - hiddenAppliedCount);
+  const showFilteredReset = hasActiveUserFilters() && filteredOutCount > 0;
+  const filteredNote = showFilteredReset
+    ? ` of ${totalLoaded.toLocaleString()} live · ${filteredOutCount.toLocaleString()} filtered out`
+    : "";
+  const resetBtn = showFilteredReset
+    ? `<button class="btn small" data-action="clear-filters">Show all ${(totalLoaded - hiddenAppliedCount).toLocaleString()} jobs</button>`
+    : "";
+  return `<div class="result-head"><p class="result-count">${plural(jobs.length, "job")}${filteredNote}${hiddenAppliedCount ? ` · ${hiddenAppliedCount} applied or hidden not shown` : ""} · ${state.filters.sortBy === "match" ? "best match first" : "newest first"}</p><div style="display:flex;gap:8px;align-items:center;">${resetBtn}${pullJobsButton("primary")}</div></div>
     <div class="job-grid">${addLinkCard()}${visible.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : "")}</div>
-    ${!jobs.length && !state.loading ? emptyFilters() : ""}${jobs.length > visible.length ? `<p class="more-row"><button class="btn" data-action="more">Show ${Math.min(40, jobs.length - visible.length)} more</button></p>` : ""}`;
+    ${!jobs.length && !state.loading ? emptyFilters() : ""}${jobs.length > visible.length ? `<div class="more-row" style="display:flex;gap:8px;justify-content:center;align-items:center;margin-top:14px;"><button class="btn" data-action="more" data-auto-more>Show ${Math.min(PAGE_SIZE, jobs.length - visible.length)} more (${visible.length.toLocaleString()} of ${jobs.length.toLocaleString()})</button><button class="btn" data-action="show-all">Show all ${jobs.length.toLocaleString()} jobs</button></div>` : ""}`;
 }
 
 function renderDrawer() {
@@ -539,12 +555,15 @@ const views = {
   today() {
     const list = apps();
     const needs = list.filter((app) => statusOf(app) === "Needs You").sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+    const { jobs: allJobs, hiddenAppliedCount } = allJobsWithStats();
     const top = rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5);
     const autoNow = canAutoSubmitNow();
     return `<h1 class="sr-only">Dashboard</h1>${connectNote()}${filterBar()}${feedBanner()}${progressBar()}${liveRunCard()}
       <div class="section-head"><h2>Top job matches</h2><div class="head-actions">${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 14)}Add your own</button>` : ""}${pullJobsButton()}<a class="btn" href="#/jobs">${icon("jobs", 14)}Browse jobs</a><button class="btn dark" data-action="bulk-top" ${top.length && state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}</button></div></div>
       <div class="top-row">${top.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : emptyFilters())}</div>
       ${needs.length ? `<div class="section-head"><h2>Needs your decision <span class="count-inline">${needs.length}</span></h2>${needs.length > 3 ? `<a class="link" href="#/tracker" data-tracker-tab="Needs You">See all</a>` : ""}</div><div class="decisions">${needs.slice(0, 3).map(decisionCard).join("")}</div>` : ""}
+      <div class="section-head"><h2>All live jobs <span class="count-inline" id="today-all-count">${allJobs.length.toLocaleString()}</span></h2><a class="link" href="#/jobs">Open dedicated Jobs view</a></div>
+      <div id="jobs-dynamic-area">${jobsResultsHtml(allJobs, hiddenAppliedCount)}</div>
       <div class="section-head"><h2>All applications</h2><a class="link" href="#/tracker">Open tracker</a></div>${applicationsTable(10)}`;
   },
   jobs() {
@@ -975,6 +994,25 @@ function renderChrome() {
     <span class="top-right">${state.run?.running ? `<span class="badge info"><i class="pulse"></i>Running</span>` : ""}${dry}<button class="icon-btn" data-action="palette" aria-label="Search, shortcut Command K">${icon("search", 16)}</button>${UTIL.map(([id, label, name]) => `<a class="icon-btn" href="#/${id}" aria-label="${label}" ${state.route === id ? 'aria-current="page"' : ""}>${icon(name, 16)}</a>`).join("")}<span class="connection ${state.connected ? "on" : ""}" title="${state.connected ? "Extension connected" : "Extension offline"}"><i></i><span class="sr-only">${state.connected ? "Extension connected" : "Extension offline"}</span></span><button class="icon-btn" data-action="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon", 16)}</button></span>`;
 }
 
+let autoMoreObserver = null;
+function bindAutoMoreObserver() {
+  if (autoMoreObserver) {
+    autoMoreObserver.disconnect();
+    autoMoreObserver = null;
+  }
+  const trigger = $("[data-auto-more]");
+  if (!trigger || typeof IntersectionObserver === "undefined") return;
+  autoMoreObserver = new IntersectionObserver((entries) => {
+    if (!entries.some((entry) => entry.isIntersecting)) return;
+    autoMoreObserver?.disconnect();
+    autoMoreObserver = null;
+    state.visible += PAGE_SIZE;
+    if ($("#jobs-dynamic-area")) updateJobsPartial();
+    else render({ preserveFocus: true });
+  }, { rootMargin: "320px" });
+  autoMoreObserver.observe(trigger);
+}
+
 function updateJobsPartial() {
   const dyn = $("#jobs-dynamic-area");
   if (!dyn) return render({ preserveFocus: true });
@@ -982,7 +1020,17 @@ function updateJobsPartial() {
   const sub = $("#jobs-subtitle");
   if (sub) sub.textContent = jobsFilterSubtitle(jobs, hiddenAppliedCount);
   dyn.innerHTML = jobsResultsHtml(jobs, hiddenAppliedCount);
+  if (state.route === "today") {
+    const topRow = $(".top-row");
+    if (topRow) {
+      const top = rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5);
+      topRow.innerHTML = top.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : emptyFilters());
+    }
+    const allCount = $("#today-all-count");
+    if (allCount) allCount.textContent = jobs.length.toLocaleString();
+  }
   renderDrawer();
+  bindAutoMoreObserver();
 }
 
 function render({ preserveFocus = false } = {}) {
@@ -994,6 +1042,7 @@ function render({ preserveFocus = false } = {}) {
   $("#main").innerHTML = views[state.route](arg ? decodeURIComponent(arg) : undefined);
   document.title = `${TITLES[state.route]} · Jobify`;
   renderDrawer();
+  bindAutoMoreObserver();
   if (active) {
     const element = document.getElementById(active);
     element?.focus();
@@ -1046,8 +1095,9 @@ async function refreshFeed({ queueIfBusy = false, silent = false } = {}) {
       const caption = $(".progress-caption");
       if (caption) caption.textContent = `Checked ${progress.completed} of ${progress.total} live company boards`;
     }, state.customSources, (partial) => {
-      // First load only: show jobs from the boards that have answered so far.
-      if (state.feed?.jobs?.length && !state.feed.partial) return;
+      // Stream partial jobs during initial fill or whenever partial results exceed our current count.
+      const curCount = state.feed?.jobs?.length || 0;
+      if (curCount && !state.feed?.partial && (partial?.jobs?.length || 0) <= curCount) return;
       state.feed = partial;
       render({ preserveFocus: true });
     });
@@ -1087,6 +1137,14 @@ async function syncExtension() {
       state.extension = response?.state || null;
       state.run = response?.autoApplyStatus || state.run;
       await fetchScoresFromExtension();
+      if (!IN_EXTENSION && canUse("JOBIFY_WEB_GET_FEED")) {
+        const extFeedResp = await extensionRequest("JOBIFY_WEB_GET_FEED", { force: false }, 2500).catch(() => null);
+        const extFeed = extFeedResp?.ok ? extFeedResp.feed : null;
+        if (extFeed?.jobs?.length && extFeed.jobs.length > (state.feed?.jobs?.length || 0)) {
+          state.feed = extFeed;
+          await writeCachedFeed(extFeed);
+        }
+      }
       if (IN_EXTENSION) {
         state.autoConfig = (await extensionRequest("GET_AUTO_APPLY_CONFIG").catch(() => null))?.config || state.autoConfig;
         const portals = await extensionRequest("GET_PORTAL_ACCOUNTS").catch((err) => { console.warn("[Jobify] Connected portals unavailable", err); return null; });
@@ -1550,7 +1608,8 @@ document.addEventListener("click", async (event) => {
       const diag = await extensionRequest("GET_DIAGNOSTICS_LOG");
       if (diag?.ok) { state.diagnostics = diag.entries || []; render(); }
     }
-    if (action === "more") { state.visible += 40; render(); }
+    if (action === "more") { state.visible += PAGE_SIZE; if ($("#jobs-dynamic-area")) updateJobsPartial(); else render(); }
+    if (action === "show-all") { state.visible = Math.max((state.feed?.jobs || []).length, 25000); if ($("#jobs-dynamic-area")) updateJobsPartial(); else render(); }
     if (action === "palette") openPalette();
     if (action === "menu") document.body.classList.toggle("nav-open");
     if (action === "bulk") bulkPreview();
@@ -1658,7 +1717,7 @@ document.addEventListener("change", async (event) => {
     } else {
       state.filters[input.name] = input.value;
     }
-    state.visible = 40;
+    state.visible = PAGE_SIZE;
     local.set("filters", state.filters);
     const openChip = input.type === "checkbox" ? input.closest("details")?.dataset.chip : null;
     render();
@@ -1682,7 +1741,7 @@ document.addEventListener("change", async (event) => {
   }
   if (event.target.closest("[data-filters]") && event.target.name !== "query") {
     state.filters[event.target.name] = event.target.value;
-    state.visible = 40;
+    state.visible = PAGE_SIZE;
     local.set("filters", state.filters);
     updateJobsPartial();
   }
@@ -1708,10 +1767,10 @@ document.addEventListener("input", (event) => {
   }
   if (event.target.id === "job-search") {
     state.filters.query = event.target.value;
-    state.visible = 40;
+    state.visible = PAGE_SIZE;
     local.set("filters", state.filters);
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => (state.route === "jobs" ? updateJobsPartial() : render({ preserveFocus: true })), 120);
+    searchTimer = setTimeout(() => (state.route === "jobs" || state.route === "today" ? updateJobsPartial() : render({ preserveFocus: true })), 120);
   }
   if (event.target.id === "tracker-search") {
     state.trackerQuery = event.target.value;
@@ -2065,7 +2124,7 @@ onExtensionEvent((type, payload) => {
       }
       state.feed = payload;
       fetchScoresFromExtension();
-      if (state.route === "jobs") updateJobsPartial();
+      if (state.route === "jobs" || state.route === "today") updateJobsPartial();
       else render({ preserveFocus: true });
     }
   }

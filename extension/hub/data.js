@@ -118,8 +118,14 @@ export async function loadLiveFeed(previous, onProgress, customSources = [], onP
   }
   const existingIds = new Set(JOB_SOURCES.map((s) => s.id));
   const mergedSources = [...JOB_SOURCES, ...extra.filter((s) => !existingIds.has(s.id))];
-  const firstFill = !previous?.jobs?.length || previous.partial === true;
-  return refreshJobFeed({ fetchImpl: sourceFetch, sources: mergedSources, previous, onProgress, onPartial: firstFill ? onPartial : null, concurrency: 12, timeoutMs: 12000 });
+  const prevCount = previous?.jobs?.length || 0;
+  const firstFill = !prevCount || previous.partial === true || (previous.health?.length || 0) < mergedSources.length;
+  const partialHandler = firstFill && onPartial
+    ? (partial) => {
+        if (!prevCount || previous?.partial === true || (partial?.jobs?.length || 0) > prevCount) onPartial(partial);
+      }
+    : null;
+  return refreshJobFeed({ fetchImpl: sourceFetch, sources: mergedSources, previous, onProgress, onPartial: partialHandler, concurrency: 12, timeoutMs: 12000 });
 }
 
 export const loadJobDetail = (job) => hydrateJob(job, { fetchImpl: sourceFetch });
@@ -189,6 +195,11 @@ const RUNTIME_MAP = {
   JOBIFY_WEB_GET_SCORES: async () => {
     const res = await chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 2000 } });
     return { ok: Boolean(res?.ok), scores: (res?.jobs || []).filter((j) => j?.match).map((j) => [j.id, j.match]) };
+  },
+  JOBIFY_WEB_GET_FEED: async (payload = {}) => {
+    if (payload?.force) return chrome.runtime.sendMessage({ type: "REFRESH_JOB_FEED", payload });
+    const feed = (await chrome.storage.local.get(FEED_KEY))[FEED_KEY] || null;
+    return { ok: Boolean(feed && Array.isArray(feed.jobs)), feed };
   },
   JOBIFY_WEB_AUTO_APPLY: (payload) => chrome.runtime.sendMessage({ type: "LAUNCH_TAB_AND_AUTO_APPLY", payload: { active: false, ...payload } }),
   JOBIFY_WEB_UPSERT_APPLICATION: (payload) => chrome.runtime.sendMessage({ type: "UPSERT_APPLICATION", payload }),
