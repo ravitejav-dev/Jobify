@@ -56,9 +56,9 @@ import { labelFromJobUrl } from "../shared/job_links.js";
 import { createRunLedger, jobKeyFromUrl } from "../shared/run_ledger.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
-import { feedSummary } from "../shared/jobs/pipeline.js";
+import { feedSummary, hydrateJob } from "../shared/jobs/pipeline.js";
 import { JOB_SOURCES, isAggregatorJob } from "../shared/jobs/registry.js";
-import { isJobExcluded } from "../shared/jobs/applied_match.js";
+import { canonicalJobUrl, isJobExcluded } from "../shared/jobs/applied_match.js";
 import { PORTAL_ACCOUNTS_KEY, applyPortalEvent, forgetPortal, listPortals } from "../shared/portal_accounts.js";
 import {
   TRUSTED_ATS_HOST_SUFFIXES,
@@ -2053,10 +2053,20 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
     return savedApp;
   };
 
+  const emitWorkflowProgress = (patch = {}, targetTabId = tabId) =>
+    broadcastAutoApplyProgress(targetTabId, {
+      applicationId: options.applicationId || null,
+      company: activeJobMeta.company || options.jobMeta?.company || "",
+      role: activeJobMeta.title || options.jobMeta?.title || "",
+      ats: activeJobMeta.ats || options.jobMeta?.ats || "Career Portal",
+      url: activeJobMeta.url || options.jobMeta?.url || "",
+      ...patch
+    });
+
   const pollAndActivateVerificationLink = async (currentState, screenUrl) => {
     for (let poll = 1; poll <= 10; poll++) {
       if (autoApplyAbortFlag) throw new Error("Stopped by user.");
-      await broadcastAutoApplyProgress(tabId, {
+      await emitWorkflowProgress({
         stage: "verifying_email_link",
         stepLabel: `Checking Email for Verification Link (${poll}/10)`,
         detail: `Looking for account activation email in ${currentState.credentials.portalEmail}...`
@@ -2066,7 +2076,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         sinceEpochMs: authOrSubmitTriggerMs
       });
       if (linkRes?.ok && linkRes.verificationUrl) {
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "activating_email_link",
           stepLabel: "Activating Candidate Account via Email Link",
           detail: `Verified via ${linkRes.source} — completing portal sign-in...`
@@ -2139,6 +2149,33 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       url: optMeta.url || screenMeta.url || ""
     };
     activeJobMeta = jobMeta;
+
+    if (String(jobMeta.description || "").trim().length < 140 && (jobMeta.url || initialScreen.url)) {
+      try {
+        const snap = await chrome.storage.local.get(["jobify_job_feed_v2"]);
+        const cachedJobs = snap?.jobify_job_feed_v2?.jobs || [];
+        const targetCanon = canonicalJobUrl(jobMeta.url || initialScreen.url || "");
+        const matchedFeedJob = targetCanon
+          ? cachedJobs.find((j) => canonicalJobUrl(j?.url) === targetCanon)
+          : null;
+        if (matchedFeedJob) {
+          let hydrated = matchedFeedJob;
+          if ((!hydrated.description || hydrated.description.trim().length < 140) && hydrated.descriptionStatus !== "full") {
+            hydrated = await withTimeout(hydrateJob(hydrated), 4500, hydrated);
+          }
+          if (hydrated?.description && hydrated.description.trim().length > String(jobMeta.description || "").trim().length) {
+            jobMeta.description = hydrated.description.trim();
+            if (!jobMeta.company && hydrated.company) jobMeta.company = hydrated.company;
+            if (!jobMeta.title && hydrated.title) jobMeta.title = hydrated.title;
+            if (!jobMeta.location && hydrated.location) jobMeta.location = hydrated.location;
+            if (!jobMeta.ats && hydrated.ats) jobMeta.ats = hydrated.ats;
+            activeJobMeta = jobMeta;
+          }
+        }
+      } catch (err) {
+        noteIgnoredError("worker:hydrateFeedJob", err);
+      }
+    }
 
     const holdCurrentJob = async ({
       decision = "hold",
@@ -2250,14 +2287,63 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         eligibility = trOut.verificationResult?.eligibility;
         resumeDiffItems = buildResumeDiffForJob(state, tailoredResume);
       } catch (tailorErr) {
-        return await holdCurrentJob({
-          decision: tailorErr?.auditRecord?.decision || "hold",
+        const softCoverageHolds = new Set(["insufficient_must_have_coverage", "requirements_unreadable", "extraction_failed"]);
+        const isHardSkipOrKnockout = tailorErr?.auditRecord?.decision === "skip" || !softCoverageHolds.has(tailorErr?.holdReason);
+        let fallbackStdBase64 = null;
+        if (!isHardSkipOrKnockout) {
+          const expectedHash = evidenceBank?.standardResume?.sha256;
+          const stdB64 = await loadVerifiedStandardResumePdfBase64(evidenceBank).catch(() => null);
+          const actualHash = stdB64 ? await sha256HexFromBase64(stdB64) : null;
+          if (stdB64 && expectedHash && actualHash === expectedHash && countPdfPages(stdB64) === 1) {
+            fallbackStdBase64 = stdB64;
+          }
+        }
+        if (isHardSkipOrKnockout || !fallbackStdBase64) {
+          return await holdCurrentJob({
+            decision: tailorErr?.auditRecord?.decision || "hold",
+            holdReason: tailorErr?.holdReason || "verification_failed",
+            detail: tailorErr?.message || "Verified resume tailoring failed.",
+            isTruthFailure: tailorErr?.isTruthFailure !== false,
+            requirementMap: tailorErr?.auditRecord?.requirementMap || null,
+            auditRecord: tailorErr?.auditRecord || null
+          });
+        }
+        const stdFileName = formatCompanyResumeFileName(jobMeta.company, "Resume", state.profile?.personal);
+        tailoredResume = await saveTailoredResume({
+          company: jobMeta.company || "Target Company",
+          role: jobMeta.title || "Software Engineer",
+          url: jobMeta.url || "",
+          fileName: stdFileName,
+          modelUsed: "verified-standard-resume",
+          fellBack: true,
+          usedStandardResumeFallback: true,
+          pdfEngine: "verified-standard-resume",
+          verification: {
+            passed: true,
+            blockers: [],
+            warnings: [],
+            verifiedStandardResumeSha256: evidenceBank.standardResume.sha256
+          },
+          auditRecordId: tailorErr?.auditRecord?.id || null,
+          tailored: evidenceBank.standardResume?.tailored || null,
+          pdfBase64: fallbackStdBase64
+        });
+        verificationRecord = tailorErr?.verificationResult || {
+          ok: false,
+          decision: "hold",
           holdReason: tailorErr?.holdReason || "verification_failed",
-          detail: tailorErr?.message || "Verified resume tailoring failed.",
+          detail: tailorErr?.message || "Held for review before final submit.",
           isTruthFailure: tailorErr?.isTruthFailure !== false,
           requirementMap: tailorErr?.auditRecord?.requirementMap || null,
           auditRecord: tailorErr?.auditRecord || null
-        });
+        };
+        eligibility = tailorErr?.auditRecord?.eligibility || {
+          eligible: false,
+          decision: "hold",
+          holdReason: tailorErr?.holdReason || "verification_failed",
+          detail: tailorErr?.message || "Held for review before final submit.",
+          isTruthFailure: tailorErr?.isTruthFailure !== false
+        };
       }
     } else {
       const stdOut = await prepareVerifiedStandardResumeRecord(jobMeta, state, evidenceBank, {
@@ -2408,11 +2494,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         }
 
         if (childScreen.isStandaloneAuthWall) {
-          await broadcastAutoApplyProgress(openerTabId, {
+          await emitWorkflowProgress({
             stage: "portal_auth",
             stepLabel: `Completing OAuth Sign-In Window (Step ${oauthStep})`,
             detail: `Selecting ${currentState.credentials.portalEmail} & authorizing portal access...`
-          });
+          }, openerTabId);
           await executeAdapterAcrossTab(
             childTabId,
             "performAutonomousAuth",
@@ -2476,7 +2562,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         !screen.isStandaloneAuthWall &&
         (screen.inventory?.totalFields || 0) === 0
       ) {
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "loading_form",
           stepLabel: "Step 3: Loading Application Form Controls...",
           detail: "Waiting for portal fields & embedded form sections to hydrate..."
@@ -2561,7 +2647,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       ) {
         applyGateClicks++;
         lastApplyGateUrl = cleanScreenUrl;
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "clicking_apply",
           stepLabel: screen.hasApplyChoiceModal
             ? "Selecting 'Apply Manually' in Modal"
@@ -2626,7 +2712,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           return { ok: true, submitted: false, pausedForOtp: true, tabId, totalFilledFields };
         }
 
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "filling_otp",
           stepLabel: `Filling OTP Code (${otpCode})`,
           detail: `Retrieved via ${otpSource} — verifying code & continuing...`
@@ -2907,7 +2993,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           await recordPortalEvent(screen.url, portalAuthKind === "account" ? "signed_in" : "guest", jobMeta?.company);
         }
         if (screen.inventory.requiresCoverLetter && !tailoredCoverLetter) {
-          await broadcastAutoApplyProgress(tabId, {
+          await emitWorkflowProgress({
             stage: "tailoring_cover_letter",
             stepLabel: "Required Cover Letter Detected",
             detail: "Tailoring verified cover letter PDF for this form..."
@@ -3090,6 +3176,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       }
 
       if (!submitGate.allowSubmit && !["dry_run", "safe_review_mode"].includes(submitGate.holdReason)) {
+        if (tabId && totalFilledFields > 0) {
+          await executeAdapterAcrossTab(tabId, "armHumanAssistAutoSubmitWatcher", [
+            { applicationId: options.applicationId || "", focusNow: false, autoSubmitOnResolve: false }
+          ]).catch(() => null);
+        }
         return await holdCurrentJob({
           decision: submitGate.decision,
           holdReason: submitGate.holdReason,
@@ -3142,7 +3233,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       const hasDisabledSubmit = actions.some((a) => a.hasDisabledSubmit);
 
       if (nextAct) {
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "advancing_step",
           stepLabel: `Advancing Wizard ('${nextAct.buttonText}')`,
           detail: `Filled ${totalFilledFields} fields so far — checking next step...`
@@ -3158,7 +3249,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           nextHealAttempts < 4
         ) {
           nextHealAttempts++;
-          await broadcastAutoApplyProgress(tabId, {
+          await emitWorkflowProgress({
             stage: "healing_validation",
             stepLabel: `AI Analyzing Wizard Error (${nextHealAttempts}/4)`,
             detail:
@@ -3168,7 +3259,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           const healRes = await executeMultiFrameValidationHeal(tabId, buildHealOptions(state));
           totalFilledFields += Number(healRes.healedCount || 0);
           if (healRes.analysisSummary) {
-            await broadcastAutoApplyProgress(tabId, {
+            await emitWorkflowProgress({
               stage: "healing_validation",
               stepLabel: `AI Repaired ${healRes.healedCount || 1} Field(s) — Retrying Step`,
               detail: healRes.analysisSummary
@@ -3318,7 +3409,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 }
           }
 
-          await broadcastAutoApplyProgress(tabId, {
+          await emitWorkflowProgress({
             stage: "healing_validation",
             stepLabel: `AI Analyzing Form Error (${submitHealAttempts}/4)`,
             detail:
@@ -3331,7 +3422,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           totalFilledFields += healedNow;
           if (healedNow > 0) {
             if (healRes.analysisSummary) {
-              await broadcastAutoApplyProgress(tabId, {
+              await emitWorkflowProgress({
                 stage: "healing_validation",
                 stepLabel: `AI Fixed ${healedNow} Field(s) — Re-Submitting`,
                 detail: healRes.analysisSummary
@@ -3414,7 +3505,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       // If Submit button exists in DOM but is still disabled because of an unmarked required field, heal & unlock it!
       if (allowFinalSubmit && hasDisabledSubmit && submitHealAttempts < 3) {
         submitHealAttempts++;
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "healing_validation",
           stepLabel: `AI Unlocking Disabled Submit (${submitHealAttempts}/3)`,
           detail: "Analyzing & fulfilling remaining unmarked fields to enable Submit..."
@@ -3491,7 +3582,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 
     return { ok: true, submitted: false, tabId, totalFilledFields };
   } catch (err) {
-    await broadcastAutoApplyProgress(tabId, {
+    await emitWorkflowProgress({
       running: false,
       completed: false,
       error: err?.message || String(err),

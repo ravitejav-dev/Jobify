@@ -206,6 +206,7 @@ const RUNTIME_MAP = {
   JOBIFY_WEB_DELETE_APPLICATION: (payload) => chrome.runtime.sendMessage({ type: "DELETE_APPLICATION", payload }),
   JOBIFY_WEB_STOP_AUTO_APPLY: () => chrome.runtime.sendMessage({ type: "STOP_FULL_AUTO_APPLY" }),
   JOBIFY_WEB_OPEN_HUB: () => chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "overview" } }),
+  JOBIFY_WEB_OPEN_APP_TAB: (payload) => chrome.runtime.sendMessage({ type: "OPEN_APPLICATION_TAB", payload }),
   JOBIFY_WEB_UPDATE_PROFILE: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_PROFILE", payload }),
   JOBIFY_WEB_UPDATE_SETTINGS: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_SETTINGS", payload }),
   JOBIFY_WEB_GET_RESUME_PDF: (payload) => chrome.runtime.sendMessage({ type: "GET_RESUME_PDF_BYTES", payload }),
