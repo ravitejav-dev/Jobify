@@ -305,7 +305,7 @@ async function initPopup() {
       await chrome.sidePanel.open({ windowId: tab.windowId });
       window.close();
     } else {
-      chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "vault" } });
+      chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD" });
       window.close();
     }
   });

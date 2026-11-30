@@ -23,7 +23,7 @@
   "side_panel": {
     "default_path": "sidepanel/sidepanel.html"
   },
-  "options_page": "dashboard/dashboard.html",
+  "options_page": "hub/index.html",
   "background": {
     "service_worker": "background/service_worker.js",
     "type": "module"

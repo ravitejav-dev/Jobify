@@ -1143,7 +1143,7 @@
       `;
 
       body.querySelector("#jb-warn-apikey")?.addEventListener("click", () => {
-        safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "vault" } });
+        safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "settings" } });
       });
 
       const autoSubChk = body.querySelector("#jb-chk-autosubmit");
@@ -1272,8 +1272,8 @@
       body.querySelector("#jb-btn-auth")?.addEventListener("click", async (clickEv) => {
         let creds = appState.credentials || {};
         if (!(creds.hasPortalPassword ?? Boolean(creds.portalPassword))) {
-          showToast("Set Portal Password in Hub → Vault first", "warn");
-          safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "vault" } });
+          showToast("Set your portal password in Hub → Profile → Portal logins first", "warn");
+          safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "logins" } });
           return;
         }
         if (!window.__JOBIFY_ADAPTERS__.isPasswordTrustedHere?.(creds)) {
@@ -1495,7 +1495,7 @@
           .join("")}
 
         <button class="jb-btn secondary" id="jb-open-vault" style="margin-top:6px;">
-          Edit Profile, Cover Letters &amp; Vault in Hub ↗
+          Edit saved answers in Hub ↗
         </button>
       `;
 
@@ -1503,7 +1503,7 @@
         btn.addEventListener("click", () => {
           const [k, , rawVal] = copyPairs[Number(btn.dataset.copyIdx)];
           if (!rawVal) {
-            showToast(`Set ${k} in Hub → Vault`, "warn");
+            showToast(`Set ${k} in Hub → Profile`, "warn");
             return;
           }
           copyText(rawVal).then((ok) =>
@@ -1523,7 +1523,7 @@
       });
 
       body.querySelector("#jb-open-vault")?.addEventListener("click", () => {
-        safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "vault" } });
+        safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "answers" } });
       });
     }
   }

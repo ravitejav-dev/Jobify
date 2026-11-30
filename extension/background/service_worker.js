@@ -212,6 +212,31 @@ function isLinkedInCompanyOrNonJobUrl(rawUrl = "") {
 
 // A LinkedIn company, feed or search page is not a job posting. Jobify does not search LinkedIn
 // for one (no LinkedIn scraping) and never guesses a title: the caller reports "not a job link".
+// Where "open the Hub" lands for each place the popup, side panel or page widget asks for.
+// Unknown names open the Hub's Dashboard.
+const HUB_ROUTES = {
+  overview: "today",
+  today: "today",
+  jobs: "jobs",
+  autopilot: "queue",
+  queue: "queue",
+  tracker: "tracker",
+  interview: "interview",
+  resume: "resume",
+  cover: "resume",
+  network: "network",
+  profile: "profile",
+  vault: "profile/logins",
+  logins: "profile/logins",
+  answers: "profile/answers",
+  settings: "settings",
+  portals: "portals",
+  sources: "sources"
+};
+function hubRouteFor(tab = "") {
+  return HUB_ROUTES[String(tab || "").toLowerCase()] || "today";
+}
+
 function resolveSafeLaunchJobUrl(rawUrl = "") {
   const u = String(rawUrl || "").trim();
   return isLinkedInCompanyOrNonJobUrl(u) ? "" : u;
@@ -4272,7 +4297,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 .sendMessage(existingTab.id, { type: "TOGGLE_COPILOT_DRAWER", payload: { open: true, tab: "autofill" } })
                 .catch(() => null);
             } else {
-              await chrome.tabs.create({ url: chrome.runtime.getURL("dashboard/dashboard.html#vault") }).catch(() => null);
+              await chrome.tabs.create({ url: chrome.runtime.getURL(`hub/index.html#/${hubRouteFor("logins")}`) }).catch(() => null);
             }
             await broadcastAutoApplyProgress(existingTab.id, {
               running: false,
@@ -4746,11 +4771,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "OPEN_DASHBOARD": {
-        const hubRoutes = { jobs: "jobs", tracker: "tracker", overview: "today", autopilot: "tracker" };
-        const dashUrl = payload.legacy || (payload.tab && !hubRoutes[payload.tab])
-          ? chrome.runtime.getURL(`dashboard/dashboard.html${payload.tab ? "#" + payload.tab : ""}`)
-          : chrome.runtime.getURL(`hub/index.html#/${hubRoutes[payload.tab] || "today"}`);
-        await chrome.tabs.create({ url: dashUrl });
+        await chrome.tabs.create({ url: chrome.runtime.getURL(`hub/index.html#/${hubRouteFor(payload.tab)}`) });
         return { ok: true };
       }
 
