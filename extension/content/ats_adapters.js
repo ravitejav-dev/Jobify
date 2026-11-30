@@ -1608,6 +1608,30 @@
 
   // Records a Yes/No question left for the user. askAiToPickOption reports labels without
   // an element; an anchored entry is never replaced by an unanchored one.
+  // Yes/No screening questions answered only from the user's own saved answer
+  // (Hub -> Profile -> Identity -> Screening answers). Blank means the run holds; never a guess.
+  const SCREENING_RULES = [
+    { keys: ["relativesAtCompany"], re: /\brelatives\b|\brelative\s+(who|currently|employed|working|at|of)\b|family\s*members?\s*(employed|working|at|who\s*work)|immediate\s*family|related\s+to\s+any(one|\s+employee|\s+director|\s+officer|\s+board)|close\s+personal\s+relationship|conflict\s*of\s*interest/i },
+    { keys: ["nonCompeteRestriction"], re: /non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|post-?employment\s*(restriction|obligation|agreement)|bound\s+by\s+any\s+(agreements?|contracts?|obligations?)|restrict\s+your\s+ability\s+to\s+work|prevent(\s+or\s+restrict)?\s+you\s+from\s+working|contractual\s+(obligation|restriction)/i },
+    { keys: ["securityClearance", "governmentOrClearance"], re: /security\s*clearanc|active\s*clearanc|hold.*clearance/i },
+    { keys: ["governmentOrClearance"], re: /government\s*(employee|official|agency|employment|service|entity)|public\s*official|worked\s*for\s*(the\s*)?(u\.?s\.?\s*|federal\s*|state\s*|foreign\s*)?government|revolving\s*door|current\s*or\s*former.*?(auditor|deloitte|pwc|pricewaterhouse|ernst\s*(&|and)\s*young|\bey\b|kpmg)|employed\s+by.*?(deloitte|pwc|ernst|kpmg)/i },
+    { keys: ["over18"], re: /18\s*years|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i },
+    { keys: ["previouslyEmployedAtCompany"], re: /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i }
+  ];
+
+  // Returns { matched: false } when the question isn't one of these, else { matched: true, answer }
+  // where answer is the candidate list from the user's saved answer, or null (hold for the user).
+  function screeningQuestionAnswer(text, eeo = {}, onlyKey = "") {
+    const rule = SCREENING_RULES.find((r) => (!onlyKey || r.keys[0] === onlyKey) && r.re.test(text));
+    if (!rule) return { matched: false };
+    for (const key of rule.keys) {
+      const v = String(eeo?.[key] || "").trim();
+      if (/^yes$/i.test(v)) return { matched: true, answer: ["Yes"] };
+      if (/^no$/i.test(v)) return { matched: true, answer: ["No", "None"] };
+    }
+    return { matched: true, answer: null };
+  }
+
   function noteUnresolvedYesNo(cleanLabel, anchorEl = null) {
     if (!cleanLabel) return;
     UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
@@ -1799,6 +1823,14 @@
       return null;
     }
 
+    const screening = screeningQuestionAnswer(q, eeo);
+    if (screening.matched) {
+      if (screening.answer) return screening.answer;
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
     if (
       /previously\s*(?:been\s+)?(worked|employed|contracted|interned)|ever\s+been\s+employed\s+by|former\s*(employee|contractor|intern|worker)|currently\s*(employed|working)\s*(at|by|for)|relativ|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor|\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student|hispanic|latino|transgender|disabil|veteran/i.test(
         q
@@ -1909,28 +1941,56 @@
       return ["None of the above", "No"];
     }
     if (
-      /relatives?\s*(employed|working|at|who\s*work)|family\s*members?\s*(employed|working|at|who\s*work)|immediate\s*family|related\s+to\s+any(one|\s+employee|\s+director|\s+officer|\s+board)|close\s+personal\s+relationship|conflict\s+of\s+interest/i.test(
+      /\brelatives\b|\brelative\s+(who|currently|employed|working|at|of)\b|family\s*members?\s*(employed|working|at|who\s*work)|immediate\s*family|related\s+to\s+any(one|\s+employee|\s+director|\s+officer|\s+board)|close\s+personal\s+relationship|conflict\s+of\s+interest/i.test(
         pLow
       )
     ) {
-      return [eeo.relativesAtCompany || "No", "No", "None"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "relativesAtCompany");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (/security\s*clearance|active\s*clearance|hold.*clearance/i.test(pLow)) {
-      return [eeo.securityClearance || eeo.governmentOrClearance || "No", "No", "None"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "securityClearance");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (
       /government\s*(employee|official|agency|employment|service|entity)|public\s*official|worked\s*for\s*(the\s*)?(u\.?s\.?\s*|federal\s*|state\s*|foreign\s*)?government|revolving\s*door|current\s*or\s*former.*?(auditor|deloitte|pwc|pricewaterhouse|ernst\s*(&|and)\s*young|\bey\b|kpmg)|employed\s+by.*?(deloitte|pwc|ernst|kpmg)/i.test(
         pLow
       )
     ) {
-      return [eeo.governmentOrClearance || "No", "No", "None"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "governmentOrClearance");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (
       /non-?compete|non-?solicitation|restrictive\s*covenant|post-?employment\s*(restriction|obligation|agreement)|bound\s+by\s+any\s+(agreements?|contracts?|obligations?)|restrict\s+your\s+ability\s+to\s+work|prevent\s+or\s+restrict\s+you\s+from\s+working|contractual\s+(obligation|restriction)/i.test(
         pLow
       )
     ) {
-      return [eeo.nonCompeteRestriction || "No", "No"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "nonCompeteRestriction");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (
       /felony|convicted|criminal\s*(offense|history|record)|pleaded\s+guilty|debarred|suspended|excluded.*federal|oig|gsa\s*exclusion|terminated\s+for\s+cause|asked\s+to\s+resign|disciplinary\s+action/i.test(
@@ -1940,7 +2000,14 @@
       return ["No"];
     }
     if (/18\s*years|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i.test(pLow)) {
-      return [eeo.over18 || "Yes", "Yes"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "over18");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (/background\s*(check|screen|investig)|drug\s*(test|screen)|reference\s*check|pre-?employment\s*screen/i.test(pLow)) {
       if (eeo.backgroundCheckConfirmed === true && eeo.backgroundCheckConsent) {
@@ -1984,7 +2051,14 @@
         pLow
       )
     ) {
-      return [eeo.previouslyEmployedAtCompany || "No", "No"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "previouslyEmployedAtCompany");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (/address\s*from\s*which\s*you\s*plan|working\s*address|home\s*address|mailing\s*address|full\s*address/i.test(pLow)) {
       return [

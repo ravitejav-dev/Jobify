@@ -2672,7 +2672,13 @@ test("33. Failure-report fixes: generic upload labels, location, past employer, 
   assert.deepEqual(yn("Are you currently located in the US?*", profile({ country: "United States" })), ["Yes"]);
   assert.deepEqual(yn("Are you currently located in the US?*", profile({ country: "India" })), ["No"]);
   assert.equal(yn("Are you currently located in the US?*", profile({ country: "" })), null);
-  assert.deepEqual(yn("Have you previously been employed by Coinbase in any capacity?*", profile({})), ["No"]);
+  // Past-employer questions are answered only from the saved answer; blank holds for the user.
+  const pastEmployer = "Have you previously been employed by Coinbase in any capacity?*";
+  adapters.clearUnresolvedYesNoQuestions();
+  assert.equal(yn(pastEmployer, profile({}, { previouslyEmployedAtCompany: "" })), null);
+  assert.ok(Array.from(adapters.getUnresolvedYesNoQuestions()).some((q) => /Coinbase/.test(JSON.stringify(q))));
+  assert.deepEqual(yn(pastEmployer, profile({}, { previouslyEmployedAtCompany: "No" }))?.[0], "No");
+  assert.deepEqual(yn(pastEmployer, profile({}, { previouslyEmployedAtCompany: "Yes" }))?.[0], "Yes");
   const anchor = "We work from our offices on Mondays, Tuesdays, and Thursdays (Anchor Days). Are you able to work from the office on these days?";
   assert.deepEqual(yn(anchor, profile({}, { workArrangement: "Hybrid" })), ["Yes"]);
   assert.deepEqual(yn(anchor, profile({}, { workArrangement: "Remote" })), ["No"]);
@@ -3193,4 +3199,44 @@ test("40. Pasted job links: parsed safely, named only from the link, and each on
   assert.equal(/\|\| 94\b/.test(swSrc), false, "no invented match score");
   const storageSrc = fs.readFileSync(path.join(ROOT, "extension/shared/storage.js"), "utf8");
   assert.equal(/Software \/ AI Engineer|location: appEntry\.location \|\| "United States"/.test(storageSrc), false, "no invented role or location for new tracker entries");
+});
+
+test("42. Screening yes/no questions (relatives, non-compete, clearance, government, 18+, worked here before) use only saved answers, else hold", () => {
+  const dom = createDomEnvironment("https://acme.wd5.myworkdayjobs.com/en-US/External/job/1");
+  const adapters = dom.loadAdapters();
+  const questions = {
+    relativesAtCompany: "Do you have any relatives currently employed by Acme?",
+    nonCompeteRestriction: "Are you bound by a non-compete agreement?",
+    securityClearance: "Do you hold an active security clearance?",
+    governmentOrClearance: "Are you a current or former government official?",
+    over18: "Are you at least 18 years of age?",
+    previouslyEmployedAtCompany: "Have you previously worked for Acme?"
+  };
+  const blank = { workAuthAndEEO: {}, personal: {}, savedAnswers: [] };
+  const ctxFor = (label) => ({ primaryLabel: label, fullLabel: label, helperText: "", name: "q", id: "q", type: "select-one", tagName: "SELECT" });
+  for (const [key, label] of Object.entries(questions)) {
+    adapters.clearUnresolvedYesNoQuestions();
+    // Nothing saved: no answer is made up on either path, and the question is listed for the user.
+    assert.equal(adapters.resolveBinaryYesNoFallback(label, blank, null, []), null, `fallback holds: ${key}`);
+    const field = adapters.resolveDesiredValueForField(ctxFor(label), blank, null, null, []);
+    assert.equal(Boolean(field && field.skip === true), true, `select path holds: ${key} -> ${JSON.stringify(field)}`);
+    assert.ok(adapters.getUnresolvedYesNoQuestions().length >= 1, `listed for the user: ${key}`);
+
+    // Saved answers are used as saved, never flipped.
+    for (const saved of ["Yes", "No"]) {
+      const prof = { ...blank, workAuthAndEEO: { [key]: saved } };
+      assert.equal(adapters.resolveBinaryYesNoFallback(label, prof, null, [])?.[0], saved, `${key}=${saved} (fallback)`);
+      assert.equal(adapters.resolveDesiredValueForField(ctxFor(label), prof, null, null, [])?.[0], saved, `${key}=${saved} (select)`);
+    }
+  }
+  // A clearance question falls back to the government/clearance answer when only that is saved.
+  const govOnly = { ...blank, workAuthAndEEO: { governmentOrClearance: "No" } };
+  assert.equal(adapters.resolveDesiredValueForField(ctxFor(questions.securityClearance), govOnly, null, null, [])?.[0], "No");
+  // A saved answer the user confirmed for that question also counts.
+  const confirmed = [{ id: "sa1", questionPattern: "non-compete", answer: "No", userConfirmed: true }];
+  const viaSaved = adapters.resolveBinaryYesNoFallback(questions.nonCompeteRestriction, { ...blank, savedAnswers: confirmed }, null, confirmed);
+  assert.ok(viaSaved === null || viaSaved[0] === "No", "a confirmed saved answer may answer it; nothing else does");
+  // No hard-coded fallback answers remain for these fields.
+  const src = fs.readFileSync(path.join(ROOT, "extension/content/ats_adapters.js"), "utf8");
+  assert.equal(/eeo\.(relativesAtCompany|nonCompeteRestriction|over18|previouslyEmployedAtCompany|governmentOrClearance|securityClearance)\s*\|\|\s*("|eeo)/.test(src), false);
 });
