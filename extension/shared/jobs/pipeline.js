@@ -24,10 +24,10 @@ import { evaluateJobMatch } from "../ats_analyzer.js";
 import { classifyRoleFit } from "../verified_tailor.js";
 
 export const FEED_FRESH_MS = 15 * 60 * 1000;
-const ENGINEERING_NOUN_RE = /\b(engineer|engineering|developer|scientist|swe|sde|mts|member of technical staff)\b/i;
-const TITLE_RE = /\b(software|full[- ]?stack|back[- ]?end|front[- ]?end|platform|machine learning|ml|ai|llm|data engineer|data scientist|applied scientist|research engineer|forward deployed|site reliability|sre|devops|cloud engineer|infrastructure engineer|systems engineer|security engineer|member of technical staff|mts|swe|sde)\b/i;
+const ENGINEERING_NOUN_RE = /\b(engineer|engineering|developer|scientist|swe|sde|sdet|mts|member of technical staff|architect|programmer|technologist)\b/i;
+const TITLE_RE = /\b(software|swe|sde|developer|front[- ]?end|back[- ]?end|full[- ]?stack|platform|systems|infra|infrastructure|cloud|devops|sre|site reliability|data engineer|data scientist|machine learning|ml engineer|ai engineer|llm|research scientist|research engineer|applied scientist|decision scientist|forward deployed|security engineer|product security|application security|firmware|embedded|mobile engineer|ios engineer|android engineer|web engineer|ui engineer|product engineer|application engineer|applications engineer|solutions engineer|production engineer|quality engineer|test engineer|qa engineer|sdet|automation engineer|analytics engineer|compiler engineer|distributed systems|database engineer|network engineer|storage engineer|graphics engineer|robotics engineer|autonomy engineer|computer vision|nlp engineer|deep learning|genai|member of technical staff|mts|architect|programmer|technologist)\b/i;
 const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b|policy|student|part[- ]time|rf and technical surveillance|countermeasures|offensive security|physical security|firmware|silicon|\basic\b|\brtl\b|field response)/i;
-const MAX_PER_SOURCE = 60;
+const MAX_PER_SOURCE = 250;
 const DETAILS_PER_SOURCE = 24;
 // The first read of a board fetches fewer descriptions so a fresh install fills quickly; later
 // refreshes reuse those and spend the full budget on the rest.

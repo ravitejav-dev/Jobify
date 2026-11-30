@@ -118,13 +118,16 @@ function startRefresh(options) {
     const credentials = options.credentials || (await readFeedCredentials());
     const sources = options.sources || (await defaultSources());
     activeRefreshSourceKey = sources.map((s) => s.id).join(",");
-    // On a first fill (nothing cached yet), store partial feeds so pages can show jobs from
-    // the sources that have already answered instead of waiting for all of them.
-    const firstFill = !previous?.jobs?.length || previous.partial === true;
+    // On a first fill or when expanding source coverage, store partial feeds so pages show
+    // jobs as boards answer instead of waiting for all of them.
+    const prevCount = previous?.jobs?.length || 0;
+    const firstFill = !prevCount || previous.partial === true || (previous.health?.length || 0) < sources.length;
     const onPartial = firstFill
       ? (partial) => {
           options.onPartial?.(partial);
-          storeFeed(partial).catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err));
+          if (!prevCount || previous?.partial === true || (partial?.jobs?.length || 0) > prevCount) {
+            storeFeed(partial).catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err));
+          }
         }
       : options.onPartial || null;
     const feed = await refreshJobFeed({ ...options, sources, previous, credentials, onPartial });

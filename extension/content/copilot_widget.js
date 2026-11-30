@@ -2149,6 +2149,17 @@
           reply({ ok: Boolean(res?.ok), scores });
           return;
         }
+        if (data.type === "JOBIFY_WEB_GET_FEED") {
+          if (data.payload?.force) {
+            const res = await safeSendMessage({ type: "REFRESH_JOB_FEED", payload: data.payload || {} });
+            reply({ ok: Boolean(res?.ok && res?.feed), feed: res?.feed || null });
+          } else {
+            const snap = await chrome.storage.local.get(["jobify_job_feed_v2"]);
+            const feed = snap?.jobify_job_feed_v2 || null;
+            reply({ ok: Boolean(feed && Array.isArray(feed.jobs)), feed });
+          }
+          return;
+        }
         if (data.type === "JOBIFY_WEB_COMPILE_COVER_LETTER_PDF") {
           const res = await safeSendMessage({ type: "COMPILE_COVER_LETTER_PDF", payload: data.payload || {} });
           reply(res);
