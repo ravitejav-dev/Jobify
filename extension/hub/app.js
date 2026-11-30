@@ -40,6 +40,25 @@ const DEFAULT_FILTERS = {
   roles: [],
   degreeLevel: "ALL"
 };
+// Yes/No screening answers (profile.workAuthAndEEO). "Not set" stays blank so the run holds.
+const SCREENING_FIELDS = [
+  ["over18", "At least 18 years old"],
+  ["backgroundCheckConsent", "Consent to a background check"],
+  ["previouslyEmployedAtCompany", "Worked at the company before (default answer)"],
+  ["relativesAtCompany", "Relatives work at the company (default answer)"],
+  ["nonCompeteRestriction", "Bound by a non-compete"],
+  ["governmentOrClearance", "Former government employee or clearance holder"]
+];
+const EEO_FIELDS = [
+  ["gender", "Gender"],
+  ["hispanicOrLatino", "Hispanic or Latino"],
+  ["raceEthnicity", "Race / ethnicity"],
+  ["veteranStatus", "Veteran status"],
+  ["disabilityStatus", "Disability status"]
+];
+const ynOptions = (value = "") => [["", "Not set"], ["Yes", "Yes"], ["No", "No"]].map(([v, l]) => `<option value="${v}" ${String(value || "") === v ? "selected" : ""}>${l}</option>`).join("");
+const splitList = (value) => [...new Set(String(value || "").split(/\s*[,;\n]\s*/).map((x) => x.trim()).filter(Boolean))];
+
 const HOLD_TEXT = {
   consent_required: "Needs your consent",
   sign_in_required: "Sign in yourself",
@@ -685,7 +704,13 @@ const views = {
         </div>
       </div>`;
   },
-  profile() {
+  profile(tab) {
+    // Deep link (#/profile/logins, from the popup or page widget): open that tab once, then
+    // drop it from the address so the tab buttons keep working.
+    if (tab && ["resume", "import", "identity", "experience", "answers", "logins"].includes(tab)) {
+      state.profileTab = tab;
+      history.replaceState(null, "", "#/profile");
+    }
     const data = profile();
     if (!data) return `${pageHead("Profile & Vault", "One verified profile and answer vault powers every application.")}${connectNote()}`;
     const p = data.personal || {};
@@ -706,6 +731,7 @@ const views = {
         <button class="switch" data-rstyle="fit" data-value="${!s.fit}" aria-pressed="${s.fit}"><i></i>Fit to one page</button><span class="spacer"></span><button class="btn small" data-action="print">${icon("resume", 14)}Print or save</button>${download}</div>
         <p class="caption">This preview shows your verified profile. Tailored versions for each job are checked against your evidence before use.</p><div class="paper-wrap">${resumePaper(data)}</div>`;
     } else if (state.profileTab === "identity") {
+      const prefs = data.preferences || {};
       tabBody = `<form id="profile-edit-form" class="two-pane">
         ${section("Contact & Links", `<div class="form-grid">
           <label>First name<input name="firstName" value="${esc(p.firstName || "")}"></label>
@@ -715,6 +741,13 @@ const views = {
           <label class="span-2">Headline / Target role<input name="headline" value="${esc(p.headline || p.currentTitle || "")}"></label>
           <label>LinkedIn<input name="linkedin" value="${esc(p.linkedin || "")}"></label>
           <label>GitHub<input name="github" value="${esc(p.github || "")}"></label>
+          <label>Middle name<input name="middleName" value="${esc(p.middleName || "")}"></label>
+          <label>Preferred name<input name="preferredName" value="${esc(p.preferredName || "")}"></label>
+          <label>Pronouns<input name="pronouns" value="${esc(p.pronouns || "")}" placeholder="Leave blank to skip"></label>
+          <label>Portfolio<input name="portfolio" value="${esc(p.portfolio || "")}"></label>
+          <label class="span-2">Street address<input name="streetAddress" value="${esc(p.streetAddress || "")}" autocomplete="street-address"></label>
+          <label>ZIP / postal code<input name="postalCode" value="${esc(p.postalCode || "")}" autocomplete="postal-code"></label>
+          <label>Highest degree<select name="highestDegree">${[["", "Not set"], ["High School", "High school"], ["Associate's Degree", "Associate's"], ["Bachelor's Degree", "Bachelor's"], ["Master's Degree", "Master's"], ["Doctorate / PhD", "Doctorate / PhD"]].map(([v, l]) => `<option value="${esc(v)}" ${(p.highestDegree || "") === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
         </div>`)}
         ${section("Work Authorization & Defaults", `<div class="form-grid">
           <label>Authorized to work in US<select name="workAuthConfirmed"><option value="true" ${w.workAuthConfirmed ? "selected" : ""}>Yes (Confirmed)</option><option value="false" ${!w.workAuthConfirmed ? "selected" : ""}>No / Unconfirmed</option></select></label>
@@ -722,6 +755,20 @@ const views = {
           <label>Require sponsorship<select name="requireSponsorship"><option value="Yes" ${w.requireSponsorship === "Yes" ? "selected" : ""}>Yes</option><option value="No" ${w.requireSponsorship === "No" ? "selected" : ""}>No</option><option value="" ${!w.requireSponsorship ? "selected" : ""}>Not set</option></select></label>
           <label>Years experience<input name="yearsOfExperienceRange" value="${esc(p.yearsOfExperienceRange || "")}" placeholder="e.g. about 3 years"></label>
           <label class="span-2">Desired salary<input name="desiredSalaryDisplay" value="${esc(w.desiredSalaryDisplay || "")}" placeholder="e.g. $140,000 - $170,000"></label>
+          <label>Legally authorized to work in the US<select name="authorizedUS">${ynOptions(w.authorizedUS)}</select></label>
+          <label>Citizenship<input name="citizenship" value="${esc(w.citizenship || "")}" placeholder="Leave blank to be asked"></label>
+        </div>`)}
+        ${section("Screening answers", `<p class="caption">Answers to common yes/no questions on application forms. Leave one at "Not set" and Jobify holds the application for you to answer.</p><div class="form-grid">
+          ${SCREENING_FIELDS.map(([key, label]) => `<label>${esc(label)}<select name="${key}">${ynOptions(key === "backgroundCheckConsent" && !w.backgroundCheckConfirmed ? "" : w[key])}</select></label>`).join("")}
+        </div>`)}
+        ${section("Voluntary self-identification", `<p class="caption">Optional. Copied into US equal-opportunity questions exactly as you type it, for example "Decline to self-identify". Blank fields are left for you.</p><div class="form-grid">
+          ${EEO_FIELDS.map(([key, label]) => `<label>${esc(label)}<input name="${key}" value="${esc(w[key] || "")}"></label>`).join("")}
+        </div>`)}
+        ${section("Job preferences", `<p class="caption">Used for match scores in Browse jobs. Separate items with commas.</p><div class="form-grid">
+          <label class="span-2">Target roles<input name="targetRoles" value="${esc((prefs.targetRoles || []).join(", "))}" placeholder="e.g. Software Engineer, Backend Engineer"></label>
+          <label class="span-2">Preferred locations<input name="preferredLocations" value="${esc((prefs.preferredLocations || []).join(", "))}" placeholder="e.g. Remote, Austin, TX"></label>
+          <label>Minimum salary (USD a year)<input name="minSalary" type="number" min="0" step="1000" value="${prefs.minSalary ? Number(prefs.minSalary) : ""}" placeholder="No minimum"></label>
+          <label>Skip jobs mentioning<input name="dealbreakerExcludeKeywords" value="${esc((prefs.dealbreakerExcludeKeywords || []).join(", "))}" placeholder="e.g. clearance, unpaid"></label>
         </div>`)}
         ${section("Location & Work Preferences", `<p class="caption">Used for "Where are you located?", "Are you in the US?", office-days, relocation, and start-date questions. Leave a field blank and Jobify will ask you instead of guessing.</p><div class="form-grid">
           <label>City<input name="city" value="${esc(p.city || "")}" autocomplete="address-level2"></label>
@@ -1864,7 +1911,14 @@ document.addEventListener("submit", async (event) => {
           state: String(fd.get("state") || "").trim(),
           stateCode: String(fd.get("stateCode") || "").trim().toUpperCase(),
           country: String(fd.get("country") || "").trim(),
-          locationDisplay: [fd.get("city"), fd.get("stateCode") || fd.get("state")].map((v) => String(v || "").trim()).filter(Boolean).join(", ")
+          locationDisplay: [fd.get("city"), fd.get("stateCode") || fd.get("state")].map((v) => String(v || "").trim()).filter(Boolean).join(", "),
+          middleName: String(fd.get("middleName") || "").trim(),
+          preferredName: String(fd.get("preferredName") || "").trim(),
+          pronouns: String(fd.get("pronouns") || "").trim(),
+          portfolio: String(fd.get("portfolio") || "").trim(),
+          streetAddress: String(fd.get("streetAddress") || "").trim(),
+          postalCode: String(fd.get("postalCode") || "").trim(),
+          highestDegree: String(fd.get("highestDegree") || "").trim()
         },
         workAuthAndEEO: {
           ...(cur.workAuthAndEEO || {}),
@@ -1874,7 +1928,21 @@ document.addEventListener("submit", async (event) => {
           desiredSalaryDisplay: String(fd.get("desiredSalaryDisplay") || "").trim(),
           workArrangement: String(fd.get("workArrangement") || "").trim(),
           willingToRelocate: String(fd.get("willingToRelocate") || "").trim(),
-          earliestStartDate: String(fd.get("earliestStartDate") || "").trim()
+          earliestStartDate: String(fd.get("earliestStartDate") || "").trim(),
+          authorizedUS: String(fd.get("authorizedUS") || "").trim(),
+          citizenship: String(fd.get("citizenship") || "").trim(),
+          ...Object.fromEntries(SCREENING_FIELDS.map(([key]) => [key, String(fd.get(key) || "").trim()])),
+          // A background-check answer counts only once the user picked one here.
+          backgroundCheckConfirmed: Boolean(String(fd.get("backgroundCheckConsent") || "").trim()),
+          securityClearance: String(fd.get("governmentOrClearance") || "").trim(),
+          ...Object.fromEntries(EEO_FIELDS.map(([key]) => [key, String(fd.get(key) || "").trim()]))
+        },
+        preferences: {
+          ...(cur.preferences || {}),
+          targetRoles: splitList(fd.get("targetRoles")),
+          preferredLocations: splitList(fd.get("preferredLocations")),
+          minSalary: Math.max(0, Number(fd.get("minSalary")) || 0),
+          dealbreakerExcludeKeywords: splitList(fd.get("dealbreakerExcludeKeywords"))
         }
       };
       const resp = await extensionRequest("JOBIFY_WEB_UPDATE_PROFILE", { profile: updated });

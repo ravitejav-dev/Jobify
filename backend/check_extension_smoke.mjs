@@ -94,7 +94,7 @@ async function main() {
       await sleep(250);
       if ((await targets()).some((t) => t.type === "service_worker" && t.url === swUrl)) break;
     }
-    for (const [name, rel] of [["popup", "popup/popup.html"], ["sidepanel", "sidepanel/sidepanel.html"], ["dashboard", "dashboard/dashboard.html"]]) {
+    for (const [name, rel] of [["popup", "popup/popup.html"], ["sidepanel", "sidepanel/sidepanel.html"], ["hub", "hub/index.html"]]) {
       const c = await openTab(`chrome-extension://${extId}/${rel}`);
       await sleep(2500);
       const info = await c.eval(`({ title: document.title, textLength: document.body.innerText.length, overflow: document.documentElement.scrollWidth > innerWidth + 1 })`);
@@ -107,8 +107,7 @@ async function main() {
     for (const [name, rel, sizes, views] of [
       ["popup", "popup/popup.html", [[360, 620]], [null]],
       ["sidepanel", "sidepanel/sidepanel.html", [[360, 780], [768, 1024]], [null]],
-      ["dashboard", "dashboard/dashboard.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["overview", "jobs", "autopilot", "tracker", "vault", "resume", "cover", "interview", "network"]],
-      ["hub", "hub/index.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["today", "jobs", "tracker", "review", "resume", "interview", "profile", "portals", "sources", "settings"]]
+      ["hub", "hub/index.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["today", "jobs", "queue", "tracker", "review", "resume", "interview", "network", "profile", "portals", "sources", "settings"]]
     ]) {
       const c = await openTab(`chrome-extension://${extId}/${rel}`);
       await sleep(1200);
@@ -170,23 +169,34 @@ async function main() {
       return { total: list.length, h1bTrue: list.filter((j) => j.h1bSponsor === true).length, seeded: list.filter((j) => j.seeded).length, error: r?.error || null };
     })`, 60000);
     report.jobs = jobs;
-    const hub = await openTab(`chrome-extension://${extId}/dashboard/dashboard.html`);
+    // The common visa filter set on the Hub's Browse jobs: either matching jobs or an explanation
+    // with one-click ways to widen the search.
+    const hub = await openTab(`chrome-extension://${extId}/hub/index.html#/jobs`);
     await sleep(1500);
     report.hubFilters = await hub.eval(`(async () => {
-      document.querySelector('#main-nav [data-view="jobs"]').click();
-      await new Promise((r) => setTimeout(r, 1500));
-      for (const [id, value] of [["jf-recency", "24"], ["jf-sponsorship", "H-1B Sponsor"], ["jf-role-type", "Full-Time"], ["jf-exp", "2-3"]]) {
-        const el = document.getElementById(id);
-        el.value = value;
-        el.dispatchEvent(new Event("change"));
-        await new Promise((r) => setTimeout(r, 900));
-      }
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      for (let i = 0; i < 40 && !document.querySelector(".jcard[data-job], .empty"); i++) await wait(150);
+      const pick = async (name, value) => {
+        const el = document.querySelector("input[name='" + name + "'][value='" + value + "']");
+        if (!el) return false;
+        el.checked = true;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        await wait(900);
+        return true;
+      };
+      const applied = [await pick("maxHoursAgo", "24"), await pick("experienceRange", "2-3"), await pick("workMode", "ALL")];
+      const visa = document.querySelector("[data-toggle-visa]");
+      if (visa && visa.getAttribute("aria-pressed") !== "true") { visa.click(); await wait(900); }
       return {
-        cards: document.querySelectorAll('[data-hub-job-card="true"]').length,
-        explained: Boolean(document.querySelector(".empty-filters")),
-        dropButtons: document.querySelectorAll(".jf-drop-filter").length
+        filtersApplied: applied.slice(0, 2).every(Boolean) && document.querySelector("[data-toggle-visa]")?.getAttribute("aria-pressed") === "true",
+        activeChips: document.querySelectorAll(".fchip.on").length,
+        cards: document.querySelectorAll(".jcard[data-job]").length,
+        explained: Boolean(document.querySelector(".empty")),
+        dropButtons: document.querySelectorAll("[data-drop-filter]").length
       };
     })()`, 30000);
+    await hub.eval(`localStorage.removeItem("jobify.filters")`).catch(() => null);
+    if (!report.hubFilters.filtersApplied || report.hubFilters.activeChips < 2) report.problems.push(`Hub filters: could not apply the visa filter set ${JSON.stringify(report.hubFilters)}`);
     if (!report.hubFilters.cards && !report.hubFilters.dropButtons) report.problems.push("Hub filters: no jobs and no explanation for the common visa filter set");
     await closeTab(hub);
     report.sources = await ctl.eval(`chrome.runtime.sendMessage({ type: "GET_JOB_FEED_HEALTH" }).then((r) => r.summary)`, 30000);

@@ -28,4 +28,4 @@ Captured on branch `feat/live-feed-reliability-ui` at `88397f6` with the extensi
 | Errors | 87 empty catches hide failures | Search source | No shared handling | Static catch check |
 | Copy | Competitor names and overclaims appear in product text | Search UI and README | Old positioning | Copy check |
 
-The popup, side panel, dashboard, plain page and ATS sandbox showed no uncaught exceptions in this run. Issues that only happen with the user's real Chrome profile were not available here.
+The popup, side panel, Hub, plain page and ATS sandbox showed no uncaught exceptions in this run. Issues that only happen with the user's real Chrome profile were not available here.

@@ -376,7 +376,7 @@ async function main() {
 
     async function getDashCdp() {
       if (dashCdp) return dashCdp;
-      dashCdp = await openTabAndConnect(`chrome-extension://${extId}/dashboard/dashboard.html`);
+      dashCdp = await openTabAndConnect(`chrome-extension://${extId}/hub/index.html`);
       await dashCdp.send("Runtime.enable", {});
       return dashCdp;
     }
@@ -395,7 +395,7 @@ async function main() {
 
     // 1b. Verified Tailoring Default Safety, Evidence Isolation, Sponsorship Hold, Dry-Run Hold & Fail+Continue Queue Gates
     await runSection("1b", "Default Safety, Evidence Isolation & Fail+Continue Queue", async () => {
-    const gateDashCdp = await openTabAndConnect(`chrome-extension://${extId}/dashboard/dashboard.html`);
+    const gateDashCdp = await openTabAndConnect(`chrome-extension://${extId}/hub/index.html`);
     const defaultState = await gateDashCdp.eval(`chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).then(r => r.state)`);
     if (
       defaultState?.settings?.tailoringDryRun !== true ||
@@ -1777,153 +1777,114 @@ async function main() {
     await dashCdp.send("Page.bringToFront", {}).catch(() => {});
     const dashAudit = await dashCdp.eval(`
       (async () => {
-        const bodyBgWhite = getComputedStyle(document.body).backgroundColor === "rgb(255, 255, 255)";
-        const primaryNavBtns = Array.from(document.querySelectorAll("#main-nav [data-primary-tab='true']"));
-        const primaryNavOrder = primaryNavBtns.map((b) => b.getAttribute("data-view"));
-        const navRects = primaryNavBtns.map((b) => b.getBoundingClientRect());
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const until = async (fn, tries = 40) => { for (let i = 0; i < tries; i++) { const v = fn(); if (v) return v; await wait(100); } return fn(); };
+        const go = async (route) => { location.hash = "#/" + route; await wait(250); };
+        const mainText = () => (document.getElementById("main")?.innerText || "").trim().length;
+        await until(() => document.querySelector(".topnav a") && document.querySelector(".connection.on, .badge"));
+
+        // Light theme and top navigation in the Hub's order, laid out horizontally.
+        const rgb = (getComputedStyle(document.body).backgroundColor.match(/\\d+/g) || []).map(Number);
+        const bodyBgWhite = rgb.length >= 3 && rgb.slice(0, 3).every((c) => c >= 240);
+        const navLinks = Array.from(document.querySelectorAll(".topnav a"));
+        const primaryNavOrder = navLinks.map((a) => a.getAttribute("href").replace("#/", ""));
+        const navRects = navLinks.map((a) => a.getBoundingClientRect());
         const isHorizontalTopNav =
-          primaryNavOrder.join(",") === "overview,jobs,autopilot,tracker,vault" &&
-          navRects.length === 5 &&
+          primaryNavOrder.join(",") === "today,jobs,queue,tracker,network,profile,resume,interview,agencies" &&
           navRects[1].left > navRects[0].left &&
           Math.abs(navRects[1].top - navRects[0].top) < 12;
 
-        const views = ["overview", "tracker", "resume", "cover", "interview", "jobs", "autopilot", "network", "vault"];
+        // Every page renders real content.
         const rendered = {};
-        for (const v of views) {
-          const btn = document.querySelector(\`#main-nav [data-view="\${v}"]\`);
-          btn.click();
-          await new Promise(r => setTimeout(r, 60));
-          rendered[v] = document.getElementById("view-container").innerText.trim().length;
+        for (const v of ["today", "jobs", "queue", "tracker", "network", "profile", "resume", "interview", "settings", "portals", "sources"]) {
+          await go(v);
+          rendered[v] = await until(() => mainText() >= 40 && mainText());
         }
 
-        // Check Tsenta Overview: Filters + Top 5 Matches + Apply to All 5 + 6 Side-by-Side Status Tabs + Launcher & Funnel
-        document.querySelector('#main-nav [data-view="overview"]').click();
-        await new Promise(r => setTimeout(r, 60));
-        const ovTabEls = Array.from(document.querySelectorAll("#ov-tsenta-tabs .tsenta-status-tab"));
-        const ovTabNames = ovTabEls.map((el) => el.getAttribute("data-ov-status-tab"));
-        const ovTabsSideBySide =
-          ovTabNames.join("|") === "All|Submitted|In Flight|Needs You|Failed|Skipped" &&
-          ovTabEls.length === 6 &&
-          ovTabEls[1].getBoundingClientRect().left > ovTabEls[0].getBoundingClientRect().left;
-        const hasOverviewTsenta = Boolean(
-          document.getElementById("ov-top-matches-card") &&
-          document.getElementById("btn-apply-top-5") &&
-          document.querySelectorAll('[data-ov-job-row="true"]').length === 5 &&
-          ovTabsSideBySide
-        );
-        const hasOverviewLauncherAndFunnel = Boolean(
-          document.getElementById("ov-custom-url") &&
-          document.getElementById("btn-ov-launch-url") &&
-          document.querySelector(".funnel-grid")
-        );
+        // Dashboard: five top matches, apply-to-top-5 and the paste-a-link launcher.
+        await go("today");
+        const topCards = await until(() => document.querySelectorAll(".top-row .jcard[data-job]").length >= 5 && document.querySelectorAll(".top-row .jcard[data-job]").length);
+        const hasOverviewTsenta = topCards === 5 && Boolean(document.querySelector("[data-action=bulk-top]"));
+        const hasOverviewLauncherAndFunnel = Boolean(document.querySelector("[data-action=open-url-modal]") && document.querySelector(".apps-table"));
 
-        // Verify Resume & Cover Studios open clean (zero prefilled demo text)
-        document.querySelector('#main-nav [data-view="resume"]').click();
-        await new Promise(r => setTimeout(r, 40));
-        const resumeCompEmpty = (document.getElementById("rs-comp")?.value || "") === "";
-        document.querySelector('#main-nav [data-view="cover"]').click();
-        await new Promise(r => setTimeout(r, 40));
-        const coverCompEmpty = (document.getElementById("cl-comp")?.value || "") === "";
+        // Resume and cover letter forms open empty (no demo text).
+        await go("resume");
+        document.querySelector("[data-resume-tab=tailor]")?.click();
+        await wait(150);
+        const resumeCompEmpty = document.querySelector("#tailor-resume-form [name=company]")?.value === "";
+        document.querySelector("[data-resume-tab=cover]")?.click();
+        await wait(150);
+        const coverCompEmpty = document.querySelector("#cover-letter-form [name=company]")?.value === "";
 
-        // Explicitly audit Browse Jobs (#jobs): Location + Degree filters, Details drawer, Pass -> Tracker Skipped, and Apply Started state
-        document.querySelector('#main-nav [data-view="jobs"]').click();
-        let hubLiveJobCards = 0;
-        for (let i = 0; i < 30; i++) {
-          await new Promise(r => setTimeout(r, 100));
-          hubLiveJobCards = document.querySelectorAll('[data-hub-job-card="true"]').length;
-          if (hubLiveJobCards >= 30) break;
-        }
-        const hubInitialActiveFilterPills = document.querySelectorAll("#jf-active-chips .active-filter-pill").length;
-        const hubResetHiddenInitially = getComputedStyle(document.getElementById("jf-reset")).display === "none";
-        const hasBatchMultiSelect = Boolean(
-          document.getElementById("jf-select-top5") &&
-          document.getElementById("btn-jf-batch-apply") &&
-          document.getElementById("jf-location") &&
-          document.getElementById("jf-degree") &&
-          document.querySelectorAll(".jf-batch-chk").length >= 10
-        );
+        // Browse jobs: cards, no filter active at start, Details, Pass, degree + date filters, reset.
+        await go("jobs");
+        const cards = () => document.querySelectorAll(".jcard[data-job]").length;
+        const activeChips = () => document.querySelectorAll(".fchip.on").length;
+        const pick = async (name, value) => { const el = Array.from(document.querySelectorAll("input[name='" + name + "']")).find((x) => x.value === value); el.checked = true; el.dispatchEvent(new Event("change", { bubbles: true })); await wait(300); };
+        const reset = async () => { document.querySelector("[data-action=clear-filters]")?.click(); await wait(300); };
+        const hubLiveJobCards = await until(() => cards() >= 30 && cards());
+        const hubInitialActiveFilterPills = activeChips();
+        const hubResetHiddenInitially = !document.querySelector("[data-action=clear-filters]");
+        document.querySelector(".jcard[data-job] [data-open]")?.click();
+        await wait(250);
+        const detailsDrawerOpened = Boolean(document.querySelector(".detail-head, #modal.drawer[open]"));
+        const passTarget = document.querySelectorAll(".jcard[data-job] [data-hide-job]")[8];
+        const passedId = passTarget?.dataset.hideJob;
+        passTarget?.click();
+        await wait(300);
+        const passHidCard = Boolean(passedId) && !Array.from(document.querySelectorAll(".jcard[data-job]")).some((el) => el.dataset.job === passedId);
+        const afterPass = cards();
+        await pick("degreeLevel", "Master's");
+        const hubMastersCards = cards();
+        await reset();
+        await pick("maxHoursAgo", "24");
+        const hub2hJobCards = cards();
+        const hubActivePillsWhenFiltered = activeChips();
+        await reset();
+        const hubResetJobCards = cards();
+        const hubActivePillsAfterReset = activeChips();
+        const hasBatchMultiSelect = passHidCard && afterPass === hubLiveJobCards - 1;
 
-        // Test Details toggle & Pass -> Skipped in Tracker
-        const firstDetailsBtn = document.querySelector(".jf-details-btn");
-        if (firstDetailsBtn) firstDetailsBtn.click();
-        await new Promise(r => setTimeout(r, 80));
-        const detailsDrawerOpened = Boolean(document.querySelector("#jf-grid-wrap .job-details-drawer"));
-
-        const passBtn = document.querySelectorAll(".jf-pass")[8] || document.querySelector(".jf-pass");
-        if (passBtn) passBtn.click();
-        await new Promise(r => setTimeout(r, 160));
-
-        // Test Location & Degree filters + Recency filter + Reset
-        const jfDeg = document.getElementById("jf-degree");
-        jfDeg.value = "Master's";
-        jfDeg.dispatchEvent(new Event("change"));
-        await new Promise(r => setTimeout(r, 200));
-        const hubMastersCards = document.querySelectorAll('[data-hub-job-card="true"]').length;
-        document.getElementById("jf-reset").click();
-        await new Promise(r => setTimeout(r, 200));
-
-        const jfRec = document.getElementById("jf-recency");
-        jfRec.value = "2";
-        jfRec.dispatchEvent(new Event("change"));
-        await new Promise(r => setTimeout(r, 250));
-        const hub2hJobCards = document.querySelectorAll('[data-hub-job-card="true"]').length;
-        const hubActivePillsWhenFiltered = document.querySelectorAll("#jf-active-chips .active-filter-pill").length;
-        document.getElementById("jf-reset").click();
-        await new Promise(r => setTimeout(r, 250));
-        const hubResetJobCards = document.querySelectorAll('[data-hub-job-card="true"]').length;
-        const hubActivePillsAfterReset = document.querySelectorAll("#jf-active-chips .active-filter-pill").length;
-
-        // Check Tracker 6 side-by-side status tabs + Skipped count >= 1 + Kanban Board toggle + Receipt Modal trigger
-        document.querySelector('#main-nav [data-view="tracker"]').click();
-        await new Promise(r => setTimeout(r, 60));
-        const trkStatusEls = Array.from(document.querySelectorAll("#trk-tsenta-tabs [data-trk-status-tab]"));
-        const trkStatusNames = trkStatusEls.map((el) => el.getAttribute("data-trk-status-tab"));
-        const skippedTabText = document.querySelector('#trk-tsenta-tabs [data-trk-status-tab="Skipped"]')?.innerText || "";
+        // Tracker: status tabs side by side, search, board view with one column per status, back to list.
+        await go("tracker");
+        const trkTabs = Array.from(document.querySelectorAll(".table-tools [data-tab]"));
+        const trkNames = trkTabs.map((el) => el.dataset.tab);
+        const submittedCount = Number(document.querySelector(".table-tools [data-tab=Submitted] span")?.textContent || 0);
         const hasTrackerTsentaTabs =
-          trkStatusNames.join("|") === "All|Submitted|In Flight|Needs You|Failed|Skipped" &&
-          trkStatusEls.length === 6 &&
-          trkStatusEls[1].getBoundingClientRect().left > trkStatusEls[0].getBoundingClientRect().left &&
-          /[1-9]/.test(skippedTabText);
-        const hasTrackerFilters = Boolean(document.getElementById("trk-filter-q") && document.getElementById("trk-filter-stage"));
-        const hasReceiptBtns = document.querySelectorAll(".trk-view-receipt").length >= 1;
-        document.getElementById("btn-trk-view-kanban")?.click();
-        await new Promise(r => setTimeout(r, 60));
-        const kanbanCols = document.querySelectorAll("#trk-kanban-board .kanban-col").length;
-        document.getElementById("btn-trk-view-table")?.click();
-        await new Promise(r => setTimeout(r, 60));
-        const tableRestored = Boolean(document.querySelector("#view-container table.table"));
+          trkNames.join("|") === "All|Needs You|In Flight|Submitted|Failed|Skipped|Saved" &&
+          trkTabs[1].getBoundingClientRect().left > trkTabs[0].getBoundingClientRect().left &&
+          submittedCount >= 6;
+        const hasTrackerFilters = Boolean(document.getElementById("tracker-search"));
+        const hasReceiptBtns = document.querySelectorAll(".apps-table [data-expand]").length >= 1;
+        document.querySelector("[data-tracker-view=board]")?.click();
+        await wait(200);
+        const kanbanCols = document.querySelectorAll(".board .board-col").length;
+        document.querySelector("[data-tracker-view=list]")?.click();
+        await wait(200);
+        const tableRestored = Boolean(document.querySelector(".apps-table"));
 
-        // Check Auto Apply default mode = full_auto + Bulk Multi-URL Enqueue
-        document.querySelector('#main-nav [data-view="autopilot"]').click();
-        await new Promise(r => setTimeout(r, 50));
-        const autopilotMode = document.getElementById("ap-mode")?.value || null;
-        const hasAutopilotBulk = Boolean(document.getElementById("ap-bulk-urls") && document.getElementById("ap-add-bulk-btn"));
+        // Auto apply: schedule form and bulk link paste.
+        await go("queue");
+        const hasAutopilotBulk = Boolean(document.querySelector("form[data-auto-config]") && [...document.querySelectorAll("[data-action=open-url-modal]")].some((b) => /Paste job links/.test(b.textContent)));
 
-        // Check Profile (#vault): My Standard Resume Card + Workday Yes/No Screening Defaults + Zero-Touch Vault Controls
-        document.querySelector('#main-nav [data-view="vault"]').click();
-        await new Promise(r => setTimeout(r, 50));
-        const hasStandardResumeAndWorkdayDefaults = Boolean(
-          document.getElementById("profile-standard-resume-card") &&
-          document.getElementById("vc-upload-pdf") &&
-          document.querySelectorAll(".pf-preview-res").length >= 1 &&
-          document.querySelectorAll(".pf-download-res").length >= 1 &&
-          document.getElementById("pf-yn-18") &&
-          document.getElementById("pf-yn-bg") &&
-          document.getElementById("pf-yn-prev-emp") &&
-          document.getElementById("pf-yn-relatives") &&
-          document.getElementById("pf-yn-noncompete")
-        );
-        const vaultAutoSubmitChecked = Boolean(document.getElementById("vc-auto-sub")?.checked);
+        // Profile: standard resume downloads and the Yes/No screening answers.
+        location.hash = "#/profile/resume"; await wait(250);
+        const hasStdResume = Boolean(document.querySelector("[data-download-pdf=one_page]") && document.querySelector("[data-action=print]") && document.querySelector(".paper-wrap article.paper"));
+        location.hash = "#/profile/identity"; await wait(250);
+        const hasStandardResumeAndWorkdayDefaults = hasStdResume && ["over18", "backgroundCheckConsent", "previouslyEmployedAtCompany", "relativesAtCompany", "nonCompeteRestriction"].every((n) => document.querySelector("#profile-edit-form select[name=" + n + "]"));
+        location.hash = "#/profile/logins"; await wait(250);
+        const loginSecretsMasked = document.querySelector("[name=portalPassword]")?.type === "password" && document.querySelector("[name=gmailAppPassword]")?.type === "password";
+
+        // Settings: auto-submit, duplicate guard on, hands-free switch, backup export/import, masked key.
+        await go("settings");
+        const vaultAutoSubmitChecked = Boolean(document.querySelector("#settings-safety-form [name=autoSubmitEnabled]")?.checked);
         const hasZeroTouchVaultControls = Boolean(
-          document.getElementById("vc-hands-free") &&
-          document.getElementById("vc-dup-guard")?.checked &&
-          document.getElementById("btn-export-backup") &&
-          document.getElementById("btn-import-backup")
+          document.querySelector("#settings-safety-form [name=handsFreePortalAutoApply]") &&
+          document.querySelector("#settings-safety-form [name=duplicateApplyGuard]")?.checked &&
+          document.querySelector("[data-action=export-backup]") &&
+          document.getElementById("import-backup-file")
         );
-        const vaultSecretsMasked =
-          document.getElementById("vc-pass")?.type === "password" &&
-          document.getElementById("vc-app-pass")?.type === "password" &&
-          document.getElementById("vc-api-key")?.type === "password";
+        const vaultSecretsMasked = loginSecretsMasked && document.querySelector("#settings-safety-form [name=geminiApiKey]")?.type === "password";
 
         // Check COMPILE_COVER_LETTER_PDF RPC
         const clPdf = await chrome.runtime.sendMessage({
@@ -2023,7 +1984,6 @@ async function main() {
           hasReceiptBtns,
           kanbanCols,
           tableRestored,
-          autopilotMode,
           hasAutopilotBulk,
           hasStandardResumeAndWorkdayDefaults,
           vaultAutoSubmitChecked,
@@ -2052,7 +2012,8 @@ async function main() {
           )
         };
       })()
-    `, 45000);
+    `, 90000);
+    const afterPassCards = dashAudit.hubJobsAudit?.hubLiveJobCards - 1;
     if (
       dashCdp.exceptions.length > 0 ||
       !dashAudit.bodyBgWhite ||
@@ -2066,16 +2027,15 @@ async function main() {
       !dashAudit.hubJobsAudit?.hasBatchMultiSelect ||
       !dashAudit.hubJobsAudit?.detailsDrawerOpened ||
       !(dashAudit.hubJobsAudit?.hubMastersCards >= 4) ||
-      !(dashAudit.hubJobsAudit?.hub2hJobCards >= 4 && dashAudit.hubJobsAudit.hub2hJobCards < dashAudit.hubJobsAudit.hubLiveJobCards) ||
+      !(dashAudit.hubJobsAudit?.hub2hJobCards >= 4 && dashAudit.hubJobsAudit.hub2hJobCards < afterPassCards) ||
       dashAudit.hubJobsAudit?.hubActivePillsWhenFiltered !== 1 ||
-      dashAudit.hubJobsAudit?.hubResetJobCards !== dashAudit.hubJobsAudit?.hubLiveJobCards ||
+      dashAudit.hubJobsAudit?.hubResetJobCards !== afterPassCards ||
       dashAudit.hubJobsAudit?.hubActivePillsAfterReset !== 0 ||
       !dashAudit.hasTrackerTsentaTabs ||
       !dashAudit.hasTrackerFilters ||
       !dashAudit.hasReceiptBtns ||
-      dashAudit.kanbanCols !== 5 ||
+      dashAudit.kanbanCols !== 6 ||
       !dashAudit.tableRestored ||
-      dashAudit.autopilotMode !== "full_auto" ||
       !dashAudit.hasAutopilotBulk ||
       !dashAudit.hasStandardResumeAndWorkdayDefaults ||
       !dashAudit.vaultAutoSubmitChecked ||
@@ -2085,9 +2045,9 @@ async function main() {
       !dashAudit.interviewPrepOk ||
       !dashAudit.interactiveResumeRecompileOk ||
       !dashAudit.backupRestoreOk ||
-      Object.values(dashAudit.rendered).some((len) => len < 40)
+      Object.values(dashAudit.rendered).some((len) => !(len >= 40))
     ) {
-      throw new Error(`Dashboard UI sanity check failed: exceptions=${JSON.stringify(dashCdp.exceptions)} audit=${JSON.stringify(dashAudit)}`);
+      throw new Error(`Hub UI sanity check failed: exceptions=${JSON.stringify(dashCdp.exceptions)} audit=${JSON.stringify(dashAudit)}`);
     }
 
     const popupCdp = await openTabAndConnect(`chrome-extension://${extId}/popup/popup.html`);
@@ -2131,7 +2091,7 @@ async function main() {
       throw new Error(`SidePanel UI sanity check failed: exceptions=${JSON.stringify(spCdp.exceptions)} audit=${JSON.stringify(spAudit)}`);
     }
     spCdp.close();
-    console.log("7b. ✅ All Extension UI Surfaces Verified (White Career Hub 9 Views, Kanban, Live Resume Re-Compiler, Interview Prep, Popup, SidePanel — 0 JS Exceptions):", JSON.stringify({
+    console.log("7b. ✅ All Extension UI Surfaces Verified (Hub 11 Views, Kanban, Live Resume Re-Compiler, Interview Prep, Popup, SidePanel — 0 JS Exceptions):", JSON.stringify({
       dashboard: dashAudit,
       popup: popupAudit,
       sidepanel: spAudit

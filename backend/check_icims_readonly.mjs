@@ -281,13 +281,13 @@ async function main() {
       })()
     `);
 
-    // Open extension dashboard for sending ANALYZE_JOB_PAGE / TAILOR_RESUME as trusted extension page
-    const dashTab = await swCdp.eval(`chrome.tabs.create({ url: "chrome-extension://${extId}/dashboard/dashboard.html", active: false })`);
+    // Open the extension Hub page for sending ANALYZE_JOB_PAGE / TAILOR_RESUME as trusted extension page
+    const dashTab = await swCdp.eval(`chrome.tabs.create({ url: "chrome-extension://${extId}/hub/index.html", active: false })`);
     let dashTarget = null;
     for (let i = 0; i < 20; i++) {
       await sleep(250);
       const list = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`).then((r) => r.json());
-      dashTarget = list.find((t) => t.type === "page" && t.url.includes(`${extId}/dashboard/dashboard.html`));
+      dashTarget = list.find((t) => t.type === "page" && t.url.includes(`${extId}/hub/index.html`));
       if (dashTarget?.webSocketDebuggerUrl) break;
     }
     if (!dashTarget) throw new Error("Dashboard tab did not open.");
