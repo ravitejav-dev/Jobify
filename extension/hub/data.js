@@ -187,6 +187,7 @@ const RUNTIME_MAP = {
   JOBIFY_WEB_GENERATE_COVER_LETTER: (payload) => chrome.runtime.sendMessage({ type: "GENERATE_COVER_LETTER", payload }),
   JOBIFY_WEB_COMPILE_COVER_LETTER_PDF: (payload) => chrome.runtime.sendMessage({ type: "COMPILE_COVER_LETTER_PDF", payload }),
   JOBIFY_WEB_GENERATE_INTERVIEW_PREP: (payload) => chrome.runtime.sendMessage({ type: "GENERATE_INTERVIEW_PREP", payload }),
+  PARSE_RESUME_TEXT: (payload) => chrome.runtime.sendMessage({ type: "PARSE_RESUME_TEXT", payload }),
   UPSERT_SAVED_ANSWER: (payload) => chrome.runtime.sendMessage({ type: "UPSERT_SAVED_ANSWER", payload }),
   DELETE_SAVED_ANSWER: (payload) => chrome.runtime.sendMessage({ type: "DELETE_SAVED_ANSWER", payload }),
   UPDATE_CREDENTIALS: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_CREDENTIALS", payload }),

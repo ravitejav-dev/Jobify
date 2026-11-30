@@ -8,6 +8,9 @@ import {
   feedSummary, isFeedFresh, JOB_SOURCES, loadJobDetail, loadLiveFeed, local, onExtensionEvent,
   queryJobs, readCachedFeed, readUserLists, writeCachedFeed, writeUserLists
 } from "./data.js";
+import { applyDraftClick, applyDraftInput, cleanedDraft, newEditor, renderImportReview, renderLists } from "./profile_editor.js";
+import { applyDraftToProfile } from "/shared/resume_import.js";
+import { extractResumeText } from "/shared/resume_text.js";
 
 const NAV = [["today", "Dashboard"], ["jobs", "Browse jobs"], ["queue", "Auto apply"], ["tracker", "Tracker"], ["network", "Networking"], ["profile", "Profile"], ["resume", "Resume & cover"], ["interview", "Interview"], ["agencies", "Agencies"]];
 const UTIL = [["portals", "Connected portals", "shield"], ["sources", "Sources", "sources"], ["settings", "Settings", "settings"]];
@@ -85,6 +88,10 @@ const state = {
   detailTab: "overview",
   resumeTab: "list",
   profileTab: "resume",
+  savedEditor: null, // edits to the saved experience/education/skills, not yet written
+  importEditor: null, // a read resume waiting for review
+  importBusy: false,
+  importError: "",
   tailorDraft: { company: "", title: "", description: "", busy: false, result: null, error: "" },
   coverDraft: { company: "", title: "", description: "", tone: "Concise & Technical", busy: false, text: "", record: null, error: "" },
   prepDraft: { company: "", title: "", description: "", busy: false, result: null, error: "" },
@@ -682,7 +689,7 @@ const views = {
     const w = data.workAuthAndEEO || {};
     const creds = state.extension?.credentials || {};
     const savedAnswers = state.extension?.savedAnswers || [];
-    const tabs = [["resume", "Resume"], ["identity", "Identity & work auth"], ["experience", "Experience & skills"], ["answers", `Saved answers (${savedAnswers.length})`], ["logins", "Portal logins"]];
+    const tabs = [["resume", "Resume"], ["import", "Import resume"], ["identity", "Identity & work auth"], ["experience", "Experience & skills"], ["answers", `Saved answers (${savedAnswers.length})`], ["logins", "Portal logins"]];
     const canSave = state.connected && canUse("JOBIFY_WEB_UPDATE_PROFILE");
 
     let tabBody = "";
@@ -724,13 +731,38 @@ const views = {
         </div><div class="form-actions"><button class="btn primary" type="submit" ${canSave ? "" : "disabled"}>Save profile</button></div>`)}
       </form>`;
     } else if (state.profileTab === "experience") {
-      tabBody = `<div class="two-pane">
-        ${section("Work Experience", (data.workExperience || []).map((exp) => `<div class="exp-card"><div class="exp">${avatar(exp.company, "sm")}<div><strong>${esc(exp.title)}</strong><small>${esc(exp.company)} · ${esc(exp.period || `${exp.startDateDisplay || ""} – ${exp.endDateDisplay || ""}`)}</small></div></div>${(exp.highlights || []).length ? `<ul class="bullet-list">${exp.highlights.slice(0, 5).map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` : ""}</div>`).join("") || "<p class='caption'>No experience saved.</p>")}
-        <div class="stack">
-          ${section("Projects", (data.projects || []).map((pr) => `<div class="prep-item"><strong>${esc(pr.name)}</strong><small>${esc(pr.stack || "")}</small>${(pr.bullets || []).length ? `<ul class="bullet-list">${pr.bullets.slice(0, 3).map((b) => `<li>${esc(b)}</li>`).join("")}</ul>` : ""}</div>`).join("") || "<p class='caption'>No projects saved.</p>")}
-          ${section("Verified Skills", `<div class="skill-row wrap">${Object.values(data.skillsCategories || {}).flat().slice(0, 60).map((skill) => `<span class="skill">${esc(skill)}</span>`).join("") || "<p class='caption'>No skills saved.</p>"}</div>`)}
-        </div>
-      </div>`;
+      // Rebuild the editor from the saved profile unless the user has unsaved edits.
+      if (!state.savedEditor || (!state.savedEditor.dirty && state.savedEditor.profileRef !== data)) {
+        state.savedEditor = newEditor(data, { profileRef: data, sections: { personal: false, summary: true, experience: true, education: true, skills: true, projects: true, certifications: true } });
+      }
+      const ed = state.savedEditor;
+      tabBody = canSave
+        ? `<div class="editor-stack" data-editor="saved">${renderLists(ed.draft)}
+          <div class="editor-actions"><span class="caption">${ed.dirty ? "Unsaved changes" : "Everything is saved"}</span><span class="spacer"></span>
+          <button class="btn small" data-action="reset-profile-editor" ${ed.dirty ? "" : "disabled"}>Discard changes</button>
+          <button class="btn primary small" data-action="save-profile-editor">Save profile</button></div></div>`
+        : connectNote();
+    } else if (state.profileTab === "import") {
+      if (!canUse("PARSE_RESUME_TEXT")) {
+        tabBody = `<div class="notice info">${icon("alert")}<div>Resume import runs inside the extension. Open the Hub from the Jobify icon in Chrome.</div></div>`;
+      } else if (state.importEditor) {
+        const ed = state.importEditor;
+        tabBody = `<div class="editor-stack" data-editor="import">${renderImportReview(ed, data)}${renderLists(ed.draft)}
+          <div class="editor-actions"><span class="caption">Ticked sections replace what's saved.</span><span class="spacer"></span>
+          <button class="btn small" data-action="discard-import">Discard</button>
+          <button class="btn primary small" data-action="save-import">Save to profile</button></div></div>`;
+      } else {
+        const hasKey = Boolean(state.extension?.settings?.geminiApiKey);
+        tabBody = `<form id="resume-import-form" class="panel import-form">
+          <div class="panel-head"><h2>Import your resume</h2></div>
+          <p class="caption">Jobify reads the file on this computer and fills a draft of your profile. You review every field before anything is saved.</p>
+          <label class="stack-label"><span>Resume file (PDF, Word .docx or .txt)</span><input type="file" name="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"></label>
+          <label class="stack-label"><span>Or paste the text</span><textarea name="text" rows="6" placeholder="Paste your resume text here if the file can't be read (for example a scanned PDF)."></textarea></label>
+          <label class="check-line"><input type="checkbox" name="useAi" ${hasKey ? "checked" : "disabled"}><span>Read with Gemini for better accuracy. ${hasKey ? "Sends the resume text to Google with your own key. Anything it returns that isn't in your resume is left out." : "Add a Gemini key in Settings to use this."}</span></label>
+          ${state.importError ? `<div class="notice danger">${icon("alert")}<div>${esc(state.importError)}</div></div>` : ""}
+          <div class="form-actions"><button class="btn primary" type="submit" ${state.importBusy ? "disabled" : ""}>${state.importBusy ? "Reading…" : `${icon("upload", 15)}Read resume`}</button></div>
+        </form>`;
+      }
     } else if (state.profileTab === "answers") {
       tabBody = `<div class="two-pane">
         <form id="saved-answer-form" class="panel"><div class="panel-head"><h2>Add Screening Answer</h2></div>
@@ -752,7 +784,10 @@ const views = {
       </div>`;
     }
 
-    return `<div class="profile-bar"><div class="profile-pick">${avatar(p.fullName || "You", "sm")}<div><h1>${esc(p.fullName || "Your profile")}</h1><small>${esc(p.headline || p.currentTitle || "")}</small></div></div>
+    const importCta = !(data.workExperience || []).length && state.profileTab !== "import"
+      ? `<div class="notice info">${icon("upload")}<div><strong>Start from your resume.</strong> Import a PDF or Word file to fill your experience, education and skills in one step.</div><button class="btn small primary" data-profile-tab="import">Import resume</button></div>`
+      : "";
+    return `${importCta}<div class="profile-bar"><div class="profile-pick">${avatar(p.fullName || "You", "sm")}<div><h1>${esc(p.fullName || "Your profile")}</h1><small>${esc(p.headline || p.currentTitle || "")}</small></div></div>
       <div class="seg-tabs" role="tablist" aria-label="Profile sections">${tabs.map(([id, label]) => `<button role="tab" aria-selected="${state.profileTab === id}" data-profile-tab="${id}">${label}</button>`).join("")}</div></div>
       ${tabBody}`;
   },
@@ -1291,6 +1326,12 @@ document.addEventListener("click", async (event) => {
   if (!target) return;
   const d = target.dataset;
   try {
+    if (d.draftAdd || d.draftRemove) {
+      const which = target.closest("[data-editor]")?.dataset.editor;
+      const ed = which === "import" ? state.importEditor : which === "saved" ? state.savedEditor : null;
+      if (ed && applyDraftClick(ed, d)) render();
+      return;
+    }
     if (d.trackerTab) state.trackerTab = d.trackerTab;
     if (d.dropFilter) { state.filters[d.dropFilter] = DEFAULT_FILTERS[d.dropFilter]; local.set("filters", state.filters); render(); }
     if (d.quick === "hideApplied") { state.filters.hideApplied = !state.filters.hideApplied; local.set("filters", state.filters); render(); }
@@ -1430,6 +1471,22 @@ document.addEventListener("click", async (event) => {
       await syncExtension();
     }
     if (action === "print") window.print();
+    if (action === "reset-profile-editor") { state.savedEditor = null; render(); }
+    if (action === "discard-import") { state.importEditor = null; state.importError = ""; render(); }
+    if (action === "save-profile-editor" || action === "save-import") {
+      const ed = action === "save-import" ? state.importEditor : state.savedEditor;
+      const cur = profile();
+      if (ed && cur) {
+        const next = applyDraftToProfile(cur, cleanedDraft(ed), ed.sections);
+        const resp = await extensionRequest("JOBIFY_WEB_UPDATE_PROFILE", { profile: next });
+        if (!resp?.ok) throw new Error(resp?.error || "Profile could not be saved.");
+        if (action === "save-import") { state.importEditor = null; state.profileTab = "experience"; window.scrollTo({ top: 0 }); }
+        state.savedEditor = null;
+        toast(action === "save-import" ? "Resume imported into your profile" : "Profile saved");
+        await syncExtension();
+        render();
+      }
+    }
     if (action === "resume-queue") { const r = await extensionRequest("RESUME_PAUSED_QUEUE"); toast(`${plural(r?.resumed || 0, "paused job")} resumed`); await syncExtension(); }
     if (action === "stop") { await extensionRequest("JOBIFY_WEB_STOP_AUTO_APPLY"); toast("Stopping the current run"); }
     if (action === "theme") setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
@@ -1503,6 +1560,17 @@ document.addEventListener("change", async (event) => {
 
 let searchTimer = null;
 document.addEventListener("input", (event) => {
+  const editorRoot = event.target.closest?.("[data-editor]");
+  if (editorRoot) {
+    const ed = editorRoot.dataset.editor === "import" ? state.importEditor : state.savedEditor;
+    if (ed && applyDraftInput(ed, event.target) && editorRoot.dataset.editor === "saved") {
+      const status = editorRoot.querySelector(".editor-actions .caption");
+      if (status) status.textContent = "Unsaved changes";
+      const discard = editorRoot.querySelector("[data-action='reset-profile-editor']");
+      if (discard) discard.disabled = false;
+    }
+    return;
+  }
   if (event.target.id === "job-search") {
     state.filters.query = event.target.value;
     state.visible = 40;
@@ -1635,6 +1703,48 @@ document.addEventListener("submit", async (event) => {
       if (!resp?.ok) throw new Error(resp?.error || "Could not save credentials.");
       toast("Portal credentials saved");
       await syncExtension();
+    } else if (form.id === "resume-import-form") {
+      const fd = new FormData(form);
+      const file = fd.get("file");
+      const pasted = String(fd.get("text") || "").trim();
+      state.importError = "";
+      state.importBusy = true;
+      render();
+      try {
+        let text = pasted;
+        let fileName = "";
+        if (!text && file && file.size) {
+          if (file.size > 15 * 1024 * 1024) throw new Error("That file is larger than 15 MB. Export a smaller PDF or paste the text.");
+          fileName = file.name;
+          text = await extractResumeText(file.name, new Uint8Array(await file.arrayBuffer()));
+          if (text.replace(/\s+/g, "").length < 80) throw new Error("No text could be read from this file. It may be a scanned image. Paste the text instead.");
+        }
+        if (!text) throw new Error("Choose a resume file or paste its text.");
+        const resp = await extensionRequest("PARSE_RESUME_TEXT", { text, useAi: fd.get("useAi") === "on" }, 70000);
+        if (!resp?.ok) throw new Error(resp?.error || "The resume could not be read.");
+        const counts = resp.draft || {};
+        state.importEditor = newEditor(null, {
+          draft: resp.draft,
+          source: resp.source,
+          dropped: resp.dropped || [],
+          note: resp.note || "",
+          fileName,
+          sections: {
+            personal: Object.values(counts.personal || {}).some(Boolean),
+            summary: Boolean(counts.summary),
+            experience: (counts.workExperience || []).length > 0,
+            education: (counts.education || []).length > 0,
+            skills: Object.keys(counts.skillsCategories || {}).length > 0,
+            projects: (counts.projects || []).length > 0,
+            certifications: (counts.certifications || []).length > 0
+          }
+        });
+      } catch (err) {
+        state.importError = err.message || String(err);
+      } finally {
+        state.importBusy = false;
+        render();
+      }
     } else if (form.id === "profile-edit-form") {
       const fd = new FormData(form);
       const cur = profile() || {};

@@ -27,8 +27,10 @@ import {
   generateNetworkOutreachWithGemini,
   diagnoseFormErrorsWithGemini,
   onGeminiKeyHealthChange,
+  parseJsonResponse,
   testGeminiApiKey
 } from "../shared/gemini_client.js";
+import { RESUME_PARSE_SYSTEM, buildResumeParsePrompt, parseResumeText, verifyDraftAgainstText } from "../shared/resume_import.js";
 import { countPdfPages, verifyTailoredResume } from "../shared/resume_verifier.js";
 import {
   loadLocalEvidenceBank,
@@ -3929,6 +3931,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "DELETE_APPLICATION": {
         const applications = await deleteApplication(payload.id);
         return { ok: true, applications };
+      }
+
+      case "PARSE_RESUME_TEXT": {
+        // Resume import: only Jobify's own pages. Nothing is saved here; the Hub shows the draft
+        // for review. With useAi the text goes to Gemini with the user's own key, and every value
+        // that comes back must appear in the resume text or it is dropped.
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const text = String(payload.text || "").slice(0, 60000);
+        if (text.trim().length < 40) return { ok: false, error: "There isn't enough text to read. Paste your resume text instead." };
+        const ruleDraft = parseResumeText(text);
+        if (!payload.useAi) return { ok: true, source: "rules", draft: ruleDraft, dropped: [] };
+        if (!String(state.settings?.geminiApiKey || "").trim()) {
+          return { ok: true, source: "rules", draft: ruleDraft, dropped: [], note: "No Gemini key saved, so the resume was read without AI." };
+        }
+        try {
+          const res = await callGemini({
+            prompt: buildResumeParsePrompt(text),
+            systemInstruction: RESUME_PARSE_SYSTEM,
+            jsonMode: true,
+            temperature: 0,
+            maxOutputTokens: 8192,
+            timeoutMs: 45000,
+            settings: state.settings
+          });
+          const { draft, dropped } = verifyDraftAgainstText(parseJsonResponse(res.text), text);
+          return { ok: true, source: "gemini", modelUsed: res.modelUsed || null, draft, dropped };
+        } catch (err) {
+          return { ok: true, source: "rules", draft: ruleDraft, dropped: [], note: `Gemini could not read it (${String(err?.message || err).slice(0, 120)}), so the resume was read without AI.` };
+        }
       }
 
       case "UPSERT_SAVED_ANSWER": {
