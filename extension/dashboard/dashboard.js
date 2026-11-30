@@ -3431,7 +3431,7 @@ function renderVaultAndProfile(c) {
             <input class="input" type="password" id="vc-pass" value="${esc(creds.portalPassword)}" autocomplete="off" />
           </div>
           <div>
-            <label class="field-lbl">Gmail App Password (Optional — Chrome Gmail OTP Also Active)</label>
+            <label class="field-lbl">Gmail App Password (Optional — also in Hub → Profile → Portal logins)</label>
             <input class="input" type="password" id="vc-app-pass" value="${esc(creds.gmailAppPassword)}" autocomplete="off" />
           </div>
         </div>
@@ -3664,7 +3664,9 @@ function renderVaultAndProfile(c) {
         credentials: {
           portalEmail: c.querySelector("#vc-email").value.trim(),
           portalPassword: c.querySelector("#vc-pass").value,
-          gmailAppPassword: c.querySelector("#vc-app-pass").value
+          gmailAppPassword: c.querySelector("#vc-app-pass").value,
+          // Mirrors the Hub: clearing it here keeps it from being copied back from local_secrets.json.
+          gmailAppPasswordRemoved: !c.querySelector("#vc-app-pass").value
         }
       }
     });

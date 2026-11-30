@@ -36,6 +36,7 @@ It polls `origin/main` every 5 seconds and fast-forwards when new commits land. 
 - A Yes/No question your profile can't answer is left blank and the run pauses as **Needs You**. Once you answer it, Jobify clicks Submit only if Auto-Submit is on.
 - Launching, queueing or running Autopilot on a job you already applied to (same posting, or same company and title within 90 days) is skipped, and an Applied record never flips back to In Flight. Turn this off in **Hub → Vault → Duplicate-Application Guard**.
 - Resume import never adds anything that isn't in your resume. The optional Gemini reading sends the text to Google with your own key, and any value it returns that doesn't appear in the resume is dropped and listed. The imported file is not used for applications; those still use your verified resume.
+- The Gmail app password (optional, **Profile → Portal logins**) stays in Chrome on this computer and is only sent to the local Jobify server to read verification codes. **Test Gmail reader** reports only whether sign-in worked, and **Remove** keeps it from being copied back from `local_secrets.json`.
 - If Google rejects your Gemini key, the Hub shows a warning. Use **Vault → Test Key** after saving a new one.
 
 ## Verification

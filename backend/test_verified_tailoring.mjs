@@ -3061,3 +3061,66 @@ test("38. Resume import: PDF/DOCX text is read locally, nothing invented survive
     sw.restore();
   }
 });
+
+test("39. Gmail app password in the Hub: test says only connected or not, removal sticks, web pages can't use it", async () => {
+  // Built at runtime so no provider address sits in tracked files (see test 23).
+  const gmailAddr = (local) => [local, "gmail.com"].join("@");
+  // A password removed in the Hub is not copied back from local_secrets.json.
+  const secrets = { gmailAppPassword: "abcdefghijklmnop" };
+  const removed = migrateStoredState({ [STORAGE_KEYS.CREDENTIALS]: { portalEmail: gmailAddr("a"), portalPassword: "x", gmailAppPassword: "", gmailAppPasswordRemoved: true } }, secrets);
+  assert.equal(removed[STORAGE_KEYS.CREDENTIALS], undefined, "removed app password stays removed");
+  const fresh = migrateStoredState({ [STORAGE_KEYS.CREDENTIALS]: { portalEmail: gmailAddr("a"), portalPassword: "x", gmailAppPassword: "" } }, secrets);
+  assert.equal(fresh[STORAGE_KEYS.CREDENTIALS].gmailAppPassword, "abcdefghijklmnop", "still seeded when never removed");
+
+  const sw = await loadServiceWorkerRuntime({
+    syntheticBank: makeSyntheticEvidenceBank(),
+    initialStorage: { [STORAGE_KEYS.CREDENTIALS]: { portalEmail: gmailAddr("jobs.test"), portalPassword: "", gmailAppPassword: "CANARYAPPPASSWRD" } }
+  });
+  const swFetch = globalThis.fetch;
+  let imap = { status: 200, body: { ok: true, otp: "482913", subject: "Your code 482913", from: "noreply@ats.example" } };
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/api/imap-otp")) {
+      seen.push(JSON.parse(init.body));
+      if (imap === "down") throw new TypeError("fetch failed");
+      return { ok: imap.status === 200, status: imap.status, async json() { return imap.body; } };
+    }
+    return swFetch(url, init);
+  };
+  const hub = { url: "https://ext.test/hub/index.html" };
+  try {
+    const denied = await sw.sendMessage({ type: "TEST_GMAIL_READER" }, { tab: { id: 3 }, url: "https://evil.example/" });
+    assert.equal(denied.ok, false);
+    assert.equal(seen.length, 0, "a web page can't make Jobify sign in to Gmail");
+
+    const okRes = await sw.sendMessage({ type: "TEST_GMAIL_READER" }, hub);
+    assert.deepEqual(okRes, { ok: true, connected: true }, "only connected/not comes back: no code, subject or sender");
+    assert.equal(seen[0].email, gmailAddr("jobs.test"));
+    assert.ok(seen[0].sinceEpochMs > Date.now() - 60000, "the test asks only for mail from now on");
+
+    imap = { status: 400, body: { ok: false, error: "b'[AUTHENTICATIONFAILED] Invalid credentials (Failure)'" } };
+    const bad = await sw.sendMessage({ type: "TEST_GMAIL_READER" }, hub);
+    assert.equal(bad.ok, false);
+    assert.match(bad.error, /refused the app password/);
+
+    imap = "down";
+    const down = await sw.sendMessage({ type: "TEST_GMAIL_READER" }, hub);
+    assert.match(down.error, /server isn't running/);
+    for (const r of [okRes, bad, down]) assert.equal(JSON.stringify(r).includes("CANARYAPPPASSWRD"), false);
+
+    await sw.sendMessage({ type: "UPDATE_CREDENTIALS", payload: { credentials: { portalEmail: "jobs@example.test" } } }, hub);
+    const notGmail = await sw.sendMessage({ type: "TEST_GMAIL_READER" }, hub);
+    assert.match(notGmail.error, /isn't a Gmail address/);
+
+    // Removing from the Hub clears it; content scripts can't change it.
+    const blocked = await sw.sendMessage({ type: "UPDATE_CREDENTIALS", payload: { credentials: { gmailAppPassword: "" } } }, { tab: { id: 7 }, url: "https://evil.example/" });
+    assert.equal(blocked.ok, false);
+    await sw.sendMessage({ type: "UPDATE_CREDENTIALS", payload: { credentials: { gmailAppPassword: "", gmailAppPasswordRemoved: true } } }, hub);
+    assert.equal(sw.store[STORAGE_KEYS.CREDENTIALS].gmailAppPassword, "");
+    const none = await sw.sendMessage({ type: "TEST_GMAIL_READER" }, hub);
+    assert.match(none.error, /Save your portal email and a Gmail app password/);
+  } finally {
+    globalThis.fetch = swFetch;
+    sw.restore();
+  }
+});

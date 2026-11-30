@@ -191,6 +191,7 @@ const RUNTIME_MAP = {
   UPSERT_SAVED_ANSWER: (payload) => chrome.runtime.sendMessage({ type: "UPSERT_SAVED_ANSWER", payload }),
   DELETE_SAVED_ANSWER: (payload) => chrome.runtime.sendMessage({ type: "DELETE_SAVED_ANSWER", payload }),
   UPDATE_CREDENTIALS: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_CREDENTIALS", payload }),
+  TEST_GMAIL_READER: () => chrome.runtime.sendMessage({ type: "TEST_GMAIL_READER" }),
   RESTORE_STATE_BACKUP: (payload) => chrome.runtime.sendMessage({ type: "RESTORE_STATE_BACKUP", payload }),
   GET_DIAGNOSTICS_LOG: () => chrome.runtime.sendMessage({ type: "GET_DIAGNOSTICS_LOG" }),
   CONFIRM_CONSENT: (payload) => chrome.runtime.sendMessage({ type: "CONFIRM_CONSENT", payload }),

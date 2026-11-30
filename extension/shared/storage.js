@@ -250,13 +250,14 @@ export function migrateStoredState(existing = {}, secrets = {}, localProfile = n
   } else if (
     (localEmail && isPlaceholderEmail(existing[KEYS.CREDENTIALS].portalEmail)) ||
     (!existing[KEYS.CREDENTIALS].portalPassword && secrets.portalPassword) ||
-    (!existing[KEYS.CREDENTIALS].gmailAppPassword && secrets.gmailAppPassword)
+    (!existing[KEYS.CREDENTIALS].gmailAppPassword && !existing[KEYS.CREDENTIALS].gmailAppPasswordRemoved && secrets.gmailAppPassword)
   ) {
     patch[KEYS.CREDENTIALS] = {
       ...existing[KEYS.CREDENTIALS],
       ...(localEmail && isPlaceholderEmail(existing[KEYS.CREDENTIALS].portalEmail) ? { portalEmail: localEmail } : {}),
       ...(secrets.portalPassword && !existing[KEYS.CREDENTIALS].portalPassword ? { portalPassword: secrets.portalPassword } : {}),
-      ...(secrets.gmailAppPassword && !existing[KEYS.CREDENTIALS].gmailAppPassword ? { gmailAppPassword: secrets.gmailAppPassword } : {})
+      // A Gmail app password the user removed in the Hub is not copied back from local_secrets.json.
+      ...(secrets.gmailAppPassword && !existing[KEYS.CREDENTIALS].gmailAppPassword && !existing[KEYS.CREDENTIALS].gmailAppPasswordRemoved ? { gmailAppPassword: secrets.gmailAppPassword } : {})
     };
   }
 
