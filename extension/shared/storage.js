@@ -524,9 +524,10 @@ export async function upsertApplication(rawEntry) {
     const created = {
       ...appEntry,
       id: appEntry.id || `app_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      // No invented role or location: blanks stay blank until the job page is read.
       company: appEntry.company || "Unknown Company",
-      role: appEntry.role || "Software / AI Engineer",
-      location: appEntry.location || "United States",
+      role: appEntry.role || "Job posting",
+      location: appEntry.location || "",
       salary: appEntry.salary || "",
       ats: appEntry.ats || "Career Portal",
       url: appEntry.url || "",

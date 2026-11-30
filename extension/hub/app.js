@@ -11,6 +11,7 @@ import {
 import { applyDraftClick, applyDraftInput, cleanedDraft, newEditor, renderImportReview, renderLists } from "./profile_editor.js";
 import { applyDraftToProfile } from "/shared/resume_import.js";
 import { extractResumeText } from "/shared/resume_text.js";
+import { MAX_PASTED_LINKS, parseJobLinks } from "/shared/job_links.js";
 
 const NAV = [["today", "Dashboard"], ["jobs", "Browse jobs"], ["queue", "Auto apply"], ["tracker", "Tracker"], ["network", "Networking"], ["profile", "Profile"], ["resume", "Resume & cover"], ["interview", "Interview"], ["agencies", "Agencies"]];
 const UTIL = [["portals", "Connected portals", "shield"], ["sources", "Sources", "sources"], ["settings", "Settings", "settings"]];
@@ -1149,8 +1150,47 @@ function openModal(html) {
 
 function openUrlModal() {
   const autoNow = canAutoSubmitNow();
-  openModal(`<h2>${autoNow ? "Auto-apply any job URL" : "Prepare any job URL"}</h2><p class="caption">Paste any Greenhouse, Ashby, Lever, Workday, iCIMS, or company career posting URL. ${autoNow ? "Jobify will tailor a verified 1-page resume and submit if all truth, work auth, sponsorship, and consent checks pass." : "Jobify will tailor a verified 1-page resume and prepare the application in dry run."}</p><form data-url-prepare><label class="stack-label"><span>Job posting URL</span><input id="modal-job-url" type="url" placeholder="https://..." required></label><div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button><button class="btn primary" type="submit">${icon("play", 14)}${autoNow ? "Auto-apply now" : "Prepare in dry run"}</button></div></form>`);
+  openModal(`<h2>${autoNow ? "Auto-apply job links" : "Prepare job links"}</h2><p class="caption">Paste one link or up to ${MAX_PASTED_LINKS}, one per line: Greenhouse, Ashby, Lever, Workday, iCIMS or any company career page. They run one at a time. ${autoNow ? "Each one submits only if every truth, work auth, sponsorship and consent check passes." : "Dry run is on, so each one is prepared and held before submit."} Jobs you already applied to are skipped.</p><form data-url-prepare><label class="stack-label"><span>Job links</span><textarea id="modal-job-url" rows="6" placeholder="https://job-boards.greenhouse.io/company/jobs/123\nhttps://jobs.lever.co/company/abc" spellcheck="false" required></textarea></label><p class="caption" id="modal-link-count" aria-live="polite"></p><div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button><button class="btn primary" type="submit">${icon("play", 14)}${autoNow ? "Auto-apply" : "Prepare in dry run"}</button></div></form>`);
   $("#modal-job-url")?.focus();
+}
+
+function linkCountText(text) {
+  const { links, invalid, duplicates, overLimit } = parseJobLinks(text);
+  if (!links.length && !invalid.length) return "";
+  return [
+    plural(links.length, "link"),
+    duplicates ? `${duplicates} repeated` : "",
+    invalid.length ? `${invalid.length} not a valid link` : "",
+    overLimit ? `${overLimit} over the limit of ${MAX_PASTED_LINKS}, not added` : ""
+  ].filter(Boolean).join(" · ");
+}
+
+// Queues each pasted link through the same launch path as a single job, so the duplicate
+// guard, LinkedIn fence and every verification and consent hold apply to each one.
+async function launchPastedLinks(text) {
+  const { links, invalid, overLimit } = parseJobLinks(text);
+  if (!links.length) throw new Error(invalid.length ? `That isn't a job link: ${invalid[0]}` : "Paste at least one job link.");
+  const autoSubmit = canAutoSubmitNow();
+  const queued = [];
+  const skipped = [];
+  for (const url of links) {
+    try {
+      const resp = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url, options: { tailorResume: true, autoSubmit } }, 8000);
+      if (resp?.ok) queued.push(url);
+      else skipped.push({ url, reason: resp?.error || (resp?.alreadyApplied ? "Already applied." : "Could not start.") });
+    } catch (err) {
+      skipped.push({ url, reason: err?.message || String(err) });
+    }
+  }
+  for (const bad of invalid) skipped.push({ url: bad, reason: "Not a valid link." });
+  await syncExtension();
+  if (!skipped.length && !overLimit) {
+    toast(`${plural(queued.length, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}. Track progress in Tracker.`);
+    return;
+  }
+  openModal(`<h2>${plural(queued.length, "job")} queued</h2><p class="caption">${queued.length ? `They run one at a time ${autoSubmit ? "and submit only when every check passes" : "in dry run"}. Track progress in Tracker. ` : ""}${skipped.length ? `${plural(skipped.length, "link")} not added:` : ""}${overLimit ? ` ${overLimit} more over the limit of ${MAX_PASTED_LINKS} were not added; paste them next.` : ""}</p>
+    ${skipped.length ? `<ul class="link-results">${skipped.map((x) => `<li><span class="link-url">${esc(x.url)}</span><small>${esc(x.reason)}</small></li>`).join("")}</ul>` : ""}
+    <div class="modal-actions">${queued.length ? `<a class="btn" href="#/tracker" data-close-modal>Open Tracker</a>` : ""}<button class="btn primary" type="button" data-close-modal>Done</button></div>`);
 }
 
 function openLogAppModal() {
@@ -1183,7 +1223,7 @@ function autoApplyPanel() {
       <label>Check every<select name="intervalMinutes">${[[30, "30 minutes"], [60, "hour"], [180, "3 hours"], [720, "12 hours"]].map(([v, l]) => `<option value="${v}" ${Number(c.intervalMinutes) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="toggle-row"><input type="checkbox" name="useFilters" ${hasFilters ? "checked" : ""}><span><strong>Use my current Browse filters</strong><small>${hasFilters ? "Saved filters are in use." : "Uses all live jobs."}</small></span></label>
     </div>
-    <div class="form-actions"><button class="btn dark" type="submit">Save</button><button class="btn" type="button" data-action="run-auto-apply" ${state.connected ? "" : "disabled"}>${icon("play", 14)}Run now</button>${last ? `<span class="caption">Last run ${esc(ago(last.at))}: ${plural(last.queued, "job")} queued${last.reason ? ` · ${esc(last.reason)}` : ""}</span>` : ""}</div></form>`;
+    <div class="form-actions"><button class="btn dark" type="submit">Save</button><button class="btn" type="button" data-action="run-auto-apply" ${state.connected ? "" : "disabled"}>${icon("play", 14)}Run now</button>${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" type="button" data-action="open-url-modal" ${state.connected ? "" : "disabled"}>${icon("plus", 14)}Paste job links</button>` : ""}${last ? `<span class="caption">Last run ${esc(ago(last.at))}: ${plural(last.queued, "job")} queued${last.reason ? ` · ${esc(last.reason)}` : ""}</span>` : ""}</div></form>`;
 }
 
 function failureInsights() {
@@ -1599,6 +1639,11 @@ document.addEventListener("change", async (event) => {
 
 let searchTimer = null;
 document.addEventListener("input", (event) => {
+  if (event.target.id === "modal-job-url") {
+    const count = $("#modal-link-count");
+    if (count) count.textContent = linkCountText(event.target.value);
+    return;
+  }
   const editorRoot = event.target.closest?.("[data-editor]");
   if (editorRoot) {
     const ed = editorRoot.dataset.editor === "import" ? state.importEditor : state.savedEditor;
@@ -1631,14 +1676,18 @@ document.addEventListener("submit", async (event) => {
   const form = event.target;
   try {
     if (form.matches("[data-url-prepare], [data-add-link]")) {
-      const rawUrl = ($("#modal-job-url", form) || $("#own-link", form))?.value?.trim();
-      if (!rawUrl) return;
-      $("#modal").close();
-      const autoSubmit = canAutoSubmitNow();
-      const resp = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url: rawUrl, options: { tailorResume: true, autoSubmit } }, 8000);
-      if (!resp?.ok) throw new Error(resp?.error || "Could not launch job URL.");
-      toast(autoSubmit ? "Auto-applying to job URL..." : "Preparing job in dry run...");
-      await syncExtension();
+      const rawText = ($("#modal-job-url", form) || $("#own-link", form))?.value?.trim();
+      if (!rawText) return;
+      if (!parseJobLinks(rawText).links.length) throw new Error(`That isn't a job link: ${rawText.slice(0, 80)}`);
+      if ($("#modal").open) $("#modal").close();
+      const button = form.querySelector("button[type=submit], button:not([type])");
+      if (button) button.disabled = true;
+      try {
+        await launchPastedLinks(rawText);
+        if (form.matches("[data-add-link]")) form.reset();
+      } finally {
+        if (button) button.disabled = false;
+      }
     } else if (form.matches("[data-auto-config]")) {
       const fd = new FormData(form);
       const filters = fd.get("useFilters") === "on" ? Object.fromEntries(Object.entries(state.filters).filter(([key]) => !["hideApplied", "onlySaved", "onlyNew", "sortBy"].includes(key))) : {};
