@@ -556,3 +556,42 @@ test("HN Who is hiring posts become jobs that link to the post, and other commen
   assert.equal(acme.sponsorship.status, "sponsors", "sponsorship comes from the post's own words");
   assert.ok(hasExactPostingUrl(acme));
 });
+
+test("expanded job registry has 230+ unique sources, missing-source feeds refresh automatically, and Workday subdomains share a host limit", async () => {
+  assert.ok(JOB_SOURCES.length >= 230, `expected >= 230 sources, got ${JOB_SOURCES.length}`);
+  assert.equal(new Set(JOB_SOURCES.map((s) => s.id)).size, JOB_SOURCES.length, "source ids must be unique");
+
+  // Shared Workday host gate: concurrent fetches across different *.myworkdayjobs.com subdomains never exceed limit=2
+  let activeWd = 0;
+  let maxWd = 0;
+  await Promise.all(
+    ["nvidia.wd5", "salesforce.wd12", "adobe.wd5", "cisco.wd5", "paypal.wd1"].map((sub) =>
+      fetchJson(`https://${sub}.myworkdayjobs.com/wday/cxs/co/Site/jobs`, {
+        wait: noWait,
+        fetchImpl: async () => {
+          activeWd += 1;
+          maxWd = Math.max(maxWd, activeWd);
+          await new Promise((r) => setTimeout(r, 15));
+          activeWd -= 1;
+          return Response.json({ jobPostings: [] });
+        }
+      })
+    )
+  );
+  assert.ok(maxWd <= 2, `Workday subdomains should share cap=2, observed max=${maxWd}`);
+
+  // Missing-source freshness check: a recent cached feed with fewer health entries than sources still refreshes in background
+  resetJobFeedForTests();
+  const beta = { id: "greenhouse:beta", type: "greenhouse", slug: "beta", company: "Beta" };
+  const betaPayload = { jobs: [{ ...greenhousePayload.jobs[0], id: 22, absolute_url: "https://job-boards.greenhouse.io/beta/jobs/22" }] };
+  const routes = respond({ "/acme/jobs?content=false": greenhousePayload, "/beta/jobs?content=false": betaPayload, "/jobs/11": { content: DESCRIPTION }, "/jobs/22": { content: DESCRIPTION } });
+  const oneSource = await getJobFeed({ sources: [gh], fetchImpl: routes, wait: noWait, now: () => NOW.getTime() });
+  assert.equal(oneSource.feed.health.length, 1);
+  const expanded = await getJobFeed({ sources: [gh, beta], fetchImpl: routes, wait: noWait, now: () => NOW.getTime() + 5000 });
+  assert.equal(expanded.stale, true, "cache missing new sources must be treated as stale");
+  assert.equal(expanded.refreshing, true, "cache missing new sources must start a background refresh");
+  await new Promise((r) => setTimeout(r, 40));
+  const after = await getJobFeed({ sources: [gh, beta], fetchImpl: routes, wait: noWait, now: () => NOW.getTime() + 6000 });
+  assert.equal(after.feed.health.length, 2, "background refresh populated all sources");
+  resetJobFeedForTests();
+});

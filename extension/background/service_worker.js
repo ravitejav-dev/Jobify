@@ -300,6 +300,10 @@ allowCareerPortalPopups();
 
 chrome.runtime.onInstalled.addListener(async () => {
   await ensureInitialized();
+  ensureFeedSyncAlarm();
+  setTimeout(() => {
+    getJobFeed({ forceRefresh: false }).catch((err) => noteIgnoredError("worker:installFeed", err));
+  }, 1500);
   allowCareerPortalPopups();
   if (chrome.sidePanel?.setPanelBehavior) {
     chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch((err) => noteIgnoredError("worker:allowCareerPortalPopups", err));
@@ -325,7 +329,25 @@ chrome.runtime.onInstalled.addListener(async () => {
 const AUTO_APPLY_CONFIG_KEY = "jobify_auto_apply_config";
 const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
 const AUTO_APPLY_ALARM = "jobify_auto_discovery";
+const FEED_SYNC_ALARM = "jobify_feed_sync";
 const DEFAULT_AUTO_APPLY_CONFIG = { enabled: false, minScore: 70, dailyCap: 10, intervalMinutes: 60, filters: {}, lastRun: null };
+
+async function ensureFeedSyncAlarm() {
+  try {
+    const existing = await chrome.alarms?.get?.(FEED_SYNC_ALARM);
+    if (!existing) {
+      await chrome.alarms?.create?.(FEED_SYNC_ALARM, { delayInMinutes: 1, periodInMinutes: 12 });
+    }
+  } catch (err) {
+    noteIgnoredError("worker:ensureFeedSyncAlarm", err);
+  }
+}
+ensureFeedSyncAlarm();
+
+chrome.runtime.onStartup?.addListener(() => {
+  ensureFeedSyncAlarm();
+  getJobFeed().catch((err) => noteIgnoredError("worker:startupFeed", err));
+});
 
 async function getAutoApplyConfig() {
   const stored = (await chrome.storage.local.get(AUTO_APPLY_CONFIG_KEY))[AUTO_APPLY_CONFIG_KEY];
@@ -388,6 +410,10 @@ async function runAutoApplyDiscovery({ manual = false } = {}) {
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === FEED_SYNC_ALARM) {
+    getJobFeed({ forceRefresh: false }).catch((err) => noteIgnoredError("worker:feedSyncAlarm", err));
+    return;
+  }
   if (alarm.name === AUTO_APPLY_ALARM) {
     runAutoApplyDiscovery().catch((err) => noteIgnoredError("worker:autoApplyAlarm", err));
     return;

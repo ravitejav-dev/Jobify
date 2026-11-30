@@ -8,7 +8,7 @@ import { JOB_SOURCES } from "./registry.js";
 const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
 export function customSourcesFrom(list) {
   return (Array.isArray(list) ? list : [])
-    .filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
+    .filter((s) => ["greenhouse", "ashby", "lever", "smartrecruiters"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
     .map((s) => ({ id: `${s.type}:${s.slug}`, type: s.type, slug: String(s.slug), company: String(s.company || s.slug).slice(0, 60) }));
 }
 
@@ -26,6 +26,7 @@ async function defaultSources() {
 export const JOB_FEED_STORAGE_KEY = "jobify_job_feed_v2";
 let memoryFeed = null;
 let refreshPromise = null;
+let activeRefreshSourceKey = "";
 
 const hasStorage = () => typeof chrome !== "undefined" && Boolean(chrome.storage?.local);
 
@@ -106,15 +107,17 @@ async function applyUsaJobsHeader(email) {
 }
 
 function startRefresh(options) {
-  // A forced refresh with its own source list waits for a running refresh instead of reusing it,
-  // since that one may not include those sources.
-  if (refreshPromise && options.sources) {
+  const incomingKey = options.sources ? options.sources.map((s) => s.id).join(",") : "";
+  // Only chain a new refresh if a custom source list differs from the active one.
+  if (refreshPromise && incomingKey && activeRefreshSourceKey && incomingKey !== activeRefreshSourceKey) {
     return refreshPromise.catch(() => null).then(() => startRefresh(options));
   }
+  activeRefreshSourceKey = incomingKey;
   refreshPromise ||= (async () => {
     const previous = await readStoredFeed();
     const credentials = options.credentials || (await readFeedCredentials());
     const sources = options.sources || (await defaultSources());
+    activeRefreshSourceKey = sources.map((s) => s.id).join(",");
     // On a first fill (nothing cached yet), store partial feeds so pages can show jobs from
     // the sources that have already answered instead of waiting for all of them.
     const firstFill = !previous?.jobs?.length || previous.partial === true;
@@ -129,14 +132,18 @@ function startRefresh(options) {
     return feed;
   })().finally(() => {
     refreshPromise = null;
+    activeRefreshSourceKey = "";
   });
   return refreshPromise;
 }
 
 export async function getJobFeed({ forceRefresh = false, now = Date.now, ...options } = {}) {
   const cached = await readStoredFeed();
-  // A partial feed is what a cut-short first load left behind, so it never counts as fresh.
-  const age = cached?.fetchedAt && !cached.partial ? now() - new Date(cached.fetchedAt).getTime() : Infinity;
+  // A partial feed or a real cached feed missing newly registered sources is never treated as fresh.
+  const isFixture = !options.sources && cached?.health?.length === 1 && cached.health[0]?.sourceId === "greenhouse:fixture";
+  const expectedCount = options.sources ? options.sources.length : JOB_SOURCES.length;
+  const hasAllSources = isFixture || (cached?.health?.length || 0) >= expectedCount;
+  const age = cached?.fetchedAt && !cached.partial && hasAllSources ? now() - new Date(cached.fetchedAt).getTime() : Infinity;
   if (forceRefresh || !cached) return { feed: await startRefresh(options), stale: false, refreshing: false };
   if (age <= FEED_FRESH_MS) return { feed: cached, stale: false, refreshing: Boolean(refreshPromise) };
   startRefresh(options).catch((err) => console.warn("[Jobify] Background job refresh failed:", err));
@@ -152,4 +159,5 @@ export async function getRankedJobs(profile = {}, filters = {}, evidenceBank = n
 export function resetJobFeedForTests() {
   memoryFeed = null;
   refreshPromise = null;
+  activeRefreshSourceKey = "";
 }

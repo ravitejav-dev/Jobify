@@ -39,7 +39,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Boards rate-limit per host (Greenhouse answers 429 when ~5 of its boards are read at
 // once), so requests to one host are capped and queued instead of fired together.
-const HOST_LIMITS = { "boards-api.greenhouse.io": 2, "api.ashbyhq.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1, "hn.algolia.com": 1 };
+const HOST_LIMITS = { "boards-api.greenhouse.io": 2, "api.ashbyhq.com": 2, "myworkdayjobs.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1, "hn.algolia.com": 1 };
 const hostGates = new Map();
 
 async function withHostSlot(url, task) {
@@ -49,9 +49,10 @@ async function withHostSlot(url, task) {
   } catch {
     return task();
   }
-  const limit = HOST_LIMITS[host] || 3;
-  const gate = hostGates.get(host) || { active: 0, queue: [] };
-  hostGates.set(host, gate);
+  const gateHost = host.endsWith(".myworkdayjobs.com") ? "myworkdayjobs.com" : host;
+  const limit = HOST_LIMITS[gateHost] || 3;
+  const gate = hostGates.get(gateHost) || { active: 0, queue: [] };
+  hostGates.set(gateHost, gate);
   // A released slot is handed straight to the next waiter, so active never drops below the
   // limit in between and a new caller can't slip in ahead of the queue.
   if (gate.active >= limit) await new Promise((resolve) => gate.queue.push(resolve));
@@ -231,10 +232,17 @@ async function addDetails(raw, source, http) {
 // rate, so a description cached from an earlier refresh is reused while the posting's
 // updated_at is unchanged. Reused postings keep the sponsorship and years read from the full text.
 function reusableDetail(raw, source, previousById) {
-  if (source.type !== "greenhouse" || raw.descriptionText || !raw.posted?.updated) return null;
+  if (raw.descriptionText) return null;
   const prev = previousById.get(String(raw.sourceJobId));
-  if (!prev || prev.descriptionStatus !== "full" || prev.staleSince || prev.sourceUpdatedAt !== raw.posted.updated) return null;
-  return prev;
+  if (!prev || prev.descriptionStatus !== "full" || prev.staleSince) return null;
+  if (source.type === "greenhouse") {
+    if (!raw.posted?.updated || prev.sourceUpdatedAt !== raw.posted.updated) return null;
+    return prev;
+  }
+  if (source.type === "workday" || source.type === "smartrecruiters") {
+    return prev;
+  }
+  return null;
 }
 
 export async function fetchSource(source, { fetchImpl = fetch, now = () => new Date(), timeoutMs = 10000, wait = sleep, credentials = {}, previousJobs = [] } = {}) {

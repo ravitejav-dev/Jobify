@@ -860,9 +860,9 @@ const views = {
     return `${pageHead("Source Health", `${feedSummary(state.feed).healthy} of ${totalSources} sources are healthy. Last checked ${when(state.feed?.fetchedAt)}.`, `<button class="btn primary" data-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh", 15)}Check again</button>`)}${progressBar()}
       ${IN_EXTENSION ? `<form class="quick-url" data-add-source>
         <label class="sr-only" for="custom-source-type">Board type</label>
-        <select id="custom-source-type" name="type"><option value="greenhouse">Greenhouse</option><option value="ashby">Ashby</option><option value="lever">Lever</option></select>
-        <label class="sr-only" for="custom-source-slug">Board slug</label>
-        <input id="custom-source-slug" name="slug" placeholder="Company board slug (e.g. linear, figma)" required>
+        <select id="custom-source-type" name="type"><option value="greenhouse">Greenhouse</option><option value="ashby">Ashby</option><option value="lever">Lever</option><option value="smartrecruiters">SmartRecruiters</option></select>
+        <label class="sr-only" for="custom-source-slug">Board slug or career board URL</label>
+        <input id="custom-source-slug" name="slug" placeholder="Board slug or URL (e.g. linear, figma, https://jobs.ashbyhq.com/clerk)" required>
         <button class="btn small primary" type="submit">${icon("plus", 14)}Add company board</button>
       </form>` : ""}
       ${state.customSources.length && IN_EXTENSION ? `<div class="saved-row">${state.customSources.map((s) => `<button class="chip" data-remove-source="${esc(s.id)}">${esc(s.company)} (${esc(s.type)}) ×</button>`).join("")}</div>` : ""}
@@ -1027,7 +1027,7 @@ async function fetchScoresFromExtension() {
 
 // queueIfBusy: a change that needs a fresh read (a newly saved source key) runs another refresh
 // once the current one ends, instead of being dropped.
-async function refreshFeed({ queueIfBusy = false } = {}) {
+async function refreshFeed({ queueIfBusy = false, silent = false } = {}) {
   if (state.loading) {
     if (queueIfBusy) state.refreshAgain = true;
     return;
@@ -1059,8 +1059,12 @@ async function refreshFeed({ queueIfBusy = false } = {}) {
     await fetchScoresFromExtension();
     const summary = feedSummary(freshFeed);
     const newCount = state.newJobIds.size;
-    if (prevIds.size > 0) {
-      toast(`Checked ${summary.healthy}/${summary.sources} boards · ${plural(summary.total, "live job")}${newCount ? ` · ${newCount} new` : " · up to date"}`);
+    if (prevIds.size > 0 && (!silent || newCount > 0)) {
+      toast(
+        silent
+          ? `${plural(newCount, "new live job")} just arrived`
+          : `Checked ${summary.healthy}/${summary.sources} boards · ${plural(summary.total, "live job")}${newCount ? ` · ${newCount} new` : " · up to date"}`
+      );
     }
   } catch (err) {
     state.feedError = err.message;
@@ -1774,8 +1778,17 @@ document.addEventListener("submit", async (event) => {
       }
     } else if (form.matches("[data-add-source]")) {
       const fd = new FormData(form);
-      const type = String(fd.get("type") || "greenhouse");
-      const slug = String(fd.get("slug") || "").trim().replace(/^https?:\/\/[^/]+\//, "").replace(/\/.*$/, "");
+      let type = String(fd.get("type") || "greenhouse");
+      let rawSlug = String(fd.get("slug") || "").trim();
+      const ghMatch = rawSlug.match(/greenhouse\.io\/(?:v1\/boards\/)?([a-zA-Z0-9._-]+)/i);
+      const ashbyMatch = rawSlug.match(/ashbyhq\.com\/(?:posting-api\/job-board\/)?([a-zA-Z0-9._-]+)/i);
+      const leverMatch = rawSlug.match(/lever\.co\/(?:v0\/postings\/)?([a-zA-Z0-9._-]+)/i);
+      const srMatch = rawSlug.match(/smartrecruiters\.com\/(?:v1\/companies\/)?([a-zA-Z0-9._-]+)/i);
+      if (ghMatch) { type = "greenhouse"; rawSlug = ghMatch[1]; }
+      else if (ashbyMatch) { type = "ashby"; rawSlug = ashbyMatch[1]; }
+      else if (leverMatch) { type = "lever"; rawSlug = leverMatch[1]; }
+      else if (srMatch) { type = "smartrecruiters"; rawSlug = srMatch[1]; }
+      const slug = rawSlug.replace(/^https?:\/\/[^/]+\//, "").replace(/[/?#].*$/, "");
       if (!slug) return;
       const id = `${type}:${slug}`;
       if (!state.customSources.some((s) => s.id === id) && !JOB_SOURCES.some((s) => s.id === id)) {
@@ -2043,9 +2056,24 @@ addEventListener("hashchange", () => { render(); $("#main").focus({ preventScrol
 onExtensionEvent((type, payload) => {
   if (type === "JOBIFY_EXT_READY") syncExtension();
   if (type === "JOBIFY_EXT_PROGRESS") { state.run = payload; render({ preserveFocus: true }); }
+  if (type === "JOBIFY_EXT_FEED_UPDATED" && payload?.jobs?.length) {
+    const prevIds = new Set(state.feed?.partial ? [] : (state.feed?.jobs || []).map((j) => j.id));
+    const isNewer = !state.feed?.fetchedAt || new Date(payload.fetchedAt || 0) >= new Date(state.feed.fetchedAt || 0);
+    if (isNewer || state.feed?.partial) {
+      if (prevIds.size > 0 && !payload.partial) {
+        for (const j of payload.jobs) if (!prevIds.has(j.id)) state.newJobIds.add(j.id);
+      }
+      state.feed = payload;
+      fetchScoresFromExtension();
+      if (state.route === "jobs") updateJobsPartial();
+      else render({ preserveFocus: true });
+    }
+  }
   if (type === "JOBIFY_EXT_STATE_CHANGED" && state.extension) {
     if (payload.applications) state.extension.applications = payload.applications;
     if (payload.tailoredResumes) state.extension.tailoredResumes = payload.tailoredResumes;
+    if (payload.profile) state.extension.profile = payload.profile;
+    if (payload.settings) state.extension.settings = payload.settings;
     render({ preserveFocus: true });
   }
 });
@@ -2054,4 +2082,17 @@ state.feed = await readCachedFeed();
 render();
 syncExtension();
 if (!IN_EXTENSION) setTimeout(syncExtension, 1000);
-if (!isFeedFresh(state.feed)) refreshFeed();
+const initialExtraCount = IN_EXTENSION ? state.customSources.length : 0;
+if (!isFeedFresh(state.feed, initialExtraCount)) {
+  refreshFeed({ silent: Boolean(state.feed?.jobs?.length) });
+}
+setInterval(() => {
+  if (document.visibilityState === "visible" && !state.loading && !isFeedFresh(state.feed, IN_EXTENSION ? state.customSources.length : 0)) {
+    refreshFeed({ silent: true });
+  }
+}, 60 * 1000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && !state.loading && !isFeedFresh(state.feed, IN_EXTENSION ? state.customSources.length : 0)) {
+    refreshFeed({ silent: true });
+  }
+});
