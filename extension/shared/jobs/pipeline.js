@@ -565,9 +565,15 @@ export function scoreJob(job, profile = {}, evidenceBank = null) {
   const requirementCount = (result.keywords?.matched?.length || 0) + (result.keywords?.missing?.length || 0);
   const hasMeaningfulSignals = (result.keywords?.matched?.length || 0) > 0 || (result.gaps?.length || 0) > 0;
   const scorable = requirementCount >= 3 && hasMeaningfulSignals;
+  const fitNotes = [
+    result.roleFit && !result.roleFit.matched ? "This title isn't one of the target roles in your profile, so the score is capped at 40." : "",
+    result.locationMatch === false ? "Location is outside the US and your preferred locations." : ""
+  ].filter(Boolean);
+  const note = scorable ? fitNotes.join(" ") : "Too few checkable engineering requirements matched to score.";
   return {
     score: scorable ? result.matchScore : null,
-    ...(scorable ? {} : { note: "Too few checkable engineering requirements matched to score." }),
+    ...(note ? { note } : {}),
+    roleFit: result.roleFit || null,
     matched: (result.keywords?.matched || []).slice(0, 10).map((item) => item.keyword),
     gaps: (result.gaps || []).slice(0, 8).map((gap) => gap.requirement || gap.canonical || String(gap)),
     blockers: [...new Set(blockers)].slice(0, 5)

@@ -2818,3 +2818,48 @@ test("36. Sign-in providers are never driven: no password, account pick or Allow
     sw.restore();
   }
 });
+
+test("37. Match score: target roles cap off-target titles, blockers sink the score, US location and salary use only saved data", async () => {
+  const { matchTargetRole } = await import("../extension/shared/ats_analyzer.js");
+  const bank = makeSyntheticEvidenceBank();
+  const targets = ["AI Engineer", "Machine Learning Engineer", "Data Engineer"];
+  const jd = "Build LLM evaluation services with Python, TypeScript, React and Docker. Ship model quality testing and prompt engineering tooling.";
+  const prefs = (extra = {}) => ({ preferences: { targetRoles: targets, preferredLocations: ["Seattle"], ...extra } });
+
+  // Target roles: same kind of role with the same focus; AI targets need an AI signal in the title.
+  assert.equal(matchTargetRole("Senior Machine Learning Engineer", targets).matched, true);
+  assert.equal(matchTargetRole("Member of Technical Staff, LLM Inference", targets).matched, true);
+  assert.equal(matchTargetRole("Application Security Engineer", targets).matched, false);
+  assert.equal(matchTargetRole("Data Scientist, Pricing", targets).matched, false, "scientist is not an engineer target");
+  assert.equal(matchTargetRole("Product Manager, AI", targets).matched, false);
+  assert.equal(matchTargetRole("Anything", []), null, "no saved targets means no role check");
+
+  const onTarget = evaluateJobMatch({ title: "AI Engineer", location: "Seattle, WA", description: jd }, prefs(), bank);
+  const offTarget = evaluateJobMatch({ title: "Application Security Engineer", location: "Seattle, WA", description: jd }, prefs(), bank);
+  const noTargets = evaluateJobMatch({ title: "Application Security Engineer", location: "Seattle, WA", description: jd }, { preferences: { preferredLocations: ["Seattle"] } }, bank);
+  assert.ok(onTarget.matchScore > 40, `on-target score ${onTarget.matchScore}`);
+  assert.ok(offTarget.matchScore <= 40, `off-target score ${offTarget.matchScore}`);
+  assert.equal(offTarget.roleFit.matched, false);
+  assert.equal(noTargets.matchScore, onTarget.matchScore, "without saved targets the title is not judged");
+
+  // Hard blockers can't look like a strong match.
+  const blocked = evaluateJobMatch({ title: "AI Engineer", location: "Seattle, WA", description: `${jd} Requires active TS/SCI clearance.` }, prefs({ dealbreakerExcludeKeywords: ["TS/SCI"] }), bank);
+  assert.ok(blocked.dealbreakers.length > 0);
+  assert.ok(blocked.matchScore <= 20, `blocked score ${blocked.matchScore}`);
+
+  // "us" inside a word is not the United States.
+  const austin = evaluateJobMatch({ title: "AI Engineer", location: "Austin, TX", description: jd }, prefs(), bank);
+  for (const loc of ["Moscow, Russia", "Minsk, Belarus"]) {
+    const r = evaluateJobMatch({ title: "AI Engineer", location: loc, description: jd }, prefs(), bank);
+    assert.equal(r.locationMatch, false, loc);
+    assert.ok(r.matchScore < austin.matchScore, `${loc} must score below Austin`);
+  }
+  assert.equal(austin.locationMatch, true);
+
+  // Salary: only a minimum the user saved can create a salary dealbreaker.
+  const paid = `${jd} The salary range is $90,000 - $100,000.`;
+  const noMin = evaluateJobMatch({ title: "AI Engineer", location: "Seattle, WA", description: paid }, prefs(), bank);
+  assert.equal(noMin.dealbreakers.some((d) => /salary/i.test(d)), false, "no invented $115k floor");
+  const withMin = evaluateJobMatch({ title: "AI Engineer", location: "Seattle, WA", description: paid }, prefs({ minSalary: 150000 }), bank);
+  assert.equal(withMin.dealbreakers.some((d) => /below your \$150,000 minimum/.test(d)), true);
+});
