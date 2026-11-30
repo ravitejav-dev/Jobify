@@ -21,3 +21,4 @@ extension/shared/local_profile.json
 extension/assets/*.pdf
 /*.pdf
 backend/local/
+.claude/

@@ -1059,6 +1059,9 @@
       const resumes = appState.profile?.resumes || [];
       const autoSubOn = appState.settings?.autoSubmitEnabled !== false;
       const compRaw = pageMeta?.compensation?.raw || "";
+      const adapterUnresolved = (window.__JOBIFY_ADAPTERS__?.getUnresolvedYesNoQuestions?.() || []).map((u) => (typeof u === "string" ? u : u?.label || "")).filter(Boolean);
+      const statusUnresolved = Array.isArray(autoApplyStatus?.unansweredQuestions) ? autoApplyStatus.unansweredQuestions : [];
+      const unresolvedList = [...new Set([...adapterUnresolved, ...statusUnresolved])].slice(0, 3);
 
       body.innerHTML = `
         <div class="jb-job-box">
@@ -1075,6 +1078,25 @@
             ${!hasApiKey ? `<span class="jb-mini-chip warn" id="jb-warn-apikey" style="cursor:pointer;">Set Gemini Key in Hub ↗</span>` : ""}
           </div>
         </div>
+
+        ${
+          unresolvedList.length
+            ? `<div class="jb-job-box" style="border-color:var(--jf-warn-soft);background:var(--jf-warn-soft);margin-bottom:9px;">
+                <div style="font-size:11.5px;font-weight:700;color:var(--jf-warn);margin-bottom:6px;">Needs your answer (${unresolvedList.length})</div>
+                ${unresolvedList
+                  .map(
+                    (q, idx) => `<div class="jb-unres-item" style="margin-bottom:6px;">
+                      <div style="font-size:11px;color:var(--jf-ink);margin-bottom:3px;line-height:1.3;">${escapeHtml(q)}</div>
+                      <div style="display:flex;gap:5px;">
+                        <input type="text" class="jb-select jb-unres-input" data-q-idx="${idx}" placeholder="Answer to save..." style="flex:1;background:var(--jf-surface);" />
+                        <button type="button" class="jb-sm-btn jb-unres-save" data-q-idx="${idx}">Save &amp; Fill</button>
+                      </div>
+                    </div>`
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
 
         <button class="jb-btn hero" id="jb-btn-full-auto">
           Tailor &amp; Auto-Apply
@@ -1144,6 +1166,38 @@
 
       body.querySelector("#jb-warn-apikey")?.addEventListener("click", () => {
         safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "settings" } });
+      });
+
+      body.querySelectorAll(".jb-unres-save").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const idx = Number(btn.dataset.qIdx);
+          const questionLabel = unresolvedList[idx];
+          const inp = body.querySelector(`.jb-unres-input[data-q-idx="${idx}"]`);
+          const answer = String(inp?.value || "").trim();
+          if (!questionLabel || !answer) {
+            showToast("Type your verified answer first.", "warn");
+            return;
+          }
+          btn.disabled = true;
+          btn.textContent = "Saving...";
+          const res = await safeSendMessage({
+            type: "UPSERT_SAVED_ANSWER",
+            payload: { savedAnswer: { questionLabel, answer, userConfirmed: true } }
+          });
+          if (res?.ok) {
+            showToast("Saved to Vault — filling page...", "success");
+            await executeAutofillFromUI({
+              resumeChoice: body.querySelector("#jb-resume-select")?.value,
+              fillOpenEndedWithAI: true
+            });
+            await refreshStateAndAnalyze();
+            renderTabContent();
+          } else {
+            btn.disabled = false;
+            btn.textContent = "Save & Fill";
+            showToast(res?.error || "Could not save answer", "warn");
+          }
+        });
       });
 
       const autoSubChk = body.querySelector("#jb-chk-autosubmit");
@@ -1459,12 +1513,22 @@
         ["Full Name", p.fullName, p.fullName],
         ["Email", p.email, p.email],
         ["Phone", p.phone, p.phone],
-        ["Location", `${p.city}, ${p.stateCode} ${p.postalCode}`, `${p.city}, ${p.stateCode} ${p.postalCode}`],
+        ["Location", [p.city, [p.stateCode, p.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", "), [p.city, [p.stateCode, p.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ")],
         ["LinkedIn", p.linkedin, p.linkedin],
         ["GitHub", p.github, p.github],
         ["Portfolio", p.portfolio, p.portfolio],
         ["Portal Password", hasSecretPw ? "••••••••••••" : pwHiddenHere ? "Hidden on this site" : "Not set", creds.portalPassword || ""]
       ];
+      const workList = Array.isArray(appState.profile?.workExperience) ? appState.profile.workExperience.slice(0, 4) : [];
+      const flatBullets = [];
+      const expCopyItems = [];
+      for (const w of workList) {
+        const bullets = (w.highlights || []).map((b) => (typeof b === "string" ? b : b?.text || "")).filter(Boolean).slice(0, 3);
+        const startIdx = flatBullets.length;
+        flatBullets.push(...bullets);
+        expCopyItems.push({ role: `${w.title || "Role"} · ${w.company || ""}`, period: w.period || "", bullets, startIdx });
+      }
+      const topSkills = (appState.profile?.allSkillsFlat || []).slice(0, 14);
 
       body.innerHTML = `
         <div class="jb-sec-lbl" style="margin-top:0;">Copy profile details</div>
@@ -1480,6 +1544,31 @@
             )
             .join("")}
         </div>
+
+        ${
+          expCopyItems.length
+            ? `<div class="jb-sec-lbl">Experience bullets (click to copy)</div>
+              ${expCopyItems
+                .map(
+                  (item) => `<div class="jb-sa-card" style="cursor:default;">
+                    <div style="font-weight:700;font-size:11px;color:var(--jf-ink);">${escapeHtml(item.role)} <span style="font-weight:500;color:var(--jf-muted);">${escapeHtml(item.period)}</span></div>
+                    ${item.bullets
+                      .map(
+                        (b, bi) => `<button type="button" class="jb-copy-bullet" data-b-idx="${item.startIdx + bi}" style="display:block;width:100%;text-align:left;background:none;border:none;padding:3px 0;margin-top:2px;font-size:11px;color:var(--jf-ink-2);cursor:pointer;line-height:1.3;">• ${escapeHtml(b.slice(0, 110))}${b.length > 110 ? "…" : ""}</button>`
+                      )
+                      .join("")}
+                  </div>`
+                )
+                .join("")}`
+            : ""
+        }
+
+        ${
+          topSkills.length
+            ? `<div class="jb-sec-lbl">Skills (click to copy)</div>
+              <div style="margin-bottom:6px;">${topSkills.map((sk) => `<button type="button" class="jb-chip match jb-copy-skill" data-skill="${escapeHtml(sk)}" style="border:none;cursor:pointer;">${escapeHtml(sk)}</button>`).join("")}</div>`
+            : ""
+        }
 
         <div class="jb-sec-lbl">Saved Answers</div>
         ${(appState.savedAnswers || [])
@@ -1498,6 +1587,20 @@
           Edit saved answers in Hub ↗
         </button>
       `;
+
+      body.querySelectorAll(".jb-copy-bullet").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = flatBullets[Number(btn.dataset.bIdx)];
+          if (val) copyText(val).then((ok) => showToast(ok ? "Copied bullet!" : "Couldn't copy. Click the page first.", ok ? "success" : "warn"));
+        });
+      });
+
+      body.querySelectorAll(".jb-copy-skill").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const sk = btn.dataset.skill;
+          if (sk) copyText(sk).then((ok) => showToast(ok ? `Copied ${sk}!` : "Couldn't copy.", ok ? "success" : "warn"));
+        });
+      });
 
       body.querySelectorAll(".jb-copy-item").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -2038,6 +2141,21 @@
         }
         if (data.type === "JOBIFY_WEB_COMPILE_COVER_LETTER_PDF") {
           const res = await safeSendMessage({ type: "COMPILE_COVER_LETTER_PDF", payload: data.payload || {} });
+          reply(res);
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_UPSERT_SAVED_ANSWER") {
+          const res = await safeSendMessage({ type: "UPSERT_SAVED_ANSWER", payload: data.payload || {} });
+          reply(res);
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_DELETE_SAVED_ANSWER") {
+          const res = await safeSendMessage({ type: "DELETE_SAVED_ANSWER", payload: data.payload || {} });
+          reply(res);
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_CONFIRM_CONSENT") {
+          const res = await safeSendMessage({ type: "CONFIRM_CONSENT", payload: data.payload || {} });
           reply(res);
           return;
         }

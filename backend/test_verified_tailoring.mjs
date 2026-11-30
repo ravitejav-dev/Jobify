@@ -25,8 +25,10 @@ import {
   evaluateFinalSubmitGate,
   extractMinimumYearsRequired,
   classifyJobSponsorshipAndWorkAuth,
-  classifyRoleFit
+  classifyRoleFit,
+  resolveRuntimeEvidenceBank
 } from "../extension/shared/verified_tailor.js";
+import { applyDraftToProfile } from "../extension/shared/resume_import.js";
 import { analyzeJobKeywords, scoreResumeATS, evaluateJobMatch } from "../extension/shared/ats_analyzer.js";
 import { buildPureJsResumePdfBase64 } from "../extension/shared/pdf_generator.js";
 import { migrateStoredState, STORAGE_KEYS } from "../extension/shared/storage.js";
@@ -3201,6 +3203,21 @@ test("40. Pasted job links: parsed safely, named only from the link, and each on
   assert.equal(/Software \/ AI Engineer|location: appEntry\.location \|\| "United States"/.test(storageSrc), false, "no invented role or location for new tracker entries");
 });
 
+test("41. Projects confirmed as personal can never be labelled as employer or client work", () => {
+  const bank = makeSyntheticEvidenceBank();
+  bank.personalProjects[0].affiliationStatus = "confirmed";
+  bank.personalProjects[0].affiliation = "personal";
+  const clean = makeCleanResume(bank);
+  assert.equal(verifyTailoredResume(clean, bank).passed, true, "plain personal project still passes");
+  for (const label of ["VendorCo", "SearchCorp", "work project"]) {
+    const r = makeCleanResume(bank);
+    r.projects[0].name = `${r.projects[0].name} (${label})`;
+    const res = verifyTailoredResume(r, bank);
+    assert.equal(res.passed, false, label);
+    assert.ok(res.blockers.some((b) => b.code === "unconfirmed_project_affiliation"), label);
+  }
+});
+
 test("42. Screening yes/no questions (relatives, non-compete, clearance, government, 18+, worked here before) use only saved answers, else hold", () => {
   const dom = createDomEnvironment("https://acme.wd5.myworkdayjobs.com/en-US/External/job/1");
   const adapters = dom.loadAdapters();
@@ -3239,4 +3256,117 @@ test("42. Screening yes/no questions (relatives, non-compete, clearance, governm
   // No hard-coded fallback answers remain for these fields.
   const src = fs.readFileSync(path.join(ROOT, "extension/content/ats_adapters.js"), "utf8");
   assert.equal(/eeo\.(relativesAtCompany|nonCompeteRestriction|over18|previouslyEmployedAtCompany|governmentOrClearance|securityClearance)\s*\|\|\s*("|eeo)/.test(src), false);
+});
+
+test("43. Hub profile edits & resume imports sync into runtime evidenceBank for scoring and resume verification", () => {
+  const bank = makeSyntheticEvidenceBank();
+  const baseProfile = {
+    ...DEFAULT_PROFILE,
+    personal: { ...DEFAULT_PROFILE.personal, fullName: bank.identity.fullName, email: bank.identity.email, phone: bank.identity.phone, locationDisplay: bank.identity.location, linkedin: bank.identity.linkedin }
+  };
+  const draft = {
+    summary: "Software engineer specializing in distributed Go and GraphQL backends.",
+    workExperience: [
+      {
+        title: "Backend Engineer",
+        company: "HubSyncedCorp",
+        location: "Austin, TX",
+        startDate: "Jan 2024",
+        endDate: "Present",
+        highlights: ["Built Go and GraphQL event ingestion services processing 50k events per second with Redis."]
+      }
+    ],
+    skillsCategories: { Languages: ["Python", "TypeScript", "Go"], Backend: ["GraphQL", "Redis"] },
+    education: [{ school: "State University", degree: "B.S.", fieldOfStudy: "Computer Science", startYear: "2018", endYear: "2022" }],
+    projects: [],
+    certifications: []
+  };
+  const updatedProfile = applyDraftToProfile(baseProfile, draft, {
+    personal: false, summary: true, experience: true, education: true, skills: true, projects: false, certifications: false
+  });
+  const runtimeBank = resolveRuntimeEvidenceBank(bank, { profile: updatedProfile });
+  assert.ok(runtimeBank.skills.some((s) => s.name === "GraphQL" && s.status === "confirmed"), "newly added skill appears in runtime bank");
+  assert.ok(runtimeBank.roles.some((r) => r.company === "HubSyncedCorp"), "newly edited role replaces static roles");
+  const newEv = runtimeBank.evidence.find((e) => /HubSyncedCorp/.test(e.company || "") && /50k/.test(e.text || ""));
+  assert.ok(newEv, "newly added bullet becomes confirmed evidence entry");
+
+  const tailoredResume = {
+    targetJobTitle: "Backend Software Engineer",
+    summary: "Software engineer experienced in Go, GraphQL, and Redis distributed systems.",
+    skillsCategories: { Backend: ["Go", "GraphQL", "Redis"] },
+    experience: [
+      {
+        company: "HubSyncedCorp",
+        title: "Backend Engineer",
+        period: "Jan 2024 – Present",
+        location: "Austin, TX",
+        bullets: [{ text: "Engineered Go and GraphQL ingestion pipelines reaching 50k events per second on Redis.", evidenceIds: [newEv.id] }]
+      }
+    ]
+  };
+  const ver = verifyTailoredResume(tailoredResume, runtimeBank);
+  assert.equal(ver.passed, true, `expected user-edited resume to pass verification, blockers: ${JSON.stringify(ver.blockers)}`);
+});
+
+test("44. Unset pronouns, pronunciation, EEO demographics, workArrangement, and salary skip instead of inventing answers", () => {
+  const dom = createDomEnvironment("https://boards.greenhouse.io/acme/jobs/1");
+  const adapters = dom.loadAdapters();
+  const blank = {
+    personal: { firstName: "Jane", lastName: "Doe", fullName: "Jane Doe", email: "jane@example.test", pronouns: "", pronunciation: "" },
+    workAuthAndEEO: {
+      workAuthConfirmed: true, authorizedUS: "Yes", requireSponsorship: "No",
+      gender: "", raceEthnicity: "", hispanicOrLatino: "", veteranStatus: "", disabilityStatus: "",
+      lgbtq: "", sexualOrientation: "", transgender: "", workArrangement: "",
+      desiredSalaryDisplay: "", desiredSalaryTarget: 0, desiredSalaryRangeNumeric: "",
+      desiredHourlyDisplay: "", desiredHourlyTarget: 0, desiredHourlyRangeDisplay: ""
+    },
+    savedAnswers: []
+  };
+  const ctxFor = (label, extra = {}) => ({ primaryLabel: label, fullLabel: label, helperText: "", name: "f", id: "f", ...extra });
+  const skipCheckLabels = [
+    "Name pronunciation",
+    "Preferred pronouns",
+    "What is your gender identity?",
+    "Race / Ethnicity",
+    "Are you Hispanic or Latino?",
+    "Veteran Status",
+    "Disability Status",
+    "Are you LGBTQ+?",
+    "Sexual Orientation",
+    "Are you transgender?",
+    "Are you comfortable working hybrid 3 days per week in-office?",
+    "What is your desired annual salary?",
+    "Desired hourly rate?"
+  ];
+  for (const label of skipCheckLabels) {
+    const res = adapters.resolveDesiredValueForField(ctxFor(label), blank, null, null, []);
+    assert.equal(Boolean(res && res.skip === true), true, `expected skip when unset for: ${label}, got ${JSON.stringify(res)}`);
+  }
+  assert.equal(adapters.resolveBinaryYesNoFallback("Are you Hispanic or Latino?", blank, null, []), null);
+  assert.equal(adapters.resolveBinaryYesNoFallback("Are you a protected veteran?", blank, null, []), null);
+  assert.equal(adapters.resolveBinaryYesNoFallback("Do you have a disability?", blank, null, []), null);
+  assert.equal(adapters.resolveBinaryYesNoFallback("Do you identify as transgender?", blank, null, []), null);
+
+  // Saved explicit values are used accurately
+  const populated = {
+    ...blank,
+    personal: { ...blank.personal, pronouns: "They/Them", pronunciation: "Jayn Doh" },
+    workAuthAndEEO: {
+      ...blank.workAuthAndEEO,
+      gender: "Decline to self-identify",
+      raceEthnicity: "Decline to self-identify",
+      hispanicOrLatino: "Decline to self-identify",
+      veteranStatus: "Decline to self-identify",
+      disabilityStatus: "Decline to self-identify",
+      workArrangement: "Remote",
+      desiredSalaryDisplay: "$155,000 - $175,000",
+      desiredSalaryTarget: 165000,
+      desiredSalaryRangeNumeric: "155000-175000"
+    }
+  };
+  assert.equal(adapters.resolveDesiredValueForField(ctxFor("Preferred pronouns"), populated, null, null, [])?.[0], "They/Them");
+  assert.equal(adapters.resolveDesiredValueForField(ctxFor("Name pronunciation"), populated, null, null, [])?.[0], "Jayn Doh");
+  assert.equal(adapters.resolveDesiredValueForField(ctxFor("Gender"), populated, null, null, [])?.[0], "Decline to self-identify");
+  assert.equal(adapters.resolveDesiredValueForField(ctxFor("Comfortable working hybrid 3 days per week?"), populated, null, null, [])?.[0], "No");
+  assert.equal(adapters.resolveDesiredValueForField(ctxFor("Desired salary", { type: "number" }), populated, { type: "number" }, null, [])?.[0], "165000");
 });
