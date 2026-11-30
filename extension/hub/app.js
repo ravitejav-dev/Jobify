@@ -846,6 +846,8 @@ const views = {
           <label class="toggle-row"><input type="checkbox" name="tailoringDryRun" ${dryRunOn ? "checked" : ""}><span><strong>Dry run mode</strong><small>Always hold before final submit so you can inspect the tailored resume and answers.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="autoSubmitEnabled" ${settings.autoSubmitEnabled !== false ? "checked" : ""}><span><strong>Allow final auto-submit (when Dry run is OFF)</strong><small>Submit automatically only after verified resume, work auth, sponsorship, and consent checks pass.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="allowSeniorTitles" ${settings.allowSeniorTitles ? "checked" : ""}><span><strong>Allow Senior / Staff titles</strong><small>Turn off to hold roles above your verified years of experience.</small></span></label>
+          <label class="toggle-row"><input type="checkbox" name="duplicateApplyGuard" ${settings.duplicateApplyGuard !== false ? "checked" : ""}><span><strong>Duplicate-application guard</strong><small>Skip jobs you already applied to (same posting, or same company and title within 90 days). Turn off only to re-apply on purpose.</small></span></label>
+          <label class="toggle-row"><input type="checkbox" name="handsFreePortalAutoApply" ${settings.handsFreePortalAutoApply === true ? "checked" : ""}><span><strong>Hands-free on application forms</strong><small>When you open a job application form in Chrome, Jobify starts filling it right away instead of waiting for you to click. Dry run, Needs You holds and every submit check still apply.</small></span></label>
           <label class="stack-label"><span>Gemini API key (stored locally in Chrome)</span><input name="geminiApiKey" type="password" placeholder="${settings.geminiApiKey ? "Saved — enter new key to replace" : "AIza..."}" autocomplete="off"></label>
           <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save safety settings</button></div>
         </form>
@@ -1837,7 +1839,9 @@ document.addEventListener("submit", async (event) => {
         ...cur,
         tailoringDryRun: fd.get("tailoringDryRun") === "on",
         autoSubmitEnabled: fd.get("autoSubmitEnabled") === "on",
-        allowSeniorTitles: fd.get("allowSeniorTitles") === "on"
+        allowSeniorTitles: fd.get("allowSeniorTitles") === "on",
+        duplicateApplyGuard: fd.get("duplicateApplyGuard") === "on",
+        handsFreePortalAutoApply: fd.get("handsFreePortalAutoApply") === "on"
       };
       const key = String(fd.get("geminiApiKey") || "").trim();
       if (key) next.geminiApiKey = key;
