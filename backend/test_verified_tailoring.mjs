@@ -2741,3 +2741,80 @@ test("35. Connected portals: per-site status, no downgrade, no secrets reach the
     sw.restore();
   }
 });
+
+test("36. Sign-in providers are never driven: no password, account pick or Allow; email links and LinkedIn stay fenced", async () => {
+  const th = await import("../extension/shared/trusted_hosts.js");
+  // Provider hosts are recognised but never trusted with the portal password, even if approved.
+  for (const url of ["https://accounts.google.com/o/oauth2/auth", "https://login.microsoftonline.com/x", "https://appleid.apple.com/auth", "https://acme.okta.com/login", "https://www.linkedin.com/oauth/v2/authorization?x=1"]) {
+    assert.equal(th.isIdentityProviderUrl(url), true, url);
+  }
+  assert.equal(th.isIdentityProviderUrl("https://boards.greenhouse.io/acme/jobs/1"), false);
+  const creds = { portalPassword: "CANARY-PW", trustedPasswordHosts: ["accounts.google.com", "careers.acme.test"] };
+  assert.equal(th.isPasswordTrustedHost("accounts.google.com", creds), false);
+  assert.equal(th.isPasswordTrustedHost("login.microsoftonline.com", creds), false);
+  assert.equal(th.scopeCredentialsForHost(creds, "accounts.google.com").portalPassword, "");
+  assert.deepEqual(th.normalizeApprovedHosts(creds.trustedPasswordHosts), ["careers.acme.test"]);
+  assert.ok(th.buildPasswordTrust(creds).blockedSuffixes.includes("accounts.google.com"));
+  assert.equal(th.buildPasswordTrust(creds).suffixes.includes("accounts.google.com"), false);
+
+  // Email links open only on the portal's own site, a known ATS host, or an approved host.
+  const portal = "https://careers.acme.com/apply/1";
+  assert.equal(th.isAllowedVerificationLink("https://careers.acme.com/verify?t=1", portal), true);
+  assert.equal(th.isAllowedVerificationLink("https://acme.wd5.myworkdayjobs.com/activate?t=1", portal), true);
+  assert.equal(th.isAllowedVerificationLink("https://evil.example/verify?t=1", portal), false);
+  assert.equal(th.isAllowedVerificationLink("http://careers.acme.com/verify", portal), false, "plain http is refused");
+  assert.equal(th.isAllowedVerificationLink("https://accounts.google.com/verify", portal), false);
+  assert.equal(th.isAllowedVerificationLink("not a url", portal), false);
+
+  // The manifest no longer injects into, or holds host access to, provider sign-in pages.
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "extension/manifest.json"), "utf8"));
+  const allPatterns = [...manifest.host_permissions, ...manifest.content_scripts.flatMap((c) => c.matches)].join(" ");
+  assert.equal(/accounts\.google|microsoftonline|login\.live|appleid\.apple/.test(allPatterns), false);
+
+  // Content script: on an account chooser with a password box it types nothing and clicks nothing.
+  const dom = createDomEnvironment("https://accounts.google.com/signin/oauth/identifier");
+  let tileClicks = 0;
+  const tile = dom.el("div", { attrs: { role: "link", "data-identifier": "candidate@example.test" }, text: "candidate@example.test" });
+  tile.addEventListener?.("click", () => tileClicks++);
+  const pw = dom.el("input", { id: "pw", name: "Passwd", type: "password" });
+  const allow = dom.el("button", { id: "submit_approve_access", type: "button", text: "Allow" });
+  let allowClicks = 0;
+  allow.addEventListener?.("click", () => allowClicks++);
+  dom.doc.body.appendChild(tile);
+  dom.doc.body.appendChild(pw);
+  dom.doc.body.appendChild(allow);
+  const adapters = dom.loadAdapters();
+  const out = await adapters.performAutonomousAuth(
+    { portalEmail: "candidate@example.test", portalPassword: "CANARY-PW", passwordTrust: th.buildPasswordTrust({ trustedPasswordHosts: ["accounts.google.com"] }) },
+    {},
+    null
+  );
+  assert.equal(out.needsIdentityProviderSignIn, true);
+  assert.equal(out.handled, false);
+  assert.equal(pw.value || "", "", "no password typed on the provider page");
+  assert.equal(tileClicks + allowClicks, 0, "no account tile or Allow click");
+
+  // Service worker: provider hosts can't be approved for passwords or given site access, and a
+  // LinkedIn company page is refused as a job link without any LinkedIn request.
+  const sw = await loadServiceWorkerRuntime({ syntheticBank: makeSyntheticEvidenceBank() });
+  try {
+    const trust = await sw.sendMessage(
+      { type: "TRUST_PASSWORD_HOST" },
+      { frameId: 0, url: "https://accounts.google.com/signin", tab: { id: 7, url: "https://accounts.google.com/signin" } }
+    );
+    assert.equal(trust.ok, false);
+    assert.equal((sw.store[STORAGE_KEYS.CREDENTIALS]?.trustedPasswordHosts || []).includes("accounts.google.com"), false);
+    const access = await sw.sendMessage({ type: "ENABLE_SITE_ACCESS", payload: { url: "https://accounts.google.com/x" } }, { url: "https://ext.test/hub/index.html" });
+    assert.equal(access.ok, false);
+    const tabsBefore = sw.openTabs.size;
+    const launch = await sw.sendMessage(
+      { type: "LAUNCH_TAB_AND_AUTO_APPLY", payload: { url: "https://www.linkedin.com/company/acme/", options: { jobMeta: { company: "Acme" } } } },
+      { url: "https://ext.test/hub/index.html" }
+    );
+    assert.equal(launch.ok, false);
+    assert.match(launch.error, /not a job posting/i);
+    assert.equal(sw.openTabs.size, tabsBefore, "no tab opened for a non-job LinkedIn link");
+  } finally {
+    sw.restore();
+  }
+});

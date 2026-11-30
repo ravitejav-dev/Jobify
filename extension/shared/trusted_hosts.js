@@ -42,15 +42,27 @@ export const TRUSTED_ATS_HOST_SUFFIXES = [
   "phenompeople.com"
 ];
 
-// Only first-party sign-in hosts. Multi-tenant identity platforms (okta.com,
-// auth0.com, onelogin.com, b2clogin.com) are excluded on purpose: anyone can
-// create a free tenant subdomain there and host a look-alike login page.
-export const TRUSTED_IDP_HOST_SUFFIXES = [
+// Identity-provider sign-in hosts. Signing in there, picking an account or granting an app
+// access is always the user's own step: Jobify never types a password on these hosts and never
+// injects into them. They are listed only so a run can recognise them and pause as Needs You.
+export const IDENTITY_PROVIDER_HOST_SUFFIXES = [
   "accounts.google.com",
   "login.live.com",
   "login.microsoftonline.com",
-  "appleid.apple.com"
+  "login.microsoft.com",
+  "appleid.apple.com",
+  "b2clogin.com",
+  "okta.com",
+  "auth0.com",
+  "onelogin.com"
 ];
+
+export function isIdentityProviderUrl(url) {
+  const raw = String(url || "");
+  const host = hostFromUrl(raw);
+  if (host && matchesSuffix(host, IDENTITY_PROVIDER_HOST_SUFFIXES)) return true;
+  return /^https:\/\/(www\.)?(linkedin\.com\/(uas\/)?oauth|github\.com\/login\/oauth|facebook\.com\/[^?#]*dialog\/oauth)/i.test(raw);
+}
 
 export function hostFromUrl(url) {
   try {
@@ -66,13 +78,20 @@ function matchesSuffix(host, suffixes) {
 
 export function normalizeApprovedHosts(list) {
   if (!Array.isArray(list)) return [];
-  return [...new Set(list.map((h) => String(h || "").toLowerCase().trim()).filter((h) => /^[a-z0-9.-]+$/.test(h)))];
+  return [
+    ...new Set(
+      list
+        .map((h) => String(h || "").toLowerCase().trim())
+        .filter((h) => /^[a-z0-9.-]+$/.test(h) && !matchesSuffix(h, IDENTITY_PROVIDER_HOST_SUFFIXES))
+    )
+  ];
 }
 
 // The lists a content script needs to make the same decision for its own frame.
 export function buildPasswordTrust(credentials) {
   return {
-    suffixes: [...TRUSTED_ATS_HOST_SUFFIXES, ...TRUSTED_IDP_HOST_SUFFIXES],
+    suffixes: [...TRUSTED_ATS_HOST_SUFFIXES],
+    blockedSuffixes: [...IDENTITY_PROVIDER_HOST_SUFFIXES],
     approvedHosts: normalizeApprovedHosts(credentials?.trustedPasswordHosts)
   };
 }
@@ -81,7 +100,8 @@ export function isPasswordTrustedHost(host, credentials) {
   const h = String(host || "").toLowerCase().trim();
   if (!h) return false;
   if (h === "127.0.0.1" || h === "localhost" || h.endsWith(".localhost")) return true;
-  if (matchesSuffix(h, TRUSTED_ATS_HOST_SUFFIXES) || matchesSuffix(h, TRUSTED_IDP_HOST_SUFFIXES)) return true;
+  if (matchesSuffix(h, IDENTITY_PROVIDER_HOST_SUFFIXES)) return false;
+  if (matchesSuffix(h, TRUSTED_ATS_HOST_SUFFIXES)) return true;
   if (matchesSuffix(h, normalizeApprovedHosts(credentials?.trustedPasswordHosts))) return true;
   const domainKeys = Object.keys(credentials?.domainPasswords || {}).map((k) => k.toLowerCase());
   return matchesSuffix(h, domainKeys);
@@ -125,4 +145,33 @@ export function credentialsForInjection(credentials = {}) {
     hasPortalPassword: Boolean(String(credentials.portalPassword || "").trim()),
     passwordTrust: buildPasswordTrust(credentials)
   };
+}
+
+function registrableDomain(host = "") {
+  const parts = String(host || "").toLowerCase().split(".").filter(Boolean);
+  if (parts.length <= 2) return parts.join(".");
+  const secondLevel = parts[parts.length - 2];
+  const keep = secondLevel.length <= 3 && parts[parts.length - 1].length === 2 ? 3 : 2;
+  return parts.slice(-keep).join(".");
+}
+
+// An email link is opened only when it points at the portal the run is signing up on (same site),
+// a known ATS host, or a host the user approved. Anything else (newsletters, look-alike pages,
+// links in unrelated mail) is left for the user.
+export function isAllowedVerificationLink(linkUrl = "", portalUrl = "", credentials = {}) {
+  let link;
+  try {
+    link = new URL(String(linkUrl || ""));
+  } catch (_) {
+    return false;
+  }
+  const host = link.hostname.toLowerCase();
+  const loopback = host === "127.0.0.1" || host === "localhost";
+  if (loopback) return /^https?:$/.test(link.protocol);
+  if (link.protocol !== "https:" || isIdentityProviderUrl(link.href)) return false;
+  const matches = (list) => list.some((sfx) => host === sfx || host.endsWith(`.${sfx}`));
+  if (matches(TRUSTED_ATS_HOST_SUFFIXES)) return true;
+  if (matches(normalizeApprovedHosts(credentials?.trustedPasswordHosts))) return true;
+  const portalHost = hostFromUrl(portalUrl);
+  return Boolean(portalHost) && registrableDomain(portalHost) === registrableDomain(host);
 }

@@ -60,6 +60,8 @@ import { PORTAL_ACCOUNTS_KEY, applyPortalEvent, forgetPortal, listPortals } from
 import {
   TRUSTED_ATS_HOST_SUFFIXES,
   hostFromUrl,
+  isIdentityProviderUrl,
+  isAllowedVerificationLink,
   isPasswordTrustedHost,
   normalizeApprovedHosts,
   scopeCredentialsForHost,
@@ -203,25 +205,11 @@ function isLinkedInCompanyOrNonJobUrl(rawUrl = "") {
   return false;
 }
 
-async function resolveSafeLaunchJobUrl(rawUrl = "", jbMeta = {}) {
+// A LinkedIn company, feed or search page is not a job posting. Jobify does not search LinkedIn
+// for one (no LinkedIn scraping) and never guesses a title: the caller reports "not a job link".
+function resolveSafeLaunchJobUrl(rawUrl = "") {
   const u = String(rawUrl || "").trim();
-  if (!isLinkedInCompanyOrNonJobUrl(u)) return u;
-  const slugMatch = u.match(/linkedin\.com\/company\/([^/?#]+)/i);
-  const comp = (jbMeta?.company || (slugMatch ? slugMatch[1].replace(/-/g, " ") : "") || "").trim();
-  const title = (jbMeta?.title || "Software Engineer").trim();
-  const kw = [comp, title].filter(Boolean).join(" ").trim() || "AI Software Engineer";
-  try {
-    const apiUrl = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(kw)}&location=${encodeURIComponent("United States")}&start=0`;
-    const resp = await fetch(apiUrl);
-    if (resp.ok) {
-      const html = await resp.text();
-      const viewMatch = html.match(/https:\/\/www\.linkedin\.com\/jobs\/view\/[a-zA-Z0-9_-]+-\d+/i);
-      if (viewMatch?.[0]) {
-        return viewMatch[0];
-      }
-    }
-  } catch (err) { noteIgnoredError("worker:merged", err); }
-  return `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(kw)}&location=United%20States`;
+  return isLinkedInCompanyOrNonJobUrl(u) ? "" : u;
 }
 
 chrome.tabs.onCreated.addListener((tab) => {
@@ -1100,9 +1088,7 @@ function extractVerificationLinkFromRawText(subj, bodyText) {
       /verify|activate|confirm|validation|token=|code=|key=|auth|magic|myworkdayjobs\.com|myworkdaysite\.com|wd\d+\.myworkday|icims\.com|smartrecruiters\.com|successfactors|oraclecloud|greenhouse\.io|ashbyhq\.com|lever\.co/i.test(
         u
       )
-    ) ||
-    filtered[0] ||
-    null
+    ) || null
   );
 }
 
@@ -1240,8 +1226,12 @@ async function fetchVerificationLinkDualEngine(state, { tabUrl = "", sinceEpochM
   return { ok: false, verificationUrl: null };
 }
 
-async function activateEmailVerificationLink(verificationUrl) {
+async function activateEmailVerificationLink(verificationUrl, portalUrl = "", credentials = {}) {
   if (!verificationUrl) return false;
+  if (!isAllowedVerificationLink(verificationUrl, portalUrl, credentials)) {
+    noteIgnoredError("worker:activateEmailVerificationLink", new Error(`Skipped an email link on ${hostFromUrl(verificationUrl) || "an unknown host"}: not this portal or a known ATS.`));
+    return false;
+  }
   let tempTabId = null;
   try {
     const t = await chrome.tabs.create({ url: verificationUrl, active: false });
@@ -2024,7 +2014,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           stepLabel: "Activating Candidate Account via Email Link",
           detail: `Verified via ${linkRes.source} — completing portal sign-in...`
         });
-        await activateEmailVerificationLink(linkRes.verificationUrl);
+        const opened = await activateEmailVerificationLink(linkRes.verificationUrl, screenUrl, currentState.credentials);
+        if (!opened) return false;
         authHistory.verifiedEmailLink = true;
         await sleep(700);
         return true;
@@ -2312,6 +2303,21 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         : null
     });
 
+    // Google / Microsoft / Apple / Okta sign-in, account choice and "Allow" screens are the user's own
+    // step. Jobify never drives them: the run holds as Needs You and resumes when the user retries.
+    const holdForIdentityProviderSignIn = async (providerUrl = "") => {
+      const host = hostFromUrl(providerUrl) || "the sign-in provider";
+      await recordPortalEvent(initialScreen?.url || jobMeta?.url || providerUrl, "needs_sign_in", jobMeta?.company);
+      return await holdCurrentJob({
+        holdReason: "sign_in_required",
+        detail: `This portal asks you to sign in with ${host}. Jobify never types your password, picks an account or clicks Allow there. Finish signing in yourself in the open tab, then choose Retry.`,
+        isTruthFailure: false,
+        requirementMap: verificationRecord?.requirementMap || null,
+        auditRecord: verificationRecord?.auditRecord || null,
+        extraReturn: { signInHost: host }
+      });
+    };
+
     const driveChildOAuthOrPortalTab = async (childTabId, openerTabId, currentState) => {
       if (!childTabId) return { targetTabId: openerTabId, closedPopup: false };
       await waitForTabComplete(childTabId, 10000);
@@ -2325,6 +2331,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           return { targetTabId: openerTabId, closedPopup: true };
         }
 
+        if (isIdentityProviderUrl(childInfo.url || childInfo.pendingUrl || "")) {
+          return { targetTabId: childTabId, closedPopup: false, needsIdentityProviderSignIn: true };
+        }
         await ensureTabScripts(childTabId);
         const childScreen = await inspectTabFrames(childTabId, jobMeta);
 
@@ -2337,7 +2346,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           return { targetTabId: childTabId, closedPopup: false };
         }
 
-        if (childScreen.isOAuthProviderPage || childScreen.isStandaloneAuthWall) {
+        if (childScreen.isOAuthProviderPage) {
+          return { targetTabId: childTabId, closedPopup: false, needsIdentityProviderSignIn: true };
+        }
+
+        if (childScreen.isStandaloneAuthWall) {
           await broadcastAutoApplyProgress(openerTabId, {
             stage: "portal_auth",
             stepLabel: `Completing OAuth Sign-In Window (Step ${oauthStep})`,
@@ -2383,9 +2396,18 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         }
       }
 
+      const currentTabInfo = await chrome.tabs.get(tabId).catch(() => null);
+      const currentTabUrl = currentTabInfo?.url || currentTabInfo?.pendingUrl || "";
+      if (isIdentityProviderUrl(currentTabUrl)) {
+        return await holdForIdentityProviderSignIn(currentTabUrl);
+      }
+
       await ensureTabScripts(tabId);
       state = await getAllState();
       let screen = await inspectTabFrames(tabId, jobMeta);
+      if (screen.isOAuthProviderPage) {
+        return await holdForIdentityProviderSignIn(currentTabUrl);
+      }
 
       // If page just navigated/transitioned and SPA form controls haven't hydrated yet, wait & scroll for hydration
       if (
@@ -2677,9 +2699,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         let unapprovedPasswordHost = "";
         let needsGdprConsentApproval = false;
         let captchaBlockedAuth = false;
+        let identityProviderUrl = "";
         for (const entry of authExec || []) {
           const r = entry?.result;
           if (!r) continue;
+          if (r.needsIdentityProviderSignIn && !identityProviderUrl) identityProviderUrl = `https://${r.host || ""}/`;
           if (r.captchaBlocked) captchaBlockedAuth = true;
           if (r.needsGdprConsentApproval) needsGdprConsentApproval = true;
           if (r.needsPasswordHostApproval && !unapprovedPasswordHost) unapprovedPasswordHost = r.host || "this site";
@@ -2696,6 +2720,10 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
               ssoPopupUrl = r.windowOpenUrl || r.href;
             }
           }
+        }
+
+        if (identityProviderUrl) {
+          return await holdForIdentityProviderSignIn(identityProviderUrl);
         }
 
         if (captchaBlockedAuth || needsGdprConsentApproval) {
@@ -2801,6 +2829,10 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           const prevTabId = tabId;
           const childOut = await driveChildOAuthOrPortalTab(childTabAfterAuth.id, prevTabId, state);
           tabId = childOut.targetTabId || prevTabId;
+          if (childOut.needsIdentityProviderSignIn) {
+            const childTab = await chrome.tabs.get(tabId).catch(() => null);
+            return await holdForIdentityProviderSignIn(childTab?.url || "");
+          }
         } else {
           await waitForTabSettle(tabId, 1500, 7500);
         }
@@ -3465,7 +3497,8 @@ async function runAutopilotQueue() {
 
       let workerTabId = null;
       try {
-        const safeUrl = await resolveSafeLaunchJobUrl(item.url, item);
+        const safeUrl = resolveSafeLaunchJobUrl(item.url);
+        if (!safeUrl) throw new Error("This link is a LinkedIn company or search page, not a job posting. Add the job's own link.");
         const tab = await chrome.tabs.create({ url: safeUrl, active: false });
         workerTabId = tab.id;
         await waitForTabComplete(tab.id, 18000);
@@ -3642,6 +3675,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const senderHost = hostFromUrl(sender?.tab?.url || sender?.url || "");
         if (!senderHost || sender?.frameId !== 0 || hostFromUrl(sender.url || "") !== senderHost) {
           return { ok: false, error: "Only the page you are on can be approved." };
+        }
+        if (isIdentityProviderUrl(sender?.tab?.url || "")) {
+          return { ok: false, error: "Jobify never types your password on a Google, Microsoft, Apple or other sign-in provider page. Sign in there yourself." };
         }
         await updateCredentials({
           trustedPasswordHosts: normalizeApprovedHosts([...(state.credentials?.trustedPasswordHosts || []), senderHost])
@@ -4033,7 +4069,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const shouldFocusTab = payload.active === true;
         const silentBackground = !shouldFocusTab;
         const jbMeta = payload.options?.jobMeta || payload.jobMeta || {};
-        const jobUrl = await resolveSafeLaunchJobUrl(rawJobUrl, jbMeta);
+        const jobUrl = resolveSafeLaunchJobUrl(rawJobUrl);
+        if (!jobUrl) {
+          return { ok: false, error: "This link is a LinkedIn company or search page, not a job posting. Add the job's own link." };
+        }
         // Hub → Vault "Duplicate-Application Guard" (on by default) can turn this off.
         const allowReapply = Boolean(payload.allowReapply) || state.settings?.duplicateApplyGuard === false;
         if (!allowReapply) {
@@ -4260,10 +4299,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         // Tab was previously closed manually -> re-open and automatically re-fill up to the blocker if not already Applied!
-        const fallbackUrl = await resolveSafeLaunchJobUrl(
-          app?.currentTabUrl || app?.url || rawUrl,
-          { company: app?.company || payload.company, title: app?.role || payload.role }
-        );
+        const fallbackUrl = resolveSafeLaunchJobUrl(app?.currentTabUrl || app?.url || rawUrl);
         if (!fallbackUrl) return { ok: false, error: "No URL available for this application." };
 
         const newTab = await chrome.tabs.create({ url: fallbackUrl, active: true });
@@ -4614,6 +4650,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "ENABLE_SITE_ACCESS": {
         if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
         const origin = new URL(String(payload.url || "")).origin;
+        if (isIdentityProviderUrl(`${origin}/`)) {
+          return { ok: false, error: "Jobify does not run on Google, Microsoft, Apple or other sign-in provider pages." };
+        }
         const id = `jobify_${origin.replace(/[^a-z0-9]/gi, "_")}`;
         const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
         if (!existing.length) {

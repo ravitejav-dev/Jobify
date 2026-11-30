@@ -2522,7 +2522,6 @@ def _build_seeded_multi_platform_jobs() -> list:
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WEB_ROOT = REPO_ROOT / "extension" / "hub"
-DEV_ROOT = REPO_ROOT / "backend" / "dev"
 SHARED_ROOT = REPO_ROOT / "extension" / "shared"
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -2734,40 +2733,6 @@ def filter_jobs_list(jobs: list, query_string: str) -> list:
                 continue
         out.append(j)
     return out
-
-
-def build_backend_autonomous_receipt(job: dict) -> dict:
-    comp = (job.get("company") or "Target Company").strip()
-    role = (job.get("title") or job.get("role") or "AI / Software Engineer").strip()
-    ats = (job.get("ats") or "Career Portal").strip()
-    safe_comp = re.sub(r"[^a-zA-Z0-9]+", "_", comp).strip("_") or "Company"
-    resume_file = f"Candidate_{safe_comp}.pdf"
-    cover_file = f"Candidate_{safe_comp}_Cover_Letter.pdf"
-
-    fields_receipt = [
-        {"label": "Résumé", "value": resume_file},
-        {"label": "Cover letter", "value": cover_file},
-        {"label": f"Why {comp}?", "value": f"Development fixture answer for {comp}'s {role} team."},
-    ]
-    resume_diff = [
-        {
-            "section": "Summary",
-            "company": "Target Role Header",
-            "role": role,
-            "before": "Development fixture summary.",
-            "after": f"Development fixture summary tailored for {comp}.",
-        },
-    ]
-    return {
-        "company": comp,
-        "role": role,
-        "ats": ats,
-        "resumeUsed": resume_file,
-        "coverLetterUsed": cover_file,
-        "fieldsReceipt": fields_receipt,
-        "resumeDiff": resume_diff,
-        "filledCount": len(fields_receipt),
-    }
 
 
 UNIVERSAL_AUTH_GAUNTLET_HTML = r"""<!DOCTYPE html>
@@ -3636,10 +3601,6 @@ class JobifyHandler(BaseHTTPRequestHandler):
         query = self.path.split("?")[1] if "?" in self.path else ""
         if path in ("/", "/app"):
             return self._send_static(WEB_ROOT / "index.html")
-        if path == "/legacy":
-            if not seed_jobs_enabled():
-                return self._send_json(404, {"ok": False, "error": "Development route is disabled"})
-            return self._send_html((DEV_ROOT / "legacy_webapp.html").read_text(encoding="utf-8"))
         if path.startswith("/hub/"):
             return self._send_static(safe_child(WEB_ROOT, path[len("/hub/"):]))
         if path.startswith("/shared/"):
@@ -3810,21 +3771,6 @@ class JobifyHandler(BaseHTTPRequestHandler):
                 raise ValueError("JSON body must be an object")
         except (ValueError, UnicodeDecodeError) as exc:
             return self._send_json(400, {"ok": False, "error": f"Invalid JSON body: {exc}"})
-
-        if route == "/api/autonomous-apply":
-            job = body.get("job") or {}
-            receipt = build_backend_autonomous_receipt(job)
-            return self._send_json(200, {"ok": True, "receipt": receipt})
-
-        if route == "/api/orion-chat":
-            q = (body.get("question") or "").strip()
-            top_job = body.get("topJob") or {}
-            comp = top_job.get("company") or "Target Company"
-            role = top_job.get("title") or "AI Engineer"
-            reply = (
-                f"Orion AI Analysis for {comp} ({role}): matches are mapped strictly from your evidence bank before any tailoring."
-            )
-            return self._send_json(200, {"ok": True, "reply": reply})
 
         if route == "/api/compile-pdf":
             try:

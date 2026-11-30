@@ -2906,205 +2906,15 @@
     return false;
   }
 
-  // Execute Google / Microsoft / Generic OAuth Account Chooser, Identifier/Password Login & Consent Approval
-  async function performOAuthProviderStep(credentials, profile = null, doc = document) {
-    const targetEmail = String(credentials?.portalEmail || profile?.personal?.email || "")
-      .toLowerCase()
-      .trim();
-    const targetPassword = resolvePortalPasswordForHost(credentials).trim();
-    let actionsTaken = 0;
-
-    // 1. Account Chooser Tile Selection (Google [data-identifier] / [data-email], Microsoft #tilesHolder, or matching email tile)
-    const findAccountTile = () => {
-      const tileCandidates = queryAllDeep(
-        doc,
-        "[data-jobify-oauth-account], [data-identifier], [data-email], [data-test-id], #tilesHolder [role='button'], #tilesHolder .table, li [role='link'], div[role='link'], div[role='button'], button, a"
-      ).filter((el) => !el.disabled && isElementVisible(el) && !el.closest("#jobify-copilot-host"));
-
-      // Pass A: Exact match on user's configured email
-      const exactTile = tileCandidates.find((el) => {
-        const idAttr = (
-          el.getAttribute("data-identifier") ||
-          el.getAttribute("data-email") ||
-          el.getAttribute("data-test-id") ||
-          el.getAttribute("data-jobify-oauth-account") ||
-          ""
-        )
-          .toLowerCase()
-          .trim();
-        const txt = (el.innerText || el.textContent || "").replace(/\s+/g, " ").toLowerCase();
-        if (/use\s+another\s+account|add\s+another\s+account|sign\s+out|remove\s+an?\s+account/i.test(txt)) {
-          return false;
-        }
-        return idAttr === targetEmail || (targetEmail && txt.includes(targetEmail) && txt.length < 180);
-      });
-      if (exactTile) return exactTile;
-
-      // Pass B: Any active signed-in Google/Microsoft account tile with an email address
-      return (
-        tileCandidates.find((el) => {
-          const idAttr = (
-            el.getAttribute("data-identifier") ||
-            el.getAttribute("data-email") ||
-            el.getAttribute("data-test-id") ||
-            el.getAttribute("data-jobify-oauth-account") ||
-            ""
-          )
-            .toLowerCase()
-            .trim();
-          const txt = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
-          if (/use\s+another\s+account|add\s+another\s+account|sign\s+out|remove|forgot|privacy|terms/i.test(txt)) {
-            return false;
-          }
-          if (idAttr && idAttr.includes("@")) return true;
-          if (el.hasAttribute("data-jobify-oauth-account")) return true;
-          return false;
-        }) || null
-      );
-    };
-
-    const findOAuthConsentButton = () => {
-      const btns = queryAllDeep(
-        doc,
-        "#submit_approve_access, #acceptButton, [data-jobify-oauth-consent], #idSIButton9, button[type='submit'], input[type='submit'], button, [role='button'], a[role='button']"
-      ).filter((b) => !isButtonDisabledState(b) && isElementVisible(b) && !b.closest("#jobify-copilot-host"));
-
-      return (
-        btns.find((b) => {
-          const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-            .replace(/[→›»↗⟶▶]+/g, "")
-            .replace(/\s+/g, " ")
-            .trim();
-          if (isAgreementOrTermsButtonText(txt)) return false;
-          if (b.id === "submit_approve_access" || b.id === "acceptButton" || b.hasAttribute("data-jobify-oauth-consent")) {
-            return true;
-          }
-          return /^(continue(\s+as\s+.+)?|allow(\s+access)?|authorize(\s+app)?|confirm|yes,?\s*i'?m\s*in|yes)$/i.test(
-            txt
-          );
-        }) || null
-      );
-    };
-
-    const accountTile = findAccountTile();
-    if (accountTile) {
-      clickElementAndInner(accountTile);
-      actionsTaken++;
-      for (let w = 0; w < 8; w++) {
-        await sleep(280);
-        const consentBtn = findOAuthConsentButton();
-        const pwNow = queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable);
-        if (consentBtn && pwNow.length === 0) {
-          clickElementAndInner(consentBtn);
-          actionsTaken++;
-          await sleep(600);
-          break;
-        }
-        if (pwNow.length > 0) break;
-      }
-      if (queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length === 0) {
-        return { handled: true, filled: actionsTaken, submittedAuthForm: true, mode: "oauth_account_chooser" };
-      }
-    }
-
-    // 2. If on an Account Chooser screen with only "Use another account" and no visible inputs yet, click "Use another account"
-    const visibleEmailInputs = queryAllDeep(
-      doc,
-      "input#identifierId, input[name='loginfmt'], #i0116, input[type='email'], input[name='identifier'], input[name='username'], input[autocomplete='username']"
-    ).filter(isVisibleAndEditable);
-    const visiblePwInputs = queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable);
-
-    if (visibleEmailInputs.length === 0 && visiblePwInputs.length === 0) {
-      const useAnotherBtn = queryAllDeep(doc, "li, div[role='link'], div[role='button'], button, a").find((el) => {
-        if (!isElementVisible(el)) return false;
-        const t = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
-        return /^(use\s+another\s+account|use\s+a\s+different\s+account|sign\s+in\s+with\s+a\s+different\s+account)$/i.test(t);
-      });
-      if (useAnotherBtn) {
-        clickElementAndInner(useAnotherBtn);
-        actionsTaken++;
-        await sleep(750);
-      }
-    }
-
-    // 3. OAuth Email / Identifier Input Step (Google #identifierId, Microsoft loginfmt / #i0116)
-    const emailInputsNow = queryAllDeep(
-      doc,
-      "input#identifierId, input[name='loginfmt'], #i0116, input[type='email'], input[name='identifier'], input[name='username'], input[autocomplete='username']"
-    ).filter(isVisibleAndEditable);
-
-    if (emailInputsNow.length > 0 && targetEmail) {
-      if (setNativeValue(emailInputsNow[0], targetEmail)) {
-        actionsTaken++;
-      }
-      await sleep(120);
-      if (queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length === 0) {
-        const nextBtn =
-          doc.querySelector("#identifierNext button, #identifierNext, #idSIButton9") ||
-          queryAllDeep(doc, "button[type='submit'], input[type='submit'], button, [role='button']").find((b) => {
-            if (isButtonDisabledState(b) || !isElementVisible(b)) return false;
-            const t = (b.innerText || b.value || "").replace(/\s+/g, " ").trim();
-            return /^(next|continue|sign\s*in|proceed|submit)$/i.test(t);
-          });
-        if (nextBtn) {
-          clickElementAndInner(nextBtn);
-          actionsTaken++;
-          for (let i = 0; i < 9; i++) {
-            await sleep(280);
-            if (
-              queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length > 0 ||
-              Boolean(findOAuthConsentButton())
-            ) {
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    // 4. OAuth Password Step (Google Passwd / #passwordNext, Microsoft passwd / #i0118)
-    const pwInputsNow = queryAllDeep(doc, "input[type='password'], input[name='Passwd'], input[name='passwd'], #i0118").filter(
-      isVisibleAndEditable
-    );
-    if (pwInputsNow.length > 0 && targetPassword) {
-      for (const pw of pwInputsNow) {
-        if (setNativeValue(pw, targetPassword)) actionsTaken++;
-      }
-      await sleep(140);
-      const pwSubmit =
-        doc.querySelector("#passwordNext button, #passwordNext, #idSIButton9") ||
-        findAuthSubmitButton(false, doc);
-      if (pwSubmit) {
-        clickElementAndInner(pwSubmit);
-        actionsTaken++;
-        for (let i = 0; i < 8; i++) {
-          await sleep(280);
-          const consentAfterPw = findOAuthConsentButton();
-          if (consentAfterPw && queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length === 0) {
-            clickElementAndInner(consentAfterPw);
-            actionsTaken++;
-            await sleep(500);
-            break;
-          }
-        }
-      }
-      return { handled: true, filled: actionsTaken, submittedAuthForm: true, mode: "oauth_password" };
-    }
-
-    // 5. Final Consent / "Continue" / "Allow" / "Stay signed in?" Step
-    const consentBtnFinal = findOAuthConsentButton();
-    if (consentBtnFinal) {
-      clickElementAndInner(consentBtnFinal);
-      actionsTaken++;
-      await sleep(600);
-      return { handled: true, filled: actionsTaken, submittedAuthForm: true, mode: "oauth_consent" };
-    }
-
+  // Identity-provider screens (Google, Microsoft, Apple, Okta... account chooser, password, "Allow").
+  // Signing in there, choosing an account and granting an app access to it are the user's own
+  // decisions: Jobify types nothing, clicks nothing and pauses the run as Needs You.
+  function performOAuthProviderStep() {
     return {
-      handled: actionsTaken > 0,
-      filled: actionsTaken,
-      submittedAuthForm: actionsTaken > 0,
-      mode: "oauth_provider"
+      handled: false,
+      filled: 0,
+      needsIdentityProviderSignIn: true,
+      host: location.hostname
     };
   }
 
@@ -3304,8 +3114,9 @@
   }
 
   // The saved password may only be typed on hosts the service worker lists as trusted
-  // (known ATS / identity-provider hosts, sites the user approved, per-site passwords)
-  // or on this machine. Fails closed when the trust lists are missing.
+  // (known ATS hosts, sites the user approved, per-site passwords) or on this machine.
+  // Never on identity-provider sign-in hosts (Google, Microsoft, Apple, Okta...).
+  // Fails closed when the trust lists are missing.
   function isPasswordTrustedHere(credentials, host = location.hostname) {
     const h = String(host || "").toLowerCase().trim();
     if (location.protocol === "chrome-extension:") return true;
@@ -3317,6 +3128,7 @@
         return key && (h === key || h.endsWith(`.${key}`));
       });
     const trust = credentials?.passwordTrust || {};
+    if (!Array.isArray(trust.blockedSuffixes) || matches(trust.blockedSuffixes)) return false;
     return (
       matches(trust.suffixes) ||
       matches(trust.approvedHosts) ||
@@ -3963,6 +3775,12 @@
     let triedSignIn = Boolean(authHistory?.triedSignIn);
     let savedDomainPassword = null;
 
+    // Stage 0a: an identity-provider screen (Google / Microsoft / Apple account chooser, password or
+    // "Allow" page) always pauses for the user before anything else is considered.
+    if (isOAuthProviderScreen(document)) {
+      return { ...performOAuthProviderStep(), totalFilled: 0, createdAccount, triedSignIn };
+    }
+
     const blocker = detectHardBlockerChallenge(document);
     if (blocker.blocked) {
       return {
@@ -3994,19 +3812,6 @@
       };
     }
     const activeHostPassword = resolvePortalPasswordForHost(credentials);
-
-    // Stage 0a: If already inside an OAuth Provider Screen (Google Accounts, Microsoft Live/Entra, or embedded OAuth Account Chooser)
-    if (isOAuthProviderScreen(document)) {
-      const oauthRes = await performOAuthProviderStep(credentials, profile, document);
-      if (oauthRes.handled) {
-        return {
-          ...oauthRes,
-          createdAccount,
-          triedSignIn,
-          needsEmailVerification: detectEmailVerificationBanner(document)
-        };
-      }
-    }
 
     // Stage 0b: Click "Apply as a Guest" / "Continue without signing in" if available
     const guestBtn = findGuestOrSkipAuthButton(document);
@@ -4069,8 +3874,7 @@
           }
         }
         if (isOAuthProviderScreen(document)) {
-          const oauthStep = await performOAuthProviderStep(credentials, profile, document);
-          totalFilled += oauthStep.filled || 0;
+          return { ...performOAuthProviderStep(), totalFilled, createdAccount, triedSignIn };
         }
         if (pwVisible.length === 0) {
           return {
@@ -4102,9 +3906,7 @@
           for (let i = 0; i < 8; i++) {
             await sleep(280);
             if (isOAuthProviderScreen(document)) {
-              const inlineOAuth = await performOAuthProviderStep(credentials, profile, document);
-              totalFilled += inlineOAuth.filled || 0;
-              break;
+              return { ...performOAuthProviderStep(), totalFilled, createdAccount, triedSignIn };
             }
             pwVisible = queryAllDeep(document, "input[type='password']").filter(isVisibleAndEditable);
             if (pwVisible.length > 0 || hasRealCandidateFormFields(document)) break;
