@@ -1828,6 +1828,10 @@ async function main() {
         document.querySelector(".jcard[data-job] [data-open]")?.click();
         await wait(250);
         const detailsDrawerOpened = Boolean(document.querySelector(".detail-head, #modal.drawer[open]"));
+        // Total matching jobs from the results header ("5,696 jobs · ..."): the grid shows one page
+        // at a time and refills, so Pass must drop the total by one, not just the visible cards.
+        const totalJobs = () => Number((document.querySelector(".result-count")?.textContent || "").match(/^[\\d,]+/)?.[0]?.replace(/,/g, "") || NaN);
+        const totalBeforePass = totalJobs();
         const passTarget = document.querySelectorAll(".jcard[data-job] [data-hide-job]")[8];
         const passedId = passTarget?.dataset.hideJob;
         passTarget?.click();
@@ -1843,7 +1847,8 @@ async function main() {
         await reset();
         const hubResetJobCards = cards();
         const hubActivePillsAfterReset = activeChips();
-        const hasBatchMultiSelect = passHidCard && afterPass === hubLiveJobCards - 1;
+        const totalAfterPass = totalJobs();
+        const hasBatchMultiSelect = passHidCard && totalAfterPass === totalBeforePass - 1 && afterPass === Math.min(hubLiveJobCards, totalAfterPass);
 
         // Tracker: status tabs side by side, search, board view with one column per status, back to list.
         await go("tracker");
@@ -1977,6 +1982,7 @@ async function main() {
             hub2hJobCards,
             hubActivePillsWhenFiltered,
             hubResetJobCards,
+            hubAfterPassCards: afterPass,
             hubActivePillsAfterReset
           },
           hasTrackerTsentaTabs,
@@ -2013,7 +2019,9 @@ async function main() {
         };
       })()
     `, 90000);
-    const afterPassCards = dashAudit.hubJobsAudit?.hubLiveJobCards - 1;
+    // Cards on screen after Pass with no filters. hasBatchMultiSelect already pins this to one page of the
+    // remaining total, so clearing filters must bring back exactly this many.
+    const afterPassCards = dashAudit.hubJobsAudit?.hubAfterPassCards;
     if (
       dashCdp.exceptions.length > 0 ||
       !dashAudit.bodyBgWhite ||

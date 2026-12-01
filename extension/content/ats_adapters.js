@@ -105,12 +105,14 @@
     /^(|company|target\s+company|unknown(?:\s+company)?|united\s+states|usa|u\.?s\.?a?\.?|americas|north\s+america|california|san\s+francisco|remote|hybrid|careers?|jobs?|talent\s+community|career\s+portal|job\s+portal|icims|workday|greenhouse|lever|ashby|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|privacy\s+policy|data\s+privacy)$/i;
 
   const INVALID_TITLE_RE =
-    /^(|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|enter\s+your\s+information|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|talent\s+community|privacy\s+policy|join\s+our\s+talent\s+community)$/i;
+    /^(|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|enter\s+your\s+information|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|talent\s+community|privacy\s+policy|join\s+our\s+talent\s+community|enter\s+your\b.*|(?:my|personal|contact|candidate)\s+(?:information|details|profile)|apply(?:\s+now)?|application(?:\s+form)?|start\s+(?:your\s+)?application|sign\s*up|register|verify\s+your\s+email|welcome(?:\s+back)?.*)$/i;
 
   function cleanExtractedCompany(raw) {
     return String(raw || "")
       .replace(/^(?:careers?|jobs?|working)\s+(?:at|with)\s+/i, "")
       .replace(/\s+(?:careers?|jobs?)$/i, "")
+      // A site name like "Amazon.jobs" or "acme.com" is the company's domain, not its name.
+      .replace(/^([a-z0-9][\w-]*)\.(?:jobs|careers|com|io|co|ai|net|org)$/i, "$1")
       .replace(/\s+/g, " ")
       .trim();
   }

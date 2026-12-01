@@ -57,7 +57,7 @@ import {
 } from "../shared/pdf_generator.js";
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
 import { labelFromJobUrl } from "../shared/job_links.js";
-import { createRunLedger, jobKeyFromUrl } from "../shared/run_ledger.js";
+import { createRunLedger, jobKeyFromUrl, RUN_LEDGER_KEY } from "../shared/run_ledger.js";
 import { RECOVERY_HOLD_TEXT, planRestartRecovery } from "../shared/run_recovery.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
@@ -75,7 +75,7 @@ import {
   scopeCredentialsForHost,
   credentialsForInjection
 } from "../shared/trusted_hosts.js";
-import { findSubmittedApplication, describeDuplicate } from "../shared/application_dedupe.js";
+import { findSubmittedApplication, describeDuplicate, isSubmittedApplication } from "../shared/application_dedupe.js";
 
 // Keep the last known Gemini key health in storage so the Hub can warn when Google
 // rejects the key (AI features otherwise fall back to templates without saying so).
@@ -379,6 +379,16 @@ chrome.runtime.onInstalled.addListener(async () => {
 // ===== Auto Apply: picks fitting jobs from the live feed on a schedule =====
 const AUTO_APPLY_CONFIG_KEY = "jobify_auto_apply_config";
 const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
+
+// Applications plus jobs remembered as applied (marked by hand, or kept when the tracker was
+// cleared). The duplicate guard checks both, so starting fresh never re-applies to the same job.
+async function appliedHistory(applications = []) {
+  const lists = (await chrome.storage.local.get(HUB_LISTS_KEY))[HUB_LISTS_KEY] || {};
+  const remembered = (lists.manualApplied || [])
+    .filter((item) => item && (item.url || item.company) && !(item.fromClear && item.submitted === false))
+    .map((item) => ({ id: item.id, url: item.url || "", company: item.company || "", role: item.title || "", status: "Applied", appliedAt: item.appliedAt || item.markedAt || "" }));
+  return [...(applications || []), ...remembered];
+}
 const AUTO_APPLY_ALARM = "jobify_auto_discovery";
 const FEED_SYNC_ALARM = "jobify_feed_sync";
 const FEED_SYNC_MINUTES = 5;
@@ -3808,7 +3818,7 @@ async function runAutopilotQueue() {
       // Runs unattended, so re-check right before opening the portal: the job may have been
       // applied to by hand, or through another listing, since it was queued.
       const dupNow =
-        state.settings?.duplicateApplyGuard === false ? null : findSubmittedApplication(state.applications, item);
+        state.settings?.duplicateApplyGuard === false ? null : findSubmittedApplication(await appliedHistory(state.applications), item);
       if (dupNow) {
         latestQueue[idx].status = "Skipped (Already Applied)";
         latestQueue[idx].error = describeDuplicate(dupNow);
@@ -4357,7 +4367,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const dup =
             payload.allowReapply || state.settings?.duplicateApplyGuard === false
               ? null
-              : findSubmittedApplication(state.applications, jb);
+              : findSubmittedApplication(await appliedHistory(state.applications), jb);
           if (dup) {
             skippedAlreadyApplied.push({ company: jb.company, title: jb.title, url: jb.url, reason: describeDuplicate(dup) });
             continue;
@@ -4448,7 +4458,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // Hub → Vault "Duplicate-Application Guard" (on by default) can turn this off.
         const allowReapply = Boolean(payload.allowReapply) || state.settings?.duplicateApplyGuard === false;
         if (!allowReapply) {
-          const dup = findSubmittedApplication(state.applications, {
+          const dup = findSubmittedApplication(await appliedHistory(state.applications), {
             url: jobUrl,
             altUrls: [rawJobUrl, jbMeta.url],
             company: jbMeta.company,
@@ -4987,10 +4997,54 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // Cleared jobs stay hidden from Browse so nothing already applied to comes back.
         const remembered = [...(lists.manualApplied || [])];
         for (const app of current.applications || []) {
-          if (app.url || app.company) remembered.push({ id: app.id, url: app.url || "", company: app.company || "", title: app.role || "", markedAt: new Date().toISOString(), fromClear: true });
+          if (app.url || app.company) remembered.push({ id: app.id, url: app.url || "", company: app.company || "", title: app.role || "", markedAt: new Date().toISOString(), appliedAt: app.appliedAt || "", fromClear: true, submitted: isSubmittedApplication(app) });
         }
         await chrome.storage.local.set({ [HUB_LISTS_KEY]: { ...lists, manualApplied: remembered }, [STORAGE_KEYS.APPLICATIONS]: [] });
         return { ok: true, cleared: (current.applications || []).length };
+      }
+
+      case "RESET_ACTIVITY": {
+        // Settings → Start fresh. Clears run history and the tracker; keeps profile, settings,
+        // logins, saved answers and the job feed. The Hub downloads a backup first.
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const ledger = await runLedger.read();
+        if (ledger.activeRun) return { ok: false, error: "An Auto Apply run is in progress. Stop it, then start fresh." };
+        const current = await getAllState();
+        const lists = (await chrome.storage.local.get(HUB_LISTS_KEY))[HUB_LISTS_KEY] || {};
+        const now = new Date().toISOString();
+        const remembered = [...(lists.manualApplied || [])];
+        // Jobs already sent to employers stay hidden in Browse and blocked by the duplicate guard.
+        for (const app of current.applications || []) {
+          if (isSubmittedApplication(app) && (app.url || app.company)) {
+            remembered.push({ id: app.id, url: app.url || "", company: app.company || "", title: app.role || "", markedAt: now, appliedAt: app.appliedAt || "", fromClear: true, submitted: true });
+          }
+        }
+        // A submit that never confirmed may still have reached the employer: treat it as applied.
+        for (const intent of Object.values(ledger.submitIntents || {})) {
+          if (intent?.url) remembered.push({ id: `intent-${intent.runId || ""}-${intent.url}`, url: intent.url, company: "", title: "", markedAt: now, fromClear: true, submitted: true });
+        }
+        const counts = {
+          applications: (current.applications || []).length,
+          tailoredResumes: (current.tailoredResumes || []).length,
+          logs: (current.autopilotLogs || []).length,
+          queue: (current.autopilotQueue || []).length
+        };
+        await chrome.storage.local.remove([
+          STORAGE_KEYS.TAILORED_RESUMES,
+          STORAGE_KEYS.COVER_LETTERS,
+          STORAGE_KEYS.AUDIT_RECORDS,
+          STORAGE_KEYS.AUTOPILOT_LOGS,
+          STORAGE_KEYS.INTERVIEW_PREPS,
+          STORAGE_KEYS.AUTO_APPLY_SESSION,
+          RUN_LEDGER_KEY,
+          INBOX_KEY
+        ]);
+        await chrome.storage.local.set({
+          [HUB_LISTS_KEY]: { ...lists, manualApplied: remembered },
+          [STORAGE_KEYS.APPLICATIONS]: [],
+          [STORAGE_KEYS.AUTOPILOT_QUEUE]: []
+        });
+        return { ok: true, cleared: counts, remembered: remembered.length };
       }
 
       case "GET_RUN_RECOVERY": {

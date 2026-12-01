@@ -317,6 +317,35 @@ async function main() {
       if (!asked(n) || n.page?.submitted !== JSON.stringify({ office: ["sf", "nyc"], reloc: "no" }) || n.app !== "Applied") report.problems.push(`Needs You answers (submit): ${JSON.stringify(n)}`);
       if (d.problems?.length || n.problems?.length) report.problems.push(`Needs You panel: ${(d.problems || []).concat(n.problems || [])[0]}`);
     }
+    // Settings → Start fresh: clears activity, keeps the profile, and still blocks jobs already sent.
+    report.startFresh = await ctl.eval(`(async () => {
+      const now = new Date().toISOString();
+      const sent = { id: "fresh_sent", company: "Example Sent Co", role: "Platform Engineer", url: "https://boards.greenhouse.io/examplesent/jobs/111", status: "Applied", appliedAt: now, updatedAt: now };
+      const failed = { id: "fresh_failed", company: "Example Failed Co", role: "Data Engineer", url: "https://jobs.lever.co/examplefailed/222", status: "Failed", updatedAt: now };
+      await chrome.storage.local.set({ jobify_applications: [sent, failed], jobify_tailored_resumes: [{ id: "fresh_resume", company: "Example Sent Co" }], jobify_autopilot_logs: [{ at: now, message: "smoke" }] });
+      const before = await chrome.storage.local.get(["jobify_profile", "jobify_settings"]);
+      const reset = await chrome.runtime.sendMessage({ type: "RESET_ACTIVITY" });
+      const after = await chrome.storage.local.get(["jobify_profile", "jobify_settings", "jobify_applications", "jobify_tailored_resumes", "jobify_autopilot_logs", "jobify_hub_user_lists_v1"]);
+      const remembered = (after.jobify_hub_user_lists_v1?.manualApplied || []).map((x) => x.id);
+      const enqueue = await chrome.runtime.sendMessage({ type: "ENQUEUE_AUTOPILOT", payload: { jobs: [{ url: sent.url, company: sent.company, title: sent.role }, { url: failed.url, company: failed.company, title: failed.role }] } });
+      await chrome.runtime.sendMessage({ type: "UPDATE_AUTOPILOT_QUEUE", payload: { queue: [] } });
+      return {
+        ok: reset?.ok === true,
+        appsLeft: (after.jobify_applications || []).length,
+        resumesLeft: (after.jobify_tailored_resumes || []).length,
+        logsLeft: (after.jobify_autopilot_logs || []).length,
+        profileKept: JSON.stringify(before.jobify_profile) === JSON.stringify(after.jobify_profile),
+        settingsKept: JSON.stringify(before.jobify_settings) === JSON.stringify(after.jobify_settings),
+        rememberedSent: remembered.includes("fresh_sent"),
+        rememberedFailed: remembered.includes("fresh_failed"),
+        skipped: (enqueue?.skippedAlreadyApplied || []).map((x) => x.url),
+        queued: (enqueue?.queue || []).map((x) => x.url)
+      };
+    })()`, 30000);
+    {
+      const f = report.startFresh;
+      if (!f.ok || f.appsLeft || f.resumesLeft || f.logsLeft || !f.profileKept || !f.settingsKept || !f.rememberedSent || f.rememberedFailed || f.skipped.join() !== "https://boards.greenhouse.io/examplesent/jobs/111" || !f.queued.includes("https://jobs.lever.co/examplefailed/222")) report.problems.push(`Start fresh: ${JSON.stringify(f)}`);
+    }
     report.sources = await ctl.eval(`chrome.runtime.sendMessage({ type: "GET_JOB_FEED_HEALTH" }).then((r) => r.summary)`, 30000);
     if (report.sources.sources && report.sources.healthy / report.sources.sources < 0.8) report.problems.push(`job sources: ${JSON.stringify(report.sources.failed.slice(0, 3))}`);
     if (jobs.h1bTrue > 0 && !jobs.total) report.problems.push("job feed returned invalid sponsorship data");

@@ -17,7 +17,7 @@ import { MAX_PASTED_LINKS, parseJobLinks } from "/shared/job_links.js";
 const NAV = [["today", "Dashboard"], ["jobs", "Browse jobs"], ["queue", "Auto apply"], ["tracker", "Tracker"], ["network", "Networking"], ["profile", "Profile"], ["resume", "Resume & cover"], ["interview", "Interview"], ["agencies", "Agencies"]];
 const UTIL = [["portals", "Connected portals", "shield"], ["sources", "Sources", "sources"], ["settings", "Settings", "settings"]];
 const ROUTES = ["overview", "review", "inbox", ...NAV.map(([id]) => id), ...UTIL.map(([id]) => id)];
-const TITLES = Object.fromEntries([["overview", "Overview"], ["review", "Application Review"], ["inbox", "Inbox"], ...NAV, ...UTIL.map(([id, label]) => [id, label])]);
+const TITLES = Object.fromEntries([["overview", "Overview"], ["review", "Application"], ["inbox", "Inbox"], ...NAV, ...UTIL.map(([id, label]) => [id, label])]);
 const LOCATIONS = ["Remote", "Bay Area", "Seattle", "New York", "Austin", "Boston", "Los Angeles", "Chicago"];
 const ROLE_GROUPS = { Software: /software|full[- ]?stack|back[- ]?end|front[- ]?end|platform/i, "AI and ML": /\b(ai|ml|machine learning|llm|applied scientist|research engineer)\b/i, Data: /\bdata\b/i, Infrastructure: /infrastructure|sre|site reliability|devops|cloud|systems/i, Security: /security/i };
 const STATUS_ORDER = ["Needs You", "In Flight", "Submitted", "Failed", "Skipped", "Saved"];
@@ -587,6 +587,10 @@ function jobDetail(job) {
   if (!job) return `<div class="detail-placeholder">${empty("Choose a job", "Details, sponsorship evidence and match reasons appear here.")}</div>`;
   const scored = scoredJob(job);
   const tracked = appFor(job);
+  const saved = state.savedJobs.includes(job.id);
+  const excl = job.exclusion || isJobExcluded(job, exclusionCtx());
+  const blocker = scored.match?.blockers?.[0];
+  const moreAtCompany = (state.feed?.jobs || []).filter((j) => j.company === job.company && j.id !== job.id).length;
   const tabs = [["overview", "Overview"], ["match", "Fit & Skills"], ["description", "Description"]];
   const description = job.description ? esc(job.description).replace(/\n/g, "<br>") : "The source list did not include the full description.";
   const matchPreview = scored.match.matched.length || scored.match.gaps.length
@@ -601,12 +605,17 @@ function jobDetail(job) {
     ${state.detailError ? `<div class="notice danger">${icon("alert")}<div>${esc(state.detailError)}</div></div>` : ""}
     <div class="tabs small" role="tablist" aria-label="Job details">${tabs.map(([id, label]) => `<button role="tab" aria-selected="${state.detailTab === id}" data-detail-tab="${id}">${label}</button>`).join("")}</div>
     <div class="detail-body">${body[state.detailTab]}</div>
+    <div class="detail-links">
+      <a href="${esc(job.url)}" target="_blank" rel="noreferrer">${icon("external", 13)}View original posting</a>
+      ${moreAtCompany ? `<button class="link-btn" data-more-roles="${esc(job.company)}">${plural(moreAtCompany, "more role")} at ${esc(job.company)}</button>` : ""}
+      <button class="link-btn" data-hide-job="${esc(job.id)}">${icon("eyeOff", 13)}Not interested</button>
+      <button class="link-btn" data-mark-applied="${esc(job.id)}">${icon("check", 13)}I already applied</button>
+    </div>
     <div class="detail-actions sticky">
-      <a class="btn primary small" href="#/review/${encodeURIComponent(job.id)}">${icon("review", 15)}Review &amp; prepare</a>
+      <button class="icon-btn" data-save="${esc(job.id)}" aria-pressed="${saved}" aria-label="${saved ? "Unsave" : "Save"} ${esc(job.title)}" title="${saved ? "Saved" : "Save"}">${icon("bookmark", 16)}</button>
       <button class="btn small" data-tailor-job="${esc(job.id)}">${icon("resume", 15)}Tailor PDF</button>
-      <a class="btn small" href="${esc(job.url)}" target="_blank" rel="noreferrer">${icon("external", 15)}Open</a>
-      <button class="btn small ghost" data-mark-applied="${esc(job.id)}">${icon("check", 15)}Applied</button>
-      <button class="btn small ghost" data-hide-job="${esc(job.id)}">${icon("eyeOff", 15)}Hide</button>
+      ${tracked ? `<a class="btn small" href="#/review/${encodeURIComponent(tracked.id)}">${icon("review", 15)}Open application</a>` : `<a class="btn small" href="#/review/${encodeURIComponent(job.id)}">${icon("review", 15)}Review first</a>`}
+      <span class="spacer"></span>${applyButton(job, tracked, excl, blocker, canAutoSubmitNow())}
     </div>`;
 }
 
@@ -786,45 +795,64 @@ const views = {
     const directJob = id ? findJob(id) : null;
     const matchedJob = directJob || (appById?.url ? (state.feed?.jobs || []).find((j) => j.url === appById.url) : null) || (!appById ? findJob(state.selectedId) : null);
     const job = matchedJob ? scoredJob(matchedJob) : null;
-    const app = appById || (job ? appFor(job) : apps().find((item) => statusOf(item) === "Needs You") || apps()[0]);
-    if (!job && !app) return `${pageHead("Application Review", "Check every requirement, answer and consent before anything is sent.")}${empty("Pick a job to review", "Open a role from Jobs, then choose Review & prepare.", `<a class="btn primary" href="#/jobs">Browse jobs</a>`)}`;
+    const app = appById || (job ? appFor(job) : null);
+    if (!job && !app) return `${pageHead("Application", "Every answer, resume and email for one application.")}${empty("Pick an application", "Open one from the Tracker or a job from Browse jobs.", `<a class="btn primary" href="#/tracker">Open tracker</a>`)}`;
     const fields = app?.fieldResults || [];
     const unresolved = fields.filter((field) => field.status === "unresolved");
     const dryRun = state.extension?.settings?.tailoringDryRun !== false;
     const autoNow = canAutoSubmitNow();
     const workAuthConfirmed = state.extension?.profile?.workAuthAndEEO?.workAuthConfirmed === true;
-    const checks = [
-      ["Live posting loaded", Boolean(job?.url || app?.url)],
-      ["Role fits your level", !job?.match?.blockers?.length],
-      ["Work authorization confirmed", workAuthConfirmed],
-      ["Resume verified", /verified|attached/i.test(app?.resumeStatus || "")],
-      ["No unresolved fields", Boolean(app) && !unresolved.length],
-      ["Consent items cleared", Boolean(app) && !(app.consentItems || []).length],
-      [dryRun ? "Dry run ON (holds before submit)" : "Auto-submit ready (Dry run OFF)", autoNow]
-    ];
-    const done = checks.filter(([, ok]) => ok).length;
+    const status = app ? statusOf(app) : "";
     const targetUrl = job?.url || app?.url || "";
-    const runBtn = canUse("JOBIFY_WEB_AUTO_APPLY") && targetUrl
-      ? (job
-          ? `<button class="btn primary" data-prepare="${esc(job.id)}" ${state.connected && !job.match.blockers.length ? "" : "disabled"}>${icon("play", 15)}${autoNow ? "Auto-apply now" : "Prepare in dry run"}</button>`
-          : `<button class="btn primary" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 15)}${autoNow ? "Auto-apply now" : "Prepare in dry run"}</button>`)
+    // Prev / Next walk the Tracker list in the same order as the table.
+    const ordered = [...apps()].sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+    const at = app ? ordered.findIndex((a) => a.id === app.id) : -1;
+    const prev = at > 0 ? ordered[at - 1] : null;
+    const next = at >= 0 && at < ordered.length - 1 ? ordered[at + 1] : null;
+    const pager = at >= 0 ? `<div class="pager"><a class="btn small ${prev ? "" : "disabled"}" ${prev ? `href="#/review/${encodeURIComponent(prev.id)}"` : 'aria-disabled="true"'}>‹ Prev</a><span class="caption">${at + 1} of ${ordered.length}</span><a class="btn small ${next ? "" : "disabled"}" ${next ? `href="#/review/${encodeURIComponent(next.id)}"` : 'aria-disabled="true"'}>Next ›</a></div>` : "";
+    const answerCount = app ? answerableFields(app.errorFields).length : 0;
+    const runBtn = canUse("JOBIFY_WEB_AUTO_APPLY") && targetUrl && status !== "Submitted" && status !== "In Flight"
+      ? (job && !app
+          ? `<button class="btn primary small" data-prepare="${esc(job.id)}" ${state.connected && !job.match.blockers.length ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare in dry run"}</button>`
+          : `<button class="btn primary small" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Auto-apply" : "Re-run"}</button>`)
       : "";
-    const actions = [
-      runBtn,
-      targetUrl ? `<a class="btn" href="${esc(targetUrl)}" target="_blank" rel="noreferrer">${icon("external", 15)}Open posting</a>` : ""
-    ].join("");
-    const gateNote = state.connected && (dryRun || !autoNow || !workAuthConfirmed)
-      ? `<div class="notice">${icon("shield")}<div>${dryRun ? `<strong>Dry run mode is ON.</strong> Applications are prepared and held before submit. <a href="#/settings">Turn off Dry run in Settings</a> when you want Jobify to submit.` : !autoNow ? `<strong>Auto-submit is paused.</strong> <a href="#/settings">Enable Auto-submit in Settings</a> to submit.` : `<strong>Work authorization is unconfirmed.</strong> <a href="#/profile">Confirm it in Profile &amp; Vault</a> so roles asking about sponsorship don't hold.`}</div></div>`
+    const head = `<div class="app-head">${avatar(job?.company || app?.company, "lg")}<div class="app-head-title"><h1>${esc(job?.title || app?.role || "Application")}</h1><p>${esc(job?.company || app?.company || "")}</p></div><div class="head-actions">${pager}${targetUrl ? `<a class="btn small" href="${esc(targetUrl)}" target="_blank" rel="noreferrer">${icon("external", 13)}View job posting</a>` : ""}${status === "Needs You" && canUse("ANSWER_NEEDS_YOU") && (answerCount || app.workerTabId) ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "Answer"}</button>` : ""}${runBtn}${app ? pill(status) : ""}</div></div>`;
+    const gateNote = state.connected && app && status !== "Submitted" && (dryRun || !autoNow || !workAuthConfirmed)
+      ? `<div class="notice">${icon("shield")}<div>${dryRun ? `<strong>Dry run is on.</strong> Applications are prepared and held before submit. <a href="#/settings">Turn it off in Settings</a> when you want Jobify to submit.` : !autoNow ? `<strong>Auto-submit is paused.</strong> <a href="#/settings">Turn it on in Settings</a> to submit.` : `<strong>Work authorization isn't confirmed.</strong> <a href="#/profile/identity">Confirm it in Profile</a> so sponsorship questions don't hold.`}</div></div>`
       : "";
-    return `<div class="review-head">${avatar(job?.company || app.company, "lg")}<div><p class="eyebrow">${esc(job?.company || app.company)}</p><h1>${esc(job?.title || app.role)}</h1><p>${app ? pill(statusOf(app)) : ""} ${esc(app?.detail || "Review requirements and resume diff before submitting.")}</p></div><div class="head-actions">${actions}</div></div>${connectNote()}${gateNote}
-      <div class="review-grid">
-        <section class="panel checklist"><div class="panel-head"><h2>Final checklist</h2>${ring(Math.round((done / checks.length) * 100), 48)}</div><ul class="checks">${checks.map(([label, ok]) => `<li class="${ok ? "ok" : ""}">${icon(ok ? "check" : "clock")}<span>${esc(label)}</span></li>`).join("")}</ul></section>
-        ${section("Requirements", job ? `${job.match.blockers.length ? `<h3>Blockers</h3>${listItems(job.match.blockers, "", "bad")}` : ""}<div class="two-col"><div><h3>Matched</h3>${listItems(job.match.matched, "No verified matches yet.")}</div><div><h3>Gaps</h3>${listItems(job.match.gaps, "No gaps found.", "bad")}</div></div>` : "<p class='caption'>Open this role from Jobs to view live posting requirements.</p>")}
-        ${section("Resolve Unanswered Questions", unresolved.length ? `<div class="stack-sm">${unresolved.map((field) => `<form class="inline-resolve" data-save-field-answer><input type="hidden" name="questionLabel" value="${esc(field.label)}"><input type="hidden" name="appId" value="${esc(app?.id || "")}"><label class="stack-label"><span>${esc(field.label)} <small>(${esc(field.reason || "Needs answer")})</small></span><div class="inline-row"><input name="answer" placeholder="Type your verified answer to save to Vault" required><button class="btn small primary" type="submit" value="save" ${state.connected && canUse("JOBIFY_WEB_UPSERT_SAVED_ANSWER") ? "" : "disabled"}>Save</button>${app?.url && canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn small" type="submit" value="rerun" ${state.connected ? "" : "disabled"}>Save &amp; re-run</button>` : ""}</div></label></form>`).join("")}</div>` : "<p class='caption'>No unresolved screening questions right now.</p>")}
-        ${section("Consent items", (app?.consentItems || []).map((item) => `<div class="kv"><span>${esc(item.label)}</span>${state.connected && canUse("JOBIFY_WEB_CONFIRM_CONSENT") ? `<button class="btn small" data-consent="${esc(item.key)}">I consent</button>` : "<small>Confirm in the extension Hub</small>"}</div>`).join("") || "<p class='caption'>None recorded. Consent is never accepted automatically.</p>")}
-        ${section("Resume changes", (app?.resumeDiff || []).slice(0, 8).map((item) => `<div class="diff"><del>${esc(item.before || item.original || "")}</del><ins>${esc(item.after || item.tailored || item.text || "")}</ins></div>`).join("") || "<p class='caption'>No tailored resume yet. Prepare a dry run or tailor in Resume &amp; Cover.</p>")}
-        ${section("Submission receipt", (app?.receipt?.fields || app?.fieldsReceipt || []).map((field) => `<div class="kv"><span>${esc(field.label)}</span><strong>${esc(field.value)}</strong></div>`).join("") || "<p class='caption'>A receipt appears after a verified submission.</p>")}
-      </div>`;
+    const tab = ["form", "resume", "cover", "job"].includes(state.appTab) ? state.appTab : app ? "form" : "job";
+    const mails = app ? (state.inbox?.messages || []).filter((m) => m.appId === app.id) : [];
+    if (app) ensureInboxLoaded();
+    const tabs = `<nav class="app-tabs" role="tablist">${[["form", "Form", "review"], ["resume", "Resume", "resume"], ["cover", "Cover", "interview"], ["job", "Job", "jobs"]].map(([tid, label, ic]) => `<button role="tab" aria-selected="${tab === tid}" data-app-tab="${tid}">${icon(ic, 14)}${label}</button>`).join("")}</nav>`;
+    const side = `<aside class="app-side">${tabs}
+      ${app?.company ? `<a class="panel side-card" href="#/network" data-network-query="${esc(app.company)}">${icon("profile", 16)}<span><strong>Reach out at ${esc(app.company)}</strong><small>People to contact there, with LinkedIn searches ready.</small></span></a>` : ""}
+      ${app ? `<section class="panel side-card-list"><h3>${icon("inbox", 13)} Emails (${mails.length})</h3>${mails.length ? mails.slice(0, 6).map((m) => `<a class="side-mail" href="#/inbox" data-mail-goto="${esc(m.id)}">${badge(m.category, MAIL_TONE[m.category] || "neutral")}<strong>${esc(m.subject || "(no subject)")}</strong><small>${esc(senderName(m.from))} · ${esc(m.date ? ago(m.date) : "")}</small></a>`).join("") : `<p class="caption">${canUse("GET_INBOX") ? "No emails linked to this application yet." : "Emails show in the extension's Hub."}</p>`}</section>` : ""}
+      ${app ? `<section class="panel side-card-list"><h3>${icon("clock", 13)} Timeline</h3>${(app.timeline || []).length ? `<ol class="timeline">${app.timeline.slice(0, 8).map((item) => `<li><time>${esc(when(item.date))}</time>${esc(item.event)}</li>`).join("")}</ol>` : "<p class='caption'>No events yet.</p>"}</section>` : ""}
+    </aside>`;
+    let body = "";
+    if (tab === "form") {
+      const filled = fields.filter((f) => f.status !== "unresolved");
+      const receipt = app?.receipt?.fields || app?.fieldsReceipt || [];
+      body = `${app?.holdReason && status === "Needs You" ? `<div class="notice warn">${icon("alert")}<div><strong>${esc(holdLabel(app))}</strong>${app.detail ? ` · ${esc(app.detail)}` : ""}</div></div>` : ""}
+        ${unresolved.length ? section(`Questions that need you (${unresolved.length})`, `<div class="stack-sm">${unresolved.map((field) => `<form class="inline-resolve" data-save-field-answer><input type="hidden" name="questionLabel" value="${esc(field.label)}"><input type="hidden" name="appId" value="${esc(app?.id || "")}"><label class="stack-label"><span>${esc(field.label)} <small>(${esc(field.reason || "Needs answer")})</small></span><div class="inline-row"><input name="answer" placeholder="Your answer, saved to your answers" required><button class="btn small primary" type="submit" value="save" ${state.connected && canUse("JOBIFY_WEB_UPSERT_SAVED_ANSWER") ? "" : "disabled"}>Save</button>${app?.url && canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn small" type="submit" value="rerun" ${state.connected ? "" : "disabled"}>Save &amp; re-run</button>` : ""}</div></label></form>`).join("")}</div>`) : ""}
+        ${(app?.consentItems || []).length ? section("Consent items", app.consentItems.map((item) => `<div class="kv"><span>${esc(item.label)}</span>${state.connected && canUse("JOBIFY_WEB_CONFIRM_CONSENT") ? `<button class="btn small" data-consent="${esc(item.key)}">I consent</button>` : "<small>Confirm in the extension Hub</small>"}</div>`).join("")) : ""}
+        ${section(receipt.length ? "What was sent" : `Form fields${filled.length ? ` (${filled.length})` : ""}`, receipt.length
+          ? `<div class="form-receipt">${receipt.map((f) => `<div class="field-row"><span>${esc(f.label)}</span><strong>${esc(f.value)}</strong></div>`).join("")}</div>`
+          : filled.length
+          ? `<div class="form-receipt">${filled.slice(0, 60).map((f) => `<div class="field-row"><span>${esc(f.label || f.key || "Field")}</span><strong>${esc(f.value ?? (f.status === "filled" ? "Filled" : f.status || ""))}</strong></div>`).join("")}</div>`
+          : `<p class="caption">${app ? "No form fields recorded yet. They appear once Jobify fills the application." : "Prepare this job to fill its form."}</p>`)}`;
+    } else if (tab === "resume") {
+      const record = app?.tailoredResumeId ? (state.extension?.tailoredResumes || []).find((r) => r.id === app.tailoredResumeId) : null;
+      body = `${section("Resume used", app?.resumeUsed ? `<div class="kv"><span>${icon("resume", 14)} ${esc(app.resumeUsed)}</span>${record ? badge(record.verification?.passed === false ? "Needs review" : "Verified", record.verification?.passed === false ? "warn" : "ok") : ""}</div>${app.tailoredResumeId && canUse("JOBIFY_WEB_GET_RESUME_PDF") ? `<div class="form-actions"><button class="btn small" data-download-pdf="${esc(app.tailoredResumeId)}" data-company="${esc(app.company || "")}">${icon("download", 13)}Download PDF</button></div>` : ""}` : "<p class='caption'>No resume yet. Jobify tailors one when it prepares this job.</p>")}
+        ${section("Changes from your standard resume", (app?.resumeDiff || []).slice(0, 12).map((item) => `<div class="diff"><del>${esc(item.before || item.original || "")}</del><ins>${esc(item.after || item.tailored || item.text || "")}</ins></div>`).join("") || "<p class='caption'>No changes recorded.</p>")}`;
+    } else if (tab === "cover") {
+      const cover = (state.extension?.coverLetters || []).find((c) => (app && c.applicationId === app.id) || (app && c.company === app.company && c.role === app.role));
+      body = section("Cover letter", app?.coverLetterFile || cover ? `${app?.coverLetterFile ? `<p class="kv"><span>${icon("resume", 14)} ${esc(app.coverLetterFile)}</span></p>` : ""}${cover?.coverLetter ? `<div class="mail-body">${esc(cover.coverLetter)}</div>` : ""}` : "<p class='caption'>No cover letter for this application. Jobify writes one only when the form asks for it.</p>");
+    } else {
+      body = `${job ? section("Requirements", `${job.match.blockers.length ? `<h3>Blockers</h3>${listItems(job.match.blockers, "", "bad")}` : ""}<div class="two-col"><div><h3>Matched</h3>${listItems(job.match.matched, "No verified matches yet.")}</div><div><h3>Gaps</h3>${listItems(job.match.gaps, "No gaps found.", "bad")}</div></div>`, ring(job.matchScore, 44)) : ""}
+        ${section("Job", `<div class="kv"><span>Company</span><strong>${esc(job?.company || app?.company || "")}</strong></div><div class="kv"><span>Location</span><strong>${esc(job?.location || app?.location || "Not listed")}</strong></div>${app?.ats || job?.ats ? `<div class="kv"><span>Applied through</span><strong>${esc(app?.ats || job?.ats)}</strong></div>` : ""}${job?.description ? `<div class="mail-body job-desc">${esc(String(job.description).slice(0, 6000))}</div>` : `<p class="caption">The full posting isn't loaded here.${targetUrl ? " Use View job posting." : ""}</p>`}`)}`;
+    }
+    return `${head}${connectNote()}${gateNote}<div class="app-page">${side}<div class="app-main">${body}</div></div>`;
   },
   tracker(arg) {
     const sectionId = arg === "inbox" || state.route === "inbox" ? "inbox" : arg === "pipeline" ? "pipeline" : "apps";
@@ -1131,7 +1159,7 @@ const views = {
           <label class="stack-label"><span>Email you registered with USAJobs</span><input name="usajobsEmail" type="email" value="${esc(settings.usajobsEmail || "")}" autocomplete="off" placeholder="you@example.com"></label>
           <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save job sources</button>${settings.usajobsApiKey ? `<button class="btn small ghosted" type="button" data-action="usajobs-off" ${canSave ? "" : "disabled"}>Turn off USAJobs</button>` : ""}</div>
         </form>
-        ${section("Local Data & Backup", `<p class="caption">Cached live roles: ${plural(state.feed?.jobs?.length || 0, "role")}. Manual applied: ${state.manualApplied.length}, hidden: ${state.hiddenIds.size}.</p><div class="head-actions"><button class="btn small" data-action="clear-cache">Refresh &amp; clear job cache</button>${state.hiddenIds.size || state.manualApplied.length ? `<button class="btn small ghost" data-action="clear-hidden">Restore hidden jobs</button>` : ""}${IN_EXTENSION ? `<button class="btn small" data-action="export-backup">${icon("download", 14)}Export JSON</button><label class="btn small" for="import-backup-file">Import JSON<input id="import-backup-file" type="file" accept="application/json" hidden></label>` : ""}</div>`)}
+        ${section("Local Data & Backup", `<p class="caption">Cached live roles: ${plural(state.feed?.jobs?.length || 0, "role")}. Manual applied: ${state.manualApplied.length}, hidden: ${state.hiddenIds.size}.</p><div class="head-actions"><button class="btn small" data-action="clear-cache">Refresh &amp; clear job cache</button>${state.hiddenIds.size || state.manualApplied.length ? `<button class="btn small ghost" data-action="clear-hidden">Restore hidden jobs</button>` : ""}${IN_EXTENSION ? `<button class="btn small" data-action="export-backup">${icon("download", 14)}Export JSON</button><label class="btn small" for="import-backup-file">Import JSON<input id="import-backup-file" type="file" accept="application/json" hidden></label>` : ""}</div>${canUse("RESET_ACTIVITY") ? `<div class="kv start-fresh"><span><strong>Start fresh</strong><small>Clears the tracker, run logs, tailored resumes, cover letters and the inbox cache. Keeps your profile, settings, logins, saved answers and job feed. Jobs already sent stay blocked so nothing is applied to twice.</small></span><button class="btn small danger-ghost" data-action="start-fresh">${icon("trash", 14)}Start fresh</button></div>` : ""}`)}
         ${IN_EXTENSION ? section("Local Diagnostics (Redacted)", state.diagnostics.length ? `<div class="diag-list">${state.diagnostics.slice(-10).reverse().map((d) => `<div class="kv"><span><strong>${esc(d.scope)}</strong> · ${esc(d.message)}</span><small>${esc(ago(d.at))}</small></div>`).join("")}</div>` : "<p class='caption'>No recent warnings or errors recorded.</p>", `<button class="btn small ghost" data-action="load-diagnostics">Refresh log</button>`) : ""}
       </div></div>`;
   }
@@ -1315,7 +1343,7 @@ function applicationsTable(limit = 0) {
   const total = rows.length;
   if (limit) rows = rows.slice(0, limit);
   return `<div class="table-tools"><div class="seg-tabs" role="tablist" aria-label="Application status">${tabs.map((tab) => `<button role="tab" aria-selected="${tab === state.trackerTab}" data-tab="${tab}">${tab}<span>${counts[tab]}</span></button>`).join("")}</div><label class="search compact">${icon("search", 16)}<span class="sr-only">Search applications</span><input id="tracker-search" value="${esc(state.trackerQuery)}" placeholder="Search company or role"></label></div>
-    <div class="apps-table"><div class="tr th" aria-hidden="true"><span>Company</span><span>Resume</span><span>Status</span><span>Updated</span><span></span></div>
+    <div class="apps-table"><div class="tr th" aria-hidden="true"><span>Company</span><span>Resume</span><span>Status</span><span>Applied</span><span></span></div>
     ${rows.map(applicationRow).join("") || `<div class="tr-empty">${empty(`Nothing in ${state.trackerTab}`, state.connected ? "Applications appear here as Jobify works, or log one yourself." : "Connect the extension to see your applications.")}</div>`}</div>
     ${limit && total > limit ? `<p class="more-row"><a class="link" href="#/tracker">See all ${total}</a></p>` : ""}`;
 }
@@ -1329,27 +1357,38 @@ function applicationRow(app) {
   const autoNow = canAutoSubmitNow();
   const canRetry = status !== "Submitted" && status !== "In Flight" && Boolean(app.url) && canUse("JOBIFY_WEB_AUTO_APPLY");
   const canOpenLive = (status === "In Flight" || status === "Needs You") && Boolean(app.workerTabId || app.url) && canUse("JOBIFY_WEB_OPEN_APP_TAB");
-  const stageOptions = APP_STAGES.map((stage) => `<option value="${esc(stage)}" ${app.status === stage ? "selected" : ""}>${esc(stage)}</option>`).join("");
+  const stageOptions = [...new Set([app.status, ...APP_STAGES].filter(Boolean))].map((stage) => `<option value="${esc(stage)}" ${app.status === stage ? "selected" : ""}>${esc(stage)}</option>`).join("");
   const answerCount = answerableFields(app.errorFields).length;
   const canAnswer = status === "Needs You" && canUse("ANSWER_NEEDS_YOU") && (answerCount > 0 || app.workerTabId);
-  const actions = [
-    canAnswer ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "Answer"}</button>` : "",
-    ...(app.consentItems || []).slice(0, 1).map((item) => (IN_EXTENSION ? `<button class="btn small" data-consent="${esc(item.key)}" title="${esc(item.label)}">I consent</button>` : "")),
-    canOpenLive ? `<button class="btn small" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}" title="Focus the live application tab">${icon("external", 13)}Live tab</button>` : "",
-    canRetry ? `<button class="btn small ${autoNow ? "dark" : ""}" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 13)}${autoNow ? "Auto-apply" : "Re-run"}</button>` : "",
-    canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<select class="stage-select" data-app-status="${esc(app.id)}" aria-label="Stage for ${esc(app.role || "application")} at ${esc(app.company || "")}">${stageOptions}</select>` : "",
-    app.url ? `<a class="icon-btn small" href="${esc(app.url)}" target="_blank" rel="noreferrer" aria-label="Open ${esc(app.company || "")} posting">${icon("external", 15)}</a>` : "",
-    canUse("JOBIFY_WEB_DELETE_APPLICATION") ? `<button class="icon-btn small" data-del-app="${esc(app.id)}" aria-label="Delete ${esc(app.role || "application")}">${icon("trash", 15)}</button>` : ""
-  ].join("");
+  // One main action per row, the rest in the More menu.
+  const primary = canAnswer
+    ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "Answer"}</button>`
+    : status === "In Flight" && canOpenLive
+    ? `<button class="btn small" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}" title="Focus the live application tab">${icon("external", 13)}Live tab</button>`
+    : canRetry && status !== "Saved"
+    ? `<button class="btn small ${autoNow ? "dark" : ""}" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 13)}${autoNow ? "Auto-apply" : "Re-run"}</button>`
+    : "";
+  const consent = (app.consentItems || []).slice(0, 1).map((item) => (IN_EXTENSION ? `<button class="menu-item" data-consent="${esc(item.key)}" title="${esc(item.label)}">I consent</button>` : "")).join("");
+  const menuItems = [
+    `<a class="menu-item" href="#/review/${encodeURIComponent(app.id)}">${icon("review", 14)}Open application</a>`,
+    canOpenLive && status !== "In Flight" ? `<button class="menu-item" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}">${icon("external", 14)}Live tab</button>` : "",
+    canRetry && primary.indexOf("data-retry-app") < 0 ? `<button class="menu-item" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Auto-apply" : "Re-run"}</button>` : "",
+    consent,
+    app.url ? `<a class="menu-item" href="${esc(app.url)}" target="_blank" rel="noreferrer">${icon("external", 14)}View job posting</a>` : "",
+    canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<label class="menu-item menu-select">Stage<select class="stage-select" data-app-status="${esc(app.id)}" aria-label="Stage for ${esc(app.role || "application")} at ${esc(app.company || "")}">${stageOptions}</select></label>` : "",
+    canUse("JOBIFY_WEB_DELETE_APPLICATION") ? `<button class="menu-item danger" data-del-app="${esc(app.id)}">${icon("trash", 14)}Delete</button>` : ""
+  ].filter(Boolean).join("");
+  const actions = `${primary}<details class="row-menu"><summary class="icon-btn small" aria-label="More actions for ${esc(app.role || "application")} at ${esc(app.company || "")}">⋯</summary><div class="menu">${menuItems}</div></details>`;
   const statusReasonHtml = status === "In Flight"
-    ? `<small class="reason live-step-text">${esc(activity.stepLabel || "Starting application...")}</small>${activity.detail && activity.detail !== activity.stepLabel ? `<small class="reason live-detail-text">${esc(activity.detail)}</small>` : ""}`
+    ? `<small class="reason live-step-text">${esc(activity.stepLabel || "Starting application...")}</small>`
     : app.holdReason
-    ? `<small class="reason">${esc(holdLabel(app))}${activity.stepLabel && activity.stepLabel !== holdLabel(app) ? ` · ${esc(activity.stepLabel)}` : ""}</small>`
+    ? `<small class="reason">${esc(holdLabel(app))}</small>`
     : (activity.stepLabel || app.detail)
     ? `<small class="reason live-detail-text">${esc(activity.stepLabel || app.detail)}</small>`
     : "";
-  return `<div class="tr ${open ? "open" : ""}${status === "In Flight" ? " in-flight-row" : ""}"><button class="cell company" data-expand="${esc(app.id)}" aria-expanded="${open}">${avatar(app.company, "sm")}<span><strong>${esc(app.company || "Company")}</strong><small>${esc(app.role || "")}</small></span></button><span class="cell resume">${app.resumeUsed ? `${icon("resume", 14)}<span>${esc(app.resumeUsed)}</span>` : "<small>—</small>"}</span><span class="cell status">${pill(status)}${statusReasonHtml}</span><span class="cell when">${esc(ago(app.updatedAt || app.createdAt))}</span><span class="cell acts">${actions}</span>
-    ${open ? `<div class="tr-expand"><p>${esc(app.detail || "No details recorded.")}</p><div class="two-col"><div><h3>Timeline</h3>${timeline.length ? `<ol class="timeline">${timeline.map((item) => `<li><time>${esc(when(item.date))}</time>${esc(item.event)}</li>`).join("")}</ol>` : "<p class='caption'>No events yet.</p>"}</div><div><h3>Fields</h3>${fields.length ? `<p class="caption">${fields.filter((f) => f.status === "filled").length} filled · ${fields.filter((f) => f.status === "unresolved").length} need you</p>${fields.filter((f) => f.status === "unresolved").slice(0, 5).map((f) => `<div class="kv"><span>${esc(f.label)}</span><small>${esc(f.reason)}</small></div>`).join("")}` : "<p class='caption'>No field results recorded.</p>"}${(app.fieldsReceipt || []).length ? `<h3>Receipt</h3>${app.fieldsReceipt.slice(0, 6).map((f) => `<div class="kv"><span>${esc(f.label)}</span><strong>${esc(f.value)}</strong></div>`).join("")}` : ""}</div></div><div class="detail-actions"><a class="btn small" href="#/review/${encodeURIComponent(app.id)}">Open review</a></div></div>` : ""}</div>`;
+  const resumeCell = app.resumeUsed ? `<span class="badge ok" title="${esc(app.resumeUsed)}">${icon("check", 11)}Ready</span>` : status === "In Flight" ? `<span class="badge neutral">Preparing</span>` : "<small>—</small>";
+  return `<div class="tr ${open ? "open" : ""}${status === "In Flight" ? " in-flight-row" : ""}"><span class="cell company-cell"><button class="icon-btn ghost small peek" data-expand="${esc(app.id)}" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} details for ${esc(app.role || "application")}">${icon(open ? "close" : "plus", 12)}</button><a class="cell company" href="#/review/${encodeURIComponent(app.id)}">${avatar(app.company, "sm")}<span><strong>${esc(app.company || "Company")}</strong><small>${esc(app.role || "")}</small></span></a></span><span class="cell resume">${resumeCell}</span><span class="cell status">${pill(status)}${statusReasonHtml}</span><span class="cell when">${esc(ago(app.appliedAt || app.updatedAt || app.createdAt))}</span><span class="cell acts">${actions}</span>
+    ${open ? `<div class="tr-expand"><p>${esc(app.detail || "No details recorded.")}</p><div class="two-col"><div><h3>Timeline</h3>${timeline.length ? `<ol class="timeline">${timeline.map((item) => `<li><time>${esc(when(item.date))}</time>${esc(item.event)}</li>`).join("")}</ol>` : "<p class='caption'>No events yet.</p>"}</div><div><h3>Fields</h3>${fields.length ? `<p class="caption">${fields.filter((f) => f.status === "filled").length} filled · ${fields.filter((f) => f.status === "unresolved").length} need you</p>${fields.filter((f) => f.status === "unresolved").slice(0, 5).map((f) => `<div class="kv"><span>${esc(f.label)}</span><small>${esc(f.reason)}</small></div>`).join("")}` : "<p class='caption'>No field results recorded.</p>"}${(app.fieldsReceipt || []).length ? `<h3>Receipt</h3>${app.fieldsReceipt.slice(0, 6).map((f) => `<div class="kv"><span>${esc(f.label)}</span><strong>${esc(f.value)}</strong></div>`).join("")}` : ""}</div></div><div class="detail-actions"><a class="btn small" href="#/review/${encodeURIComponent(app.id)}">Open application</a></div></div>` : ""}</div>`;
 }
 
 function renderChrome() {
@@ -1782,6 +1821,18 @@ function downloadFailureReport() {
   toast("Failure report downloaded. It contains job details only, no passwords.");
 }
 
+async function downloadStateBackup(prefix = "jobify-backup") {
+  const resp = await extensionRequest("JOBIFY_WEB_GET_STATE");
+  if (!resp?.state) throw new Error("Could not read your data for the backup, so nothing was cleared.");
+  const blob = new Blob([JSON.stringify(resp.state, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${prefix}-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 function openClearAppsModal() {
   const count = apps().length;
   openModal(`<h2>Clear all ${plural(count, "application")}?</h2><p>This empties your tracker in this browser. It can't be undone. The jobs stay hidden in Browse jobs, so anything you applied to won't come back. Applications already sent to employers are not affected.</p>${failingApps().length ? `<p class="caption">${plural(failingApps().length, "application")} failed or need you. Download the failure report first if you want to keep a record.</p>` : ""}<div class="modal-actions">${failingApps().length ? `<button class="btn" data-action="failure-report">${icon("download", 14)}Download report</button>` : ""}<button class="btn" data-close-modal>Cancel</button><button class="btn danger-btn" data-action="confirm-clear-apps">Clear ${count}</button></div>`);
@@ -2046,6 +2097,9 @@ async function updateApp(id, patch, message) {
 
 document.addEventListener("click", async (event) => {
   if (event.target.matches?.("dialog")) { event.target.close(); return; }
+  // Only one row menu open at a time; a click anywhere else closes it.
+  const inMenu = event.target.closest?.(".row-menu");
+  document.querySelectorAll(".row-menu[open]").forEach((menu) => { if (menu !== inMenu) menu.removeAttribute("open"); });
   const clearChip = event.target.closest("[data-clear-filter]");
   if (clearChip) {
     event.preventDefault();
@@ -2144,6 +2198,17 @@ document.addEventListener("click", async (event) => {
     if (d.retryApp) await retryApplication(d.retryApp);
     if (d.answerApp) await openAnswerModal(d.answerApp);
     if (d.inboxTab) { state.inboxTab = d.inboxTab; state.inboxLimit = 50; render(); }
+    if (d.appTab) { state.appTab = d.appTab; render(); }
+    if (d.moreRoles) {
+      state.filters = { ...state.filters, companies: [d.moreRoles] };
+      local.set("filters", state.filters);
+      state.selectedId = null;
+      state.mobileDetailOpen = false;
+      if (location.hash !== "#/jobs") location.hash = "#/jobs"; else render();
+      toast(`Showing every open role at ${d.moreRoles}`);
+    }
+    if (d.mailGoto) { state.inboxOpen = d.mailGoto; state.inboxTab = "All"; }
+    if (d.networkQuery) state.networkQuery = d.networkQuery;
     if (d.mailOpen) {
       state.inboxOpen = d.mailOpen;
       if (state.inbox && !(state.inbox.readIds || []).includes(d.mailOpen)) {
@@ -2243,15 +2308,20 @@ document.addEventListener("click", async (event) => {
       toast(`Downloaded ${resp.fileName}`);
     }
     if (action === "export-backup") {
-      const resp = await extensionRequest("JOBIFY_WEB_GET_STATE");
-      const blob = new Blob([JSON.stringify(resp?.state || {}, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `jobify-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      await downloadStateBackup();
       toast("Exported local backup JSON");
+    }
+    if (action === "start-fresh") openModal(`<h2>Start fresh?</h2><p>Jobify downloads a backup JSON first, then clears your tracker, run logs, tailored resumes, cover letters and the inbox cache.</p><p>Your profile, settings, portal logins, saved answers and job feed stay. Jobs already sent to employers stay hidden and blocked, so Auto Apply never applies to them twice.</p><div class="modal-actions"><button class="btn" data-close-modal>Cancel</button><button class="btn danger-btn" data-action="confirm-start-fresh">Back up and start fresh</button></div>`);
+    if (action === "confirm-start-fresh") {
+      await downloadStateBackup("jobify-before-fresh-start");
+      const result = await extensionRequest("RESET_ACTIVITY");
+      if (!result?.ok) throw new Error(result?.error || "Could not start fresh.");
+      $("#modal").close();
+      state.manualApplied = (await readUserLists()).manualApplied || [];
+      state.inbox = null;
+      toast(`Started fresh. Cleared ${plural(result.cleared?.applications || 0, "application")}; the backup is in Downloads.`);
+      await syncExtension();
+      location.hash = "#/tracker";
     }
     if (action === "load-diagnostics") {
       const diag = await extensionRequest("GET_DIAGNOSTICS_LOG");
@@ -2340,7 +2410,7 @@ document.addEventListener("click", async (event) => {
     if (action === "theme") setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
     if (action === "clear-filters") { state.filters = { ...DEFAULT_FILTERS, exclude: [], locations: [], companies: [], roles: [] }; local.set("filters", state.filters); render(); }
     if (action === "clear-cache") { await clearCachedFeed(); state.feed = null; state.newJobIds.clear(); toast("Clearing cache and refreshing live boards..."); refreshFeed(); }
-    if (action === "clear-hidden") { state.hiddenIds.clear(); state.manualApplied = []; await saveLists(); toast("Restored hidden jobs"); render(); }
+    if (action === "clear-hidden") { state.hiddenIds.clear(); state.manualApplied = state.manualApplied.filter((item) => item.fromClear && item.submitted === true); await saveLists(); toast("Restored hidden jobs. Jobs already sent stay hidden."); render(); }
     if (action === "save-filter") {
       const name = state.filters.query || [state.filters.workMode, state.filters.sponsorship, state.filters.experienceRange].filter((v) => v !== "ALL").join(" · ") || "All jobs";
       state.savedFilters = [...state.savedFilters.filter((item) => item.name !== name), { name, filters: { ...state.filters } }].slice(-6);
