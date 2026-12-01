@@ -454,10 +454,19 @@ async function syncInbox({ days = 45 } = {}) {
       Object.assign(app, update);
       moved += 1;
     }
-    messages.push({ id: m.id, from: m.from, subject: m.subject, date: m.date, snippet: String(m.snippet || "").slice(0, 280), category, appId: app?.id || null, company: app?.company || "" });
+    const alertJobs = (Array.isArray(m.alertJobs) ? m.alertJobs : []).filter((j) => /^\d{6,12}$/.test(String(j?.jobId || "")) && j.title).slice(0, 40)
+      .map((j) => ({ jobId: String(j.jobId), title: String(j.title).slice(0, 160), company: String(j.company || "").slice(0, 120), location: String(j.location || "").slice(0, 120), url: `https://www.linkedin.com/jobs/view/${j.jobId}/`, receivedAt: m.date || null }));
+    messages.push({ id: m.id, from: m.from, subject: m.subject, date: m.date, snippet: String(m.snippet || "").slice(0, 280), body: String(m.body || "").slice(0, 3000), category, appId: app?.id || null, company: app?.company || "", alertJobs });
   }
   messages.sort((a, b) => Date.parse(b.date || 0) - Date.parse(a.date || 0));
-  const inbox = { syncedAt: new Date().toISOString(), messages: messages.slice(0, 300), readIds: [...readIds].filter((id) => messages.some((m) => m.id === id)) };
+  // Jobs from LinkedIn job-alert emails, newest first, one entry per LinkedIn job id. Earlier ones
+  // are kept so a job doesn't vanish when its email ages out of the read window.
+  const alertById = new Map();
+  for (const job of [...messages.flatMap((m) => m.alertJobs || []), ...(stored.alertJobs || [])]) {
+    if (!alertById.has(job.jobId)) alertById.set(job.jobId, job);
+  }
+  const alertJobs = [...alertById.values()].sort((a, b) => Date.parse(b.receivedAt || 0) - Date.parse(a.receivedAt || 0)).slice(0, 300);
+  const inbox = { syncedAt: new Date().toISOString(), messages: messages.slice(0, 300), readIds: [...readIds].filter((id) => messages.some((m) => m.id === id)), alertJobs };
   await chrome.storage.local.set({ [INBOX_KEY]: inbox });
   return { ok: true, inbox, moved };
 }

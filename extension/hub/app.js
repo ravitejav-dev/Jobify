@@ -14,10 +14,10 @@ import { EMAIL_CATEGORIES } from "/shared/email_classify.js";
 import { extractResumeText } from "/shared/resume_text.js";
 import { MAX_PASTED_LINKS, parseJobLinks } from "/shared/job_links.js";
 
-const NAV = [["today", "Dashboard"], ["jobs", "Browse jobs"], ["queue", "Auto apply"], ["tracker", "Tracker"], ["inbox", "Inbox"], ["network", "Networking"], ["profile", "Profile"], ["resume", "Resume & cover"], ["interview", "Interview"], ["agencies", "Agencies"]];
+const NAV = [["today", "Dashboard"], ["jobs", "Browse jobs"], ["queue", "Auto apply"], ["tracker", "Tracker"], ["network", "Networking"], ["profile", "Profile"], ["resume", "Resume & cover"], ["interview", "Interview"], ["agencies", "Agencies"]];
 const UTIL = [["portals", "Connected portals", "shield"], ["sources", "Sources", "sources"], ["settings", "Settings", "settings"]];
-const ROUTES = ["overview", "review", ...NAV.map(([id]) => id), ...UTIL.map(([id]) => id)];
-const TITLES = Object.fromEntries([["overview", "Overview"], ["review", "Application Review"], ...NAV, ...UTIL.map(([id, label]) => [id, label])]);
+const ROUTES = ["overview", "review", "inbox", ...NAV.map(([id]) => id), ...UTIL.map(([id]) => id)];
+const TITLES = Object.fromEntries([["overview", "Overview"], ["review", "Application Review"], ["inbox", "Inbox"], ...NAV, ...UTIL.map(([id, label]) => [id, label])]);
 const LOCATIONS = ["Remote", "Bay Area", "Seattle", "New York", "Austin", "Boston", "Los Angeles", "Chicago"];
 const ROLE_GROUPS = { Software: /software|full[- ]?stack|back[- ]?end|front[- ]?end|platform/i, "AI and ML": /\b(ai|ml|machine learning|llm|applied scientist|research engineer)\b/i, Data: /\bdata\b/i, Infrastructure: /infrastructure|sre|site reliability|devops|cloud|systems/i, Security: /security/i };
 const STATUS_ORDER = ["Needs You", "In Flight", "Submitted", "Failed", "Skipped", "Saved"];
@@ -108,7 +108,6 @@ const state = {
   connected: false,
   filters: loadFilters(),
   agencyFilter: "all",
-  resumeStyle: { template: "standard", font: "Georgia", size: 10.5, align: "left", fit: true, ...local.get("resumeStyle", {}) },
   filtersExpanded: false,
   savedFilters: local.get("savedFilters", []),
   savedJobs: local.get("savedJobs", []),
@@ -751,7 +750,7 @@ const views = {
   },
   jobs() {
     const { jobs, hiddenAppliedCount } = allJobsWithStats();
-    return `<h1 class="sr-only">Browse jobs</h1>${filterBar()}${feedBanner()}${progressBar()}<div id="live-run-slot">${liveRunCard()}</div><div id="jobs-dynamic-area">${jobsResultsHtml(jobs, hiddenAppliedCount)}</div>`;
+    return `<h1 class="sr-only">Browse jobs</h1>${filterBar()}${feedBanner()}${progressBar()}<div id="live-run-slot">${liveRunCard()}</div>${linkedinAlertsStrip()}<div id="jobs-dynamic-area">${jobsResultsHtml(jobs, hiddenAppliedCount)}</div>`;
   },
   queue() {
     const flight = apps().filter((app) => statusOf(app) === "In Flight");
@@ -765,39 +764,13 @@ const views = {
       ${flight.length ? `<div class="apps-table">${flight.map(applicationRow).join("")}</div>` : `<section class="panel"><p class="caption">No jobs are being prepared.</p></section>`}`;
   },
   inbox() {
-    if (!canUse("GET_INBOX")) {
-      return `${pageHead("Inbox", "Job-search email from your Gmail, sorted by what it means for your applications.")}<section class="panel">${empty("Open the Hub from the extension", "Reading Gmail needs the extension's Hub page (click the Jobify icon, then Open Hub). The web app can't reach your mail.")}</section>`;
-    }
-    if (!state.inbox && !state.inboxLoading) {
-      state.inboxLoading = true;
-      extensionRequest("GET_INBOX").then((r) => { state.inbox = r?.ok ? { ...r.inbox, connected: r.connected } : { messages: [], readIds: [], connected: false }; }).catch(() => { state.inbox = { messages: [], readIds: [], connected: false }; }).finally(() => { state.inboxLoading = false; if (state.route === "inbox") render(); });
-    }
-    const inbox = state.inbox || { messages: [], readIds: [] };
-    const read = new Set(inbox.readIds || []);
-    const tab = state.inboxTab || "All";
-    const counts = Object.fromEntries(EMAIL_CATEGORIES.map((c) => [c, inbox.messages.filter((m) => m.category === c).length]));
-    const list = inbox.messages.filter((m) => tab === "All" || (tab === "Unread" ? !read.has(m.id) : m.category === tab));
-    const unread = inbox.messages.filter((m) => !read.has(m.id)).length;
-    const tone = { Interview: "ok", Offer: "ok", Assessment: "ok", Rejection: "danger", Recruiter: "neutral", Applied: "neutral", Verification: "warn", Reminder: "warn", "Job alerts": "neutral" };
-    const tabs = [["All", inbox.messages.length], ["Unread", unread], ...EMAIL_CATEGORIES.map((c) => [c, counts[c]]).filter(([, n]) => n)];
-    const actions = `<button class="btn small" data-action="inbox-read-all" ${unread ? "" : "disabled"}>Mark all read</button><button class="btn small dark" data-action="inbox-sync" ${state.inboxSyncing ? "disabled" : ""}>${state.inboxSyncing ? '<i class="spin-dot"></i>Reading Gmail…' : `${icon("refresh", 14)}Sync now`}</button>`;
-    const notConnected = inbox.connected === false ? `<div class="notice">${icon("shield")}<div><strong>Gmail isn't connected.</strong> Add your Gmail address and an app password in <a href="#/profile">Profile → Portal logins</a>. Jobify reads mail read-only, through the local server, and nothing leaves this computer.</div></div>` : "";
-    const rows = list.map((m) => {
-      const app = m.appId ? apps().find((a) => a.id === m.appId) : null;
-      return `<article class="mail-row ${read.has(m.id) ? "" : "unread"}" data-mail="${esc(m.id)}">
-        <div class="mail-top">${badge(m.category, tone[m.category] || "neutral")}<strong class="mail-from">${esc(String(m.from || "").replace(/<[^>]*>/, "").replace(/"/g, "").trim() || m.from)}</strong><small>${esc(m.date ? ago(m.date) : "")}</small></div>
-        <div class="mail-subject">${esc(m.subject || "(no subject)")}</div>
-        <p class="caption mail-snippet">${esc(m.snippet || "")}</p>
-        ${app ? `<a class="link mail-app" href="#/tracker" data-tracker-query="${esc(app.company)}">${avatar(app.company, "sm")}${esc(app.company)} · ${esc(app.role || "")} · ${esc(app.status || "")}</a>` : ""}
-      </article>`;
-    }).join("");
-    return `${pageHead("Inbox", `Job-search email from your Gmail, sorted by what it means. Rejections, interviews, assessments and offers move the matching application in the Tracker.${inbox.syncedAt ? ` Last read ${ago(inbox.syncedAt)}.` : ""}`, actions)}${connectNote()}${notConnected}
-      <div class="tabs" role="tablist">${tabs.map(([label, n]) => `<button role="tab" aria-selected="${tab === label}" data-inbox-tab="${esc(label)}">${esc(label)} <b>${n}</b></button>`).join("")}</div>
-      <section class="panel mail-list">${state.inboxLoading && !state.inbox ? skeleton() : rows || empty(inbox.messages.length ? "Nothing here" : "No job emails yet", inbox.messages.length ? "Pick another tab." : "Click Sync now to read the last 45 days of Gmail.")}</section>`;
+    return views.tracker("inbox");
   },
   network() {
-    const companies = [...new Map(apps().filter((app) => app.company && statusOf(app) !== "Skipped").map((app) => [app.company, app])).values()].slice(0, 12);
-    return `${pageHead("Networking", "People to reach at companies you applied to. Each link opens a LinkedIn people search.")}${connectNote()}<div class="card-grid">${companies.map((app) => `<section class="panel net"><div class="panel-head">${avatar(app.company, "sm")}<h2>${esc(app.company)}</h2>${pill(statusOf(app))}</div>${buildNetworkCopilotPathways(app.company, app.role, profile()).map((path) => `<a class="path" href="${esc(path.url)}" target="_blank" rel="noreferrer"><span><strong>${esc(path.label)}</strong><small>${esc(path.description)}</small></span>${icon("external", 14)}</a>`).join("")}</section>`).join("") || `<section class="panel">${empty("No companies yet", "Companies appear here once you apply.")}</section>`}</div>`;
+    const nq = String(state.networkQuery || "").trim().toLowerCase();
+    const allCompanies = [...new Map(apps().filter((app) => app.company && statusOf(app) !== "Skipped").map((app) => [app.company, app])).values()];
+    const companies = allCompanies.filter((app) => !nq || `${app.company} ${app.role}`.toLowerCase().includes(nq)).slice(0, 24);
+    return `${pageHead("Networking", "People to reach at companies you applied to. Each link opens a LinkedIn people search.")}${connectNote()}<div class="table-tools"><label class="search compact">${icon("search", 16)}<span class="sr-only">Search companies</span><input id="network-search" value="${esc(state.networkQuery || "")}" placeholder="Search ${allCompanies.length} ${allCompanies.length === 1 ? "company" : "companies"}"></label></div><div class="card-grid">${companies.map((app) => `<section class="panel net"><div class="panel-head">${avatar(app.company, "sm")}<h2>${esc(app.company)}</h2>${pill(statusOf(app))}</div>${buildNetworkCopilotPathways(app.company, app.role, profile()).map((path) => `<a class="path" href="${esc(path.url)}" target="_blank" rel="noreferrer"><span><strong>${esc(path.label)}</strong><small>${esc(path.description)}</small></span>${icon("external", 14)}</a>`).join("")}</section>`).join("") || `<section class="panel">${empty("No companies yet", "Companies appear here once you apply.")}</section>`}</div>`;
   },
   agencies() {
     const counts = { all: AGENCIES.length, live: 0, board_only: 0, unreachable: 0 };
@@ -853,7 +826,8 @@ const views = {
         ${section("Submission receipt", (app?.receipt?.fields || app?.fieldsReceipt || []).map((field) => `<div class="kv"><span>${esc(field.label)}</span><strong>${esc(field.value)}</strong></div>`).join("") || "<p class='caption'>A receipt appears after a verified submission.</p>")}
       </div>`;
   },
-  tracker() {
+  tracker(arg) {
+    const sectionId = arg === "inbox" || state.route === "inbox" ? "inbox" : arg === "pipeline" ? "pipeline" : "apps";
     const dryRunOn = state.extension?.settings?.tailoringDryRun !== false;
     const autoSubmitOff = state.extension?.settings?.autoSubmitEnabled === false;
     const workAuthConfirmed = state.extension?.profile?.workAuthAndEEO?.workAuthConfirmed === true;
@@ -862,7 +836,15 @@ const views = {
       : "";
     const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${apps().filter((app) => statusOf(app) === status).length}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => { const act = appLiveActivity(app); return `<article class="board-card">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${act.stepLabel ? `<small class="reason ${status === "In Flight" ? "live-step-text" : ""}">${esc(act.stepLabel)}</small>` : app.holdReason ? badge(holdLabel(app), "warn") : ""}</div></article>`; }).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
     const headActions = `${canUse("CLEAR_APPLICATIONS") && apps().length ? `<button class="btn small ghosted" data-action="clear-apps">${icon("trash", 14)}Clear all</button>` : ""}${canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small" data-action="open-log-app-modal">${icon("plus", 14)}Log application</button><label class="btn small" title="Import applications from a CSV file">${icon("upload", 14)}Import CSV<input type="file" accept=".csv,text/csv" data-import-csv hidden></label>` : ""}${apps().length ? `<button class="btn small" data-action="export-csv">${icon("download", 14)}Export CSV</button>` : ""}<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">Table</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`;
-    return `${pageHead("Tracker", "Every application with its status, the reason and the next step.", headActions)}${connectNote()}${submitNote}${liveRunCard()}${pipelineSummary()}${failureInsights()}${state.trackerView === "board" ? `<div class="board">${board}</div>` : applicationsTable()}`;
+    if (sectionId === "inbox") {
+      const box = inboxSection();
+      return `${pageHead("Tracker", box.description, box.actions)}${trackerSubnav(sectionId)}${connectNote()}${box.body}`;
+    }
+    if (sectionId === "pipeline") {
+      const exportActions = headActions.replace(/<div class="segmented"[\s\S]*<\/div>$/, "");
+      return `${pageHead("Tracker", "Where every submitted application stands, and the emails behind each move.", exportActions)}${trackerSubnav(sectionId)}${connectNote()}${pipelineSection()}`;
+    }
+    return `${pageHead("Tracker", "Every application with its status, the reason and the next step.", headActions)}${trackerSubnav(sectionId)}${connectNote()}${submitNote}${liveRunCard()}${pipelineSummary()}${failureInsights()}${state.trackerView === "board" ? `<div class="board">${board}</div>` : applicationsTable()}`;
   },
   resume() {
     const resumes = state.extension?.tailoredResumes || [];
@@ -916,7 +898,9 @@ const views = {
     const pd = state.prepDraft;
     const prep = pd.result?.prep || state.extension?.interviewPreps?.[0]?.prep || null;
     const prepMeta = pd.result?.record || state.extension?.interviewPreps?.[0] || null;
-    return `${pageHead("Interview Prep", "Role-specific technical questions, STAR stories, and pitch grounded in your real work.")}${connectNote()}
+    const upcoming = apps().filter((a) => outcomeOf(a) === "Interviewing").sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0)).slice(0, 8);
+    const interviews = `<section class="panel interviews"><div class="panel-head"><h2>Your interviews <span class="count-inline">${upcoming.length}</span></h2><small class="caption">Applications at an interview or assessment stage, from the Tracker and your inbox.</small></div>${upcoming.length ? `<div class="interview-list">${upcoming.map((a) => `<article class="interview-item">${avatar(a.company, "sm")}<div><strong>${esc(a.company || "Company")}</strong><small>${esc(a.status || "Interview")} · ${esc(a.role || "")}</small><small>${esc(when(a.updatedAt))}</small></div><button class="btn small" data-prep-for="${esc(a.id)}">${icon("interview", 13)}Prep for this round</button></article>`).join("")}</div>` : `<p class="caption">When an interview or assessment email arrives, or you move an application to an interview stage, it shows here with one click to prep.</p>`}</section>`;
+    return `${pageHead("Interview Prep", "Role-specific technical questions, STAR stories, and pitch grounded in your real work.")}${connectNote()}${interviews}
       <div class="two-pane">
         <form id="interview-prep-form" class="panel"><div class="panel-head"><h2>Prepare for a Role</h2></div>
           <div class="form-grid">
@@ -955,14 +939,13 @@ const views = {
 
     let tabBody = "";
     if (state.profileTab === "resume") {
-      const s = state.resumeStyle;
+      const { template: tpl, size: sz } = resumeLook();
+      const canStyle = state.connected && canUse("JOBIFY_WEB_UPDATE_SETTINGS");
       const download = state.connected && canUse("JOBIFY_WEB_GET_RESUME_PDF") ? `<button class="btn dark small" data-download-pdf="one_page">${icon("download", 14)}Verified PDF</button>` : "";
-      tabBody = `<div class="resume-tools"><span class="tl">Template</span><div class="segmented small">${[["standard", "Standard"], ["compact", "Compact"]].map(([v, l]) => `<button data-rstyle="template" data-value="${v}" aria-pressed="${s.template === v}">${l}</button>`).join("")}</div>
-        <label class="tl">Font <select data-rstyle-select="font">${["Georgia", "Arial", "Helvetica", "Times New Roman", "Garamond"].map((f) => `<option ${s.font === f ? "selected" : ""}>${f}</option>`).join("")}</select></label>
-        <span class="tl">Size</span><div class="stepper"><button data-rsize="-0.5" aria-label="Smaller text">−</button><span>${s.size}pt</span><button data-rsize="0.5" aria-label="Larger text">+</button></div>
-        <span class="tl">Align</span><div class="segmented small">${[["left", "Left"], ["justify", "Justified"]].map(([v, l]) => `<button data-rstyle="align" data-value="${v}" aria-pressed="${s.align === v}">${l}</button>`).join("")}</div>
-        <button class="switch" data-rstyle="fit" data-value="${!s.fit}" aria-pressed="${s.fit}"><i></i>Fit to one page</button><span class="spacer"></span><button class="btn small" data-action="print">${icon("resume", 14)}Print or save</button>${download}</div>
-        <p class="caption">This preview shows your verified profile. Tailored versions for each job are checked against your evidence before use.</p><div class="paper-wrap">${resumePaper(data)}</div>`;
+      tabBody = `<div class="resume-tools"><span class="tl">Template</span><div class="segmented small" role="group" aria-label="Resume template">${[["classic", "Classic"], ["modern", "Modern"], ["serif", "Serif"]].map(([v, l]) => `<button data-pdf-template="${v}" aria-pressed="${tpl === v}" ${canStyle ? "" : "disabled"}>${l}</button>`).join("")}</div>
+        <span class="tl">Size</span><div class="segmented small" role="group" aria-label="Resume text size">${[["small", "Small"], ["normal", "Normal"], ["large", "Large"]].map(([v, l]) => `<button data-pdf-size="${v}" aria-pressed="${sz === v}" ${canStyle ? "" : "disabled"}>${l}</button>`).join("")}</div>
+        <span class="badge ok" title="Every resume is fitted to one page and checked before it's sent">${icon("check", 12)}Always one page</span><span class="spacer"></span>${canUse("PREVIEW_RESUME_TEMPLATE") ? `<button class="btn small" data-action="preview-template" ${state.connected ? "" : "disabled"}>${icon("external", 13)}Preview PDF</button>` : ""}<button class="btn small" data-action="print">${icon("resume", 14)}Print or save</button>${download}</div>
+        <p class="caption">The template and size apply to every resume Jobify sends, tailored ones included. Tailored versions for each job are checked against your evidence before use.</p><div class="paper-wrap">${resumePaper(data)}</div>`;
     } else if (state.profileTab === "identity") {
       const prefs = data.preferences || {};
       tabBody = `<form id="profile-edit-form" class="two-pane">
@@ -1120,16 +1103,18 @@ const views = {
     const settings = state.extension?.settings || {};
     const dryRunOn = settings.tailoringDryRun !== false;
     const canSave = state.connected && canUse("JOBIFY_WEB_UPDATE_SETTINGS");
-    return `${pageHead("Settings", "Theme, safety gates, backup & restore, and local redacted diagnostics.")}
-      <div class="two-pane">
+    const navItems = [["Automation Safety", "Apply settings"], ["Resume tailoring", "Resume tailoring"], ["Job sources", "Job sources"], ["Appearance", "Appearance"], ["Local Data & Backup", "Data & backup"]];
+    const links = [["#/queue", "Auto Apply lanes"], ["#/profile/logins", "Email & portal logins"], ["#/sources", "Job boards"], ["#/portals", "Connected portals"]];
+    const settingsNav = `<nav class="settings-nav" aria-label="Settings sections">${navItems.map(([heading, label]) => `<button type="button" data-scroll-heading="${esc(heading)}">${esc(label)}</button>`).join("")}<hr>${links.map(([href, label]) => `<a href="${href}">${esc(label)}</a>`).join("")}</nav>`;
+    return `${pageHead("Settings", "How applications are sent, resume tailoring, job sources, appearance and backups.")}
+      <div class="settings-layout">${settingsNav}<div class="settings-body">
         ${section("Appearance", `<div class="segmented" role="group" aria-label="Theme">${[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([value, label]) => `<button data-theme-choice="${value}" aria-pressed="${local.get("themeChoice", "system") === value}">${label}</button>`).join("")}</div><p class="caption" style="margin-top:10px;">Shortcuts: <kbd>/</kbd> Search jobs · <kbd>⌘K</kbd> Command palette · <kbd>g</kbd> <kbd>j</kbd> Jobs</p>`)}
         <form id="settings-tailoring-form" class="panel"><div class="panel-head"><h2>Resume tailoring</h2>${badge(settings.resumeOptimization === "off" ? "Off" : "Honest", settings.resumeOptimization === "off" ? "neutral" : "ok")}</div>
           <div class="segmented" role="radiogroup" aria-label="Resume optimization">${[["honest", "Honest", "Rewrites and reorders your verified experience for each job. Every claim is checked against your evidence."], ["off", "Off", "Always sends your verified standard resume unchanged."]].map(([value, label, help]) => `<label class="seg-opt" title="${esc(help)}"><input type="radio" name="resumeOptimization" value="${value}" ${(settings.resumeOptimization || "honest") === value ? "checked" : ""}><span>${label}</span></label>`).join("")}</div>
           <p class="caption">Honest rewrites and reorders your verified experience for each job and checks every claim against your evidence. There is no "aggressive" mode: Jobify never adds skills, numbers or titles you can't back up.</p>
-          <fieldset class="template-pick"><legend>Template</legend>${[["classic", "Classic", "Centered header, section rules, Helvetica"], ["modern", "Modern", "Left-aligned header, no rules, Helvetica"], ["serif", "Serif", "Centered header, Times"]].map(([value, label, help]) => `<label class="template-opt"><input type="radio" name="resumeTemplate" value="${value}" ${(settings.resumeTemplate || "classic") === value ? "checked" : ""}><span><strong>${label}</strong><small>${help}</small></span></label>`).join("")}</fieldset>
-          <label class="stack-label"><span>Text size</span><select name="resumeTextSize">${[["small", "Small"], ["normal", "Normal"], ["large", "Large"]].map(([v, l]) => `<option value="${v}" ${(settings.resumeTextSize || "normal") === v ? "selected" : ""}>${l}</option>`).join("")}</select><small class="caption">Every size is still fitted to one page and checked before it's sent.</small></label>
+          <p class="caption">Template and text size are on <a href="#/profile/resume">Profile → Resume</a>, next to the preview.</p>
           <label class="stack-label"><span>Standing instructions for every tailored resume</span><textarea name="resumeInstructions" rows="3" maxlength="600" placeholder="e.g. Lead with evaluation and testing work. Keep the Jobify project.">${esc(settings.resumeInstructions || "")}</textarea><small class="caption">Style and emphasis only. Instructions can't add facts; the truth checks still apply.</small></label>
-          <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save tailoring</button>${canUse("PREVIEW_RESUME_TEMPLATE") ? `<button class="btn small" type="button" data-action="preview-template" ${state.connected ? "" : "disabled"}>${icon("external", 13)}Preview</button>` : ""}</div>
+          <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save tailoring</button></div>
         </form>
         <form id="settings-safety-form" class="panel"><div class="panel-head"><h2>Automation Safety</h2>${badge(dryRunOn ? "Dry run ON" : "Dry run OFF", dryRunOn ? "ok" : "warn")}</div>
           <label class="toggle-row"><input type="checkbox" name="tailoringDryRun" ${dryRunOn ? "checked" : ""}><span><strong>Dry run mode</strong><small>Always hold before final submit so you can inspect the tailored resume and answers.</small></span></label>
@@ -1148,9 +1133,139 @@ const views = {
         </form>
         ${section("Local Data & Backup", `<p class="caption">Cached live roles: ${plural(state.feed?.jobs?.length || 0, "role")}. Manual applied: ${state.manualApplied.length}, hidden: ${state.hiddenIds.size}.</p><div class="head-actions"><button class="btn small" data-action="clear-cache">Refresh &amp; clear job cache</button>${state.hiddenIds.size || state.manualApplied.length ? `<button class="btn small ghost" data-action="clear-hidden">Restore hidden jobs</button>` : ""}${IN_EXTENSION ? `<button class="btn small" data-action="export-backup">${icon("download", 14)}Export JSON</button><label class="btn small" for="import-backup-file">Import JSON<input id="import-backup-file" type="file" accept="application/json" hidden></label>` : ""}</div>`)}
         ${IN_EXTENSION ? section("Local Diagnostics (Redacted)", state.diagnostics.length ? `<div class="diag-list">${state.diagnostics.slice(-10).reverse().map((d) => `<div class="kv"><span><strong>${esc(d.scope)}</strong> · ${esc(d.message)}</span><small>${esc(ago(d.at))}</small></div>`).join("")}</div>` : "<p class='caption'>No recent warnings or errors recorded.</p>", `<button class="btn small ghost" data-action="load-diagnostics">Refresh log</button>`) : ""}
-      </div>`;
+      </div></div>`;
   }
 };
+
+// ---- Tracker sections: Applications, Pipeline, Inbox ----
+function trackerSubnav(active) {
+  const unread = state.inbox ? (state.inbox.messages || []).filter((m) => !(state.inbox.readIds || []).includes(m.id)).length : 0;
+  const items = [["apps", "Applications", "#/tracker", apps().length], ["pipeline", "Pipeline", "#/tracker/pipeline", 0], ["inbox", "Inbox", "#/inbox", unread]];
+  return `<nav class="subnav" aria-label="Tracker sections">${items.map(([id, label, href, n]) => `<a href="${href}" ${active === id ? 'aria-current="page"' : ""}>${label}${n ? `<b>${n}</b>` : ""}</a>`).join("")}</nav>`;
+}
+
+function ensureInboxLoaded() {
+  if (!canUse("GET_INBOX") || state.inbox || state.inboxLoading) return;
+  state.inboxLoading = true;
+  extensionRequest("GET_INBOX")
+    .then((r) => { state.inbox = r?.ok ? { ...r.inbox, connected: r.connected } : { messages: [], readIds: [], alertJobs: [], connected: false }; })
+    .catch(() => { state.inbox = { messages: [], readIds: [], alertJobs: [], connected: false }; })
+    .finally(() => { state.inboxLoading = false; if (["inbox", "tracker", "jobs", "today"].includes(state.route)) render({ preserveFocus: true }); });
+}
+
+const MAIL_TONE = { Interview: "ok", Offer: "ok", Assessment: "ok", Rejection: "danger", Recruiter: "neutral", Applied: "neutral", Verification: "warn", Reminder: "warn", "Job alerts": "neutral" };
+const senderName = (from = "") => String(from).replace(/<[^>]*>/, "").replace(/"/g, "").trim() || String(from);
+const senderAddress = (from = "") => (String(from).match(/<([^>]+)>/) || [])[1] || "";
+
+function inboxSection() {
+  const description = "Job-search email from your Gmail, sorted by what it means. Rejections, interviews, assessments and offers move the matching application.";
+  if (!canUse("GET_INBOX")) {
+    return { description, actions: "", body: `<section class="panel">${empty("Open the Hub from the extension", "Reading Gmail needs the extension's Hub page (click the Jobify icon, then Open Hub). The web app can't reach your mail.")}</section>` };
+  }
+  ensureInboxLoaded();
+  const inbox = state.inbox || { messages: [], readIds: [] };
+  const read = new Set(inbox.readIds || []);
+  const tab = state.inboxTab || "All";
+  const q = String(state.inboxQuery || "").trim().toLowerCase();
+  const counts = Object.fromEntries(EMAIL_CATEGORIES.map((c) => [c, inbox.messages.filter((m) => m.category === c).length]));
+  const unread = inbox.messages.filter((m) => !read.has(m.id)).length;
+  const list = inbox.messages
+    .filter((m) => tab === "All" || (tab === "Unread" ? !read.has(m.id) : m.category === tab))
+    .filter((m) => !q || `${m.from} ${m.subject} ${m.snippet} ${m.company}`.toLowerCase().includes(q));
+  const shown = list.slice(0, state.inboxLimit || 50);
+  const tabs = [["All", inbox.messages.length], ["Unread", unread], ...EMAIL_CATEGORIES.map((c) => [c, counts[c]])];
+  const actions = `<button class="btn small" data-action="inbox-read-all" ${unread ? "" : "disabled"}>${icon("check", 13)}Mark all read</button><button class="btn small dark" data-action="inbox-sync" ${state.inboxSyncing ? "disabled" : ""}>${state.inboxSyncing ? '<i class="spin-dot"></i>Reading Gmail…' : `${icon("refresh", 14)}Sync now`}</button>`;
+  const notConnected = inbox.connected === false ? `<div class="notice">${icon("shield")}<div><strong>Gmail isn't connected.</strong> Add your Gmail address and an app password in <a href="#/profile/logins">Profile → Portal logins</a>. Jobify reads mail read-only, through the local server, and nothing leaves this computer.</div></div>` : "";
+  const rows = shown.map((m) => `<button type="button" class="mail-item ${read.has(m.id) ? "" : "unread"} ${state.inboxOpen === m.id ? "active" : ""}" data-mail-open="${esc(m.id)}">
+      ${avatar(senderName(m.from), "sm")}<span class="mail-item-main"><span class="mail-item-top"><strong>${esc(senderName(m.from))}</strong><small>${esc(m.date ? ago(m.date) : "")}</small></span>
+      <span class="mail-item-subject"><i class="mail-dot ${MAIL_TONE[m.category] || "neutral"}" title="${esc(m.category)}"></i>${esc(m.subject || "(no subject)")}</span>
+      <small class="mail-item-snippet">${esc(m.snippet || "")}</small></span></button>`).join("");
+  const open = inbox.messages.find((m) => m.id === state.inboxOpen);
+  const body = `${notConnected}
+    <div class="mail-tools"><div class="chip-tabs" role="tablist" aria-label="Email category">${tabs.map(([label, n]) => `<button role="tab" class="cat ${MAIL_TONE[label] || ""}" aria-selected="${tab === label}" data-inbox-tab="${esc(label)}">${esc(label)}${n ? ` <b>${n}</b>` : ""}</button>`).join("")}</div>
+      <label class="search compact">${icon("search", 16)}<span class="sr-only">Search messages</span><input id="inbox-search" value="${esc(state.inboxQuery || "")}" placeholder="Search messages"></label></div>
+    <div class="mail-pane">
+      <div class="mail-list-col">${state.inboxLoading && !state.inbox ? skeleton() : rows || empty(inbox.messages.length ? "Nothing here" : "No job emails yet", inbox.messages.length ? "Try another category or search." : "Click Sync now to read the last 45 days of Gmail.")}
+        ${list.length > shown.length ? `<p class="more-row"><button class="btn small" data-action="inbox-more">Show more · ${list.length - shown.length} left</button></p>` : list.length ? `<p class="caption more-row">Showing ${list.length} of ${inbox.messages.length}${inbox.syncedAt ? ` · last read ${esc(ago(inbox.syncedAt))}` : ""}</p>` : ""}</div>
+      <div class="mail-read">${open ? mailReader(open) : `<div class="mail-empty">${icon("inbox", 22)}<p>Select a message to read</p></div>`}</div>
+    </div>`;
+  return { description, actions, body };
+}
+
+function mailReader(m) {
+  const app = m.appId ? apps().find((a) => a.id === m.appId) : null;
+  const gmail = `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(`subject:(${String(m.subject || "").slice(0, 120)})`)}`;
+  const jobs = (m.alertJobs || []).slice(0, 25);
+  return `<header class="mail-read-head">${avatar(senderName(m.from), "md")}<div><strong>${esc(senderName(m.from))}</strong><small>${esc(senderAddress(m.from))}${m.date ? ` · ${esc(new Date(m.date).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }))}` : ""}</small></div>${badge(m.category, MAIL_TONE[m.category] || "neutral")}</header>
+    <h2 class="mail-read-subject">${esc(m.subject || "(no subject)")}</h2>
+    ${app ? `<a class="mail-app" href="#/tracker" data-tracker-query="${esc(app.company)}">${avatar(app.company, "sm")}<span><strong>${esc(app.company)}</strong> · ${esc(app.role || "")}</span>${pill(statusOf(app))}</a>` : ""}
+    <div class="mail-body">${esc(m.body || m.snippet || "")}</div>
+    ${jobs.length ? `<h3 class="mail-jobs-head">${plural(jobs.length, "job")} in this alert</h3><div class="alert-jobs">${jobs.map(alertJobRow).join("")}</div>` : ""}
+    <div class="form-actions"><a class="btn small" href="${esc(gmail)}" target="_blank" rel="noreferrer">${icon("external", 13)}Open in Gmail</a></div>`;
+}
+
+// ---- Jobs from LinkedIn job-alert emails ----
+const normKey = (text = "") => String(text).toLowerCase().replace(/[^a-z0-9]/g, "");
+function feedTwin(alertJob) {
+  const c = normKey(alertJob.company);
+  const t = normKey(alertJob.title);
+  if (!c || !t) return null;
+  return (state.feed?.jobs || []).find((job) => normKey(job.company) === c && normKey(job.title) === t) || null;
+}
+function alertJobRow(job) {
+  const twin = feedTwin(job);
+  const tracked = apps().find((a) => a.url === job.url || (normKey(a.company) === normKey(job.company) && normKey(a.role) === normKey(job.title)));
+  return `<article class="alert-job">${avatar(job.company || job.title, "sm")}<div><strong>${esc(job.title)}</strong><small>${esc([job.company, job.location].filter(Boolean).join(" · "))}${job.receivedAt ? ` · ${esc(ago(job.receivedAt))}` : ""}</small></div>
+    <div class="alert-job-actions">${tracked ? pill(statusOf(tracked)) : ""}${twin ? `<button class="btn small dark" data-open="${esc(twin.id)}" title="This posting is also on ${esc(twin.company)}'s own job board, so Jobify can apply to it">Open in Jobify</button>` : ""}
+    <a class="btn small" href="${esc(job.url)}" target="_blank" rel="noreferrer">${icon("external", 13)}LinkedIn</a>${!tracked && canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small" data-track-alert="${esc(job.jobId)}">${icon("plus", 13)}Track</button>` : ""}</div></article>`;
+}
+function linkedinAlertsStrip() {
+  if (!canUse("GET_INBOX")) return "";
+  ensureInboxLoaded();
+  const all = state.inbox?.alertJobs || [];
+  if (!all.length) return "";
+  const appliedUrls = new Set(apps().map((a) => a.url));
+  const fresh = all.filter((job) => !appliedUrls.has(job.url));
+  if (!fresh.length) return "";
+  const shown = fresh.slice(0, state.alertsExpanded ? 60 : 4);
+  return `<section class="panel alerts-strip"><div class="panel-head"><h2>From your LinkedIn job alerts <span class="count-inline">${fresh.length}</span></h2><small class="caption">Read from alert emails in your Gmail. Jobs also on a company board open in Jobify; the rest open on LinkedIn.</small>${fresh.length > 4 ? `<button class="btn small" data-action="alerts-toggle">${state.alertsExpanded ? "Show fewer" : `Show all ${fresh.length}`}</button>` : ""}</div><div class="alert-jobs">${shown.map(alertJobRow).join("")}</div></section>`;
+}
+
+// ---- Pipeline: submitted applications by outcome, as a flow and as columns ----
+function pipelineSection() {
+  ensureInboxLoaded();
+  const days = Number(state.pipelineDays ?? 180);
+  const since = days ? Date.now() - days * 86400000 : 0;
+  const submitted = apps().filter((app) => statusOf(app) === "Submitted").filter((app) => (Date.parse(app.appliedAt || app.createdAt || app.updatedAt || "") || 0) >= since);
+  const order = ["Waiting", "Ghosted", "Interviewing", "Rejected", "Offer"];
+  const groups = Object.fromEntries(order.map((k) => [k, []]));
+  submitted.forEach((app) => groups[outcomeOf(app)]?.push(app));
+  const mails = {};
+  for (const m of state.inbox?.messages || []) if (m.appId) mails[m.appId] = (mails[m.appId] || 0) + 1;
+  const range = `<label class="range-pick">Showing <select data-pipeline-days aria-label="Time range">${[[30, "Last 30 days"], [90, "Last 3 months"], [180, "Last 6 months"], [365, "Last year"], [0, "All time"]].map(([v, l]) => `<option value="${v}" ${days === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
+  if (!submitted.length) return `<div class="pipeline-tools">${range}</div><section class="panel">${empty("No submitted applications in this range", "Applications show here once they're submitted. Pick a longer range to see older ones.")}</section>`;
+  const tone = { Waiting: "neutral", Ghosted: "warn", Interviewing: "ok", Rejected: "danger", Offer: "offer" };
+  const label = { Waiting: "Waiting", Ghosted: "Ghosted", Interviewing: "Interviewing", Rejected: "Rejected", Offer: "Offer" };
+  // Flow chart: one bar for everything applied, a ribbon to each outcome.
+  const W = 900, H = 150, top = 8, nodeW = 12, gap = 10, left = 150, right = W - 170;
+  const live = order.filter((k) => groups[k].length);
+  const usable = H - top * 2 - gap * Math.max(0, live.length - 1);
+  let yL = top, yR = top;
+  const ribbons = [], nodes = [], labels = [];
+  for (const k of live) {
+    const h = Math.max(3, (groups[k].length / submitted.length) * usable);
+    const hL = (groups[k].length / submitted.length) * (H - top * 2);
+    ribbons.push(`<path class="flow-ribbon ${tone[k]}" d="M${left + nodeW},${yL} C${(left + right) / 2},${yL} ${(left + right) / 2},${yR} ${right},${yR} L${right},${yR + h} C${(left + right) / 2},${yR + h} ${(left + right) / 2},${yL + hL} ${left + nodeW},${yL + hL} Z"><title>${label[k]}: ${groups[k].length}</title></path>`);
+    nodes.push(`<rect class="flow-node ${tone[k]}" x="${right}" y="${yR}" width="${nodeW}" height="${h}" rx="3"></rect>`);
+    labels.push(`<text class="flow-label" x="${right + nodeW + 8}" y="${yR + h / 2 + 4}">${label[k]} (${groups[k].length})</text>`);
+    yL += hL;
+    yR += h + gap;
+  }
+  const svg = `<svg class="flow" viewBox="0 0 ${W} ${H}" role="img" aria-label="Applied ${submitted.length}: ${live.map((k) => `${label[k]} ${groups[k].length}`).join(", ")}">${ribbons.join("")}<rect class="flow-node applied" x="${left}" y="${top}" width="${nodeW}" height="${H - top * 2}" rx="3"></rect><text class="flow-label" x="${left - 10}" y="${H / 2 + 4}" text-anchor="end">Applied (${submitted.length})</text>${nodes.join("")}${labels.join("")}</svg>`;
+  const card = (app) => `<article class="pipe-card">${avatar(app.company, "sm")}<div><strong>${esc(app.company || "Company")}</strong><small>${esc(app.role || "")}</small><small class="pipe-meta">${esc(when(app.appliedAt || app.createdAt || app.updatedAt))}${mails[app.id] ? ` · ${icon("inbox", 11)} ${plural(mails[app.id], "email")}` : ""}</small></div></article>`;
+  const cols = order.map((k) => `<div class="pipe-col ${tone[k]}"><h3>${k === "Waiting" ? "Applied" : label[k]}<span>${groups[k].length}</span></h3>${groups[k].slice(0, 40).map(card).join("") || "<p class='caption'>No applications</p>"}${groups[k].length > 40 ? `<p class="caption">and ${groups[k].length - 40} more</p>` : ""}</div>`).join("");
+  return `<div class="pipeline-tools">${range}<small class="caption">No reply in ${GHOSTED_DAYS} days counts as ghosted.</small></div><section class="panel flow-panel">${svg}</section><div class="pipe-board">${cols}</div>`;
+}
 
 function emptyFilters() {
   const reasons = explainEmptyQuery(state.feed, state.filters).filter((item) => item.wouldShow > 0).slice(0, 3);
@@ -1158,12 +1273,31 @@ function emptyFilters() {
   return empty("No unapplied jobs match these filters", `${plural(state.feed?.jobs.length || 0, "live job")} are loaded.${reasons.length ? " Removing one filter would help." : ""}`, `<div class="detail-actions center">${actions}<button class="btn primary" data-action="clear-filters">Reset filters</button></div>`);
 }
 
+// The resume look saved in settings; the PDF writer reads the same two values.
+function resumeLook() {
+  const st = state.extension?.settings || {};
+  return { template: ["classic", "modern", "serif"].includes(st.resumeTemplate) ? st.resumeTemplate : "classic", size: ["small", "normal", "large"].includes(st.resumeTextSize) ? st.resumeTextSize : "normal" };
+}
+
+async function saveResumeStyle(patch) {
+  const clean = {};
+  if (["classic", "modern", "serif"].includes(patch.resumeTemplate)) clean.resumeTemplate = patch.resumeTemplate;
+  if (["small", "normal", "large"].includes(patch.resumeTextSize)) clean.resumeTextSize = patch.resumeTextSize;
+  if (!Object.keys(clean).length) return;
+  const resp = await extensionRequest("JOBIFY_WEB_UPDATE_SETTINGS", { settings: clean });
+  if (!resp?.ok) throw new Error(resp?.error || "Could not save the resume style.");
+  if (state.extension) state.extension.settings = { ...(state.extension.settings || {}), ...clean };
+  render();
+  toast("Resume style saved. Every resume Jobify sends uses it.");
+}
+
 function resumePaper(p) {
-  const s = state.resumeStyle;
+  const look = resumeLook();
+  const s = { template: look.template, font: look.template === "serif" ? "'Times New Roman', Times" : "Helvetica, Arial", size: (10.5 * ({ small: 0.95, normal: 1, large: 1.06 }[look.size])).toFixed(2), align: "left", fit: true };
   const personal = p.personal || {};
   const contact = [personal.locationDisplay, personal.email, personal.phone, String(personal.linkedin || "").replace(/^https?:\/\/(www\.)?/, "")].filter(Boolean);
   const bullet = (b) => esc(typeof b === "string" ? b : b?.text || "");
-  return `<article class="paper ${s.template} ${s.fit ? "fit" : ""}" style="--rf:'${esc(s.font)}';--rs:${Number(s.size)}pt;--ra:${s.align}">
+  return `<article class="paper tpl-${s.template} fit" style="--rf:${esc(s.font)};--rs:${Number(s.size)}pt;--ra:${s.align}">
     <header><h2>${esc(personal.fullName || "Your name")}</h2><p>${contact.map(esc).join(" | ")}</p></header>
     ${p.summary ? `<section><h3>Professional summary</h3><p>${esc(p.summary)}</p></section>` : ""}
     ${(p.education || []).length ? `<section><h3>Education</h3>${p.education.map((e) => `<div class="row"><span><b>${esc(e.school)}</b><br><i>${esc(e.degree)}${e.fieldOfStudy ? `, ${esc(e.fieldOfStudy)}` : ""}</i></span><span>${esc(e.period || "")}</span></div>`).join("")}</section>` : ""}
@@ -1225,7 +1359,7 @@ function renderChrome() {
   const dry = state.extension?.settings ? `<button type="button" class="badge ${dryRunOn ? "ok" : "warn"} dry-toggle-btn" data-action="toggle-dry-run" title="${dryRunOn ? "Dry run is ON (holds before submit) — click to turn OFF" : "Auto-submit is ON — click to turn Dry run ON"}">${dryRunOn ? "Dry run on" : "Dry run off"}</button>` : "";
   $("#sidebar").innerHTML = "";
   $("#topbar").innerHTML = `<a class="brand" href="#/today"><span class="brand-mark">${icon("logo", 16)}</span><span>Jobify</span></a>
-    <nav class="topnav" aria-label="Main">${NAV.map(([id, label]) => `<a href="#/${id}" ${state.route === id ? 'aria-current="page"' : ""}>${label}${id === "tracker" && needs ? `<b class="count">${needs}</b>` : ""}</a>`).join("")}</nav>
+    <nav class="topnav" aria-label="Main">${NAV.map(([id, label]) => `<a href="#/${id}" ${state.route === id || (id === "tracker" && state.route === "inbox") ? 'aria-current="page"' : ""}>${label}${id === "tracker" && needs ? `<b class="count">${needs}</b>` : ""}</a>`).join("")}</nav>
     <span class="top-right">${state.run?.running ? `<span class="badge ok"><i class="spin-dot"></i>In flight</span>` : ""}${dry}<button class="icon-btn" data-action="palette" aria-label="Search, shortcut Command K">${icon("search", 16)}</button>${UTIL.map(([id, label, name]) => `<a class="icon-btn" href="#/${id}" aria-label="${label}" ${state.route === id ? 'aria-current="page"' : ""}>${icon(name, 16)}</a>`).join("")}<span class="connection ${state.connected ? "on" : ""}" title="${state.connected ? "Extension connected" : "Extension offline"}"><i></i><span class="sr-only">${state.connected ? "Extension connected" : "Extension offline"}</span></span><button class="icon-btn" data-action="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon", 16)}</button></span>`;
 }
 
@@ -1944,8 +2078,6 @@ document.addEventListener("click", async (event) => {
     if ("toggleVisa" in d) { state.filters.sponsorship = state.filters.sponsorship === "not_blocked" ? "ALL" : "not_blocked"; local.set("filters", state.filters); render(); }
     if (d.unexclude) { state.filters.exclude = (state.filters.exclude || []).filter((word) => word !== d.unexclude); local.set("filters", state.filters); render(); }
     if (d.agencyFilter) { state.agencyFilter = d.agencyFilter; render(); }
-    if (d.rstyle) { state.resumeStyle[d.rstyle] = d.value === "true" ? true : d.value === "false" ? false : d.value; local.set("resumeStyle", state.resumeStyle); render(); }
-    if (d.rsize) { state.resumeStyle.size = Math.min(12, Math.max(9, Number(state.resumeStyle.size) + Number(d.rsize))); local.set("resumeStyle", state.resumeStyle); render(); }
     if (d.preparePreview) bulkPreview([d.preparePreview]);
     if (d.save) toggleSaved(d.save);
     if (d.markApplied) await markAppliedJob(d.markApplied);
@@ -2011,7 +2143,38 @@ document.addEventListener("click", async (event) => {
     }
     if (d.retryApp) await retryApplication(d.retryApp);
     if (d.answerApp) await openAnswerModal(d.answerApp);
-    if (d.inboxTab) { state.inboxTab = d.inboxTab; render(); }
+    if (d.inboxTab) { state.inboxTab = d.inboxTab; state.inboxLimit = 50; render(); }
+    if (d.mailOpen) {
+      state.inboxOpen = d.mailOpen;
+      if (state.inbox && !(state.inbox.readIds || []).includes(d.mailOpen)) {
+        state.inbox = { ...state.inbox, readIds: [...(state.inbox.readIds || []), d.mailOpen] };
+        extensionRequest("MARK_INBOX_READ", { ids: [d.mailOpen] }).catch((err) => console.warn("Jobify: could not mark the email read", err));
+      }
+      render();
+    }
+    if (d.trackAlert) {
+      const job = (state.inbox?.alertJobs || []).find((j) => j.jobId === d.trackAlert);
+      if (job) {
+        const resp = await extensionRequest("JOBIFY_WEB_UPSERT_APPLICATION", { application: { company: job.company || "Company on LinkedIn", role: job.title, url: job.url, location: job.location || "", ats: "LinkedIn", status: "Bookmarked", pipelineStage: "bookmarked", stepLabel: "Saved from a LinkedIn job alert" } });
+        if (resp?.ok === false) throw new Error(resp?.error || "Could not save this job.");
+        toast(`Saved ${job.title} to the Tracker`);
+        await syncExtension();
+      }
+    }
+    if (d.pdfTemplate || d.pdfSize) await saveResumeStyle(d.pdfTemplate ? { resumeTemplate: d.pdfTemplate } : { resumeTextSize: d.pdfSize });
+    if (d.prepFor) {
+      const app = apps().find((a) => a.id === d.prepFor);
+      if (app) {
+        const job = (state.feed?.jobs || []).find((j) => j.url === app.url);
+        state.prepDraft = { ...state.prepDraft, company: app.company || "", title: app.role || "", description: job?.description || state.prepDraft.description || "" };
+        render();
+        $("#interview-prep-form [name=description]")?.focus();
+      }
+    }
+    if (d.scrollHeading) {
+      const heading = [...document.querySelectorAll(".settings-body h2")].find((h) => h.textContent.trim().startsWith(d.scrollHeading));
+      heading?.closest(".panel, form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
     if (d.trackerQuery) { state.trackerQuery = d.trackerQuery; state.trackerTab = "All"; }
     if (d.laneFilters !== undefined) { captureLaneInputs(); autoLanes()[Number(d.laneFilters)].filters = browseFiltersForLane(); render({ preserveFocus: true }); toast("Lane uses your current Browse filters. Save to keep it."); }
     if (d.laneRemove !== undefined) { captureLaneInputs(); autoLanes().splice(Number(d.laneRemove), 1); render({ preserveFocus: true }); }
@@ -2028,6 +2191,8 @@ document.addEventListener("click", async (event) => {
     if (action === "open-url-modal") openUrlModal();
     if (action === "open-log-app-modal") openLogAppModal();
     if (action === "export-csv") exportApplicationsCsv();
+    if (action === "inbox-more") { state.inboxLimit = (state.inboxLimit || 50) + 50; render(); }
+    if (action === "alerts-toggle") { state.alertsExpanded = !state.alertsExpanded; render(); }
     if (action === "inbox-sync") {
       state.inboxSyncing = true;
       render();
@@ -2035,6 +2200,7 @@ document.addEventListener("click", async (event) => {
         const r = await extensionRequest("SYNC_INBOX", { days: 45 }, 120000);
         if (!r?.ok) throw new Error(r?.error || "Gmail could not be read.");
         state.inbox = { ...r.inbox, connected: true };
+        if (r.inbox.alertJobs?.length) toast(`${plural(r.inbox.alertJobs.length, "job")} from LinkedIn alerts are in Browse jobs`);
         toast(`Read ${plural(r.inbox.messages.length, "job email")}${r.moved ? ` · ${plural(r.moved, "application")} updated in the Tracker` : ""}`);
         if (r.moved) await syncExtension();
       } finally {
@@ -2043,9 +2209,8 @@ document.addEventListener("click", async (event) => {
       }
     }
     if (action === "preview-template") {
-      const form = $("#settings-tailoring-form");
-      const fd = form ? new FormData(form) : new FormData();
-      const r = await extensionRequest("PREVIEW_RESUME_TEMPLATE", { template: fd.get("resumeTemplate"), size: fd.get("resumeTextSize") });
+      const look = resumeLook();
+      const r = await extensionRequest("PREVIEW_RESUME_TEMPLATE", { template: look.template, size: look.size });
       if (!r?.ok) throw new Error(r?.error || "Could not draw the preview.");
       const bytes = Uint8Array.from(atob(r.pdfBase64), (ch) => ch.charCodeAt(0));
       window.open(URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })), "_blank", "noopener");
@@ -2230,7 +2395,7 @@ document.addEventListener("change", async (event) => {
     return;
   }
   if ("scope" in event.target.dataset) { state.filters.scope = event.target.value; local.set("filters", state.filters); updateJobsPartial(); return; }
-  if (event.target.dataset.rstyleSelect) { state.resumeStyle[event.target.dataset.rstyleSelect] = event.target.value; local.set("resumeStyle", state.resumeStyle); render(); return; }
+  if ("pipelineDays" in event.target.dataset) { state.pipelineDays = Number(event.target.value); render(); return; }
   if (event.target.dataset.check) {
     const id = event.target.dataset.check;
     if (event.target.checked) state.checked.add(id); else state.checked.delete(id);
@@ -2284,6 +2449,15 @@ document.addEventListener("input", (event) => {
   }
   if (event.target.id === "tracker-search") {
     state.trackerQuery = event.target.value;
+    render({ preserveFocus: true });
+  }
+  if (event.target.id === "inbox-search") {
+    state.inboxQuery = event.target.value;
+    state.inboxLimit = 50;
+    render({ preserveFocus: true });
+  }
+  if (event.target.id === "network-search") {
+    state.networkQuery = event.target.value;
     render({ preserveFocus: true });
   }
   if (event.target.id === "cover-draft-editor") {
@@ -2588,9 +2762,7 @@ document.addEventListener("submit", async (event) => {
       const next = {
         ...(state.extension?.settings || {}),
         resumeOptimization: fd.get("resumeOptimization") === "off" ? "off" : "honest",
-        resumeInstructions: String(fd.get("resumeInstructions") || "").trim().slice(0, 600),
-        resumeTemplate: ["classic", "modern", "serif"].includes(fd.get("resumeTemplate")) ? fd.get("resumeTemplate") : "classic",
-        resumeTextSize: ["small", "normal", "large"].includes(fd.get("resumeTextSize")) ? fd.get("resumeTextSize") : "normal"
+        resumeInstructions: String(fd.get("resumeInstructions") || "").trim().slice(0, 600)
       };
       const resp = await extensionRequest("JOBIFY_WEB_UPDATE_SETTINGS", { settings: next });
       if (!resp?.ok) throw new Error(resp?.error || "Settings could not be saved.");

@@ -7,6 +7,28 @@ import http from "node:http";
 import path from "node:path";
 import { AUDIT } from "./ui_audit.mjs";
 
+
+// Sample job mail for the Hub's Inbox checks (example.com addresses only).
+const SAMPLE_INBOX = () => {
+  const at = (h) => new Date(Date.now() - h * 3600000).toISOString();
+  return {
+    syncedAt: at(0),
+    readIds: [],
+    messages: [
+      { id: "smoke-alert", from: "LinkedIn Job Alerts <alerts@example.com>", subject: "software engineer: 2 new jobs", date: at(1), snippet: "Your job alert for software engineer", body: "Your job alert for software engineer\n\nSoftware Engineer, Backend\nExample Co\nAustin, TX", category: "Job alerts", appId: null, company: "",
+        alertJobs: [
+          { jobId: "3900000001", title: "Software Engineer, Backend", company: "Example Co", location: "Austin, TX", url: "https://www.linkedin.com/jobs/view/3900000001/", receivedAt: at(1) },
+          { jobId: "3900000002", title: "Machine Learning Engineer", company: "Sample Labs", location: "Remote", url: "https://www.linkedin.com/jobs/view/3900000002/", receivedAt: at(1) }
+        ] },
+      { id: "smoke-interview", from: "Recruiting <talent@example.com>", subject: "Interview availability for Software Engineer", date: at(3), snippet: "We'd like to schedule a phone screen.", body: "Hi,\n\nWe'd like to schedule a phone screen. Please share your availability.", category: "Interview", appId: null, company: "", alertJobs: [] }
+    ],
+    alertJobs: [
+      { jobId: "3900000001", title: "Software Engineer, Backend", company: "Example Co", location: "Austin, TX", url: "https://www.linkedin.com/jobs/view/3900000001/", receivedAt: at(1) },
+      { jobId: "3900000002", title: "Machine Learning Engineer", company: "Sample Labs", location: "Remote", url: "https://www.linkedin.com/jobs/view/3900000002/", receivedAt: at(1) }
+    ]
+  };
+};
+
 const ROOT = path.resolve(import.meta.dirname, "..");
 const SOURCE_EXT = path.join(ROOT, "extension");
 const EXT_COPY = path.join(ROOT, ".tmp_smoke_extension");
@@ -162,7 +184,7 @@ async function main() {
     for (const [name, rel, sizes, views] of [
       ["popup", "popup/popup.html", [[360, 620]], [null]],
       ["sidepanel", "sidepanel/sidepanel.html", [[360, 780], [768, 1024]], [null]],
-      ["hub", "hub/index.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["today", "jobs", "queue", "tracker", "review", "resume", "interview", "network", "profile", "portals", "sources", "settings"]]
+      ["hub", "hub/index.html", [[360, 780], [768, 1024], [1440, 900], [1920, 1080]], ["today", "jobs", "queue", "tracker", "tracker/pipeline", "inbox", "review", "resume", "interview", "network", "profile", "portals", "sources", "settings"]]
     ]) {
       const c = await openTab(`chrome-extension://${extId}/${rel}`);
       await sleep(1200);
@@ -172,7 +194,7 @@ async function main() {
         await c.eval(`chrome.storage.local.set({ jobify_portal_accounts_v1: {
           "sample.wd1.myworkdayjobs.com": { host: "sample.wd1.myworkdayjobs.com", ats: "Workday", status: "captcha", hasAccount: false, companies: ["Sample Co"], lastUrl: "https://sample.wd1.myworkdayjobs.com/External", lastEventAt: ${JSON.stringify(at)} },
           "job-boards.greenhouse.io": { host: "job-boards.greenhouse.io", ats: "Greenhouse", status: "guest", hasAccount: false, companies: ["Example Labs"], lastUrl: "https://job-boards.greenhouse.io/example", lastEventAt: ${JSON.stringify(at)} }
-        } }).then(() => location.reload())`);
+        }, jobify_inbox_v1: ${JSON.stringify(SAMPLE_INBOX())} }).then(() => location.reload())`);
         await sleep(1800);
       }
       for (const theme of ["light", "dark"]) {
@@ -254,6 +276,27 @@ async function main() {
     if (!report.hubFilters.filtersApplied || report.hubFilters.activeChips < 2) report.problems.push(`Hub filters: could not apply the visa filter set ${JSON.stringify(report.hubFilters)}`);
     if (!report.hubFilters.cards && !report.hubFilters.dropButtons) report.problems.push("Hub filters: no jobs and no explanation for the common visa filter set");
     await closeTab(hub);
+    // Inbox: the seeded sample mail lists, opens in the reading pane with its alert jobs, and the
+    // LinkedIn alert jobs show on Browse jobs.
+    {
+      const box = await openTab(`chrome-extension://${extId}/hub/index.html#/inbox`);
+      await sleep(1500);
+      report.inboxUi = await box.eval(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        for (let i = 0; i < 40 && !document.querySelector(".mail-item"); i++) await wait(150);
+        const items = document.querySelectorAll(".mail-item").length;
+        document.querySelector(".mail-item")?.click();
+        await wait(500);
+        const body = (document.querySelector(".mail-read .mail-body")?.textContent || "").length;
+        const alertRows = document.querySelectorAll(".mail-read .alert-job").length;
+        const subnav = [...document.querySelectorAll(".subnav a")].map((a) => a.textContent.replace(/\\d+/g, "").trim()).join("|");
+        location.hash = "#/jobs";
+        for (let i = 0; i < 40 && !document.querySelector(".alerts-strip .alert-job"); i++) await wait(150);
+        return { items, body, alertRows, subnav, strip: document.querySelectorAll(".alerts-strip .alert-job").length };
+      })()`, 30000);
+      if (report.inboxUi.items < 2 || report.inboxUi.body < 20 || report.inboxUi.alertRows < 2 || report.inboxUi.strip < 1 || report.inboxUi.subnav !== "Applications|Pipeline|Inbox") report.problems.push(`Inbox: ${JSON.stringify(report.inboxUi)}`);
+      await closeTab(box);
+    }
     // The Hub's Saved answers form sends { savedAnswer }; a saved answer stays user-confirmed after an edit.
     report.savedAnswer = await ctl.eval(`(async () => {
       const send = (payload) => chrome.runtime.sendMessage({ type: "UPSERT_SAVED_ANSWER", payload });

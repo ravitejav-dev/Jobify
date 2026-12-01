@@ -509,7 +509,8 @@ def _decode_header(value: str) -> str:
         return value or ""
 
 
-def _message_snippet(msg, limit: int = 600) -> str:
+def _message_parts(msg) -> tuple:
+    """The plain-text and HTML parts of a message, decoded."""
     texts, htmls = [], []
     parts = msg.walk() if msg.is_multipart() else [msg]
     for part in parts:
@@ -526,9 +527,77 @@ def _message_snippet(msg, limit: int = 600) -> str:
             texts.append(decoded)
         elif part.get_content_type() == "text/html":
             htmls.append(re.sub(r"(?is)<(style|script)[^>]*>.*?</\1>", " ", decoded))
-    body = "\n".join(texts) if texts else re.sub(r"<[^>]+>", " ", "\n".join(htmls))
-    body = html.unescape(body)
-    return re.sub(r"\s+", " ", body).strip()[:limit]
+    return "\n".join(texts), "\n".join(htmls)
+
+
+def _message_text(msg, limit: int = 3000) -> str:
+    """Readable body text with paragraph breaks kept, for the Hub's reading pane."""
+    text, html_body = _message_parts(msg)
+    if not text and html_body:
+        text = re.sub(r"(?i)<br\s*/?>|</(p|div|tr|li|h\d)>", "\n", html_body)
+        text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    text = re.sub(r"https?://\S{60,}", "[link]", text)
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    text = re.sub(r" ?\n ?", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()[:limit]
+
+
+def _message_snippet(msg, limit: int = 600) -> str:
+    return re.sub(r"\s+", " ", _message_text(msg, 4000)).strip()[:limit]
+
+
+LINKEDIN_ALERT_SENDER = re.compile(r"(jobalerts-noreply|jobs-listings|jobs-noreply)@linkedin\.com(?=>|\s|$)", re.I)
+LINKEDIN_JOB_ID = re.compile(r"linkedin\.com/(?:comm/)?jobs/view/(?:[^/?\s\"']*-)?(\d{6,12})", re.I)
+
+
+def linkedin_alert_jobs(msg, limit: int = 40) -> list:
+    """Jobs listed in a LinkedIn job-alert email you received: title, company, location and the
+    posting link. Only the email's own text is read; nothing is fetched from LinkedIn."""
+    text, html_body = _message_parts(msg)
+    jobs, seen = [], set()
+
+    def add(job_id, title, company="", location=""):
+        title = re.sub(r"\s+", " ", html.unescape(title or "")).strip()
+        if not job_id or job_id in seen or not title or len(title) > 160:
+            return
+        if re.search(r"(?i)^(view job|see all jobs|apply|unsubscribe|linkedin|easy apply)", title):
+            return
+        seen.add(job_id)
+        jobs.append({
+            "jobId": job_id,
+            "title": title[:160],
+            "company": re.sub(r"\s+", " ", html.unescape(company or "")).strip()[:120],
+            "location": re.sub(r"\s+", " ", html.unescape(location or "")).strip()[:120],
+            "url": f"https://www.linkedin.com/jobs/view/{job_id}/",
+        })
+
+    # Plain-text alerts list each job as title, company, location, then a "View job: <link>" line.
+    lines = [ln.strip() for ln in text.splitlines()]
+    for i, line in enumerate(lines):
+        m = LINKEDIN_JOB_ID.search(line)
+        if not m:
+            continue
+        before = [ln for ln in lines[max(0, i - 6):i] if ln and not LINKEDIN_JOB_ID.search(ln) and not re.match(r"(?i)^(-+|view job:?.*)$", ln)]
+        before = [ln for ln in before if not re.search(r"(?i)(actively recruiting|easy apply|applicants?|promoted|school alumni|connections?|^new$|ago$)", ln)]
+        if not before:
+            continue
+        tail = before[-3:]
+        if len(tail) == 3:
+            add(m.group(1), tail[0], tail[1], tail[2])
+        elif len(tail) == 2:
+            add(m.group(1), tail[0], tail[1])
+        else:
+            add(m.group(1), tail[0])
+    # HTML-only alerts: the job title is the link text.
+    if not jobs and html_body:
+        for m in re.finditer(r"(?is)<a\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", html_body):
+            idm = LINKEDIN_JOB_ID.search(m.group(1))
+            label = re.sub(r"<[^>]+>", " ", m.group(2))
+            if idm:
+                add(idm.group(1), label)
+    return jobs[:limit]
 
 
 def fetch_recent_inbox(email_addr: str, app_password: str, days: int = 45, limit: int = 150) -> dict:
@@ -550,6 +619,13 @@ def fetch_recent_inbox(email_addr: str, app_password: str, days: int = 45, limit
             if not raw:
                 continue
             msg = email.message_from_bytes(raw)
+            sender = _decode_header(msg.get("From", ""))
+            if LINKEDIN_ALERT_SENDER.search(sender):
+                # Alert emails are long; read the whole message (still read-only) to list every job.
+                _, full_data = mail.fetch(mid, "(BODY.PEEK[]<0.400000>)")
+                full_raw = next((part[1] for part in full_data if isinstance(part, tuple)), b"")
+                if full_raw:
+                    msg = email.message_from_bytes(full_raw)
             msg_id = (msg.get("Message-ID") or "").strip() or f"uid-{mid.decode()}"
             date_iso = ""
             try:
@@ -558,10 +634,12 @@ def fetch_recent_inbox(email_addr: str, app_password: str, days: int = 45, limit
                 pass
             out.append({
                 "id": hashlib.sha1(msg_id.encode("utf-8", "ignore")).hexdigest()[:16],
-                "from": _decode_header(msg.get("From", ""))[:200],
+                "from": sender[:200],
                 "subject": _decode_header(msg.get("Subject", ""))[:300],
                 "date": date_iso,
                 "snippet": _message_snippet(msg),
+                "body": _message_text(msg),
+                "alertJobs": linkedin_alert_jobs(msg) if LINKEDIN_ALERT_SENDER.search(sender) else [],
             })
         return {"messages": out}
     finally:
