@@ -161,11 +161,61 @@ async function openWorkerWindowTab(url) {
 }
 
 async function openJobTab(url, { focus = false } = {}) {
-  if (focus) return chrome.tabs.create({ url, active: true });
+  let tab = null;
+  if (focus) tab = await chrome.tabs.create({ url, active: true });
   // Without a window API (or if Chrome refuses the window), fall back to a background tab.
-  const tab = await openWorkerWindowTab(url).catch((err) => noteIgnoredError("worker:openJobTab", err));
-  return tab || chrome.tabs.create({ url, active: false });
+  else tab = (await openWorkerWindowTab(url).catch((err) => noteIgnoredError("worker:openJobTab", err))) || (await chrome.tabs.create({ url, active: false }));
+  await rememberJobTab(tab?.id);
+  return tab;
 }
+
+// Tabs Jobify opened for a job. Only these are ever closed automatically, never tabs the user opened.
+const JOB_TABS_KEY = "jobify_job_tab_ids";
+async function jobTabIds() {
+  const got = await chrome.storage.session?.get(JOB_TABS_KEY).catch(() => ({}));
+  return Array.isArray(got?.[JOB_TABS_KEY]) ? got[JOB_TABS_KEY] : [];
+}
+async function rememberJobTab(id) {
+  if (!id || !chrome.storage.session) return;
+  const ids = (await jobTabIds()).filter((x) => x !== id).slice(-200);
+  await chrome.storage.session.set({ [JOB_TABS_KEY]: [...ids, id] }).catch((err) => noteIgnoredError("worker:rememberJobTab", err));
+}
+
+// Once an application is Applied, close the tab Jobify opened for it, wherever the submit happened
+// (background run, Answer in the Hub, or the user clicking Submit in a Live tab). Tabs in the
+// worker window count as Jobify's too, since that is where portals open their child tabs.
+// The short delay lets the confirmation page be read first. Chrome closes the worker window
+// by itself once its last tab is gone.
+const SUBMITTED_TAB_CLOSE_DELAY_MS = 4000;
+async function closeSubmittedJobTabs(oldApps, newApps) {
+  const before = new Map((Array.isArray(oldApps) ? oldApps : []).map((a) => [a?.id, a]));
+  const isApplied = (a) => a?.status === "Applied" || String(a?.pipelineStage || "").toLowerCase() === "submitted";
+  const candidates = new Map();
+  for (const app of Array.isArray(newApps) ? newApps : []) {
+    const prev = before.get(app?.id);
+    if (!isApplied(app) || isApplied(prev)) continue;
+    for (const id of [prev?.workerTabId, app?.workerTabId]) if (Number(id)) candidates.set(Number(id), app);
+  }
+  if (!candidates.size) return;
+  // The tab must still show this job's page (or its confirmation), so a tab that moved on, or one
+  // holding a different job, is never closed.
+  const bare = (u) => String(u || "").split("#")[0].replace(/\/+$/, "");
+  const owned = new Set(await jobTabIds());
+  const worker = chrome.windows ? await workerWindowId().catch(() => null) : null;
+  await new Promise((r) => setTimeout(r, SUBMITTED_TAB_CLOSE_DELAY_MS));
+  for (const [id, app] of candidates) {
+    const tab = await chrome.tabs.get(id).catch(() => null);
+    if (!tab || (!owned.has(id) && (!worker || tab.windowId !== worker))) continue;
+    if (![app.currentTabUrl, app.url].some((u) => u && bare(u) === bare(tab.url))) continue;
+    await chrome.tabs.remove(id).catch((err) => noteIgnoredError("worker:closeSubmittedJobTabs", err));
+  }
+}
+
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area !== "local" || !changes[STORAGE_KEYS.APPLICATIONS]) return;
+  const { oldValue, newValue } = changes[STORAGE_KEYS.APPLICATIONS];
+  closeSubmittedJobTabs(oldValue, newValue).catch((err) => noteIgnoredError("worker:closeSubmittedJobTabs", err));
+});
 
 // Bring a tab forward for the user, restoring the worker window if it is minimized.
 async function showJobTab(tab) {
