@@ -254,6 +254,18 @@ async function main() {
     if (!report.hubFilters.filtersApplied || report.hubFilters.activeChips < 2) report.problems.push(`Hub filters: could not apply the visa filter set ${JSON.stringify(report.hubFilters)}`);
     if (!report.hubFilters.cards && !report.hubFilters.dropButtons) report.problems.push("Hub filters: no jobs and no explanation for the common visa filter set");
     await closeTab(hub);
+    // The Hub's Saved answers form sends { savedAnswer }; a saved answer stays user-confirmed after an edit.
+    report.savedAnswer = await ctl.eval(`(async () => {
+      const send = (payload) => chrome.runtime.sendMessage({ type: "UPSERT_SAVED_ANSWER", payload });
+      const first = await send({ savedAnswer: { questionLabel: "Smoke test saved question", answer: "first", userConfirmed: true } });
+      const edit = await send({ savedAnswer: { id: first?.item?.id, questionLabel: "Smoke test saved question", answer: "second" } });
+      const empty = await send({});
+      const all = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" });
+      const item = (all?.state?.savedAnswers || []).find((x) => x.id === first?.item?.id);
+      if (item) await chrome.runtime.sendMessage({ type: "DELETE_SAVED_ANSWER", payload: { id: item.id } });
+      return { saved: Boolean(first?.ok), edited: Boolean(edit?.ok), answer: item?.answer, confirmed: item?.userConfirmed === true, emptyRejected: empty?.ok === false };
+    })()`);
+    if (!report.savedAnswer.saved || !report.savedAnswer.edited || report.savedAnswer.answer !== "second" || !report.savedAnswer.confirmed || !report.savedAnswer.emptyRejected) report.problems.push(`Saved answers: ${JSON.stringify(report.savedAnswer)}`);
     report.needsYou = { dryRun: await answerFromHub(extId, ctl, { dryRun: true }), submit: await answerFromHub(extId, ctl, { dryRun: false }) };
     {
       const { dryRun: d, submit: n } = report.needsYou;

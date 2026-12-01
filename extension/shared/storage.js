@@ -593,6 +593,8 @@ export async function upsertSavedAnswer(entry) {
     tags: entry.tags || ["custom"],
     updatedAt: new Date().toISOString()
   };
+  // Only answers the user typed or confirmed are reused on forms, so keep that mark across edits.
+  if (entry.userConfirmed === true || (idx >= 0 && list[idx].userConfirmed === true)) item.userConfirmed = true;
   if (idx >= 0) {
     list[idx] = { ...list[idx], ...item };
   } else {

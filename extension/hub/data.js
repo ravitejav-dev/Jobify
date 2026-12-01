@@ -193,7 +193,7 @@ const RUNTIME_MAP = {
   JOBIFY_WEB_PING: async () => ({ ok: true, connected: true }),
   JOBIFY_WEB_GET_STATE: () => chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }),
   JOBIFY_WEB_GET_SCORES: async () => {
-    const res = await chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 2000 } });
+    const res = await chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 12000 } });
     return { ok: Boolean(res?.ok), scores: (res?.jobs || []).filter((j) => j?.match).map((j) => [j.id, j.match]) };
   },
   JOBIFY_WEB_GET_FEED: async (payload = {}) => {

@@ -542,7 +542,8 @@ export function explainEmptyQuery(feed, filters = {}) {
 
 const scoreCache = new Map();
 let scoreCacheOwner = "";
-const MAX_SCORED_PER_QUERY = 2000;
+// Scoring is cached per job and takes well under a millisecond, so the whole feed gets a score.
+const MAX_SCORED_PER_QUERY = 12000;
 
 function scoreOwner(profile, evidenceBank) {
   return JSON.stringify([profile?.skills, profile?.preferences, evidenceBank?.version, evidenceBank?.evidence?.length, evidenceBank?.skills]);

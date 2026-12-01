@@ -309,6 +309,11 @@ ins { background: var(--jf-ok-soft); }
 .sa-item { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--jf-line); border-radius: 10px; background: var(--jf-bg); }
 .sa-item > div { min-width: 0; }
 .sa-item p { margin: 4px 0 0; }
+.sa-body { flex: 1; }
+.sa-search { width: 100%; margin-bottom: 10px; }
+.sa-edit { margin-top: 6px; }
+.sa-edit summary { cursor: pointer; font-size: 12px; color: var(--jf-muted, inherit); }
+.sa-edit form { margin-top: 8px; }
 .prep-item { padding: 10px 0; border-bottom: 1px solid var(--jf-line); }
 .prep-item:last-child { border-bottom: 0; }
 .prep-item p { margin: 4px 0 0; }
@@ -668,3 +673,14 @@ textarea.full { width: 100%; }
 .answer-q select, .answer-q input:not([type]), .answer-q textarea { width: 100%; }
 .answer-remember { display: flex; gap: 8px; align-items: center; margin-top: 16px; font-size: .9rem; }
 .answer-error { color: var(--jf-danger, #b42318); }
+
+/* Tracker pipeline summary */
+.funnel { margin-bottom: 14px; }
+.funnel-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; gap: 2px; background: var(--jf-line); margin: 8px 0 10px; }
+.funnel-seg.neutral, .funnel-dot.neutral { background: #94a3b8; }
+.funnel-seg.ok, .funnel-dot.ok { background: #16a34a; }
+.funnel-seg.warn, .funnel-dot.warn { background: #d97706; }
+.funnel-seg.danger, .funnel-dot.danger { background: #dc2626; }
+.funnel-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
+.funnel-key { display: inline-flex; align-items: center; gap: 6px; }
+.funnel-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
