@@ -15,6 +15,8 @@ function cleanLane(lane, index, fallbackScore) {
     name,
     enabled: lane?.enabled !== false,
     minScore: clampScore(lane?.minScore, fallbackScore),
+    // Which verified work this lane's resumes lead with (emphasis only; facts are still checked).
+    resumeFocus: String(lane?.resumeFocus || "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 300),
     filters: lane?.filters && typeof lane.filters === "object" && !Array.isArray(lane.filters) ? lane.filters : {}
   };
 }

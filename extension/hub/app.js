@@ -10,10 +10,11 @@ import {
 } from "./data.js";
 import { applyDraftClick, applyDraftInput, cleanedDraft, newEditor, renderImportReview, renderLists } from "./profile_editor.js";
 import { applyDraftToProfile } from "/shared/resume_import.js";
+import { EMAIL_CATEGORIES } from "/shared/email_classify.js";
 import { extractResumeText } from "/shared/resume_text.js";
 import { MAX_PASTED_LINKS, parseJobLinks } from "/shared/job_links.js";
 
-const NAV = [["today", "Dashboard"], ["jobs", "Browse jobs"], ["queue", "Auto apply"], ["tracker", "Tracker"], ["network", "Networking"], ["profile", "Profile"], ["resume", "Resume & cover"], ["interview", "Interview"], ["agencies", "Agencies"]];
+const NAV = [["today", "Dashboard"], ["jobs", "Browse jobs"], ["queue", "Auto apply"], ["tracker", "Tracker"], ["inbox", "Inbox"], ["network", "Networking"], ["profile", "Profile"], ["resume", "Resume & cover"], ["interview", "Interview"], ["agencies", "Agencies"]];
 const UTIL = [["portals", "Connected portals", "shield"], ["sources", "Sources", "sources"], ["settings", "Settings", "settings"]];
 const ROUTES = ["overview", "review", ...NAV.map(([id]) => id), ...UTIL.map(([id]) => id)];
 const TITLES = Object.fromEntries([["overview", "Overview"], ["review", "Application Review"], ...NAV, ...UTIL.map(([id, label]) => [id, label])]);
@@ -763,6 +764,37 @@ const views = {
       <div class="section-head"><h2>In flight <span class="count-inline">${flight.length}</span></h2>${IN_EXTENSION ? `<button class="btn small" data-action="resume-queue">Resume paused jobs</button>` : ""}</div>
       ${flight.length ? `<div class="apps-table">${flight.map(applicationRow).join("")}</div>` : `<section class="panel"><p class="caption">No jobs are being prepared.</p></section>`}`;
   },
+  inbox() {
+    if (!canUse("GET_INBOX")) {
+      return `${pageHead("Inbox", "Job-search email from your Gmail, sorted by what it means for your applications.")}<section class="panel">${empty("Open the Hub from the extension", "Reading Gmail needs the extension's Hub page (click the Jobify icon, then Open Hub). The web app can't reach your mail.")}</section>`;
+    }
+    if (!state.inbox && !state.inboxLoading) {
+      state.inboxLoading = true;
+      extensionRequest("GET_INBOX").then((r) => { state.inbox = r?.ok ? { ...r.inbox, connected: r.connected } : { messages: [], readIds: [], connected: false }; }).catch(() => { state.inbox = { messages: [], readIds: [], connected: false }; }).finally(() => { state.inboxLoading = false; if (state.route === "inbox") render(); });
+    }
+    const inbox = state.inbox || { messages: [], readIds: [] };
+    const read = new Set(inbox.readIds || []);
+    const tab = state.inboxTab || "All";
+    const counts = Object.fromEntries(EMAIL_CATEGORIES.map((c) => [c, inbox.messages.filter((m) => m.category === c).length]));
+    const list = inbox.messages.filter((m) => tab === "All" || (tab === "Unread" ? !read.has(m.id) : m.category === tab));
+    const unread = inbox.messages.filter((m) => !read.has(m.id)).length;
+    const tone = { Interview: "ok", Offer: "ok", Assessment: "ok", Rejection: "danger", Recruiter: "neutral", Applied: "neutral", Verification: "warn", Reminder: "warn", "Job alerts": "neutral" };
+    const tabs = [["All", inbox.messages.length], ["Unread", unread], ...EMAIL_CATEGORIES.map((c) => [c, counts[c]]).filter(([, n]) => n)];
+    const actions = `<button class="btn small" data-action="inbox-read-all" ${unread ? "" : "disabled"}>Mark all read</button><button class="btn small dark" data-action="inbox-sync" ${state.inboxSyncing ? "disabled" : ""}>${state.inboxSyncing ? '<i class="spin-dot"></i>Reading Gmail…' : `${icon("refresh", 14)}Sync now`}</button>`;
+    const notConnected = inbox.connected === false ? `<div class="notice">${icon("shield")}<div><strong>Gmail isn't connected.</strong> Add your Gmail address and an app password in <a href="#/profile">Profile → Portal logins</a>. Jobify reads mail read-only, through the local server, and nothing leaves this computer.</div></div>` : "";
+    const rows = list.map((m) => {
+      const app = m.appId ? apps().find((a) => a.id === m.appId) : null;
+      return `<article class="mail-row ${read.has(m.id) ? "" : "unread"}" data-mail="${esc(m.id)}">
+        <div class="mail-top">${badge(m.category, tone[m.category] || "neutral")}<strong class="mail-from">${esc(String(m.from || "").replace(/<[^>]*>/, "").replace(/"/g, "").trim() || m.from)}</strong><small>${esc(m.date ? ago(m.date) : "")}</small></div>
+        <div class="mail-subject">${esc(m.subject || "(no subject)")}</div>
+        <p class="caption mail-snippet">${esc(m.snippet || "")}</p>
+        ${app ? `<a class="link mail-app" href="#/tracker" data-tracker-query="${esc(app.company)}">${avatar(app.company, "sm")}${esc(app.company)} · ${esc(app.role || "")} · ${esc(app.status || "")}</a>` : ""}
+      </article>`;
+    }).join("");
+    return `${pageHead("Inbox", `Job-search email from your Gmail, sorted by what it means. Rejections, interviews, assessments and offers move the matching application in the Tracker.${inbox.syncedAt ? ` Last read ${ago(inbox.syncedAt)}.` : ""}`, actions)}${connectNote()}${notConnected}
+      <div class="tabs" role="tablist">${tabs.map(([label, n]) => `<button role="tab" aria-selected="${tab === label}" data-inbox-tab="${esc(label)}">${esc(label)} <b>${n}</b></button>`).join("")}</div>
+      <section class="panel mail-list">${state.inboxLoading && !state.inbox ? skeleton() : rows || empty(inbox.messages.length ? "Nothing here" : "No job emails yet", inbox.messages.length ? "Pick another tab." : "Click Sync now to read the last 45 days of Gmail.")}</section>`;
+  },
   network() {
     const companies = [...new Map(apps().filter((app) => app.company && statusOf(app) !== "Skipped").map((app) => [app.company, app])).values()].slice(0, 12);
     return `${pageHead("Networking", "People to reach at companies you applied to. Each link opens a LinkedIn people search.")}${connectNote()}<div class="card-grid">${companies.map((app) => `<section class="panel net"><div class="panel-head">${avatar(app.company, "sm")}<h2>${esc(app.company)}</h2>${pill(statusOf(app))}</div>${buildNetworkCopilotPathways(app.company, app.role, profile()).map((path) => `<a class="path" href="${esc(path.url)}" target="_blank" rel="noreferrer"><span><strong>${esc(path.label)}</strong><small>${esc(path.description)}</small></span>${icon("external", 14)}</a>`).join("")}</section>`).join("") || `<section class="panel">${empty("No companies yet", "Companies appear here once you apply.")}</section>`}</div>`;
@@ -1094,8 +1126,10 @@ const views = {
         <form id="settings-tailoring-form" class="panel"><div class="panel-head"><h2>Resume tailoring</h2>${badge(settings.resumeOptimization === "off" ? "Off" : "Honest", settings.resumeOptimization === "off" ? "neutral" : "ok")}</div>
           <div class="segmented" role="radiogroup" aria-label="Resume optimization">${[["honest", "Honest", "Rewrites and reorders your verified experience for each job. Every claim is checked against your evidence."], ["off", "Off", "Always sends your verified standard resume unchanged."]].map(([value, label, help]) => `<label class="seg-opt" title="${esc(help)}"><input type="radio" name="resumeOptimization" value="${value}" ${(settings.resumeOptimization || "honest") === value ? "checked" : ""}><span>${label}</span></label>`).join("")}</div>
           <p class="caption">Honest rewrites and reorders your verified experience for each job and checks every claim against your evidence. There is no "aggressive" mode: Jobify never adds skills, numbers or titles you can't back up.</p>
+          <fieldset class="template-pick"><legend>Template</legend>${[["classic", "Classic", "Centered header, section rules, Helvetica"], ["modern", "Modern", "Left-aligned header, no rules, Helvetica"], ["serif", "Serif", "Centered header, Times"]].map(([value, label, help]) => `<label class="template-opt"><input type="radio" name="resumeTemplate" value="${value}" ${(settings.resumeTemplate || "classic") === value ? "checked" : ""}><span><strong>${label}</strong><small>${help}</small></span></label>`).join("")}</fieldset>
+          <label class="stack-label"><span>Text size</span><select name="resumeTextSize">${[["small", "Small"], ["normal", "Normal"], ["large", "Large"]].map(([v, l]) => `<option value="${v}" ${(settings.resumeTextSize || "normal") === v ? "selected" : ""}>${l}</option>`).join("")}</select><small class="caption">Every size is still fitted to one page and checked before it's sent.</small></label>
           <label class="stack-label"><span>Standing instructions for every tailored resume</span><textarea name="resumeInstructions" rows="3" maxlength="600" placeholder="e.g. Lead with evaluation and testing work. Keep the Jobify project.">${esc(settings.resumeInstructions || "")}</textarea><small class="caption">Style and emphasis only. Instructions can't add facts; the truth checks still apply.</small></label>
-          <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save tailoring</button></div>
+          <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save tailoring</button>${canUse("PREVIEW_RESUME_TEMPLATE") ? `<button class="btn small" type="button" data-action="preview-template" ${state.connected ? "" : "disabled"}>${icon("external", 13)}Preview</button>` : ""}</div>
         </form>
         <form id="settings-safety-form" class="panel"><div class="panel-head"><h2>Automation Safety</h2>${badge(dryRunOn ? "Dry run ON" : "Dry run OFF", dryRunOn ? "ok" : "warn")}</div>
           <label class="toggle-row"><input type="checkbox" name="tailoringDryRun" ${dryRunOn ? "checked" : ""}><span><strong>Dry run mode</strong><small>Always hold before final submit so you can inspect the tailored resume and answers.</small></span></label>
@@ -1552,12 +1586,14 @@ function autoApplyPanel() {
       <small class="lane-filters" title="${esc(filterSummary(lane.filters))}">${esc(filterSummary(lane.filters))}</small>
       <button class="btn small" type="button" data-lane-filters="${i}" title="Replace this lane's filters with your current Browse jobs filters">Use Browse filters</button>
       ${lanes.length > 1 ? `<button class="icon-btn ghost small" type="button" data-lane-remove="${i}" aria-label="Remove lane ${esc(lane.name)}">${icon("trash", 14)}</button>` : ""}
+      <input class="lane-focus" name="lane_focus_${i}" value="${esc(lane.resumeFocus || "")}" maxlength="300" placeholder="Resume focus for this lane, e.g. Lead with LLM evaluation and testing work" aria-label="Resume focus for lane ${esc(lane.name)}">
     </div>`).join("");
   const timeSelects = Array.from({ length: MAX_RUN_TIMES }, (_, i) => `<select name="runHour_${i}" aria-label="Run time ${i + 1}"><option value="">—</option>${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${runHours[i] === h ? "selected" : ""}>${hourLabel(h)}</option>`).join("")}</select>`).join("");
   return `<form class="panel auto-form" data-auto-config><div class="panel-head"><h2>Auto Apply</h2>${badge(c.enabled ? "On" : "Off", c.enabled ? "ok" : "neutral")}</div>
     <p class="caption">When on, Jobify picks unapplied jobs from your live feed that pass every check and meet each lane's match score, best matches first, then prepares them one at a time. ${state.extension?.settings?.tailoringDryRun === false ? "Dry run is off, so jobs that pass the final checks are submitted." : "Dry run is on, so each job is held for your review before submit."}</p>
     <div class="form-grid">
       <label class="toggle-row span-2"><input type="checkbox" name="enabled" ${c.enabled ? "checked" : ""}><span><strong>Run Auto Apply on a schedule</strong><small>Skips blocked roles, jobs you already applied to, jobs below a lane's match score, and companies where you're already interviewing.</small></span></label>
+      <label class="toggle-row span-2"><input type="checkbox" name="applyOnNewMatches" ${c.applyOnNewMatches ? "checked" : ""}><span><strong>Apply to new matches as they appear</strong><small>Jobify checks active boards every 5 minutes. When a new posting meets a lane, it's queued right away instead of at the next run time. The daily limit still applies.</small></span></label>
       <label>Jobs per day (all lanes)<input name="dailyCap" type="number" min="1" max="50" value="${Number(c.dailyCap)}"></label>
       <label>Check every<select name="intervalMinutes" ${runHours.length ? "disabled" : ""}>${[[30, "30 minutes"], [60, "hour"], [180, "3 hours"], [720, "12 hours"]].map(([v, l]) => `<option value="${v}" ${Number(c.intervalMinutes) === v ? "selected" : ""}>${l}</option>`).join("")}</select>${runHours.length ? `<small class="caption">Run times are set, so these are used instead.</small>` : ""}</label>
     </div>
@@ -1574,6 +1610,7 @@ function captureLaneInputs() {
   autoLanes().forEach((lane, i) => {
     if (fd.has(`lane_name_${i}`)) lane.name = String(fd.get(`lane_name_${i}`) || "").trim() || lane.name;
     if (fd.has(`lane_score_${i}`)) lane.minScore = Number(fd.get(`lane_score_${i}`));
+    if (fd.has(`lane_focus_${i}`)) lane.resumeFocus = String(fd.get(`lane_focus_${i}`) || "").trim();
     lane.enabled = fd.get(`lane_enabled_${i}`) === "on";
   });
 }
@@ -1974,6 +2011,8 @@ document.addEventListener("click", async (event) => {
     }
     if (d.retryApp) await retryApplication(d.retryApp);
     if (d.answerApp) await openAnswerModal(d.answerApp);
+    if (d.inboxTab) { state.inboxTab = d.inboxTab; render(); }
+    if (d.trackerQuery) { state.trackerQuery = d.trackerQuery; state.trackerTab = "All"; }
     if (d.laneFilters !== undefined) { captureLaneInputs(); autoLanes()[Number(d.laneFilters)].filters = browseFiltersForLane(); render({ preserveFocus: true }); toast("Lane uses your current Browse filters. Save to keep it."); }
     if (d.laneRemove !== undefined) { captureLaneInputs(); autoLanes().splice(Number(d.laneRemove), 1); render({ preserveFocus: true }); }
     if (d.forgetPortal) {
@@ -1989,6 +2028,33 @@ document.addEventListener("click", async (event) => {
     if (action === "open-url-modal") openUrlModal();
     if (action === "open-log-app-modal") openLogAppModal();
     if (action === "export-csv") exportApplicationsCsv();
+    if (action === "inbox-sync") {
+      state.inboxSyncing = true;
+      render();
+      try {
+        const r = await extensionRequest("SYNC_INBOX", { days: 45 }, 120000);
+        if (!r?.ok) throw new Error(r?.error || "Gmail could not be read.");
+        state.inbox = { ...r.inbox, connected: true };
+        toast(`Read ${plural(r.inbox.messages.length, "job email")}${r.moved ? ` · ${plural(r.moved, "application")} updated in the Tracker` : ""}`);
+        if (r.moved) await syncExtension();
+      } finally {
+        state.inboxSyncing = false;
+        render();
+      }
+    }
+    if (action === "preview-template") {
+      const form = $("#settings-tailoring-form");
+      const fd = form ? new FormData(form) : new FormData();
+      const r = await extensionRequest("PREVIEW_RESUME_TEMPLATE", { template: fd.get("resumeTemplate"), size: fd.get("resumeTextSize") });
+      if (!r?.ok) throw new Error(r?.error || "Could not draw the preview.");
+      const bytes = Uint8Array.from(atob(r.pdfBase64), (ch) => ch.charCodeAt(0));
+      window.open(URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })), "_blank", "noopener");
+    }
+    if (action === "inbox-read-all") {
+      const r = await extensionRequest("MARK_INBOX_READ", { all: true });
+      if (r?.ok) state.inbox = { ...state.inbox, ...r.inbox };
+      render();
+    }
     if (action === "add-lane") {
       captureLaneInputs();
       const lanes = autoLanes();
@@ -2256,7 +2322,8 @@ document.addEventListener("submit", async (event) => {
         intervalMinutes: Number(fd.get("intervalMinutes") || state.autoConfig?.intervalMinutes || 60),
         filters: lanes[0]?.filters || {},
         lanes,
-        runHours
+        runHours,
+        applyOnNewMatches: fd.get("applyOnNewMatches") === "on"
       });
       if (!resp?.ok) throw new Error(resp?.error || "Auto Apply settings could not be saved.");
       state.autoConfig = resp.config;
@@ -2521,7 +2588,9 @@ document.addEventListener("submit", async (event) => {
       const next = {
         ...(state.extension?.settings || {}),
         resumeOptimization: fd.get("resumeOptimization") === "off" ? "off" : "honest",
-        resumeInstructions: String(fd.get("resumeInstructions") || "").trim().slice(0, 600)
+        resumeInstructions: String(fd.get("resumeInstructions") || "").trim().slice(0, 600),
+        resumeTemplate: ["classic", "modern", "serif"].includes(fd.get("resumeTemplate")) ? fd.get("resumeTemplate") : "classic",
+        resumeTextSize: ["small", "normal", "large"].includes(fd.get("resumeTextSize")) ? fd.get("resumeTextSize") : "normal"
       };
       const resp = await extensionRequest("JOBIFY_WEB_UPDATE_SETTINGS", { settings: next });
       if (!resp?.ok) throw new Error(resp?.error || "Settings could not be saved.");

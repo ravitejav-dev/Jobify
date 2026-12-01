@@ -601,7 +601,8 @@ test("Auto Apply lanes share one daily limit, best matches first, and run at set
   // An old single-filter config becomes the Default lane.
   const old = normalizeAutoConfig({ minScore: 72, filters: { workMode: "Remote" } });
   assert.equal(old.lanes.length, 1);
-  assert.deepEqual(old.lanes[0], { id: "default", name: "Default", enabled: true, minScore: 72, filters: { workMode: "Remote" } });
+  assert.deepEqual(old.lanes[0], { id: "default", name: "Default", enabled: true, minScore: 72, resumeFocus: "", filters: { workMode: "Remote" } });
+  assert.equal(normalizeAutoConfig({ lanes: [{ resumeFocus: "  Lead with <b>evaluation</b>   work " }] }).lanes[0].resumeFocus, "Lead with bevaluation/b work");
   // At most five lanes and four run times; bad hours are dropped and duplicates merged.
   const many = normalizeAutoConfig({ lanes: Array.from({ length: 8 }, (_, i) => ({ id: "same", name: `L${i}`, minScore: 500 })), runHours: [23, 5, 5, 11, 17, 25, -1, "x", 2] });
   assert.equal(many.lanes.length, MAX_LANES);
@@ -629,4 +630,57 @@ test("Auto Apply lanes share one daily limit, best matches first, and run at set
   const tomorrow = nextRunAt([5, 11], now);
   assert.equal(tomorrow.getDate(), 1);
   assert.equal(tomorrow.getHours(), 5);
+});
+
+test("Inbox: job emails are sorted by meaning, matched to the right application, and only move the tracker forward", async () => {
+  const { classifyEmail, matchApplication, trackerUpdateFor } = await import("../extension/shared/email_classify.js");
+  const c = (subject, snippet = "", from = "Recruiting <no-reply@greenhouse.io>") => classifyEmail({ from, subject, snippet });
+  assert.equal(c("Your application to Acme", "Thank you for applying. Unfortunately we have decided to move forward with other candidates."), "Rejection");
+  assert.equal(c("Thanks for applying to Acme!", "We received your application and will review it."), "Applied");
+  assert.equal(c("Acme: next step", "We'd like to schedule a phone screen. Please share your availability."), "Interview");
+  assert.equal(c("Acme coding challenge", "Please complete the HackerRank assessment within 5 days."), "Assessment");
+  assert.equal(c("Your offer from Acme", "We are pleased to offer you the position."), "Offer");
+  assert.equal(c("Verify your email", "Your verification code is 123456"), "Verification");
+  assert.equal(c("20 new jobs for you", "", "LinkedIn <jobs-noreply@linkedin.com>"), "Job alerts");
+  assert.equal(c("Lunch on Friday?", "See you there"), null);
+
+  const apps = [
+    { id: "a1", company: "Scale", status: "Applied", createdAt: "2026-11-01T00:00:00Z" },
+    { id: "a2", company: "Scale AI", status: "Applied", createdAt: "2026-11-01T00:00:00Z" },
+    { id: "a3", company: "Box", status: "Applied", createdAt: "2026-11-01T00:00:00Z" }
+  ];
+  assert.equal(matchApplication({ from: "Scale AI Recruiting <jobs@scale.com>", subject: "Update" }, apps).id, "a2", "longest name wins");
+  assert.equal(matchApplication({ from: "x@y.com", subject: "Your inbox is full" }, apps), null, "short names need a whole word");
+  assert.equal(matchApplication({ from: "Talent <t@box.com>", subject: "Box: next steps" }, apps).id, "a3");
+
+  const applied = { status: "Applied", pipelineStage: "submitted", createdAt: "2026-11-01T00:00:00Z" };
+  assert.deepEqual(trackerUpdateFor("Rejection", applied, "2026-11-10T00:00:00Z"), { status: "Rejected", pipelineStage: "rejected" });
+  assert.deepEqual(trackerUpdateFor("Interview", applied, "2026-11-10T00:00:00Z"), { status: "Recruiter Screen", pipelineStage: "interview" });
+  assert.equal(trackerUpdateFor("Rejection", applied, "2026-10-01T00:00:00Z"), null, "mail older than the application");
+  assert.equal(trackerUpdateFor("Applied", applied, "2026-11-10T00:00:00Z"), null);
+  assert.equal(trackerUpdateFor("Interview", { status: "Offer", pipelineStage: "offer", createdAt: applied.createdAt }, "2026-11-10T00:00:00Z"), null, "never moves backward");
+  assert.equal(trackerUpdateFor("Rejection", { status: "Needs You", pipelineStage: "needs_you", createdAt: applied.createdAt }, "2026-11-10T00:00:00Z"), null, "only submitted applications move");
+});
+
+test("Tiered polling: boards with recent postings are re-read after 5 minutes, quiet boards after 20", async () => {
+  const at = (min) => new Date(NOW.getTime() + min * 60000);
+  const hot = { id: "greenhouse:hotco", type: "greenhouse", slug: "hotco", company: "HotCo" };
+  const quiet = { id: "greenhouse:quietco", type: "greenhouse", slug: "quietco", company: "QuietCo" };
+  const posting = (slug, id, published) => ({ jobs: [{ id, title: "Software Engineer", absolute_url: `https://job-boards.greenhouse.io/${slug}/jobs/${id}`, location: { name: "Remote - United States" }, first_published: published, updated_at: published }] });
+  const routes = {
+    "/hotco/jobs?content=false": posting("hotco", 21, "2026-11-18T08:00:00Z"),
+    "/hotco/jobs/21": { content: DESCRIPTION },
+    "/quietco/jobs?content=false": posting("quietco", 31, "2026-10-01T08:00:00Z"),
+    "/quietco/jobs/31": { content: DESCRIPTION }
+  };
+  const first = await refreshJobFeed({ sources: [hot, quiet], now: () => at(0), wait: noWait, fetchImpl: respond(routes) });
+  assert.equal(first.jobs.length, 2);
+  const read = [];
+  const tracking = async (url) => { read.push(String(url)); return respond(routes)(url); };
+  await refreshJobFeed({ sources: [hot, quiet], previous: first, now: () => at(10), wait: noWait, fetchImpl: tracking });
+  assert.ok(read.some((u) => u.includes("/hotco/")), "active board read again after 10 minutes");
+  assert.ok(!read.some((u) => u.includes("/quietco/")), "quiet board reused for now");
+  read.length = 0;
+  await refreshJobFeed({ sources: [hot, quiet], previous: first, now: () => at(25), wait: noWait, fetchImpl: tracking });
+  assert.ok(read.some((u) => u.includes("/quietco/")), "quiet board read after 20 minutes");
 });

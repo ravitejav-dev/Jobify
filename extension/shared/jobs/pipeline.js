@@ -23,7 +23,7 @@ import {
 import { evaluateJobMatch } from "../ats_analyzer.js";
 import { classifyRoleFit } from "../verified_tailor.js";
 
-export const FEED_FRESH_MS = 15 * 60 * 1000;
+export const FEED_FRESH_MS = 5 * 60 * 1000;
 const ENGINEERING_NOUN_RE = /\b(engineer|engineering|developer|scientist|swe|sde|sdet|mts|member of technical staff|architect|programmer|technologist)\b/i;
 const TITLE_RE = /\b(software|swe|sde|developer|front[- ]?end|back[- ]?end|full[- ]?stack|platform|systems|infra|infrastructure|cloud|devops|sre|site reliability|data engineer|data scientist|machine learning|ml engineer|ai engineer|llm|research scientist|research engineer|applied scientist|decision scientist|forward deployed|security engineer|product security|application security|firmware|embedded|mobile engineer|ios engineer|android engineer|web engineer|ui engineer|product engineer|application engineer|applications engineer|solutions engineer|production engineer|quality engineer|test engineer|qa engineer|sdet|automation engineer|analytics engineer|compiler engineer|distributed systems|database engineer|network engineer|storage engineer|graphics engineer|robotics engineer|autonomy engineer|computer vision|nlp engineer|deep learning|genai|member of technical staff|mts|architect|programmer|technologist)\b/i;
 const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b|policy|student|part[- ]time|rf and technical surveillance|countermeasures|offensive security|physical security|firmware|silicon|\basic\b|\brtl\b|field response)/i;
@@ -376,9 +376,17 @@ export async function hydrateJob(job, { fetchImpl = fetch, now = () => new Date(
 // A board read successfully in the last few minutes is reused instead of read again, even on a
 // forced refresh: postings rarely change that fast, and back-to-back reads trip rate limits.
 const MIN_REREAD_MINUTES = 5;
+// Boards that posted in the last few days are read on every sync; quiet boards less often,
+// so new roles show up within minutes without re-reading hundreds of idle boards.
+export const QUIET_REREAD_MINUTES = 20;
+const HOT_POSTING_HOURS = 72;
+
+function isHotSource(source, previous) {
+  return (previous?.jobs || []).some((job) => job.sourceId === source.id && Number.isFinite(job.postedAt?.ageHours) && job.postedAt.ageHours <= HOT_POSTING_HOURS);
+}
 
 function reuseRecent(source, previous, now) {
-  const minutes = Number(source.minRefreshMinutes) || MIN_REREAD_MINUTES;
+  const minutes = Number(source.minRefreshMinutes) || (isHotSource(source, previous) ? MIN_REREAD_MINUTES : QUIET_REREAD_MINUTES);
   if (!minutes || !previous) return null;
   const health = (previous.health || []).find((h) => h.sourceId === source.id);
   const last = health?.status === "ok" ? new Date(health.lastSuccessAt || 0).getTime() : 0;

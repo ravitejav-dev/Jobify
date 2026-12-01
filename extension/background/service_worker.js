@@ -1,3 +1,4 @@
+import { classifyEmail, matchApplication, trackerUpdateFor } from "../shared/email_classify.js";
 import { normalizeAutoConfig, nextRunAt, pickAcrossLanes } from "../shared/auto_lanes.js";
 import { noteIgnoredError } from "../shared/diagnostics.js";
 // Jobify MV3 Background Service Worker — Autonomous Full Auto-Apply, Dual-Engine Gmail OTP & Multi-Frame Autofill
@@ -50,7 +51,9 @@ import {
 import {
   generateTailoredResumePdf,
   generateCoverLetterPdf,
-  formatCompanyResumeFileName
+  formatCompanyResumeFileName,
+  buildPureJsResumePdfBase64,
+  resumeStyleFrom
 } from "../shared/pdf_generator.js";
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
 import { labelFromJobUrl } from "../shared/job_links.js";
@@ -378,13 +381,16 @@ const AUTO_APPLY_CONFIG_KEY = "jobify_auto_apply_config";
 const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
 const AUTO_APPLY_ALARM = "jobify_auto_discovery";
 const FEED_SYNC_ALARM = "jobify_feed_sync";
+const FEED_SYNC_MINUTES = 5;
 const DEFAULT_AUTO_APPLY_CONFIG = { enabled: false, minScore: 70, dailyCap: 10, intervalMinutes: 60, filters: {}, lastRun: null };
 
 async function ensureFeedSyncAlarm() {
   try {
     const existing = await chrome.alarms?.get?.(FEED_SYNC_ALARM);
-    if (!existing) {
-      await chrome.alarms?.create?.(FEED_SYNC_ALARM, { delayInMinutes: 1, periodInMinutes: 12 });
+    // Older installs had a 12-minute alarm; replace it with the current period.
+    if (existing && existing.periodInMinutes !== FEED_SYNC_MINUTES) await chrome.alarms.clear(FEED_SYNC_ALARM);
+    if (!existing || existing.periodInMinutes !== FEED_SYNC_MINUTES) {
+      await chrome.alarms?.create?.(FEED_SYNC_ALARM, { delayInMinutes: 1, periodInMinutes: FEED_SYNC_MINUTES });
     }
   } catch (err) {
     noteIgnoredError("worker:ensureFeedSyncAlarm", err);
@@ -396,6 +402,65 @@ chrome.runtime.onStartup?.addListener(() => {
   ensureFeedSyncAlarm();
   getJobFeed().catch((err) => noteIgnoredError("worker:startupFeed", err));
 });
+
+// New postings: after each background sync, Auto Apply runs at once when the feed gained jobs
+// (if it's on and "apply to new matches" is set), instead of waiting for its next run time.
+async function syncFeedAndApplyNewMatches() {
+  const before = new Set(((await chrome.storage.local.get("jobify_job_feed_v2")).jobify_job_feed_v2?.jobs || []).map((j) => j.id));
+  const { feed } = await getJobFeed({ forceRefresh: true });
+  const fresh = (feed?.jobs || []).filter((j) => before.size && !before.has(j.id));
+  if (!fresh.length) return { newJobs: 0 };
+  await chrome.storage.local.set({ jobify_new_job_ids: { at: new Date().toISOString(), ids: fresh.map((j) => j.id).slice(0, 500) } });
+  const config = await getAutoApplyConfig();
+  if (config.enabled && config.applyOnNewMatches) await runAutoApplyDiscovery();
+  return { newJobs: fresh.length };
+}
+
+// ===== Inbox: recent job-search email from Gmail (read-only, via the local companion server) =====
+const INBOX_KEY = "jobify_inbox_v1";
+const INBOX_SYNC_MINUTES = 60;
+
+async function syncInbox({ days = 45 } = {}) {
+  const state = await getAllState();
+  const email = state.credentials?.portalEmail;
+  const appPassword = state.credentials?.gmailAppPassword;
+  if (!email || !appPassword) return { ok: false, error: "Add your Gmail address and app password in Profile → Portal logins to read your inbox." };
+  const companionUrl = state.settings?.companionServerUrl || "http://127.0.0.1:18765";
+  let data;
+  try {
+    const resp = await fetch(`${companionUrl}/api/imap-inbox`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, appPassword, days, limit: 200 }),
+      signal: AbortSignal.timeout(90000)
+    });
+    data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) return { ok: false, error: data?.error || `The local server could not read Gmail (HTTP ${resp.status}).` };
+  } catch (err) {
+    return { ok: false, error: "The local Jobify server isn't running, so Gmail can't be read. Start backend/server.py." };
+  }
+  const stored = (await chrome.storage.local.get(INBOX_KEY))[INBOX_KEY] || {};
+  const readIds = new Set(stored.readIds || []);
+  const applications = state.applications || [];
+  const messages = [];
+  let moved = 0;
+  for (const m of data.messages || []) {
+    const category = classifyEmail(m);
+    if (!category) continue;
+    const app = matchApplication(m, applications);
+    const update = app ? trackerUpdateFor(category, app, m.date) : null;
+    if (update) {
+      await upsertApplication({ id: app.id, ...update, stepLabel: `${category} email: ${String(m.subject || "").slice(0, 80)}` });
+      Object.assign(app, update);
+      moved += 1;
+    }
+    messages.push({ id: m.id, from: m.from, subject: m.subject, date: m.date, snippet: String(m.snippet || "").slice(0, 280), category, appId: app?.id || null, company: app?.company || "" });
+  }
+  messages.sort((a, b) => Date.parse(b.date || 0) - Date.parse(a.date || 0));
+  const inbox = { syncedAt: new Date().toISOString(), messages: messages.slice(0, 300), readIds: [...readIds].filter((id) => messages.some((m) => m.id === id)) };
+  await chrome.storage.local.set({ [INBOX_KEY]: inbox });
+  return { ok: true, inbox, moved };
+}
 
 async function getAutoApplyConfig() {
   const stored = (await chrome.storage.local.get(AUTO_APPLY_CONFIG_KEY))[AUTO_APPLY_CONFIG_KEY];
@@ -416,7 +481,7 @@ async function scheduleAutoApply(config) {
   return null;
 }
 
-function launchJobInBackground(job, appId) {
+function launchJobInBackground(job, appId, resumeFocus = "") {
   return enqueueAutoApplyTask(async () => {
     await runLedger.dequeue(appId);
     const latest = await getAllState();
@@ -428,6 +493,7 @@ function launchJobInBackground(job, appId) {
         _fromQueue: true,
         silentBackground: true,
         applicationId: appId,
+        resumeFocus,
         autoSubmit: latest.settings?.tailoringDryRun === false && latest.settings?.autoSubmitEnabled !== false,
         tailorResume: true,
         jobMeta: { company: job.company, title: job.title, location: job.location, ats: job.ats, url: job.url, description: job.description, matchScore: job.matchScore ?? null }
@@ -469,8 +535,8 @@ async function runAutoApplyDiscovery({ manual = false } = {}) {
   const picks = picked.map((p) => p.job);
   for (const { job, lane } of picked) {
     const app = await upsertApplication({ company: job.company, role: job.title, location: job.location, ats: job.ats, url: job.url, status: "In Flight", pipelineStage: "in_flight", stepLabel: "Queued by Auto Apply", detail: `Picked automatically by the ${lane.name} lane: ${job.matchScore}% evidence match.`, matchScore: job.matchScore, autoDiscovered: true, autoLane: lane.name });
-    await runLedger.enqueue({ id: app.id, url: job.url, jobMeta: { company: job.company, title: job.title, url: job.url }, options: {} });
-    launchJobInBackground(job, app.id).catch((err) => noteIgnoredError("worker:runAutoApplyDiscovery", err));
+    await runLedger.enqueue({ id: app.id, url: job.url, jobMeta: { company: job.company, title: job.title, url: job.url }, options: lane.resumeFocus ? { resumeFocus: lane.resumeFocus } : {} });
+    launchJobInBackground(job, app.id, lane.resumeFocus || "").catch((err) => noteIgnoredError("worker:runAutoApplyDiscovery", err));
   }
   const lastRun = { at: new Date().toISOString(), considered, queued: picks.length, lanes: Object.fromEntries(config.lanes.map((l) => [l.name, picked.filter((p) => p.lane.id === l.id).length])), usedToday: usedToday + picks.length, reason: picks.length ? "" : room ? "No unapplied jobs met the match threshold." : "Daily limit reached." };
   const nextRun = !manual && config.runHours?.length ? await scheduleAutoApply(config) : config.nextRunAt || null;
@@ -480,7 +546,13 @@ async function runAutoApplyDiscovery({ manual = false } = {}) {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === FEED_SYNC_ALARM) {
-    getJobFeed({ forceRefresh: false }).catch((err) => noteIgnoredError("worker:feedSyncAlarm", err));
+    syncFeedAndApplyNewMatches().catch((err) => noteIgnoredError("worker:feedSyncAlarm", err));
+    // The inbox follows the same alarm, at most once an hour, and only once Gmail is connected.
+    chrome.storage.local.get(INBOX_KEY).then(async (got) => {
+      const last = Date.parse(got?.[INBOX_KEY]?.syncedAt || "") || 0;
+      const creds = (await getAllState()).credentials || {};
+      if (creds.gmailAppPassword && Date.now() - last > INBOX_SYNC_MINUTES * 60000) await syncInbox();
+    }).catch((err) => noteIgnoredError("worker:inboxSync", err));
     return;
   }
   if (alarm.name === AUTO_APPLY_ALARM) {
@@ -709,6 +781,7 @@ async function buildAndSaveTailoredResume(jobMeta, state, preferredModel = null,
     evidenceBank,
     preferredModel,
     callGeminiFn: extraOpts.callGeminiFn || callGemini,
+    resumeFocus: extraOpts.resumeFocus || "",
     url: jobMeta.url || "",
     applicationId: extraOpts.applicationId || null
   });
@@ -2370,6 +2443,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       try {
         const trOut = await buildAndSaveTailoredResume(jobMeta, state, options.preferredModel || null, {
           applicationId: options.applicationId,
+          resumeFocus: options.resumeFocus || "",
           evidenceBank
         });
         tailoredResume = trOut.record;
@@ -3982,6 +4056,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       }
 
+      // Your verified standard resume drawn in a chosen template, to preview a look before saving it.
+      case "PREVIEW_RESUME_TEMPLATE": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const rawBank = await loadLocalEvidenceBank().catch(() => null);
+        const bank = rawBank ? resolveRuntimeEvidenceBank(rawBank, state) : null;
+        const sample = bank?.standardResume?.tailored;
+        if (!sample) return { ok: false, error: "No verified standard resume to preview yet." };
+        const style = resumeStyleFrom({ resumeTemplate: payload?.template, resumeTextSize: payload?.size });
+        const profileForPdf = { ...(state.profile || {}), personal: { ...(state.profile?.personal || {}), ...(bank.identity || {}) }, education: bank.education || state.profile?.education || [] };
+        return { ok: true, pdfBase64: buildPureJsResumePdfBase64(sample, profileForPdf, style), style };
+      }
+
       case "COMPILE_TAILORED_RESUME_PDF": {
         const tailored = payload.tailored;
         if (!tailored || typeof tailored !== "object") {
@@ -4836,6 +4922,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { ok: true };
       }
 
+      case "GET_INBOX": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const inbox = (await chrome.storage.local.get(INBOX_KEY))[INBOX_KEY] || { syncedAt: null, messages: [], readIds: [] };
+        return { ok: true, inbox, connected: Boolean(state.credentials?.gmailAppPassword) };
+      }
+
+      case "SYNC_INBOX": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        return await syncInbox({ days: Number(payload?.days) || 45 });
+      }
+
+      case "MARK_INBOX_READ": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const inbox = (await chrome.storage.local.get(INBOX_KEY))[INBOX_KEY] || { messages: [], readIds: [] };
+        const ids = payload?.all ? inbox.messages.map((m) => m.id) : (Array.isArray(payload?.ids) ? payload.ids : []).map(String);
+        inbox.readIds = [...new Set([...(inbox.readIds || []), ...ids])];
+        await chrome.storage.local.set({ [INBOX_KEY]: inbox });
+        return { ok: true, inbox };
+      }
+
       case "GET_AUTO_APPLY_CONFIG": {
         return { ok: true, config: await getAutoApplyConfig() };
       }
@@ -4851,7 +4957,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           intervalMinutes: Math.min(1440, Math.max(15, Number(payload.intervalMinutes ?? current.intervalMinutes))),
           filters: payload.filters && typeof payload.filters === "object" ? payload.filters : current.filters,
           lanes: Array.isArray(payload.lanes) ? payload.lanes : current.lanes,
-          runHours: Array.isArray(payload.runHours) ? payload.runHours : current.runHours
+          runHours: Array.isArray(payload.runHours) ? payload.runHours : current.runHours,
+          applyOnNewMatches: payload.applyOnNewMatches === undefined ? Boolean(current.applyOnNewMatches) : Boolean(payload.applyOnNewMatches)
         });
         const nextRun = await scheduleAutoApply(next);
         const saved = { ...next, nextRunAt: nextRun };

@@ -3567,4 +3567,36 @@ test("47. Tailoring settings: Off sends the verified standard resume; standing i
   assert.ok(seen.prompt.includes("Lead with evaluation work."));
   assert.equal(seen.prompt.includes("<system>"), false, "angle brackets are stripped so notes can't fake prompt sections");
   assert.equal(JSON.stringify(on.tailored).includes("Rust"), false);
+
+  // An Auto Apply lane's resume focus is added for that job only, after the standing instructions.
+  let laneSeen = null;
+  await runVerifiedTailoringPipeline(job, { settings: { minMustHaveCoveragePct: 75, resumeInstructions: "Keep the Jobify project." } }, {
+    evidenceBank: bank,
+    resumeFocus: "Lead with full-stack web work.",
+    callGeminiFn: async (args) => { laneSeen = args; return { text: JSON.stringify(draftPayloadFromResume(clean)), modelUsed: "mock" }; },
+    loadStdPdfFn: async () => bank._stdPdfBase64
+  });
+  assert.match(laneSeen.prompt, /Keep the Jobify project\.\nLead with full-stack web work\./);
+});
+
+test("48. Resume templates change the look only: same text, built-in fonts, one page, default output unchanged", async () => {
+  const { buildPureJsResumePdfBase64, resumeStyleFrom } = await import("../extension/shared/pdf_generator.js");
+  const bank = makeSyntheticEvidenceBank();
+  const resume = makeCleanResume(bank);
+  const prof = { personal: bank.identity, education: bank.education };
+  const text = (b64) => Buffer.from(b64, "base64").toString("latin1");
+  const base = buildPureJsResumePdfBase64(resume, prof);
+  assert.equal(base, buildPureJsResumePdfBase64(resume, prof, resumeStyleFrom({})), "Classic + Normal is the existing output, so the verified standard PDF hash is unchanged");
+  const serif = buildPureJsResumePdfBase64(resume, prof, resumeStyleFrom({ resumeTemplate: "serif", resumeTextSize: "large" }));
+  const modern = buildPureJsResumePdfBase64(resume, prof, resumeStyleFrom({ resumeTemplate: "modern", resumeTextSize: "small" }));
+  assert.match(text(serif), /\/BaseFont \/Times-Roman/);
+  assert.match(text(modern), /\/BaseFont \/Helvetica/);
+  for (const pdf of [serif, modern]) {
+    assert.equal(countPdfPages(pdf), 1);
+    for (const bullet of resume.experience[0].subProjects[0].bullets) {
+      const words = bullet.text.split(" ").slice(0, 3).join(" ");
+      assert.ok(text(pdf).includes(words), `"${words}" is in the PDF text`);
+    }
+  }
+  assert.equal(resumeStyleFrom({ resumeTemplate: "fancy", resumeTextSize: "huge" }).template, "classic", "unknown values fall back to the default");
 });
