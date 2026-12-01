@@ -1348,6 +1348,38 @@ function collectEvidenceIds(resume) {
 /**
  * Verified cover letter generator (uses evidence IDs + verifyCoverLetter; holds on failure).
  */
+
+// One evidence line as plain prose for the evidence-only cover letter.
+const cleanEvidenceLine = (raw) =>
+  String(raw || "")
+    .replace(/^[^-]+\([^)]*\)\s*-\s*/, "")
+    .replace(/\s*-\s*LI's\s+["']?900\+[^.]*\.?/gi, "")
+    .replace(/\s*-\s*Also\b.*$/i, "")
+    .replace(/\s*\(an approximate figure[^)]*\)/gi, "")
+    .replace(/\.\s*-?\s*$/, "")
+    .trim();
+
+const REPAIRABLE_COVER_CODES = new Set(["unverified_number", "approximate_number_written_as_exact"]);
+const MIN_REPAIRED_COVER_WORDS = 120;
+
+// Removes the sentences that hold the numbers the verifier rejected. Returns null when the
+// draft failed for any other reason, or when too little of the letter would be left.
+export function repairCoverLetterDraft(draft, verification) {
+  const text = String(draft?.text || "");
+  const blockers = verification?.blockers || [];
+  if (!text || !blockers.length || !blockers.every((b) => REPAIRABLE_COVER_CODES.has(b.code))) return null;
+  const raws = blockers.map((b) => /"([^"]+)"/.exec(b.message || "")?.[1]).filter(Boolean);
+  if (raws.length !== blockers.length) return null;
+  const paragraphs = text.split(/\n{2,}/).map((para) => {
+    const sentences = para.match(/[^.!?]+(?:[.!?]+["')\]]*|$)\s*/g) || [para];
+    const kept = sentences.filter((sentence) => !raws.some((raw) => sentence.includes(raw)));
+    return kept.join("").trim();
+  });
+  const out = paragraphs.filter(Boolean).join("\n\n");
+  if (out === text.trim() || out.split(/\s+/).filter(Boolean).length < MIN_REPAIRED_COVER_WORDS) return null;
+  return { ...draft, text: out };
+}
+
 export async function generateVerifiedCoverLetter({
   jobMeta = {},
   evidenceBank = null,
@@ -1386,6 +1418,7 @@ CANDIDATE_EVIDENCE: ${JSON.stringify(confirmedEvidence.slice(0, 18).map((e) => (
   }
 
   let lastVer = null;
+  let lastDraft = null;
   let missingApiKey = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -1403,6 +1436,7 @@ CANDIDATE_EVIDENCE: ${JSON.stringify(confirmedEvidence.slice(0, 18).map((e) => (
       const parsed = parseJsonSafe(res.text);
       const ver = verifyCoverLetter(parsed, bank);
       lastVer = ver;
+      lastDraft = parsed;
       if (ver.passed) {
         const prof = { personal: { ...(bank.identity || {}) } };
         const pdfOut = await renderPdf(parsed.text, { company: jobMeta.company, role: jobMeta.title }, prof, settings);
@@ -1425,30 +1459,46 @@ CANDIDATE_EVIDENCE: ${JSON.stringify(confirmedEvidence.slice(0, 18).map((e) => (
     }
   }
 
-  if (missingApiKey) {
+  // The model often copies numbers about the employer from the posting ("2,000 customers").
+  // Dropping only the sentences that carry an unverified number, then checking again, keeps
+  // the letter truthful without holding the whole application.
+  const repaired = repairCoverLetterDraft(lastDraft, lastVer);
+  if (repaired) {
+    const ver = verifyCoverLetter(repaired, bank);
+    if (ver.passed) {
+      const prof = { personal: { ...(bank.identity || {}) } };
+      const pdfOut = await renderPdf(repaired.text, { company: jobMeta.company, role: jobMeta.title }, prof, settings);
+      return {
+        ok: true,
+        coverLetter: repaired.text,
+        evidenceIds: repaired.evidenceIds || [],
+        modelUsed: "verified-repaired-draft",
+        verification: ver,
+        pdfBase64: pdfOut.pdfBase64,
+        pdfEngine: pdfOut.engine
+      };
+    }
+  }
+
+  // No key, Gemini errors or drafts that still fail: build the letter from confirmed evidence only.
+  {
     const preferredIds = ["ev_gl_a4", "ev_gl_b1", "ev_gl_c2"];
     const byId = new Map(confirmedEvidence.map((e) => [e.id, e]));
     let picked = preferredIds.map((id) => byId.get(id)).filter(Boolean);
     if (picked.length < 2) {
-      picked = confirmedEvidence
-        .filter((e) => !/\b(900\+|10\s+cloud\s+services)\b/i.test(e.text || ""))
-        .slice(0, 3);
+      picked = confirmedEvidence.filter((e) => !/\b(900\+|10\s+cloud\s+services)\b/i.test(e.text || ""));
     }
+    // Keep only evidence lines that pass the cover letter checks on their own.
+    const passesAlone = (e) =>
+      verifyCoverLetter({ text: `Dear Hiring Team,\n\n${cleanEvidenceLine(e.text)}.\n\nSincerely`, evidenceIds: [e.id] }, bank).passed;
+    picked = picked.filter(passesAlone).slice(0, 3);
     if (picked.length > 0) {
       const roleDesc = /\b(senior|sr\.?|staff|principal|lead|director|manager|head|chief|architect)\b/i.test(
         String(jobMeta.title || "")
       )
         ? "engineering"
         : String(jobMeta.title || "AI Engineering").trim();
-      const cleanEvidenceSentence = (raw) =>
-        String(raw || "")
-          .replace(/^[^-]+\([^)]*\)\s*-\s*/, "")
-          .replace(/\s*-\s*LI's\s+["']?900\+[^.]*\.?/gi, "")
-          .replace(/\s*-\s*Also\b.*$/i, "")
-          .replace(/\s*\(an approximate figure[^)]*\)/gi, "")
-          .replace(/\.\s*-?\s*$/, "")
-          .trim();
-      const bodySentences = picked.map((e) => cleanEvidenceSentence(e.text)).filter(Boolean).join(". ");
+      const bodySentences = picked.map((e) => cleanEvidenceLine(e.text)).filter(Boolean).join(". ");
       const fallbackDraft = {
         text: `Dear Hiring Team,\n\nI am writing to apply for the ${roleDesc} role at ${jobMeta.company || "your company"}. My verified experience is ${verifiedExperience(bank).text}, and the work below is drawn directly from it.\n\nIn particular, ${bodySentences}.\n\nSincerely,\n${bank?.identity?.fullName || "Candidate"}`,
         evidenceIds: picked.map((e) => e.id)
