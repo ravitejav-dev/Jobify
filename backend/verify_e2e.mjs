@@ -608,6 +608,32 @@ async function main() {
     ) {
       throw new Error(`Background worker window gate failed: ${JSON.stringify(workerAudit)}`);
     }
+    // When a held job is later submitted (Answer in the Hub, or Submit in the Live tab), its tab in the
+    // worker window closes by itself. A tab in the user's own window, or one showing another page, stays.
+    const closeAudit = await swCdp.eval(`
+      (async () => {
+        const worker = (await chrome.storage.session.get("jobify_worker_window_id")).jobify_worker_window_id;
+        const url = "http://127.0.0.1:18765/sandbox/lever?close_test=1";
+        const jobTab = await chrome.tabs.create({ windowId: worker, url, active: false });
+        const movedTab = await chrome.tabs.create({ windowId: worker, url: url + "&moved=1", active: false });
+        const userTab = await chrome.tabs.create({ url, active: false });
+        await new Promise((r) => setTimeout(r, 1500));
+        const rows = [["close-job", jobTab.id], ["close-moved", movedTab.id], ["close-user", userTab.id]];
+        const base = (await chrome.storage.local.get("jobify_applications")).jobify_applications || [];
+        const held = rows.map(([id, tabId]) => ({ id, company: id, role: "Engineer", url, currentTabUrl: url, status: "Needs You", pipelineStage: "needs_you", workerTabId: tabId }));
+        await chrome.storage.local.set({ jobify_applications: [...base, ...held] });
+        await chrome.storage.local.set({ jobify_applications: [...base, ...held.map((a) => ({ ...a, status: "Applied", pipelineStage: "submitted", workerTabId: null }))] });
+        await new Promise((r) => setTimeout(r, 6500));
+        const open = async (id) => Boolean(await chrome.tabs.get(id).catch(() => null));
+        const out = { jobTabClosed: !(await open(jobTab.id)), movedTabKept: await open(movedTab.id), userTabKept: await open(userTab.id) };
+        for (const t of [movedTab, userTab]) await chrome.tabs.remove(t.id).catch(() => {});
+        await chrome.storage.local.set({ jobify_applications: base });
+        return out;
+      })()
+    `, 25000);
+    if (!closeAudit?.jobTabClosed || !closeAudit.movedTabKept || !closeAudit.userTabKept) {
+      throw new Error(`Submitted-tab auto-close gate failed: ${JSON.stringify(closeAudit)}`);
+    }
     await swCdp.eval(`
       (async () => {
         await chrome.storage.local.set({
@@ -626,7 +652,7 @@ async function main() {
       })()
     `);
     gateDashCdp.close();
-    console.log("1b. ✅ Default Safety (Dry-Run ON, Unconfirmed WorkAuth Hold), Evidence Isolation, Fail+Continue Queue & Minimized Worker Window Gates Verified!");
+    console.log("1b. ✅ Default Safety (Dry-Run ON, Unconfirmed WorkAuth Hold), Evidence Isolation, Fail+Continue Queue, Minimized Worker Window & Submitted-Tab Auto-Close Gates Verified!");
     });
 
     // 1. Real Live Production Greenhouse Remix Application (Anthropic)
