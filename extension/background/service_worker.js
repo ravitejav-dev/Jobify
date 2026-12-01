@@ -1485,6 +1485,27 @@ async function executeMultiFrameAutofill(tabId, opts = {}) {
   return { ok: true, ...pass };
 }
 
+// Runs one adapter method inside a page frame (passed to chrome.scripting.executeScript).
+async function runAdapterInPage(fnName, fnArgs) {
+  const fn = window.__JOBIFY_ADAPTERS__?.[fnName];
+  if (typeof fn !== "function") return null;
+  return await fn(...(fnArgs || []));
+}
+
+// Short stable id for a saved answer, so answering the same question again updates it.
+function labelHash(text) {
+  let h = 2166136261;
+  for (const ch of String(text)) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
+  return h.toString(36);
+}
+
+// The tab still showing this application's form, if the user hasn't closed it.
+async function liveApplicationTab(app) {
+  const tab = app?.workerTabId ? await chrome.tabs.get(Number(app.workerTabId)).catch(() => null) : null;
+  if (!tab?.id || !/^https?:/i.test(tab.url || "")) return null;
+  return tab;
+}
+
 async function executeAdapterAcrossTab(tabId, method, args = [], opts = {}) {
   const timeoutMs = Number(opts.timeoutMs || 10000);
   const runnerFn = async (fnName, fnArgs) => {
@@ -3180,7 +3201,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           executeAdapterAcrossTab(tabId, "armHumanAssistAutoSubmitWatcher", [
             { applicationId, focusNow, autoSubmitOnResolve: allowFinalSubmit }
           ]).catch(() => null);
-        await armQuestions(options.applicationId || "", !silentBackground);
+        const armedExec = await armQuestions(options.applicationId || "", !silentBackground);
+        const armedFields = (armedExec || []).flatMap((e) => (e?.result?.fields || []).map((f) => ({ ...f, frameId: e.frameId })));
         const reviewApp = await syncInFlightApplication(
           {
             status: "Needs You",
@@ -3193,12 +3215,14 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             holdReason: "unanswered_questions",
             isTruthFailure: false,
             autoSubmitArmed: allowFinalSubmit,
-            errorFields: unresolvedQuestions.map((q) => ({
-              label: q,
-              errorMessage: "Jobify won't guess this answer",
-              kind: "yesno",
-              id: ""
-            })),
+            errorFields: armedFields.length
+              ? armedFields
+              : unresolvedQuestions.map((q) => ({
+                  label: q,
+                  errorMessage: "Jobify won't guess this answer",
+                  kind: "yesno",
+                  id: ""
+                })),
             validationErrors: []
           },
           { running: false, completed: false, stage: "needs_review", stepLabel: `${stepLabel}`, detail }
@@ -3492,7 +3516,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         ]);
         const assistResults = (assistExec || []).map((e) => e?.result).filter((r) => r?.armed && r?.count > 0);
         const primaryAssist = assistResults[0] || null;
-        const allErrorFields = assistResults.flatMap((r) => r.fields || []);
+        const allErrorFields = (assistExec || [])
+          .filter((e) => e?.result?.armed && e.result.count > 0)
+          .flatMap((e) => (e.result.fields || []).map((f) => ({ ...f, frameId: e.frameId })));
         const fieldCount = allErrorFields.length || 1;
         const primaryFieldName = primaryAssist?.primaryLabel || "";
         const blockerMsg =
@@ -4841,6 +4867,84 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
         await runLedger.clearSubmitIntent(String(payload.jobKey || ""));
         return { ok: true };
+      }
+
+      case "GET_NEEDS_YOU_FIELDS": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const app = (state.applications || []).find((a) => a.id === payload.applicationId);
+        if (!app) return { ok: false, error: "Application not found." };
+        const tab = await liveApplicationTab(app);
+        const stored = { ok: true, live: false, fields: app.errorFields || [], consentItems: app.consentItems || [] };
+        if (!tab) return stored;
+        await ensureTabScripts(tab.id).catch((err) => noteIgnoredError("worker:needsYouFields", err));
+        const frames = await withTimeout(
+          chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: runAdapterInPage, args: ["describeAssistTargets", []] }),
+          6000,
+          null
+        );
+        const fields = (frames || []).flatMap((f) => (f?.result?.fields || []).map((field) => ({ ...field, frameId: f.frameId })));
+        if (!frames) return stored;
+        return { ok: true, live: true, tabId: tab.id, fields, consentItems: app.consentItems || [] };
+      }
+
+      case "ANSWER_NEEDS_YOU": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Answers can only be sent from Jobify." };
+        const app = (state.applications || []).find((a) => a.id === payload.applicationId);
+        if (!app) return { ok: false, error: "Application not found." };
+        const answers = (Array.isArray(payload.answers) ? payload.answers : [])
+          .map((a) => ({
+            key: String(a?.key || "").slice(0, 40),
+            frameId: Number.isInteger(a?.frameId) ? a.frameId : 0,
+            label: String(a?.label || "").replace(/\s+/g, " ").replace(/\s*\*+\s*$/, "").trim().slice(0, 300),
+            values: (Array.isArray(a?.values) ? a.values : []).map((v) => String(v).slice(0, 300)).slice(0, 40),
+            text: String(a?.text ?? "").slice(0, 4000)
+          }))
+          .filter((a) => a.key && (a.values.length || a.text.trim()));
+        if (!answers.length) return { ok: false, error: "Answer at least one question." };
+
+        // Single answers are saved so the same question is filled next time without asking.
+        if (payload.remember !== false) {
+          for (const a of answers) {
+            const answer = a.text.trim() || (a.values.length === 1 ? a.values[0] : "");
+            if (!a.label || !answer || a.label.length < 8) continue;
+            await upsertSavedAnswer({
+              id: `ua_${labelHash(a.label.toLowerCase())}`,
+              questionPattern: a.label.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+              questionLabel: a.label,
+              answer,
+              tags: ["needs-you"],
+              userConfirmed: true
+            }).catch((err) => noteIgnoredError("worker:answerNeedsYou", err));
+          }
+        }
+
+        const tab = await liveApplicationTab(app);
+        if (!tab) return { ok: true, applied: 0, live: false, rerun: Boolean(app.url) };
+
+        await ensureTabScripts(tab.id).catch((err) => noteIgnoredError("worker:answerNeedsYou", err));
+        const byFrame = new Map();
+        for (const a of answers) byFrame.set(a.frameId, [...(byFrame.get(a.frameId) || []), a]);
+        const results = [];
+        for (const [frameId, list] of byFrame) {
+          const out = await withTimeout(
+            chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frameId] }, func: runAdapterInPage, args: ["applyAssistAnswers", [list]] }),
+            15000,
+            null
+          );
+          results.push(...(out?.[0]?.result?.results || list.map((a) => ({ key: a.key, ok: false }))));
+        }
+        const failed = results.filter((r) => !r.ok).map((r) => answers.find((a) => a.key === r.key)?.label || r.key);
+        if (failed.length) return { ok: false, live: true, applied: results.length - failed.length, failed, error: `Couldn't fill: ${failed.join(", ")}. Open the live tab to finish it.` };
+
+        // Submit the way the on-page "Submit now" button does, unless the user keeps runs in dry run.
+        const canSubmit = state.settings?.tailoringDryRun === false && state.settings?.autoSubmitEnabled !== false;
+        if (!canSubmit) return { ok: true, live: true, applied: results.length, submitting: false };
+        const submitFrame = [...byFrame.keys()][0] ?? 0;
+        chrome.scripting
+          .executeScript({ target: { tabId: tab.id, frameIds: [submitFrame] }, func: runAdapterInPage, args: ["submitAssistNow", [app.id]] })
+          .catch((err) => noteIgnoredError("worker:answerNeedsYouSubmit", err));
+        await upsertApplication({ id: app.id, stepLabel: "Answers filled · submitting", detail: "Your answers were filled in. Jobify is checking the page and submitting." });
+        return { ok: true, live: true, applied: results.length, submitting: true };
       }
 
       case "CONFIRM_CONSENT": {

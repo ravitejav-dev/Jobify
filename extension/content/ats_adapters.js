@@ -7847,6 +7847,21 @@
         continue;
       }
 
+      if (el.type === "checkbox") {
+        // "Select all that apply" questions are one question with several boxes, not one per box.
+        const group = checkboxGroupOf(el);
+        if (group) {
+          if (group.members.some((m) => seenEls.has(m))) continue;
+          const anyChecked = group.members.some((m) => m.checked);
+          const groupFlagged = flagged || group.members.some((m) => m.getAttribute("aria-invalid") === "true");
+          if (groupFlagged || ((req || group.required) && !anyChecked)) {
+            addTarget(el, group.wrap, group.question || ctx.primaryLabel || "Choose at least one option", effectiveErr || "Please choose at least one option", groupFlagged ? 0 : 1, "checkbox_group");
+          }
+          group.members.forEach((m) => seenEls.add(m));
+          continue;
+        }
+      }
+
       if (el.type === "checkbox" || el.getAttribute("role") === "checkbox") {
         const checked = el.type === "checkbox" ? el.checked : el.getAttribute("aria-checked") === "true";
         if (flagged || (req && !checked)) {
@@ -7886,6 +7901,219 @@
 
     targets.sort((a, b) => a.priority - b.priority);
     return targets;
+  }
+
+  // ---- Answering held fields from the Hub ----
+  // The Hub shows each field Jobify could not fill, with the options the page really offers,
+  // and sends back the user's choice. Nothing here picks an answer by itself.
+
+  const ASSIST_KEY_ATTR = "data-jobify-assist-key";
+  const assistFramePrefix = `f${Math.random().toString(36).slice(2, 7)}`;
+  let assistKeySeq = 0;
+
+  const cleanOptionText = (text) => String(text || "").replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").trim();
+
+  // The visible text of one choice (radio, checkbox, option button), without its value attribute.
+  function choiceText(el) {
+    if (!el) return "";
+    if (el.id) {
+      const explicit = (el.getRootNode?.() || document).querySelector?.(`label[for="${CSS.escape(el.id)}"]`);
+      const t = cleanOptionText(explicit?.innerText || explicit?.textContent);
+      if (t) return t;
+    }
+    const parent = el.closest?.("label");
+    const pt = cleanOptionText(parent?.innerText || parent?.textContent);
+    if (pt) return pt;
+    const aria = cleanOptionText(el.getAttribute?.("aria-label"));
+    if (aria) return aria;
+    const own = cleanOptionText(el.innerText || el.textContent);
+    if (own) return own;
+    return cleanOptionText(el.value && !/^(on|true|1)$/i.test(el.value) ? el.value : "");
+  }
+
+  // Two or more checkboxes that answer one question. Null for a lone checkbox and for consent boxes.
+  function checkboxGroupOf(el) {
+    if (!el || el.type !== "checkbox") return null;
+    const scope = el.getRootNode?.() || document;
+    const wrap =
+      el.closest?.("fieldset, [role='group'], .application-question, .ashby-application-form-field-entry, [class*='fieldEntry'], [data-automation-id*='formField'], .field, .form-group") ||
+      el.parentElement?.parentElement ||
+      null;
+    let members = el.name ? Array.from(scope.querySelectorAll(`input[type='checkbox'][name="${CSS.escape(el.name)}"]`)) : [];
+    if (members.length < 2 && wrap) members = Array.from(wrap.querySelectorAll("input[type='checkbox']"));
+    members = members.filter((m) => !m.disabled && m.type === "checkbox");
+    if (members.length < 2 || members.length > 40) return null;
+    if (members.some((m) => isConsentText(choiceText(m)))) return null;
+    const legend = cleanOptionText(wrap?.querySelector?.("legend")?.innerText);
+    const optionTexts = new Set(members.map(choiceText));
+    let question = legend;
+    if (!question && wrap) {
+      const heads = Array.from(wrap.querySelectorAll("label, legend, h2, h3, h4, p, span, div")).filter(
+        (n) => !n.querySelector("input") && !n.closest("label input") && cleanOptionText(n.innerText).length > 3
+      );
+      question = heads.map((n) => cleanOptionText(n.innerText)).find((t) => !optionTexts.has(t) && t.length < 300) || "";
+    }
+    const required =
+      members.some((m) => m.required || m.getAttribute("aria-required") === "true") ||
+      wrap?.getAttribute?.("aria-required") === "true" ||
+      /\*\s*$|\(required\)/i.test(String(wrap?.querySelector?.("legend, label")?.innerText || "").trim());
+    return { members, wrap: wrap || el, question, required };
+  }
+
+  function radioGroupOf(el) {
+    const scope = el.getRootNode?.() || document;
+    if (el.name) return Array.from(scope.querySelectorAll(`input[type='radio'][name="${CSS.escape(el.name)}"]`));
+    const wrap = el.closest?.(YESNO_QUESTION_WRAPPER_SELECTOR) || el.parentElement;
+    return Array.from(wrap?.querySelectorAll?.("input[type='radio']") || [el]);
+  }
+
+  // Custom option controls (ARIA radios, Yes/No pill buttons) inside one question.
+  function customChoicesIn(container) {
+    return Array.from(
+      container?.querySelectorAll?.("[role='radio'], [role='option'], button:not([type='submit']), [role='button']") || []
+    ).filter((o) => !o.closest("#jobify-copilot-host, #jobify-assist-callout") && choiceText(o));
+  }
+
+  // { key, options, multi, input } for one held field. input: "choice" | "text" | "file" | "consent".
+  function describeAssistTarget(t) {
+    const el = t.el;
+    if (!el) return { options: [], multi: false, input: "text" };
+    let key = el.getAttribute(ASSIST_KEY_ATTR);
+    if (!key) {
+      key = `${assistFramePrefix}_${++assistKeySeq}`;
+      el.setAttribute(ASSIST_KEY_ATTR, key);
+    }
+    const out = (options, multi = false, input = "choice") => ({
+      key,
+      options: [...new Set(options.map(cleanOptionText).filter(Boolean))].slice(0, 60),
+      multi,
+      input,
+      required: t.priority === 0 || isFieldRequired(el, getFieldContext(el))
+    });
+    if (el.type === "file") return out([], false, "file");
+    if (t.kind === "checkbox_group") return out((checkboxGroupOf(el)?.members || []).map(choiceText), true);
+    if (el.tagName === "INPUT" && el.type === "radio") return out(radioGroupOf(el).map(choiceText));
+    if (el.tagName === "INPUT" && el.type === "checkbox") {
+      if (isConsentText(choiceText(el)) || isConsentText(t.label)) return out([], false, "consent");
+      return out(["Yes"], false, "choice");
+    }
+    if (el.tagName === "SELECT") {
+      const opts = Array.from(el.options).filter(
+        (o, i) => o.value !== "" && !(i === 0 && /^(select|choose|please|--|none selected)/i.test(o.text.trim()))
+      );
+      return out(opts.map((o) => o.text), el.multiple);
+    }
+    if (el.getAttribute("role") === "radiogroup") return out(customChoicesIn(el).map(choiceText));
+    if (el.getAttribute("role") === "combobox" || isComboboxInput(el)) {
+      const listId = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
+      const list = listId ? (el.getRootNode?.() || document).getElementById?.(listId) : null;
+      const opts = Array.from(list?.querySelectorAll?.("[role='option']") || []).map(choiceText);
+      return opts.length ? out(opts) : out([], false, "text");
+    }
+    if (t.kind === "yesno") {
+      const wrap = el.closest?.(YESNO_QUESTION_WRAPPER_SELECTOR) || el;
+      const opts = customChoicesIn(wrap).map(choiceText);
+      return opts.length ? out(opts) : out(["Yes", "No"]);
+    }
+    return out([], false, "text");
+  }
+
+  // Every field the page still needs, with options, for the Hub's answer panel.
+  function describeAssistTargets() {
+    const fields = collectActionableBrokenTargets(document).map((t) => ({
+      label: t.label,
+      errorMessage: t.errorMessage,
+      kind: t.kind,
+      ...describeAssistTarget(t)
+    }));
+    return { url: location.href, fields };
+  }
+
+  const sameChoice = (a, b) => {
+    const x = cleanOptionText(a).toLowerCase();
+    const y = cleanOptionText(b).toLowerCase();
+    return Boolean(x && y) && (x === y || x.startsWith(`${y} `) || y.startsWith(`${x} `));
+  };
+
+  async function applyOneAssistAnswer(el, answer) {
+    const values = (Array.isArray(answer.values) ? answer.values : []).map(String).filter(Boolean);
+    const text = String(answer.text || values[0] || "").trim();
+    if (el.type === "file") return false;
+    if (el.type === "checkbox") {
+      const group = checkboxGroupOf(el);
+      if (group) {
+        if (!values.length) return false;
+        for (const m of group.members) {
+          const want = values.some((v) => sameChoice(choiceText(m), v));
+          if (m.checked !== want) dispatchRealClick(m);
+        }
+        return group.members.some((m) => m.checked);
+      }
+      if (isConsentText(choiceText(el))) return false;
+      if (/^(yes|true|checked)$/i.test(text) && !el.checked) dispatchRealClick(el);
+      return el.checked === /^(yes|true|checked)$/i.test(text);
+    }
+    if (el.type === "radio") {
+      const pick = radioGroupOf(el).find((r) => sameChoice(choiceText(r), text));
+      if (!pick) return false;
+      if (!pick.checked) dispatchRealClick(pick);
+      return pick.checked;
+    }
+    if (el.tagName === "SELECT") {
+      const opt = Array.from(el.options).find((o) => sameChoice(o.text, text) || o.value === text);
+      if (!opt) return false;
+      setNativeValue(el, opt.value);
+      return el.value === opt.value;
+    }
+    if (el.getAttribute("role") === "radiogroup" || (!/^(INPUT|TEXTAREA)$/.test(el.tagName) && customChoicesIn(el).length)) {
+      const pick = customChoicesIn(el).find((o) => sameChoice(choiceText(o), text));
+      if (!pick) return false;
+      dispatchRealClick(pick);
+      return true;
+    }
+    if (el.getAttribute("role") === "combobox" || isComboboxInput(el)) {
+      if (!text) return false;
+      const res = await fillComboboxControl(el, [text], getFieldContext(el), null, false, null);
+      return Boolean(res?.filled ?? res) || hasComboboxSelection(el);
+    }
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
+      if (!text) return false;
+      return setNativeValue(el, text);
+    }
+    return false;
+  }
+
+  // answers: [{ key, values: [option text...], text }]. Only keys that live in this frame are used.
+  async function applyAssistAnswers(answers = []) {
+    const results = [];
+    for (const answer of Array.isArray(answers) ? answers : []) {
+      if (!answer?.key) continue;
+      const el = queryAllDeep(document, `[${ASSIST_KEY_ATTR}="${CSS.escape(String(answer.key))}"]`)[0];
+      if (!el) continue;
+      let ok = false;
+      try {
+        ok = await applyOneAssistAnswer(el, answer);
+      } catch (err) {
+        noteIgnoredError("adapters:applyAssistAnswers", err);
+      }
+      results.push({ key: answer.key, ok });
+    }
+    return { results };
+  }
+
+  // Same as the "Submit now" button in the on-page callout: the worker re-checks the page first.
+  async function submitAssistNow(applicationId = "") {
+    const watcher = window.__JOBIFY_HUMAN_ASSIST_WATCHER__;
+    if (typeof watcher?.submitNow === "function") {
+      await watcher.submitNow();
+      return { ok: true, via: "watcher" };
+    }
+    if (typeof chrome === "undefined" || !chrome.runtime?.id) return { ok: false };
+    const resp = await chrome.runtime.sendMessage({
+      type: "RESUME_AUTO_APPLY_AFTER_HUMAN_FIX",
+      payload: { applicationId, url: location.href, manualOverride: true }
+    });
+    return { ok: Boolean(resp?.ok), via: "message", submitted: Boolean(resp?.submitted) };
   }
 
   function renderHumanAssistCallout({ primaryTarget, remainingCount, resolved = false, statusText = "", onFocusClick = null, onSubmitNow = null }) {
@@ -8086,6 +8314,7 @@
       const el = t.el;
       if (!el || !el.isConnected) return true;
       if (t.kind === "yesno") return isYesNoQuestionAnswered(el);
+      if (t.kind === "checkbox_group") return (checkboxGroupOf(el)?.members || [el]).some((m) => m.checked);
       if (t.kind === "file" || el.type === "file") {
         return Boolean(el.files && el.files.length > 0);
       }
@@ -8259,7 +8488,8 @@
     window.__JOBIFY_HUMAN_ASSIST_WATCHER__ = {
       applicationId,
       initialSnapshot,
-      cleanup
+      cleanup,
+      submitNow: () => triggerAutoResume(true)
     };
 
     return {
@@ -8272,7 +8502,8 @@
         label: t.label,
         errorMessage: t.errorMessage,
         kind: t.kind,
-        id: t.el.id || t.el.name || ""
+        id: t.el.id || t.el.name || "",
+        ...describeAssistTarget(t)
       }))
     };
   }
@@ -8389,6 +8620,10 @@
     clearHumanAssistHighlights,
     locateAndHighlightActionableErrorFields,
     armHumanAssistAutoSubmitWatcher,
+    describeAssistTargets,
+    applyAssistAnswers,
+    submitAssistNow,
+    checkboxGroupOf,
     inspectAutonomousScreenState,
     ensureApplicationFormOpen,
     runFullAutofill,

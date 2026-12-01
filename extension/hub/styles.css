@@ -652,3 +652,19 @@ textarea.full { width: 100%; }
 .link-results { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; max-height: 300px; overflow: auto; }
 .link-results li { display: grid; gap: 2px; padding: 8px 10px; border-radius: 9px; background: var(--jf-surface-2); }
 .link-results .link-url { font-size: .84rem; overflow-wrap: anywhere; }
+
+/* Needs You answer panel */
+.answer-head { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; }
+.answer-head div { display: grid; gap: 2px; }
+.answer-head small { color: var(--jf-muted, inherit); }
+.answer-card { border: 1px solid var(--jf-warn-border, #f1d58a); background: var(--jf-warn-bg, #fffaf0); border-radius: 12px; padding: 16px 18px; }
+.answer-card h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 1.05rem; }
+.answer-q { border: 0; border-left: 3px solid var(--jf-warn-border, #f1d58a); margin: 14px 0 0; padding: 4px 0 4px 12px; display: grid; gap: 8px; }
+.answer-q legend { font-weight: 600; padding: 0; margin-bottom: 6px; line-height: 1.4; }
+.answer-opt { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.answer-opt { justify-content: flex-start; font-size: .95rem; }
+.answer-opt input[type=radio], .answer-opt input[type=checkbox] { appearance: auto; width: 16px; height: 16px; min-height: 0; flex: 0 0 16px; margin: 3px 0 0; padding: 0; border: 0; box-shadow: none; }
+.answer-opt span { text-align: left; }
+.answer-q select, .answer-q input:not([type]), .answer-q textarea { width: 100%; }
+.answer-remember { display: flex; gap: 8px; align-items: center; margin-top: 16px; font-size: .9rem; }
+.answer-error { color: var(--jf-danger, #b42318); }

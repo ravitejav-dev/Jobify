@@ -1024,7 +1024,10 @@ function applicationRow(app) {
   const canRetry = status !== "Submitted" && status !== "In Flight" && Boolean(app.url) && canUse("JOBIFY_WEB_AUTO_APPLY");
   const canOpenLive = (status === "In Flight" || status === "Needs You") && Boolean(app.workerTabId || app.url) && canUse("JOBIFY_WEB_OPEN_APP_TAB");
   const stageOptions = APP_STAGES.map((stage) => `<option value="${esc(stage)}" ${app.status === stage ? "selected" : ""}>${esc(stage)}</option>`).join("");
+  const answerCount = answerableFields(app.errorFields).length;
+  const canAnswer = status === "Needs You" && canUse("ANSWER_NEEDS_YOU") && (answerCount > 0 || app.workerTabId);
   const actions = [
+    canAnswer ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "Answer"}</button>` : "",
     ...(app.consentItems || []).slice(0, 1).map((item) => (IN_EXTENSION ? `<button class="btn small" data-consent="${esc(item.key)}" title="${esc(item.label)}">I consent</button>` : "")),
     canOpenLive ? `<button class="btn small" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}" title="Focus the live application tab">${icon("external", 13)}Live tab</button>` : "",
     canRetry ? `<button class="btn small ${autoNow ? "dark" : ""}" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 13)}${autoNow ? "Auto-apply" : "Re-run"}</button>` : "",
@@ -1539,6 +1542,116 @@ async function launchApplication(app) {
   return autoSubmit;
 }
 
+// Fields the user can answer from the Hub (files and consent are handled on the page).
+function answerableFields(fields = []) {
+  return (Array.isArray(fields) ? fields : []).filter((f) => f && f.input !== "file" && f.input !== "consent" && f.kind !== "file");
+}
+
+function answerFieldHtml(field, i) {
+  const name = `q${i}`;
+  const options = Array.isArray(field.options) ? field.options : [];
+  const required = field.required !== false;
+  const head = `<legend>${esc(String(field.label || "Question").replace(/\s*\*+\s*$/, ""))}${required ? ` ${badge("Required", "warn")}` : ""}</legend>${field.errorMessage && !/won't guess|needs your input|required field|^please (select|choose|answer|fill|attach)|this field is required/i.test(field.errorMessage) ? `<small class="caption">${esc(field.errorMessage)}</small>` : ""}`;
+  let control;
+  if (field.input === "file" || field.kind === "file") control = `<p class="caption">Attach this file in the live tab.</p>`;
+  else if (field.input === "consent") control = `<p class="caption">This is a consent item. Use “I consent” for it, or tick it yourself in the live tab.</p>`;
+  else if (options.length && field.multi) control = options.map((o, j) => `<label class="answer-opt"><input type="checkbox" name="${name}" value="${esc(o)}" id="${name}_${j}"><span>${esc(o)}</span></label>`).join("");
+  else if (options.length && options.length <= 8) control = options.map((o, j) => `<label class="answer-opt"><input type="radio" name="${name}" value="${esc(o)}" id="${name}_${j}" ${required ? "required" : ""}><span>${esc(o)}</span></label>`).join("");
+  else if (options.length) control = `<select name="${name}" ${required ? "required" : ""}><option value="">Choose…</option>${options.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join("")}</select>`;
+  else if (field.kind === "textarea") control = `<textarea name="${name}" rows="4" ${required ? "required" : ""}></textarea>`;
+  else control = `<input name="${name}" ${required ? "required" : ""} autocomplete="off">`;
+  const answerable = field.input !== "file" && field.input !== "consent" && field.kind !== "file";
+  return `<fieldset class="answer-q" ${answerable ? `data-answer-index="${i}" data-multi="${field.multi ? "1" : ""}"` : ""}>${head}${control}</fieldset>`;
+}
+
+async function openAnswerModal(appId) {
+  const app = apps().find((item) => item.id === appId);
+  if (!app) return;
+  openModal(`<h2>Loading questions…</h2><p class="caption">Reading the live application form for ${esc(app.company || "this job")}.</p>`);
+  const res = await extensionRequest("GET_NEEDS_YOU_FIELDS", { applicationId: appId }, 9000).catch((err) => ({ ok: false, error: err.message }));
+  if (!res?.ok) {
+    openModal(`<h2>Couldn't read this form</h2><p class="caption">${esc(res?.error || "The extension did not respond.")}</p><div class="modal-actions"><button class="btn" type="button" data-close-modal>Close</button></div>`);
+    return;
+  }
+  const fields = (res.fields || []).slice(0, 25);
+  const answerable = answerableFields(fields);
+  const autoNow = canAutoSubmitNow();
+  state.answerDraft = { appId, fields, live: Boolean(res.live) };
+  const consent = (res.consentItems || app.consentItems || []).map((item) => `<div class="kv"><span>${esc(item.label)}</span><button class="btn small" type="button" data-consent="${esc(item.key)}">I consent</button></div>`).join("");
+  const submitLabel = !res.live ? "Save & run again" : autoNow ? "Answer & submit" : "Fill answers";
+  const note = !res.live
+    ? "The application tab was closed. Your answers are saved, and Jobify runs this job again and fills them in."
+    : autoNow
+    ? "Everything else is already filled. Jobify fills your answers in the live tab, checks the page again and submits."
+    : "Dry run is on, so Jobify fills your answers in the live tab and leaves it for you to submit.";
+  if (!fields.length && !consent) {
+    openModal(`<h2>Nothing left to answer here</h2><p class="caption">${esc(app.detail || "This job is waiting on something Jobify can't answer from the Hub.")}</p><div class="modal-actions"><button class="btn" type="button" data-close-modal>Close</button>${app.workerTabId || app.url ? `<button class="btn primary" type="button" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}">${icon("external", 14)}Open live tab</button>` : ""}</div>`);
+    return;
+  }
+  openModal(`<div class="answer-head">${avatar(app.company, "sm")}<div><strong>${esc(app.role || "Application")}</strong><small>${esc(app.company || "")}</small></div></div>
+    <div class="answer-card"><h2>${icon("alert", 16)}${answerable.length} detail${answerable.length === 1 ? "" : "s"} needed</h2><p class="caption">${esc(note)}</p>
+    <form data-answer-needs-you novalidate>${fields.map(answerFieldHtml).join("")}
+      ${consent ? `<div class="answer-q"><legend>Consent</legend>${consent}</div>` : ""}
+      <label class="answer-remember"><input type="checkbox" name="remember" checked><span>Remember these answers for future applications</span></label>
+      <p class="caption answer-error" role="alert" hidden></p>
+      <div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button>${res.live ? `<button class="btn" type="button" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}">${icon("external", 14)}Live tab</button>` : ""}<button class="btn primary" type="submit" ${answerable.length ? "" : "disabled"}>${icon("play", 14)}${esc(submitLabel)}</button></div>
+    </form></div>`);
+}
+
+// Collects the panel's answers; returns { answers, missing }.
+function readAnswerForm(form) {
+  const fields = state.answerDraft?.fields || [];
+  const answers = [];
+  const missing = [];
+  for (const set of form.querySelectorAll("fieldset[data-answer-index]")) {
+    const field = fields[Number(set.dataset.answerIndex)];
+    if (!field) continue;
+    const values = [...set.querySelectorAll("input[type=checkbox]:checked, input[type=radio]:checked")].map((i) => i.value);
+    const typed = set.querySelector("select, textarea, input:not([type])")?.value?.trim() || "";
+    const options = Array.isArray(field.options) ? field.options : [];
+    const chosen = values.length ? values : typed && options.length ? [typed] : [];
+    const text = options.length ? "" : typed;
+    if (!chosen.length && !text) {
+      if (field.required !== false) missing.push(field.label);
+      continue;
+    }
+    answers.push({ key: field.key, frameId: field.frameId ?? 0, label: field.label, values: chosen, text });
+  }
+  return { answers, missing };
+}
+
+async function submitAnswerForm(form) {
+  const draft = state.answerDraft;
+  if (!draft) return;
+  const errorEl = form.querySelector(".answer-error");
+  const { answers, missing } = readAnswerForm(form);
+  if (missing.length) {
+    errorEl.hidden = false;
+    errorEl.textContent = `Still needed: ${missing.join(", ")}`;
+    return;
+  }
+  const button = form.querySelector("button[type=submit]");
+  if (button) button.disabled = true;
+  try {
+    const res = await extensionRequest("ANSWER_NEEDS_YOU", { applicationId: draft.appId, answers, remember: form.remember?.checked !== false }, 20000);
+    if (!res?.ok) throw new Error(res?.error || "Your answers could not be filled in.");
+    $("#modal").close();
+    if (!res.live) {
+      if (res.rerun) await retryApplication(draft.appId);
+      else toast("Answers saved.");
+    } else {
+      toast(res.submitting ? "Answers filled. Submitting now…" : "Answers filled in the live tab. Review and submit it there.");
+    }
+    state.answerDraft = null;
+    await syncExtension();
+  } catch (err) {
+    errorEl.hidden = false;
+    errorEl.textContent = err.message;
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
 async function retryApplication(appId) {
   const app = apps().find((item) => item.id === appId);
   const autoSubmit = await launchApplication(app);
@@ -1680,6 +1793,7 @@ document.addEventListener("click", async (event) => {
       if (!res?.ok) toast(res?.error || "Could not focus the live application tab.");
     }
     if (d.retryApp) await retryApplication(d.retryApp);
+    if (d.answerApp) await openAnswerModal(d.answerApp);
     if (d.forgetPortal) {
       const res = await extensionRequest("FORGET_PORTAL_ACCOUNT", { host: d.forgetPortal });
       if (!res?.ok) throw new Error(res?.error || "Could not forget this site.");
@@ -1906,7 +2020,9 @@ document.addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.target;
   try {
-    if (form.matches("[data-url-prepare], [data-add-link]")) {
+    if (form.matches("[data-answer-needs-you]")) {
+      await submitAnswerForm(form);
+    } else if (form.matches("[data-url-prepare], [data-add-link]")) {
       const rawText = ($("#modal-job-url", form) || $("#own-link", form))?.value?.trim();
       if (!rawText) return;
       if (!parseJobLinks(rawText).links.length) throw new Error(`That isn't a job link: ${rawText.slice(0, 80)}`);

@@ -69,13 +69,68 @@ async function openTab(url) {
 }
 const closeTab = async (c) => { c.close(); await fetch(`http://127.0.0.1:${CDP_PORT}/json/close/${c.targetId}`).catch(() => null); };
 
+// A local form with two questions Jobify holds for the user: a "select all that apply" group
+// and a Yes/No radio. Submitting it only records the values on the page.
+const NEEDS_YOU_FORM = `<!doctype html><title>Engineer - Sandbox Co</title><h1>Apply: Engineer</h1>
+<form id="f" onsubmit="event.preventDefault(); if (!document.querySelector('[name=office]:checked') || !document.querySelector('[name=reloc]:checked')) return; document.body.dataset.submitted = JSON.stringify({ office: [...document.querySelectorAll('[name=office]:checked')].map((c) => c.value), reloc: document.querySelector('[name=reloc]:checked').value }); this.outerHTML = '<h2>Thank you for applying! Your application has been submitted.</h2>';">
+<fieldset class="application-question"><legend>Which office are you applying to? (Select both if appropriate) *</legend>
+<label><input type="checkbox" name="office" value="sf"> San Francisco HQ</label><label><input type="checkbox" name="office" value="nyc"> New York City</label></fieldset>
+<fieldset class="application-question"><legend>Are you open to relocating for this role? *</legend>
+<label><input type="radio" name="reloc" value="yes" required> Yes</label><label><input type="radio" name="reloc" value="no" required> No</label></fieldset>
+<button type="submit">Submit application</button></form>`;
+
+// Holds the local form as Needs You, answers it from the Hub panel and reports what happened.
+async function answerFromHub(extId, ctl, { dryRun }) {
+  const form = await openTab(`http://127.0.0.1:${PAGE_PORT}/needs-you?dry=${dryRun ? 1 : 0}`);
+  await sleep(2500);
+  const out = await ctl.eval(`(async () => {
+    await chrome.storage.local.get("jobify_settings").then((r) => chrome.storage.local.set({ jobify_settings: { ...(r.jobify_settings || {}), tailoringDryRun: ${dryRun}, autoSubmitEnabled: true } }));
+    const tab = (await chrome.tabs.query({})).find((t) => (t.url || "").includes("/needs-you?dry=${dryRun ? 1 : 0}"));
+    const [armed] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => window.__JOBIFY_ADAPTERS__.armHumanAssistAutoSubmitWatcher({ applicationId: "ny1", autoSubmitOnResolve: true }) });
+    const now = new Date().toISOString();
+    await chrome.storage.local.set({ jobify_applications: [{ id: "ny1", company: "Sandbox Co", role: "Engineer", status: "Needs You", pipelineStage: "needs_you", holdReason: "unanswered_questions", url: tab.url, workerTabId: tab.id, autoSubmitArmed: ${!dryRun}, errorFields: armed.result.fields, createdAt: now, updatedAt: now }] });
+    return { fields: armed.result.fields.map((f) => [f.kind, f.options.length, f.multi]) };
+  })()`);
+  const hub = await openTab(`chrome-extension://${extId}/hub/index.html#/tracker`);
+  await sleep(2000);
+  const modal = await hub.eval(`(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    document.querySelector("[data-answer-app=ny1]")?.click();
+    for (let i = 0; i < 30 && !document.querySelector("form[data-answer-needs-you]"); i++) await wait(200);
+    const form = document.querySelector("form[data-answer-needs-you]");
+    if (!form) return { opened: false };
+    const questions = form.querySelectorAll("fieldset[data-answer-index]").length;
+    form.querySelectorAll("fieldset.answer-q input[type=checkbox]").forEach((b) => { b.checked = true; });
+    [...form.querySelectorAll("input[type=radio]")].find((r) => r.value === "No").checked = true;
+    form.querySelector("button[type=submit]").click();
+    for (let i = 0; i < 30 && document.querySelector("#modal").open; i++) await wait(200);
+    return { opened: true, questions, closed: !document.querySelector("#modal").open, error: form.querySelector(".answer-error")?.textContent || "" };
+  })()`, 30000);
+  let page = null;
+  for (let i = 0; i < 20; i++) {
+    await sleep(500);
+    page = await form.eval(`({ submitted: document.body.dataset.submitted || "", office: [...document.querySelectorAll("[name=office]:checked")].map((c) => c.value), reloc: document.querySelector("[name=reloc]:checked")?.value || "" })`).catch(() => page);
+    if (page?.submitted || (dryRun && i > 6)) break;
+  }
+  let app = "";
+  for (let i = 0; i < 16 && app !== "Applied"; i++) {
+    app = await ctl.eval(`chrome.storage.local.get("jobify_applications").then((r) => r.jobify_applications.find((a) => a.id === "ny1")?.status)`);
+    if (dryRun) break;
+    await sleep(500);
+  }
+  await closeTab(hub);
+  await closeTab(form);
+  return { ...out, modal, page, app, problems: hub.problems };
+}
+
 async function main() {
   if (!CHROME) throw new Error("Chrome not found. Set CHROME_PATH.");
   fs.rmSync(PROFILE, { recursive: true, force: true });
   fs.rmSync(EXT_COPY, { recursive: true, force: true });
   fs.cpSync(SOURCE_EXT, EXT_COPY, { recursive: true, filter: (s) => path.basename(s) !== "local_secrets.json" });
-  const plain = http.createServer((_, res) => {
+  const plain = http.createServer((req, res) => {
     res.setHeader("Content-Type", "text/html");
+    if (req.url.startsWith("/needs-you")) return res.end(NEEDS_YOU_FORM);
     res.end("<!doctype html><title>Plain page</title><h1>Not a job site</h1><p>Plain page.</p>");
   }).listen(PAGE_PORT, "127.0.0.1");
   const server = spawn("python3", [path.join(ROOT, "backend/server.py")], { stdio: "ignore", env: { ...process.env, JOBIFY_PORT: String(SERVER_PORT) } });
@@ -199,6 +254,14 @@ async function main() {
     if (!report.hubFilters.filtersApplied || report.hubFilters.activeChips < 2) report.problems.push(`Hub filters: could not apply the visa filter set ${JSON.stringify(report.hubFilters)}`);
     if (!report.hubFilters.cards && !report.hubFilters.dropButtons) report.problems.push("Hub filters: no jobs and no explanation for the common visa filter set");
     await closeTab(hub);
+    report.needsYou = { dryRun: await answerFromHub(extId, ctl, { dryRun: true }), submit: await answerFromHub(extId, ctl, { dryRun: false }) };
+    {
+      const { dryRun: d, submit: n } = report.needsYou;
+      const asked = (r) => r.modal?.opened && r.modal.closed && r.modal.questions === 2 && r.fields?.some(([kind, count, multi]) => kind === "checkbox_group" && count === 2 && multi);
+      if (!asked(d) || d.page?.submitted || d.page?.reloc !== "no" || d.page?.office?.length !== 2) report.problems.push(`Needs You answers (dry run): ${JSON.stringify(d)}`);
+      if (!asked(n) || n.page?.submitted !== JSON.stringify({ office: ["sf", "nyc"], reloc: "no" }) || n.app !== "Applied") report.problems.push(`Needs You answers (submit): ${JSON.stringify(n)}`);
+      if (d.problems?.length || n.problems?.length) report.problems.push(`Needs You panel: ${(d.problems || []).concat(n.problems || [])[0]}`);
+    }
     report.sources = await ctl.eval(`chrome.runtime.sendMessage({ type: "GET_JOB_FEED_HEALTH" }).then((r) => r.summary)`, 30000);
     if (report.sources.sources && report.sources.healthy / report.sources.sources < 0.8) report.problems.push(`job sources: ${JSON.stringify(report.sources.failed.slice(0, 3))}`);
     if (jobs.h1bTrue > 0 && !jobs.total) report.problems.push("job feed returned invalid sponsorship data");
