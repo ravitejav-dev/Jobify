@@ -1479,7 +1479,7 @@ function applicationRow(app) {
   const primary = canAnswer
     ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "Answer"}</button>`
     : status === "In Flight" && canOpenLive
-    ? `<button class="btn small" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}" title="Focus the live application tab">${icon("external", 13)}Live tab</button>`
+    ? `<button class="btn small" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}" title="Show this application in Jobify's background window">${icon("external", 13)}Live tab</button>`
     : canRetry && status !== "Saved"
     ? `<button class="btn small ${autoNow ? "dark" : ""}" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 13)}${autoNow ? "Auto-apply" : "Re-run"}</button>`
     : "";
@@ -1827,7 +1827,7 @@ async function launchPastedLinks(text) {
   for (const bad of invalid) skipped.push({ url: bad, reason: "Not a valid link." });
   await syncExtension();
   if (!skipped.length && !overLimit) {
-    toast(`${plural(queued.length, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}. Track progress in Tracker.`);
+    toast(`${plural(queued.length, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}. They run in Jobify's background window; track them in Tracker.`);
     return;
   }
   openModal(`<h2>${plural(queued.length, "job")} queued</h2><p class="caption">${queued.length ? `They run one at a time ${autoSubmit ? "and submit only when every check passes" : "in dry run"}. Track progress in Tracker. ` : ""}${skipped.length ? `${plural(skipped.length, "link")} not added:` : ""}${overLimit ? ` ${overLimit} more over the limit of ${MAX_PASTED_LINKS} were not added; paste them next.` : ""}</p>
@@ -2102,7 +2102,7 @@ async function prepareJobs(ids) {
     render({ preserveFocus: true });
     throw err;
   }
-  toast(`${plural(queued, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}. Track progress in Tracker.`);
+  toast(`${plural(queued, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}. They run in Jobify's background window; track them in Tracker.`);
   state.checked.clear();
   await syncExtension();
 }
@@ -2258,7 +2258,7 @@ async function submitAnswerForm(form) {
 async function retryApplication(appId) {
   const app = apps().find((item) => item.id === appId);
   const autoSubmit = await launchApplication(app);
-  toast(`${app.company || "Application"} queued ${autoSubmit ? "for auto-apply" : "in dry run"}`);
+  toast(`${app.company || "Application"} queued ${autoSubmit ? "for auto-apply" : "in dry run"}. It runs in the background.`);
   await syncExtension();
 }
 

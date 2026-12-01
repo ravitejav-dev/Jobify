@@ -136,11 +136,53 @@ async function syncConsentConfirmations(tabId) {
   await executeAdapterAcrossTab(tabId, "setConsentConfirmations", [await getConsentConfirmations()], { timeoutMs: 2500 });
 }
 
+// Applications run in one minimized "Jobify worker" window, not as tabs in the user's window.
+// The window is reused across jobs; Chrome closes it once its last job tab is removed.
+// A tab is brought forward only when the user asks (Live tab) or a job needs them.
+const WORKER_WINDOW_KEY = "jobify_worker_window_id";
+
+async function workerWindowId() {
+  const stored = (await chrome.storage.session.get(WORKER_WINDOW_KEY))?.[WORKER_WINDOW_KEY];
+  if (!stored) return null;
+  const win = await chrome.windows.get(Number(stored)).catch(() => null);
+  return win?.id ?? null;
+}
+
+async function openWorkerWindowTab(url) {
+  const existing = await workerWindowId();
+  if (existing) {
+    const tab = await chrome.tabs.create({ windowId: existing, url, active: true }).catch(() => null);
+    if (tab) return tab;
+  }
+  const win = await chrome.windows.create({ url, focused: false, state: "minimized", type: "normal" });
+  const tab = win?.tabs?.[0];
+  if (tab) await chrome.storage.session.set({ [WORKER_WINDOW_KEY]: win.id });
+  return tab || null;
+}
+
+async function openJobTab(url, { focus = false } = {}) {
+  if (focus) return chrome.tabs.create({ url, active: true });
+  // Without a window API (or if Chrome refuses the window), fall back to a background tab.
+  const tab = await openWorkerWindowTab(url).catch((err) => noteIgnoredError("worker:openJobTab", err));
+  return tab || chrome.tabs.create({ url, active: false });
+}
+
+// Bring a tab forward for the user, restoring the worker window if it is minimized.
+async function showJobTab(tab) {
+  if (!tab?.id) return;
+  if (tab.windowId && chrome.windows) {
+    const win = await chrome.windows.get(tab.windowId).catch(() => null);
+    const update = win?.state === "minimized" ? { focused: true, state: "normal" } : { focused: true };
+    await chrome.windows.update(tab.windowId, update).catch((err) => noteIgnoredError("worker:showJobTab", err));
+  }
+  await chrome.tabs.update(tab.id, { active: true }).catch((err) => noteIgnoredError("worker:showJobTab", err));
+}
+
 // Jobs from a queue that Chrome cut short (see shared/run_recovery.js).
 function runQueuedJob(item) {
   return enqueueAutoApplyTask(async () => {
     await runLedger.dequeue(item.id);
-    const tab = await chrome.tabs.create({ url: item.url, active: Boolean(item.active) });
+    const tab = await openJobTab(item.url, { focus: Boolean(item.active) });
     await waitForTabComplete(tab.id, 18000);
     await ensureTabScripts(tab.id);
     return runFullAutoApplyWorkflow(tab.id, { ...item.options, _fromQueue: true, applicationId: item.id, jobMeta: item.jobMeta });
@@ -504,7 +546,7 @@ function launchJobInBackground(job, appId, resumeFocus = "") {
   return enqueueAutoApplyTask(async () => {
     await runLedger.dequeue(appId);
     const latest = await getAllState();
-    const tab = await chrome.tabs.create({ url: job.url, active: false });
+    const tab = await openJobTab(job.url);
     try {
       await waitForTabComplete(tab.id, 18000);
       await ensureTabScripts(tab.id);
@@ -3835,7 +3877,7 @@ async function runAutopilotQueue() {
       try {
         const safeUrl = resolveSafeLaunchJobUrl(item.url);
         if (!safeUrl) throw new Error("This link is a LinkedIn company or search page, not a job posting. Add the job's own link.");
-        const tab = await chrome.tabs.create({ url: safeUrl, active: false });
+        const tab = await openJobTab(safeUrl);
         workerTabId = tab.id;
         await waitForTabComplete(tab.id, 18000);
         await ensureTabScripts(tab.id);
@@ -4447,7 +4489,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "LAUNCH_TAB_AND_AUTO_APPLY": {
         const rawJobUrl = String(payload.url || "").trim();
         if (!rawJobUrl) return { ok: false, error: "Missing job URL." };
-        // Default to silent background worker tab (active: false) so we NEVER hijack the user's current screen!
+        // By default the job runs in the minimized worker window (see openJobTab), never in the user's window.
         const shouldFocusTab = payload.active === true;
         const silentBackground = !shouldFocusTab;
         const jbMeta = payload.options?.jobMeta || payload.jobMeta || {};
@@ -4492,21 +4534,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             : "Application Started",
           detail: isCurrentlyBusy
             ? "Application started — queued in sequential FIFO worker pipeline."
-            : "Application started — initializing headless worker & reading job description...",
+            : "Application started in Jobify's background window, reading the job description.",
           matchScore: jbMeta.matchScore ?? null,
           resumeStatus: "Queued",
           coverLetterStatus: "Optional"
         });
 
         // If user explicitly requested foreground tab focus, create tab immediately; otherwise create when FIFO slot starts so background tabs never pile up!
-        let preCreatedTab = shouldFocusTab ? await chrome.tabs.create({ url: jobUrl, active: true }) : null;
+        let preCreatedTab = shouldFocusTab ? await openJobTab(jobUrl, { focus: true }) : null;
 
         const queueId = queuedApp?.id || `queue_${Date.now()}`;
         await runLedger.enqueue({ id: queueId, url: jobUrl, jobMeta: jbMeta, options: payload.options || {}, active: shouldFocusTab });
         const runTask = async () => {
           await runLedger.dequeue(queueId);
           const latestState = await getAllState();
-          const createdTab = preCreatedTab || (await chrome.tabs.create({ url: jobUrl, active: shouldFocusTab }));
+          const createdTab = preCreatedTab || (await openJobTab(jobUrl, { focus: shouldFocusTab }));
           try {
             await waitForTabComplete(createdTab.id, 18000);
             await ensureTabScripts(createdTab.id);
@@ -4603,10 +4645,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         if (existingTab?.id) {
-          if (existingTab.windowId) {
-            await chrome.windows.update(existingTab.windowId, { focused: true }).catch((err) => noteIgnoredError("worker:merged", err));
-          }
-          await chrome.tabs.update(existingTab.id, { active: true });
+          await showJobTab(existingTab);
           await ensureTabScripts(existingTab.id);
 
           const needsYouReason = app?.status === "Needs You" ? app?.needsYouReason || "" : "";
