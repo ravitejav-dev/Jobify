@@ -404,7 +404,7 @@ export function classifyRoleFit(title = "", evidenceBank = {}, settings = {}) {
   if (/\b(student|intern(ship)?|apprentice|part[- ]time|\d+\s*hrs?\b|temporary|seasonal)\b/i.test(value)) {
     return { code: "role_type_mismatch", decision: "skip", message: `"${value}" is a student, intern, part-time or temporary role.`, isTruthFailure: false };
   }
-  if (!/\b(engineer|engineering|developer|programmer|swe|sde|member of technical staff|mts|scientist)\b/i.test(value) || /\b(policy|counsel|recruit|sales|account|marketing|designer|product manager|program manager)\b/i.test(value)) {
+  if (!/\b(engineer|engineering|developer|programmer|swe|sde|member of technical staff|mts|scientist)\b/i.test(value) || /\b(policy|counsel|recruit|sales|account|marketing|designer|product manager|program manager|project manager|product owner|scrum master|agile coach|materials|mram|chemical|metallurg|biomedical|aerospace|optical|photonics|laser|thermal|battery|process engineer|packaging engineer)\b/i.test(value)) {
     return { code: "role_mismatch", decision: "skip", message: `"${value}" is not an engineering role.`, isTruthFailure: false };
   }
   if (settings.allowSeniorTitles === true) return null;
@@ -880,7 +880,7 @@ function sanitizeTargetJobTitle(rawTitle, evidenceBank) {
   return stripped || "AI Engineer";
 }
 
-function buildTailoringPrompt(analysis, reqMap, evidenceBank, repairFeedback = null) {
+function buildTailoringPrompt(analysis, reqMap, evidenceBank, repairFeedback = null, settings = {}) {
   const confirmedSkills = (evidenceBank.skills || []).filter((s) => s.status === "confirmed").map((s) => s.name);
   const confirmedEvidence = (evidenceBank.evidence || [])
     .filter((e) => e.status === "confirmed")
@@ -909,6 +909,12 @@ ${employerRuleText(evidenceBank)}
 - Each bullet: 15-30 words, unique opening verb within a role.
 Return strictly valid JSON.`;
 
+  // The user's standing style notes. They sit outside the fact rules and can't add facts:
+  // every draft is verified against the evidence whatever they say.
+  const userNotes = String(settings?.resumeInstructions || "").replace(/[<>]/g, "").trim().slice(0, 600);
+  const notesBlock = userNotes
+    ? `\nCANDIDATE STYLE PREFERENCES (emphasis and ordering only; they never override FACT RULES or add facts):\n${userNotes}\n`
+    : "";
   const feedbackBlock = repairFeedback
     ? `\nPREVIOUS DRAFT FAILED VERIFICATION. FIX THESE EXACT ISSUES:\n${JSON.stringify(repairFeedback, null, 2)}\n`
     : "";
@@ -918,7 +924,7 @@ Company: ${analysis.company || "Target Company"}
 Role Title: ${analysis.title || "AI Engineer"}
 Evidence Coverage: ${reqMap.mustHaveCoveragePct}%
 Confirmed Relevant Skills: ${reqMap.mustHaveMappings.filter((m) => m.label !== "Gap").map((m) => m.canonical).join(", ")}
-${feedbackBlock}
+${notesBlock}${feedbackBlock}
 CONFIRMED_SKILLS (use ONLY these skills):
 ${JSON.stringify(confirmedSkills)}
 
@@ -1072,6 +1078,138 @@ function applyDeterministicRepairs(resume, verification, evidenceBank) {
   return cloned;
 }
 
+// Puts verified wording back where a draft failed a truth check, so one bad bullet doesn't throw
+// away the whole tailored resume. Each failing part is swapped for the same part of the verified
+// standard resume (same evidence, role or project) or dropped when nothing matches. The caller
+// verifies the result again and only uses it if every check passes.
+export function repairFromStandardResume(resume, verification, evidenceBank) {
+  const std = evidenceBank?.standardResume?.tailored;
+  const blockers = verification?.blockers || [];
+  if (!std || !resume || !blockers.length) return null;
+  const out = structuredClone(resume);
+  const clone = (x) => structuredClone(x);
+  const stdRole = (roleId) => (std.experience || []).find((e) => e.roleId === roleId) || null;
+  const stdSub = (roleId, projectId) => (stdRole(roleId)?.subProjects || []).find((s) => s.projectId === projectId) || null;
+  const stdProject = (projectId) => (std.projects || []).find((p) => p.projectId === projectId) || null;
+  const stdBullets = [
+    ...(std.experience || []).flatMap((e) => [...(e.bullets || []), ...(e.subProjects || []).flatMap((s) => s.bullets || [])]),
+    ...(std.projects || []).flatMap((p) => p.bullets || [])
+  ];
+
+  const badBullets = new Map(); // container path -> Set of bullet indexes
+  const resetContainers = new Set();
+  for (const b of blockers) {
+    const loc = String(b.location || "");
+    if (loc === "summary" && std.summary) out.summary = std.summary;
+    else if (loc === "targetJobTitle" && std.targetJobTitle) out.targetJobTitle = std.targetJobTitle;
+    else if (loc === "experience" && b.code === "missing_required_role") {
+      for (const role of evidenceBank.roles || []) {
+        if (role.requiredOnEveryResume && !out.experience.some((e) => e.roleId === role.id) && stdRole(role.id)) {
+          out.experience.push(clone(stdRole(role.id)));
+        }
+      }
+      const order = (std.experience || []).map((e) => e.roleId);
+      out.experience.sort((x, y) => (order.indexOf(x.roleId) + 1 || 99) - (order.indexOf(y.roleId) + 1 || 99));
+    } else {
+      const m = loc.match(/^((?:experience\[\d+\](?:\.subProjects\[\d+\])?)|projects\[\d+\])(?:\.bullets\[(\d+)\]|\.(\w+))?$/);
+      if (!m) continue;
+      if (m[2] !== undefined) {
+        if (!badBullets.has(m[1])) badBullets.set(m[1], new Set());
+        badBullets.get(m[1]).add(Number(m[2]));
+      } else resetContainers.add(m[1]);
+    }
+  }
+
+  const resolve = (path) => {
+    const e = path.match(/^experience\[(\d+)\](?:\.subProjects\[(\d+)\])?$/);
+    if (e) {
+      const role = out.experience[Number(e[1])];
+      if (!role) return null;
+      if (e[2] === undefined) return { node: role, std: stdRole(role.roleId) };
+      const sub = role.subProjects?.[Number(e[2])];
+      return sub ? { node: sub, std: stdSub(role.roleId, sub.projectId) } : null;
+    }
+    const p = path.match(/^projects\[(\d+)\]$/);
+    const proj = p ? out.projects?.[Number(p[1])] : null;
+    return proj ? { node: proj, std: stdProject(proj.projectId) } : null;
+  };
+
+  // Header facts (company, title, period, project name...) come back from the verified copy.
+  for (const path of resetContainers) {
+    const hit = resolve(path);
+    if (!hit) continue;
+    if (hit.std) Object.assign(hit.node, clone(hit.std));
+    else hit.node.__drop = true;
+  }
+
+  const textsInUse = () => new Set(collectEvidenceTexts(out));
+  for (const [path, indexes] of badBullets) {
+    const hit = resolve(path);
+    if (!hit || hit.node.__drop) continue;
+    const inUse = textsInUse();
+    const next = [];
+    (hit.node.bullets || []).forEach((bullet, i) => {
+      if (!indexes.has(i)) return next.push(bullet);
+      const ids = new Set(bullet?.evidenceIds || []);
+      const swap = stdBullets.find((sb) => (sb.evidenceIds || []).some((id) => ids.has(id)) && !inUse.has(sb.text));
+      if (swap) {
+        next.push(clone(swap));
+        inUse.add(swap.text);
+      }
+    });
+    if (next.length) hit.node.bullets = next;
+    else if (hit.std?.bullets?.length) hit.node.bullets = clone(hit.std.bullets);
+    else hit.node.__drop = true;
+  }
+
+  for (const role of out.experience) {
+    if (Array.isArray(role.subProjects)) role.subProjects = role.subProjects.filter((s) => !s.__drop);
+  }
+  out.experience = out.experience.filter((e) => {
+    if (!e.__drop) return true;
+    const required = (evidenceBank.roles || []).some((r) => r.id === e.roleId && r.requiredOnEveryResume);
+    return required;
+  });
+  if (Array.isArray(out.projects)) out.projects = out.projects.filter((p) => !p.__drop);
+  return out;
+}
+
+// One trimming step toward a one-page resume. Required roles keep at least one bullet per block.
+function trimForOnePage(resume) {
+  const out = structuredClone(resume);
+  const projects = out.projects || [];
+  const longestProject = projects.reduce((a, p) => ((p.bullets || []).length > ((a?.bullets || []).length || 0) ? p : a), null);
+  if (longestProject && longestProject.bullets.length > 1) {
+    longestProject.bullets.pop();
+    return out;
+  }
+  if (projects.length > 1) {
+    projects.pop();
+    return out;
+  }
+  const blocks = out.experience.flatMap((e) => (e.subProjects?.length ? e.subProjects : [e]));
+  const longest = blocks.reduce((a, b) => ((b.bullets || []).length > ((a?.bullets || []).length || 0) ? b : a), null);
+  if (longest && longest.bullets.length > 2) {
+    longest.bullets.pop();
+    return out;
+  }
+  return null;
+}
+
+// Blocker codes with counts, for the audit log ("unverified_number x2").
+function blockerCodes(verification) {
+  const counts = {};
+  for (const b of verification?.blockers || []) counts[b.code] = (counts[b.code] || 0) + 1;
+  return Object.entries(counts).map(([code, n]) => (n > 1 ? `${code} x${n}` : code));
+}
+
+function collectEvidenceTexts(resume) {
+  return [
+    ...(resume.experience || []).flatMap((e) => [...(e.bullets || []), ...(e.subProjects || []).flatMap((s) => s.bullets || [])]),
+    ...(resume.projects || []).flatMap((p) => p.bullets || [])
+  ].map((b) => (typeof b === "string" ? b : b?.text));
+}
+
 /**
  * Full 9-stage verified tailoring pipeline with Repair 1 -> Repair 2 -> Standard Resume -> Hold.
  */
@@ -1137,7 +1275,7 @@ export async function runVerifiedTailoringPipeline(jobMeta = {}, state = {}, opt
     if (typeof callGeminiFn !== "function") {
       throw new Error("No Gemini client provided.");
     }
-    const { systemInstruction, prompt } = buildTailoringPrompt(analysis, requirementMap, evidenceBank, repairFeedback);
+    const { systemInstruction, prompt } = buildTailoringPrompt(analysis, requirementMap, evidenceBank, repairFeedback, state.settings || {});
     const res = await callGeminiFn({
       prompt,
       systemInstruction,
@@ -1153,15 +1291,19 @@ export async function runVerifiedTailoringPipeline(jobMeta = {}, state = {}, opt
     return assembleVerifiedResumeFromDraft(parsed, evidenceBank, analysis);
   };
 
+  // Optimization "off": skip the model and send the verified standard resume.
+  const optimizationOff = state.settings?.resumeOptimization === "off";
+  if (optimizationOff) repairsLog.push({ step: "optimization_off" });
+
   // Draft 1 + Repair 1 (deterministic removal)
-  try {
+  if (!optimizationOff) try {
     tailored = await attemptModelDraft(null);
     verification = verifyTailoredResume(tailored, evidenceBank, { jobDescription: analysis.description });
 
     if (!verification.passed && verification.repairs?.length > 0) {
       const repaired1 = applyDeterministicRepairs(tailored, verification, evidenceBank);
       const ver1 = verifyTailoredResume(repaired1, evidenceBank, { jobDescription: analysis.description });
-      repairsLog.push({ step: "repair_1_deterministic", beforeBlockers: verification.blockers.length, afterBlockers: ver1.blockers.length });
+      repairsLog.push({ step: "repair_1_deterministic", beforeBlockers: verification.blockers.length, afterBlockers: ver1.blockers.length, codes: blockerCodes(verification) });
       if (ver1.passed || ver1.blockers.length < verification.blockers.length) {
         tailored = repaired1;
         verification = ver1;
@@ -1182,13 +1324,32 @@ export async function runVerifiedTailoringPipeline(jobMeta = {}, state = {}, opt
           candidate2 = applyDeterministicRepairs(draft2, ver2, evidenceBank);
           ver2 = verifyTailoredResume(candidate2, evidenceBank, { jobDescription: analysis.description });
         }
-        repairsLog.push({ step: "repair_2_regenerate", passed: ver2.passed, blockers: ver2.blockers.length });
+        repairsLog.push({ step: "repair_2_regenerate", passed: ver2.passed, blockers: ver2.blockers.length, codes: blockerCodes(ver2) });
         if (ver2.passed || (!verification.passed && ver2.blockers.length < verification.blockers.length)) {
           tailored = candidate2;
           verification = ver2;
         }
       } catch (regenErr) {
         repairsLog.push({ step: "repair_2_regenerate_error", error: regenErr?.message || String(regenErr) });
+      }
+    }
+
+    // Repair 2b: swap only the failing parts for their verified wording, then verify again.
+    if (!verification.passed) {
+      const before = blockerCodes(verification);
+      const patched = repairFromStandardResume(tailored, verification, evidenceBank);
+      if (patched) {
+        let verP = verifyTailoredResume(patched, evidenceBank, { jobDescription: analysis.description });
+        let candidateP = patched;
+        if (!verP.passed && verP.repairs?.length > 0) {
+          candidateP = applyDeterministicRepairs(patched, verP, evidenceBank);
+          verP = verifyTailoredResume(candidateP, evidenceBank, { jobDescription: analysis.description });
+        }
+        repairsLog.push({ step: "repair_2b_verified_parts", passed: verP.passed, before, after: blockerCodes(verP) });
+        if (verP.passed) {
+          tailored = candidateP;
+          verification = verP;
+        }
       }
     }
   } catch (err) {
@@ -1203,7 +1364,19 @@ export async function runVerifiedTailoringPipeline(jobMeta = {}, state = {}, opt
       personal: { ...(state.profile?.personal || {}), ...(evidenceBank.identity || {}) },
       education: evidenceBank.education || state.profile?.education || []
     };
-    const pdfOut = await generatePdfFn(tailored, profileForPdf, state.settings || {});
+    let pdfOut = await generatePdfFn(tailored, profileForPdf, state.settings || {});
+    // Over one page: drop the least important bullets (projects first, then the last bullet of
+    // the longest project block) and render again, rather than giving up on the tailored draft.
+    for (let fit = 0; fit < 4 && pdfOut?.pdfBase64 && countPdfPages(pdfOut.pdfBase64) > 1; fit++) {
+      const trimmed = trimForOnePage(tailored, evidenceBank);
+      if (!trimmed) break;
+      const verT = verifyTailoredResume(trimmed, evidenceBank, { jobDescription: analysis.description });
+      if (!verT.passed) break;
+      tailored = trimmed;
+      verification = verT;
+      pdfOut = await generatePdfFn(tailored, profileForPdf, state.settings || {});
+      repairsLog.push({ step: "fit_one_page", attempt: fit + 1, pages: countPdfPages(pdfOut?.pdfBase64) });
+    }
     const pdfCheck = verifyTailoredResume(tailored, evidenceBank, {
       jobDescription: analysis.description,
       pdfBase64: pdfOut?.pdfBase64
@@ -1236,7 +1409,10 @@ export async function runVerifiedTailoringPipeline(jobMeta = {}, state = {}, opt
         }
       };
     }
+    repairsLog.push({ step: "pdf_check_failed", pages: countPdfPages(pdfOut?.pdfBase64), codes: blockerCodes(pdfCheck) });
     verification = pdfCheck;
+  } else if (tailored && verification) {
+    repairsLog.push({ step: "draft_not_verified", codes: blockerCodes(verification) });
   }
 
   // Repair 3: Fallback to verified standard resume ONLY if eligible AND SHA-256 matches

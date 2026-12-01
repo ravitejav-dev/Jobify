@@ -684,3 +684,21 @@ textarea.full { width: 100%; }
 .funnel-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
 .funnel-key { display: inline-flex; align-items: center; gap: 6px; }
 .funnel-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+
+/* Radio segmented control (settings) */
+.seg-opt { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
+.seg-opt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
+.seg-opt span { padding: 6px 14px; border-radius: 8px; }
+.seg-opt input:checked + span { background: var(--jf-bg, #fff); box-shadow: 0 1px 2px rgba(0,0,0,.12); font-weight: 600; }
+.seg-opt input:focus-visible + span { outline: 2px solid currentColor; }
+
+/* Auto Apply lanes and run times */
+.lanes, .run-times { margin-top: 14px; }
+.lanes h3, .run-times h3 { font-size: 14px; margin: 0 0 8px; }
+.lane-row { display: grid; grid-template-columns: auto minmax(120px, 160px) auto 1fr auto auto; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--jf-line); border-radius: 10px; margin-bottom: 6px; }
+.lane-score { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+.lane-score input { width: 64px; }
+.lane-filters { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--jf-muted, inherit); }
+.run-time-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.run-time-row select { width: auto; min-width: 92px; }
+@media (max-width: 720px) { .lane-row { grid-template-columns: auto 1fr auto; } .lane-filters { grid-column: 1 / -1; } }

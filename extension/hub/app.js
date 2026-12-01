@@ -1091,6 +1091,12 @@ const views = {
     return `${pageHead("Settings", "Theme, safety gates, backup & restore, and local redacted diagnostics.")}
       <div class="two-pane">
         ${section("Appearance", `<div class="segmented" role="group" aria-label="Theme">${[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([value, label]) => `<button data-theme-choice="${value}" aria-pressed="${local.get("themeChoice", "system") === value}">${label}</button>`).join("")}</div><p class="caption" style="margin-top:10px;">Shortcuts: <kbd>/</kbd> Search jobs · <kbd>⌘K</kbd> Command palette · <kbd>g</kbd> <kbd>j</kbd> Jobs</p>`)}
+        <form id="settings-tailoring-form" class="panel"><div class="panel-head"><h2>Resume tailoring</h2>${badge(settings.resumeOptimization === "off" ? "Off" : "Honest", settings.resumeOptimization === "off" ? "neutral" : "ok")}</div>
+          <div class="segmented" role="radiogroup" aria-label="Resume optimization">${[["honest", "Honest", "Rewrites and reorders your verified experience for each job. Every claim is checked against your evidence."], ["off", "Off", "Always sends your verified standard resume unchanged."]].map(([value, label, help]) => `<label class="seg-opt" title="${esc(help)}"><input type="radio" name="resumeOptimization" value="${value}" ${(settings.resumeOptimization || "honest") === value ? "checked" : ""}><span>${label}</span></label>`).join("")}</div>
+          <p class="caption">Honest rewrites and reorders your verified experience for each job and checks every claim against your evidence. There is no "aggressive" mode: Jobify never adds skills, numbers or titles you can't back up.</p>
+          <label class="stack-label"><span>Standing instructions for every tailored resume</span><textarea name="resumeInstructions" rows="3" maxlength="600" placeholder="e.g. Lead with evaluation and testing work. Keep the Jobify project.">${esc(settings.resumeInstructions || "")}</textarea><small class="caption">Style and emphasis only. Instructions can't add facts; the truth checks still apply.</small></label>
+          <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save tailoring</button></div>
+        </form>
         <form id="settings-safety-form" class="panel"><div class="panel-head"><h2>Automation Safety</h2>${badge(dryRunOn ? "Dry run ON" : "Dry run OFF", dryRunOn ? "ok" : "warn")}</div>
           <label class="toggle-row"><input type="checkbox" name="tailoringDryRun" ${dryRunOn ? "checked" : ""}><span><strong>Dry run mode</strong><small>Always hold before final submit so you can inspect the tailored resume and answers.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="autoSubmitEnabled" ${settings.autoSubmitEnabled !== false ? "checked" : ""}><span><strong>Allow final auto-submit (when Dry run is OFF)</strong><small>Submit automatically only after verified resume, work auth, sponsorship, and consent checks pass.</small></span></label>
@@ -1513,21 +1519,63 @@ function failureGroups() {
   return [...groups.values()].sort((a, b) => b.apps.length - a.apps.length);
 }
 
+// Lanes being edited on the Auto Apply panel; copied from the saved config until saved.
+const MAX_LANES = 5;
+const MAX_RUN_TIMES = 4;
+const browseFiltersForLane = () => Object.fromEntries(Object.entries(state.filters).filter(([key, value]) => !["hideApplied", "onlySaved", "onlyNew", "sortBy"].includes(key) && !(Array.isArray(value) && !value.length) && value !== "" && value !== "ALL" && value !== "0"));
+function autoLanes() {
+  if (!state.autoLanesDraft) {
+    const c = state.autoConfig || {};
+    state.autoLanesDraft = (Array.isArray(c.lanes) && c.lanes.length ? c.lanes : [{ id: "default", name: "Default", enabled: true, minScore: c.minScore ?? 70, filters: c.filters || {} }]).map((l) => ({ ...l }));
+  }
+  return state.autoLanesDraft;
+}
+function filterSummary(filters = {}) {
+  const parts = Object.entries(filters).map(([k, v]) => (Array.isArray(v) ? v.join(", ") : k === "query" ? `"${v}"` : k === "sponsorship" && v === "not_blocked" ? "open to visa holders" : k === "maxHoursAgo" ? `last ${v}h` : k === "experienceRange" ? `${v} yrs` : String(v))).filter(Boolean);
+  return parts.length ? parts.join(" · ") : "All live jobs";
+}
+function hourLabel(h) {
+  const n = Number(h);
+  return `${n % 12 || 12}${n < 12 ? " AM" : " PM"}`;
+}
+
 function autoApplyPanel() {
   if (!canUse("SET_AUTO_APPLY_CONFIG")) return "";
   const c = state.autoConfig || { enabled: false, minScore: 70, dailyCap: 10, intervalMinutes: 60, filters: {} };
   const last = c.lastRun;
-  const hasFilters = c.filters && Object.keys(c.filters).length;
+  const lanes = autoLanes();
+  const runHours = Array.isArray(c.runHours) ? c.runHours : [];
+  const laneRows = lanes.map((lane, i) => `<div class="lane-row">
+      <label class="lane-on" title="Run this lane"><input type="checkbox" name="lane_enabled_${i}" ${lane.enabled !== false ? "checked" : ""} aria-label="Run lane ${esc(lane.name)}"></label>
+      <input name="lane_name_${i}" value="${esc(lane.name)}" maxlength="40" aria-label="Lane name">
+      <label class="lane-score">Min score<input name="lane_score_${i}" type="number" min="0" max="100" value="${Number(lane.minScore ?? 70)}"></label>
+      <small class="lane-filters" title="${esc(filterSummary(lane.filters))}">${esc(filterSummary(lane.filters))}</small>
+      <button class="btn small" type="button" data-lane-filters="${i}" title="Replace this lane's filters with your current Browse jobs filters">Use Browse filters</button>
+      ${lanes.length > 1 ? `<button class="icon-btn ghost small" type="button" data-lane-remove="${i}" aria-label="Remove lane ${esc(lane.name)}">${icon("trash", 14)}</button>` : ""}
+    </div>`).join("");
+  const timeSelects = Array.from({ length: MAX_RUN_TIMES }, (_, i) => `<select name="runHour_${i}" aria-label="Run time ${i + 1}"><option value="">—</option>${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${runHours[i] === h ? "selected" : ""}>${hourLabel(h)}</option>`).join("")}</select>`).join("");
   return `<form class="panel auto-form" data-auto-config><div class="panel-head"><h2>Auto Apply</h2>${badge(c.enabled ? "On" : "Off", c.enabled ? "ok" : "neutral")}</div>
-    <p class="caption">When on, Jobify picks unapplied jobs from your live feed that pass every check and meet your match score, then prepares them one at a time. ${state.extension?.settings?.tailoringDryRun === false ? "Dry run is off, so jobs that pass the final checks are submitted." : "Dry run is on, so each job is held for your review before submit."}</p>
+    <p class="caption">When on, Jobify picks unapplied jobs from your live feed that pass every check and meet each lane's match score, best matches first, then prepares them one at a time. ${state.extension?.settings?.tailoringDryRun === false ? "Dry run is off, so jobs that pass the final checks are submitted." : "Dry run is on, so each job is held for your review before submit."}</p>
     <div class="form-grid">
-      <label class="toggle-row span-2"><input type="checkbox" name="enabled" ${c.enabled ? "checked" : ""}><span><strong>Run Auto Apply on a schedule</strong><small>Skips blocked roles, jobs you already applied to, and jobs below the match score.</small></span></label>
-      <label>Minimum match score<input name="minScore" type="number" min="0" max="100" value="${Number(c.minScore)}"></label>
-      <label>Jobs per day<input name="dailyCap" type="number" min="1" max="50" value="${Number(c.dailyCap)}"></label>
-      <label>Check every<select name="intervalMinutes">${[[30, "30 minutes"], [60, "hour"], [180, "3 hours"], [720, "12 hours"]].map(([v, l]) => `<option value="${v}" ${Number(c.intervalMinutes) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-      <label class="toggle-row"><input type="checkbox" name="useFilters" ${hasFilters ? "checked" : ""}><span><strong>Use my current Browse filters</strong><small>${hasFilters ? "Saved filters are in use." : "Uses all live jobs."}</small></span></label>
+      <label class="toggle-row span-2"><input type="checkbox" name="enabled" ${c.enabled ? "checked" : ""}><span><strong>Run Auto Apply on a schedule</strong><small>Skips blocked roles, jobs you already applied to, jobs below a lane's match score, and companies where you're already interviewing.</small></span></label>
+      <label>Jobs per day (all lanes)<input name="dailyCap" type="number" min="1" max="50" value="${Number(c.dailyCap)}"></label>
+      <label>Check every<select name="intervalMinutes" ${runHours.length ? "disabled" : ""}>${[[30, "30 minutes"], [60, "hour"], [180, "3 hours"], [720, "12 hours"]].map(([v, l]) => `<option value="${v}" ${Number(c.intervalMinutes) === v ? "selected" : ""}>${l}</option>`).join("")}</select>${runHours.length ? `<small class="caption">Run times are set, so these are used instead.</small>` : ""}</label>
     </div>
-    <div class="form-actions"><button class="btn dark" type="submit">Save</button><button class="btn" type="button" data-action="run-auto-apply" ${state.connected ? "" : "disabled"}>${icon("play", 14)}Run now</button>${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" type="button" data-action="open-url-modal" ${state.connected ? "" : "disabled"}>${icon("plus", 14)}Paste job links</button>` : ""}${last ? `<span class="caption">Last run ${esc(ago(last.at))}: ${plural(last.queued, "job")} queued${last.reason ? ` · ${esc(last.reason)}` : ""}</span>` : ""}</div></form>`;
+    <div class="lanes"><div class="section-head"><h3>Lanes <span class="count-inline">${lanes.length}/${MAX_LANES}</span></h3>${lanes.length < MAX_LANES ? `<button class="btn small" type="button" data-action="add-lane">${icon("plus", 13)}Add lane from Browse filters</button>` : ""}</div>${laneRows}</div>
+    <div class="run-times"><h3>Run times <small class="caption">up to ${MAX_RUN_TIMES} a day, on this computer's clock. Leave empty to check on the interval.</small></h3><div class="run-time-row">${timeSelects}</div>${c.enabled && c.nextRunAt ? `<p class="caption">Next run ${esc(new Date(c.nextRunAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))}</p>` : ""}</div>
+    <div class="form-actions"><button class="btn dark" type="submit">Save</button><button class="btn" type="button" data-action="run-auto-apply" ${state.connected ? "" : "disabled"}>${icon("play", 14)}Run now</button>${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" type="button" data-action="open-url-modal" ${state.connected ? "" : "disabled"}>${icon("plus", 14)}Paste job links</button>` : ""}${last ? `<span class="caption">Last run ${esc(ago(last.at))}: ${plural(last.queued, "job")} queued${last.lanes && Object.keys(last.lanes).length > 1 ? ` (${esc(Object.entries(last.lanes).map(([n, k]) => `${n} ${k}`).join(", "))})` : ""}${last.reason ? ` · ${esc(last.reason)}` : ""}</span>` : ""}</div></form>`;
+}
+
+// Keeps typed lane names and scores when a lane button re-renders the panel.
+function captureLaneInputs() {
+  const form = $("[data-auto-config]");
+  if (!form) return;
+  const fd = new FormData(form);
+  autoLanes().forEach((lane, i) => {
+    if (fd.has(`lane_name_${i}`)) lane.name = String(fd.get(`lane_name_${i}`) || "").trim() || lane.name;
+    if (fd.has(`lane_score_${i}`)) lane.minScore = Number(fd.get(`lane_score_${i}`));
+    lane.enabled = fd.get(`lane_enabled_${i}`) === "on";
+  });
 }
 
 function failureInsights() {
@@ -1926,6 +1974,8 @@ document.addEventListener("click", async (event) => {
     }
     if (d.retryApp) await retryApplication(d.retryApp);
     if (d.answerApp) await openAnswerModal(d.answerApp);
+    if (d.laneFilters !== undefined) { captureLaneInputs(); autoLanes()[Number(d.laneFilters)].filters = browseFiltersForLane(); render({ preserveFocus: true }); toast("Lane uses your current Browse filters. Save to keep it."); }
+    if (d.laneRemove !== undefined) { captureLaneInputs(); autoLanes().splice(Number(d.laneRemove), 1); render({ preserveFocus: true }); }
     if (d.forgetPortal) {
       const res = await extensionRequest("FORGET_PORTAL_ACCOUNT", { host: d.forgetPortal });
       if (!res?.ok) throw new Error(res?.error || "Could not forget this site.");
@@ -1939,6 +1989,12 @@ document.addEventListener("click", async (event) => {
     if (action === "open-url-modal") openUrlModal();
     if (action === "open-log-app-modal") openLogAppModal();
     if (action === "export-csv") exportApplicationsCsv();
+    if (action === "add-lane") {
+      captureLaneInputs();
+      const lanes = autoLanes();
+      if (lanes.length < MAX_LANES) lanes.push({ id: `lane_${Date.now().toString(36)}`, name: `Lane ${lanes.length + 1}`, enabled: true, minScore: lanes[0]?.minScore ?? 70, filters: browseFiltersForLane() });
+      render({ preserveFocus: true });
+    }
     if (action === "profile-filters") {
       const patch = profileFilters();
       if (patch) { state.filters = { ...state.filters, ...patch, sortBy: "match" }; local.set("filters", state.filters); render(); toast("Filters set from your profile"); }
@@ -2190,10 +2246,21 @@ document.addEventListener("submit", async (event) => {
       }
     } else if (form.matches("[data-auto-config]")) {
       const fd = new FormData(form);
-      const filters = fd.get("useFilters") === "on" ? Object.fromEntries(Object.entries(state.filters).filter(([key]) => !["hideApplied", "onlySaved", "onlyNew", "sortBy"].includes(key))) : {};
-      const resp = await extensionRequest("SET_AUTO_APPLY_CONFIG", { enabled: fd.get("enabled") === "on", minScore: Number(fd.get("minScore")), dailyCap: Number(fd.get("dailyCap")), intervalMinutes: Number(fd.get("intervalMinutes")), filters });
+      captureLaneInputs();
+      const lanes = autoLanes().map((lane) => ({ ...lane, minScore: Math.min(100, Math.max(0, Number(lane.minScore) || 0)) }));
+      const runHours = Array.from({ length: MAX_RUN_TIMES }, (_, i) => fd.get(`runHour_${i}`)).filter((v) => v !== null && v !== "").map(Number);
+      const resp = await extensionRequest("SET_AUTO_APPLY_CONFIG", {
+        enabled: fd.get("enabled") === "on",
+        minScore: lanes[0]?.minScore ?? 70,
+        dailyCap: Number(fd.get("dailyCap")),
+        intervalMinutes: Number(fd.get("intervalMinutes") || state.autoConfig?.intervalMinutes || 60),
+        filters: lanes[0]?.filters || {},
+        lanes,
+        runHours
+      });
       if (!resp?.ok) throw new Error(resp?.error || "Auto Apply settings could not be saved.");
       state.autoConfig = resp.config;
+      state.autoLanesDraft = null;
       toast(resp.config.enabled ? "Auto Apply is on" : "Auto Apply is off");
       render();
     } else if (form.matches("[data-log-app]")) {
@@ -2448,6 +2515,17 @@ document.addEventListener("submit", async (event) => {
       const resp = await extensionRequest("JOBIFY_WEB_UPDATE_PROFILE", { profile: updated });
       if (!resp?.ok) throw new Error(resp?.error || "Profile could not be saved.");
       toast("Profile saved");
+      await syncExtension();
+    } else if (form.id === "settings-tailoring-form") {
+      const fd = new FormData(form);
+      const next = {
+        ...(state.extension?.settings || {}),
+        resumeOptimization: fd.get("resumeOptimization") === "off" ? "off" : "honest",
+        resumeInstructions: String(fd.get("resumeInstructions") || "").trim().slice(0, 600)
+      };
+      const resp = await extensionRequest("JOBIFY_WEB_UPDATE_SETTINGS", { settings: next });
+      if (!resp?.ok) throw new Error(resp?.error || "Settings could not be saved.");
+      toast("Tailoring settings saved");
       await syncExtension();
     } else if (form.id === "settings-safety-form") {
       const fd = new FormData(form);

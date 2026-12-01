@@ -1,3 +1,4 @@
+import { normalizeAutoConfig, nextRunAt, pickAcrossLanes } from "../shared/auto_lanes.js";
 import { noteIgnoredError } from "../shared/diagnostics.js";
 // Jobify MV3 Background Service Worker — Autonomous Full Auto-Apply, Dual-Engine Gmail OTP & Multi-Frame Autofill
 import {
@@ -398,12 +399,21 @@ chrome.runtime.onStartup?.addListener(() => {
 
 async function getAutoApplyConfig() {
   const stored = (await chrome.storage.local.get(AUTO_APPLY_CONFIG_KEY))[AUTO_APPLY_CONFIG_KEY];
-  return { ...DEFAULT_AUTO_APPLY_CONFIG, ...(stored || {}) };
+  return normalizeAutoConfig({ ...DEFAULT_AUTO_APPLY_CONFIG, ...(stored || {}) });
 }
 
+// With run times set, one alarm fires at the next run time and is set again after each run.
+// Without them, Auto Apply checks on its interval.
 async function scheduleAutoApply(config) {
   await chrome.alarms.clear(AUTO_APPLY_ALARM);
-  if (config.enabled) await chrome.alarms.create(AUTO_APPLY_ALARM, { delayInMinutes: 1, periodInMinutes: Math.max(15, Number(config.intervalMinutes) || 60) });
+  if (!config.enabled) return null;
+  const next = nextRunAt(config.runHours || []);
+  if (next) {
+    await chrome.alarms.create(AUTO_APPLY_ALARM, { when: next.getTime() });
+    return next.toISOString();
+  }
+  await chrome.alarms.create(AUTO_APPLY_ALARM, { delayInMinutes: 1, periodInMinutes: Math.max(15, Number(config.intervalMinutes) || 60) });
+  return null;
 }
 
 function launchJobInBackground(job, appId) {
@@ -438,21 +448,33 @@ async function runAutoApplyDiscovery({ manual = false } = {}) {
   const state = await getAllState();
   const lists = (await chrome.storage.local.get(HUB_LISTS_KEY))[HUB_LISTS_KEY] || {};
   const evidenceBank = resolveRuntimeEvidenceBank(await loadLocalEvidenceBank(), state);
-  const { jobs } = await getRankedJobs(state.profile, { ...(config.filters || {}), limit: 400 }, evidenceBank);
+  // Interview hold: no new auto applications at a company where an application is in interviews or has an offer.
+  const companyKey = (name) => String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const interviewing = new Set((state.applications || []).filter((app) => /interview|screen|final round|assessment|offer/i.test(`${app.status || ""} ${app.pipelineStage || ""}`)).map((app) => companyKey(app.company)).filter(Boolean));
+  const usable = (job) =>
+    !interviewing.has(companyKey(job.company)) &&
+    !isAggregatorJob(job) && !job.match?.blockers?.length &&
+    !isJobExcluded(job, { applications: state.applications || [], manualApplied: lists.manualApplied || [], hiddenIds: lists.hiddenIds || [] }).excluded;
+  const jobsByLane = [];
+  let considered = 0;
+  for (const lane of config.lanes.filter((l) => l.enabled)) {
+    const { jobs } = await getRankedJobs(state.profile, { ...(lane.filters || {}), limit: 400 }, evidenceBank);
+    considered += jobs.length;
+    jobsByLane.push({ lane, jobs: jobs.filter(usable) });
+  }
   const today = new Date().toDateString();
   const usedToday = (state.applications || []).filter((app) => app.autoDiscovered && new Date(app.createdAt || 0).toDateString() === today).length;
   const room = Math.max(0, Number(config.dailyCap) - usedToday);
-  const picks = jobs
-    .filter((job) => !isAggregatorJob(job) && !job.match?.blockers?.length && Number.isFinite(job.matchScore) && job.matchScore >= Number(config.minScore))
-    .filter((job) => !isJobExcluded(job, { applications: state.applications || [], manualApplied: lists.manualApplied || [], hiddenIds: lists.hiddenIds || [] }).excluded)
-    .slice(0, room);
-  for (const job of picks) {
-    const app = await upsertApplication({ company: job.company, role: job.title, location: job.location, ats: job.ats, url: job.url, status: "In Flight", pipelineStage: "in_flight", stepLabel: "Queued by Auto Apply", detail: `Picked automatically: ${job.matchScore}% evidence match.`, matchScore: job.matchScore, autoDiscovered: true });
+  const picked = pickAcrossLanes(jobsByLane, room);
+  const picks = picked.map((p) => p.job);
+  for (const { job, lane } of picked) {
+    const app = await upsertApplication({ company: job.company, role: job.title, location: job.location, ats: job.ats, url: job.url, status: "In Flight", pipelineStage: "in_flight", stepLabel: "Queued by Auto Apply", detail: `Picked automatically by the ${lane.name} lane: ${job.matchScore}% evidence match.`, matchScore: job.matchScore, autoDiscovered: true, autoLane: lane.name });
     await runLedger.enqueue({ id: app.id, url: job.url, jobMeta: { company: job.company, title: job.title, url: job.url }, options: {} });
     launchJobInBackground(job, app.id).catch((err) => noteIgnoredError("worker:runAutoApplyDiscovery", err));
   }
-  const lastRun = { at: new Date().toISOString(), considered: jobs.length, queued: picks.length, usedToday: usedToday + picks.length, reason: picks.length ? "" : room ? "No unapplied jobs met the match threshold." : "Daily limit reached." };
-  await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: { ...config, lastRun } });
+  const lastRun = { at: new Date().toISOString(), considered, queued: picks.length, lanes: Object.fromEntries(config.lanes.map((l) => [l.name, picked.filter((p) => p.lane.id === l.id).length])), usedToday: usedToday + picks.length, reason: picks.length ? "" : room ? "No unapplied jobs met the match threshold." : "Daily limit reached." };
+  const nextRun = !manual && config.runHours?.length ? await scheduleAutoApply(config) : config.nextRunAt || null;
+  await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: { ...config, lastRun, nextRunAt: nextRun } });
   return lastRun;
 }
 
@@ -4821,17 +4843,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "SET_AUTO_APPLY_CONFIG": {
         if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
         const current = await getAutoApplyConfig();
-        const next = {
+        const next = normalizeAutoConfig({
           ...current,
           enabled: Boolean(payload.enabled),
           minScore: Math.min(100, Math.max(0, Number(payload.minScore ?? current.minScore))),
           dailyCap: Math.min(50, Math.max(1, Number(payload.dailyCap ?? current.dailyCap))),
           intervalMinutes: Math.min(1440, Math.max(15, Number(payload.intervalMinutes ?? current.intervalMinutes))),
-          filters: payload.filters && typeof payload.filters === "object" ? payload.filters : current.filters
-        };
-        await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: next });
-        await scheduleAutoApply(next);
-        return { ok: true, config: next };
+          filters: payload.filters && typeof payload.filters === "object" ? payload.filters : current.filters,
+          lanes: Array.isArray(payload.lanes) ? payload.lanes : current.lanes,
+          runHours: Array.isArray(payload.runHours) ? payload.runHours : current.runHours
+        });
+        const nextRun = await scheduleAutoApply(next);
+        const saved = { ...next, nextRunAt: nextRun };
+        await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: saved });
+        return { ok: true, config: saved };
       }
 
       case "RUN_AUTO_APPLY_NOW": {
