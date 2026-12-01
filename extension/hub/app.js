@@ -282,7 +282,19 @@ function rankWithStats(filters = {}, limit = 25000) {
 }
 
 const allJobsWithStats = () => rankWithStats(state.filters);
-const dashboardTop = () => rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5);
+// Top matches are only strong ones (65%+, the same line Tsenta draws). A short list beats filling
+// the row with weak or unscored jobs.
+const STRONG_MATCH = 65;
+const dashboardCandidates = () => rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs;
+const dashboardTop = () => dashboardCandidates().filter((job) => Number.isFinite(job.matchScore) && job.matchScore >= STRONG_MATCH).slice(0, 5);
+function topRowFallback() {
+  if (state.loading) return skeleton(5, "skeleton topcard");
+  const candidates = dashboardCandidates();
+  if (!candidates.length) return emptyFilters();
+  const scored = candidates.filter((job) => Number.isFinite(job.matchScore));
+  const best = scored.length ? Math.max(...scored.map((job) => job.matchScore)) : null;
+  return empty("No strong matches right now", `${plural(candidates.length, "job")} fit your filters${best !== null ? `, but the best scores ${best}%` : " but aren't scored yet"}. Strong matches are ${STRONG_MATCH}% or more.`, `<div class="detail-actions center"><a class="btn primary" href="#/jobs">Browse all jobs</a>${pullJobsButton()}</div>`);
+}
 const findJob = (id) => state.feed?.jobs.find((job) => job.id === id);
 const scoredJob = (job) => (job ? rankWithStats({ hideApplied: false }, 25000).jobs.find((item) => item.id === job.id) || { ...job, match: { score: null, matched: [], gaps: [], blockers: [] } } : null);
 const appFor = (job) => findTrackedApplication(job, apps());
@@ -857,7 +869,7 @@ const views = {
     const autoNow = canAutoSubmitNow();
     return `<h1 class="sr-only">Dashboard</h1>${connectNote()}${filterBar()}${feedBanner()}${progressBar()}<div id="live-run-slot">${liveRunCard()}</div>
       <section class="dash-block"><div class="section-head"><h2>Top job matches</h2><div class="head-actions">${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 14)}Add your own</button>` : ""}${pullJobsButton()}<a class="btn" href="#/jobs">${icon("jobs", 14)}Browse jobs</a><button class="btn dark" data-action="bulk-top" ${top.length && state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}${icon("arrow", 14)}</button></div></div>
-      <div class="top-row">${top.map((job) => topMatchCard(job)).join("") || (state.loading ? skeleton(5, "skeleton topcard") : emptyFilters())}</div></section>
+      <div class="top-row">${top.map((job) => topMatchCard(job)).join("") || topRowFallback()}</div></section>
       <section class="dash-block"><div class="section-head"><h2>All applications</h2><div class="head-actions"><a class="btn" href="#/tracker">${icon("tracker", 14)}Open tracker</a></div></div>${applicationsTable({ perPage: state.dashPerPage })}</section>`;
   },
   jobs() {
@@ -1539,7 +1551,7 @@ function bindAutoMoreObserver() {
 function updateJobsPartial() {
   if (state.route === "today" && $(".top-row")) {
     const top = dashboardTop();
-    $(".top-row").innerHTML = top.map((job) => topMatchCard(job)).join("") || (state.loading ? skeleton(5, "skeleton topcard") : emptyFilters());
+    $(".top-row").innerHTML = top.map((job) => topMatchCard(job)).join("") || topRowFallback();
     renderDrawer();
     return;
   }

@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { classifySponsorship, hasExactPostingUrl, htmlToText, locationScope, makePostedAt } from "../extension/shared/jobs/normalize.js";
 import { parseAmazonList, parseHnHiringThread, parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseHimalayasList, parseJobicyList, parseLeverList, parseRemoteOkList, parseRemotiveList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseUsaJobsList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
-import { explainEmptyQuery, fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
+import { explainEmptyQuery, feedSummary, fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
 import { isAllowedSourceUrl, JOB_SOURCES } from "../extension/shared/jobs/registry.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "../extension/shared/jobs/applied_match.js";
@@ -693,4 +693,25 @@ test("Hide company hides every job from that company, and only that company", ()
   assert.equal(isJobExcluded(job("Example Company", "3"), ctx).excluded, false);
   assert.equal(isJobExcluded(job("Other Co", "4"), ctx).excluded, false);
   assert.equal(isJobExcluded(job("Example Co", "5"), { applications: [] }).excluded, false);
+});
+
+test("A board that 404s twice in a row is parked as moved or closed, rechecked daily, and comes back on a good read", async () => {
+  let reads = 0;
+  const gone = async () => { reads += 1; return new Response("{}", { status: 404 }); };
+  const at = (h) => () => new Date(NOW.getTime() + h * 3600000);
+  const first = await refreshJobFeed({ sources: [gh], wait: noWait, now: at(0), fetchImpl: gone });
+  assert.equal(first.health[0].status, "failed", "one 404 is still a failure");
+  assert.equal(first.health[0].notFoundStreak, 1);
+  const second = await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: at(1), fetchImpl: gone });
+  assert.equal(second.health[0].status, "disabled");
+  assert.equal(second.health[0].lastError.type, "board_gone");
+  assert.equal(feedSummary(second).failed.length, 0, "a parked board is not counted as failing");
+  const readsBefore = reads;
+  const third = await refreshJobFeed({ sources: [gh], previous: second, wait: noWait, now: at(5), fetchImpl: gone });
+  assert.equal(reads, readsBefore, "a parked board is not read again within a day");
+  assert.equal(third.health[0].status, "disabled");
+  const back = await refreshJobFeed({ sources: [gh], previous: third, wait: noWait, now: at(26), fetchImpl: respond({ "/jobs?content=false": greenhousePayload, "/jobs/11": { content: `<p>${DESCRIPTION}</p>` } }) });
+  assert.equal(back.health[0].status, "ok", "the daily recheck brings a revived board straight back");
+  assert.equal(back.health[0].notFoundStreak, 0);
+  assert.equal(back.jobs.length, 1);
 });

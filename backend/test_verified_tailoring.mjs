@@ -2848,6 +2848,24 @@ test("36. Sign-in providers are never driven: no password, account pick or Allow
   }
 });
 
+test("37b. Match score: a posting naming only a few skills can't score 100, and off-track titles don't match a target role", async () => {
+  const { matchTargetRole } = await import("../extension/shared/ats_analyzer.js");
+  const bank = makeSyntheticEvidenceBank();
+  const prefs = { preferences: { targetRoles: ["AI Engineer"], preferredLocations: ["Seattle"] } };
+  const thin = evaluateJobMatch({ title: "AI Engineer", location: "Seattle, WA", description: "Requirements: Python and Docker. You will build LLM services." }, prefs, bank);
+  assert.ok(thin.matchScore < 90, `thin posting score ${thin.matchScore} must not look near-perfect`);
+  assert.ok(thin.matchScore >= 50, `thin posting fully covered is still a fair match (${thin.matchScore})`);
+
+  const targets = ["Backend / Platform Software Engineer", "AI Engineer"];
+  for (const title of ["Technical Software Support Engineer I", "Software Engineer, Solutions Engineering", "Software Development Engineer in Test", "Pre-Sales Engineer, AI Solutions", "IT Systems Engineer"]) {
+    assert.equal(matchTargetRole(title, targets).matched, false, title);
+  }
+  for (const title of ["Senior Backend Software Engineer", "Applied AI Engineer, Enterprise", "Software Engineer, Platform"]) {
+    assert.equal(matchTargetRole(title, targets).matched, true, title);
+  }
+  assert.equal(matchTargetRole("Solutions Engineer", ["Solutions Engineer"]).matched, true, "an off-track word the user targets still matches");
+});
+
 test("37. Match score: target roles cap off-target titles, blockers sink the score, US location and salary use only saved data", async () => {
   const { matchTargetRole } = await import("../extension/shared/ats_analyzer.js");
   const bank = makeSyntheticEvidenceBank();
