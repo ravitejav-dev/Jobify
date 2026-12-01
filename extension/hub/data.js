@@ -230,6 +230,8 @@ const RUNTIME_MAP = {
   SET_AUTO_APPLY_CONFIG: (payload) => chrome.runtime.sendMessage({ type: "SET_AUTO_APPLY_CONFIG", payload }),
   RUN_AUTO_APPLY_NOW: () => chrome.runtime.sendMessage({ type: "RUN_AUTO_APPLY_NOW" }),
   CLEAR_APPLICATIONS: () => chrome.runtime.sendMessage({ type: "CLEAR_APPLICATIONS" }),
+  GET_NEEDS_YOU_FIELDS: (payload) => chrome.runtime.sendMessage({ type: "GET_NEEDS_YOU_FIELDS", payload }),
+  ANSWER_NEEDS_YOU: (payload) => chrome.runtime.sendMessage({ type: "ANSWER_NEEDS_YOU", payload }),
   GET_PORTAL_ACCOUNTS: () => chrome.runtime.sendMessage({ type: "GET_PORTAL_ACCOUNTS" }),
   FORGET_PORTAL_ACCOUNT: (payload) => chrome.runtime.sendMessage({ type: "FORGET_PORTAL_ACCOUNT", payload })
 };
