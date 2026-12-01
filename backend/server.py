@@ -10,7 +10,10 @@ from __future__ import annotations  # keeps `str | None` hints working on Python
 
 import base64
 import email
+import email.header
 import email.utils
+import hashlib
+import html
 import http.client
 import imaplib
 import json
@@ -497,6 +500,75 @@ def fetch_latest_imap_otp(
         "verificationUrl": None,
         "message": "Connected to Gmail INBOX; no matching verification code or link in recent emails.",
     }
+
+
+def _decode_header(value: str) -> str:
+    try:
+        return str(email.header.make_header(email.header.decode_header(value or "")))
+    except Exception:
+        return value or ""
+
+
+def _message_snippet(msg, limit: int = 600) -> str:
+    texts, htmls = [], []
+    parts = msg.walk() if msg.is_multipart() else [msg]
+    for part in parts:
+        if part.get_content_maintype() == "multipart":
+            continue
+        try:
+            payload = part.get_payload(decode=True)
+        except Exception:
+            payload = None
+        if not payload:
+            continue
+        decoded = payload.decode(part.get_content_charset() or "utf-8", errors="ignore")
+        if part.get_content_type() == "text/plain":
+            texts.append(decoded)
+        elif part.get_content_type() == "text/html":
+            htmls.append(re.sub(r"(?is)<(style|script)[^>]*>.*?</\1>", " ", decoded))
+    body = "\n".join(texts) if texts else re.sub(r"<[^>]+>", " ", "\n".join(htmls))
+    body = html.unescape(body)
+    return re.sub(r"\s+", " ", body).strip()[:limit]
+
+
+def fetch_recent_inbox(email_addr: str, app_password: str, days: int = 45, limit: int = 150) -> dict:
+    """Read-only: recent INBOX messages as sender, subject, date and a short text snippet."""
+    clean_pw = (app_password or "").replace(" ", "")
+    mail = imaplib.IMAP4_SSL("imap.gmail.com", timeout=15)
+    try:
+        mail.login(email_addr, clean_pw)
+        mail.select("INBOX", readonly=True)
+        since = time.strftime("%d-%b-%Y", time.gmtime(time.time() - max(1, min(180, days)) * 86400))
+        _, data = mail.search(None, f'(SINCE "{since}")')
+        ids = data[0].split()[-max(1, min(400, limit)):]
+        ids.reverse()
+        out = []
+        for mid in ids:
+            # BODY.PEEK leaves messages unread; the first 24 KB is enough for headers and a snippet.
+            _, msg_data = mail.fetch(mid, "(BODY.PEEK[]<0.24000>)")
+            raw = next((part[1] for part in msg_data if isinstance(part, tuple)), b"")
+            if not raw:
+                continue
+            msg = email.message_from_bytes(raw)
+            msg_id = (msg.get("Message-ID") or "").strip() or f"uid-{mid.decode()}"
+            date_iso = ""
+            try:
+                date_iso = email.utils.parsedate_to_datetime(msg.get("Date", "")).isoformat()
+            except Exception:
+                pass
+            out.append({
+                "id": hashlib.sha1(msg_id.encode("utf-8", "ignore")).hexdigest()[:16],
+                "from": _decode_header(msg.get("From", ""))[:200],
+                "subject": _decode_header(msg.get("Subject", ""))[:300],
+                "date": date_iso,
+                "snippet": _message_snippet(msg),
+            })
+        return {"messages": out}
+    finally:
+        try:
+            mail.logout()
+        except Exception:
+            pass
 
 
 GREENHOUSE_HTML = """<!DOCTYPE html>
@@ -3799,6 +3871,18 @@ class JobifyHandler(BaseHTTPRequestHandler):
             SANDBOX_OTP_STORE["from"] = body.get("from", "no-reply@sandbox.local")
             SANDBOX_OTP_STORE["timestampMs"] = int(time.time() * 1000)
             return self._send_json(200, {"ok": True, **SANDBOX_OTP_STORE})
+
+        if route == "/api/imap-inbox":
+            try:
+                res = fetch_recent_inbox(
+                    body.get("email", ""),
+                    body.get("appPassword", ""),
+                    int(body.get("days") or 45),
+                    int(body.get("limit") or 150),
+                )
+                return self._send_json(200, {"ok": True, **res})
+            except Exception as exc:
+                return self._send_json(400, {"ok": False, "error": str(exc)[:200]})
 
         if route == "/api/imap-otp":
             try:

@@ -702,3 +702,24 @@ textarea.full { width: 100%; }
 .run-time-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .run-time-row select { width: auto; min-width: 92px; }
 @media (max-width: 720px) { .lane-row { grid-template-columns: auto 1fr auto; } .lane-filters { grid-column: 1 / -1; } }
+
+/* Inbox */
+.mail-list { padding: 0; }
+.mail-row { padding: 12px 16px; border-bottom: 1px solid var(--jf-line); cursor: default; }
+.mail-row:last-child { border-bottom: 0; }
+.mail-row.unread .mail-subject { font-weight: 700; }
+.mail-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mail-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; font-size: 13px; }
+.mail-subject { margin-top: 4px; overflow-wrap: anywhere; }
+.mail-snippet { margin: 4px 0 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.mail-app { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; }
+
+/* Resume template picker */
+.template-pick { border: 0; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.template-pick legend { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
+.template-opt { position: relative; display: flex; gap: 8px; align-items: flex-start; padding: 10px; border: 1px solid var(--jf-line); border-radius: 10px; cursor: pointer; }
+.template-opt input { margin-top: 3px; width: 16px; height: 16px; flex: none; }
+.template-opt span { display: grid; gap: 2px; min-width: 0; }
+.template-opt small { color: var(--jf-muted, inherit); font-size: 12px; }
+.template-opt:has(input:checked) { border-color: var(--jf-accent); }
+.lane-focus { grid-column: 1 / -1; font-size: 13px; }

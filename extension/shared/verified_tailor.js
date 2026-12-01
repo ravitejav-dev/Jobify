@@ -911,7 +911,7 @@ Return strictly valid JSON.`;
 
   // The user's standing style notes. They sit outside the fact rules and can't add facts:
   // every draft is verified against the evidence whatever they say.
-  const userNotes = String(settings?.resumeInstructions || "").replace(/[<>]/g, "").trim().slice(0, 600);
+  const userNotes = String(settings?.resumeInstructions || "").replace(/[<>]/g, "").trim().slice(0, 900);
   const notesBlock = userNotes
     ? `\nCANDIDATE STYLE PREFERENCES (emphasis and ordering only; they never override FACT RULES or add facts):\n${userNotes}\n`
     : "";
@@ -1275,7 +1275,9 @@ export async function runVerifiedTailoringPipeline(jobMeta = {}, state = {}, opt
     if (typeof callGeminiFn !== "function") {
       throw new Error("No Gemini client provided.");
     }
-    const { systemInstruction, prompt } = buildTailoringPrompt(analysis, requirementMap, evidenceBank, repairFeedback, state.settings || {});
+    // A lane's resume focus adds to the standing instructions for this job only.
+    const notes = [state.settings?.resumeInstructions, options.resumeFocus].map((x) => String(x || "").trim()).filter(Boolean).join("\n");
+    const { systemInstruction, prompt } = buildTailoringPrompt(analysis, requirementMap, evidenceBank, repairFeedback, { ...(state.settings || {}), resumeInstructions: notes });
     const res = await callGeminiFn({
       prompt,
       systemInstruction,

@@ -1539,5 +1539,185 @@ export default [
     "aggregator": true,
     "minRefreshMinutes": 360,
     "maxJobs": 150
+  },
+  {
+    "id": "greenhouse:lucidmotors",
+    "type": "greenhouse",
+    "slug": "lucidmotors",
+    "company": "Lucid Motors"
+  },
+  {
+    "id": "greenhouse:planetscale",
+    "type": "greenhouse",
+    "slug": "planetscale",
+    "company": "PlanetScale"
+  },
+  {
+    "id": "ashby:whoop",
+    "type": "ashby",
+    "slug": "whoop",
+    "company": "Whoop"
+  },
+  {
+    "id": "greenhouse:oura",
+    "type": "greenhouse",
+    "slug": "oura",
+    "company": "Oura"
+  },
+  {
+    "id": "greenhouse:oscar",
+    "type": "greenhouse",
+    "slug": "oscar",
+    "company": "Oscar Health"
+  },
+  {
+    "id": "greenhouse:flatironhealth",
+    "type": "greenhouse",
+    "slug": "flatironhealth",
+    "company": "Flatiron Health"
+  },
+  {
+    "id": "lever:ro",
+    "type": "lever",
+    "slug": "ro",
+    "company": "Ro"
+  },
+  {
+    "id": "greenhouse:ginkgobioworks",
+    "type": "greenhouse",
+    "slug": "ginkgobioworks",
+    "company": "Ginkgo Bioworks"
+  },
+  {
+    "id": "ashby:benchling",
+    "type": "ashby",
+    "slug": "benchling",
+    "company": "Benchling"
+  },
+  {
+    "id": "greenhouse:recursionpharmaceuticals",
+    "type": "greenhouse",
+    "slug": "recursionpharmaceuticals",
+    "company": "Recursion"
+  },
+  {
+    "id": "ashby:webflow",
+    "type": "ashby",
+    "slug": "webflow",
+    "company": "Webflow"
+  },
+  {
+    "id": "greenhouse:gongio",
+    "type": "greenhouse",
+    "slug": "gongio",
+    "company": "Gong"
+  },
+  {
+    "id": "ashby:amplitude",
+    "type": "ashby",
+    "slug": "amplitude",
+    "company": "Amplitude"
+  },
+  {
+    "id": "greenhouse:starburst",
+    "type": "greenhouse",
+    "slug": "starburst",
+    "company": "Starburst"
+  },
+  {
+    "id": "ashby:clickhouse",
+    "type": "ashby",
+    "slug": "clickhouse",
+    "company": "ClickHouse"
+  },
+  {
+    "id": "ashby:1password",
+    "type": "ashby",
+    "slug": "1password",
+    "company": "1Password"
+  },
+  {
+    "id": "ashby:snyk",
+    "type": "ashby",
+    "slug": "snyk",
+    "company": "Snyk"
+  },
+  {
+    "id": "greenhouse:tailscale",
+    "type": "greenhouse",
+    "slug": "tailscale",
+    "company": "Tailscale"
+  },
+  {
+    "id": "ashby:drata",
+    "type": "ashby",
+    "slug": "drata",
+    "company": "Drata"
+  },
+  {
+    "id": "ashby:thumbtack",
+    "type": "ashby",
+    "slug": "thumbtack",
+    "company": "Thumbtack"
+  },
+  {
+    "id": "ashby:nerdwallet",
+    "type": "ashby",
+    "slug": "nerdwallet",
+    "company": "Nerdwallet"
+  },
+  {
+    "id": "ashby:abridge",
+    "type": "ashby",
+    "slug": "abridge",
+    "company": "Abridge"
+  },
+  {
+    "id": "greenhouse:cresta",
+    "type": "greenhouse",
+    "slug": "cresta",
+    "company": "Cresta"
+  },
+  {
+    "id": "ashby:weaviate",
+    "type": "ashby",
+    "slug": "weaviate",
+    "company": "Weaviate"
+  },
+  {
+    "id": "ashby:kong",
+    "type": "ashby",
+    "slug": "kong",
+    "company": "Kong"
+  },
+  {
+    "id": "lever:wealthfront",
+    "type": "lever",
+    "slug": "wealthfront",
+    "company": "Wealthfront"
+  },
+  {
+    "id": "ashby:docker",
+    "type": "ashby",
+    "slug": "docker",
+    "company": "Docker"
+  },
+  {
+    "id": "ashby:mux",
+    "type": "ashby",
+    "slug": "mux",
+    "company": "Mux"
+  },
+  {
+    "id": "ashby:sanity",
+    "type": "ashby",
+    "slug": "sanity",
+    "company": "Sanity"
+  },
+  {
+    "id": "ashby:clickup",
+    "type": "ashby",
+    "slug": "clickup",
+    "company": "ClickUp"
   }
 ];
