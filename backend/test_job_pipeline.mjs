@@ -684,3 +684,13 @@ test("Tiered polling: boards with recent postings are re-read after 5 minutes, q
   await refreshJobFeed({ sources: [hot, quiet], previous: first, now: () => at(25), wait: noWait, fetchImpl: tracking });
   assert.ok(read.some((u) => u.includes("/quietco/")), "quiet board read after 20 minutes");
 });
+
+test("Hide company hides every job from that company, and only that company", () => {
+  const job = (company, id) => ({ id, company, title: "Software Engineer", url: `https://boards.greenhouse.io/x/jobs/${id}` });
+  const ctx = { applications: [], hiddenCompanies: ["Example Co"] };
+  assert.equal(isJobExcluded(job("Example Co", "1"), ctx).reason, "hidden");
+  assert.equal(isJobExcluded(job("  example co ", "2"), ctx).reason, "hidden");
+  assert.equal(isJobExcluded(job("Example Company", "3"), ctx).excluded, false);
+  assert.equal(isJobExcluded(job("Other Co", "4"), ctx).excluded, false);
+  assert.equal(isJobExcluded(job("Example Co", "5"), { applications: [] }).excluded, false);
+});

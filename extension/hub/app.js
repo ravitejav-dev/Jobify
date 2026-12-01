@@ -22,6 +22,19 @@ const LOCATIONS = ["Remote", "Bay Area", "Seattle", "New York", "Austin", "Bosto
 const ROLE_GROUPS = { Software: /software|full[- ]?stack|back[- ]?end|front[- ]?end|platform/i, "AI and ML": /\b(ai|ml|machine learning|llm|applied scientist|research engineer)\b/i, Data: /\bdata\b/i, Infrastructure: /infrastructure|sre|site reliability|devops|cloud|systems/i, Security: /security/i };
 const STATUS_ORDER = ["Needs You", "In Flight", "Submitted", "Failed", "Skipped", "Saved"];
 const APP_STAGES = ["Bookmarked", "Applied", "Recruiter Screen", "Technical Interview", "Final Round", "Offer", "Rejected", "Skipped"];
+const SORTS = [["match", "Best match"], ["newest", "Newest first"], ["pay", "Highest pay"], ["exp_low", "Least experience"], ["exp_high", "Most experience"]];
+const sortLabel = (value) => (SORTS.find(([v]) => v === value) || SORTS[0])[1];
+// Yearly pay from the posting's pay text ("$120,000 – $160,000", "$55/hr"); -1 when none is listed.
+function payValue(job) {
+  const text = String(job?.compensation?.text || "").replace(/,/g, "");
+  if (!text) return -1;
+  const nums = [...text.matchAll(/(\d+(?:\.\d+)?)\s*(k)?\b/gi)].map((m) => Number(m[1]) * (m[2] ? 1000 : 1)).filter((n) => n > 0);
+  if (!nums.length) return -1;
+  const hourly = /\b(hour|hr|hourly)\b/i.test(text);
+  // Amounts outside a believable yearly range are typos in the source ("$200,000,000"), so they are ignored.
+  const yearly = nums.map((n) => (hourly && n < 500 ? n * 2080 : n)).filter((n) => n >= 20000 && n <= 1500000);
+  return yearly.length ? Math.max(...yearly) : -1;
+}
 const DEFAULT_FILTERS = {
   query: "",
   maxHoursAgo: "0",
@@ -111,6 +124,9 @@ const state = {
   filtersExpanded: false,
   savedFilters: local.get("savedFilters", []),
   savedJobs: local.get("savedJobs", []),
+  hiddenCompanies: userLists.hiddenCompanies || [],
+  filtersOpen: false,
+  filterGroupsOpen: new Set(["sortBy"]),
   manualApplied: userLists.manualApplied || [],
   hiddenIds: new Set(userLists.hiddenIds || []),
   customSources: userLists.customSources || [],
@@ -168,12 +184,13 @@ function statusOf(app = {}) {
 const apps = () => state.extension?.applications || [];
 const profile = () => state.extension?.profile || null;
 const evidenceStub = () => ({ experienceSummary: { totalYearsText: profile()?.personal?.yearsOfExperienceRange || "" } });
-const exclusionCtx = () => ({ applications: apps(), manualApplied: state.manualApplied, hiddenIds: state.hiddenIds });
+const exclusionCtx = () => ({ applications: apps(), manualApplied: state.manualApplied, hiddenIds: state.hiddenIds, hiddenCompanies: state.hiddenCompanies });
 
 function saveLists() {
   return writeUserLists({
     manualApplied: state.manualApplied,
     hiddenIds: [...state.hiddenIds],
+    hiddenCompanies: state.hiddenCompanies,
     customSources: state.customSources
   });
 }
@@ -237,6 +254,19 @@ function rankWithStats(filters = {}, limit = 25000) {
         (a.postedAt.ageHours ?? 1e9) - (b.postedAt.ageHours ?? 1e9) ||
         (b.matchScore ?? -1) - (a.matchScore ?? -1)
     );
+  } else if (sortBy === "pay") {
+    // Jobs that list pay come first, highest first; the rest keep best-match order.
+    filtered.sort((a, b) => payValue(b) - payValue(a) || (b.matchScore ?? -1) - (a.matchScore ?? -1));
+  } else if (sortBy === "exp_low" || sortBy === "exp_high") {
+    // Jobs that state a minimum number of years come first; unlisted ones go last.
+    const years = (job) => (job.minimumYears === null || job.minimumYears === undefined ? null : Number(job.minimumYears));
+    const dir = sortBy === "exp_low" ? 1 : -1;
+    filtered.sort((a, b) => {
+      const ya = years(a);
+      const yb = years(b);
+      if (ya === null || yb === null) return Number(ya === null) - Number(yb === null) || (b.matchScore ?? -1) - (a.matchScore ?? -1);
+      return dir * (ya - yb) || (b.matchScore ?? -1) - (a.matchScore ?? -1);
+    });
   } else if (sortBy === "match") {
     filtered.sort(
       (a, b) =>
@@ -556,6 +586,7 @@ function filterBar() {
     <div class="searchbox"><select aria-label="Search in" data-scope>${[["title", "Title"], ["company", "Company"], ["anywhere", "Anywhere"]].map(([v, l]) => `<option value="${v}" ${f.scope === v ? "selected" : ""}>${l}</option>`).join("")}</select>${icon("search", 18)}<input id="job-search" value="${esc(f.query)}" placeholder="Search by title or keyword" aria-label="Search jobs"></div>
     <div class="excludes"><span>Exclude</span>${(f.exclude || []).map((word) => `<button class="tag" data-unexclude="${esc(word)}" aria-label="Stop excluding ${esc(word)}">${esc(word)}${icon("close", 11)}</button>`).join("")}<input id="exclude-input" placeholder="Add a word, then press Enter" aria-label="Exclude jobs containing a word"></div>
     <div class="chips">
+      <button class="fchip toggle all-filters ${activeFilterCount() ? "on" : ""}" data-action="all-filters" aria-haspopup="dialog">${icon("sliders", 14)}All filters${activeFilterCount() ? `<b>${activeFilterCount()}</b>` : ""}</button>
       ${chip("maxHoursAgo", "Date", changed("maxHoursAgo"), radios("maxHoursAgo", [["0", "Any time"], ["24", "Past 24 hours"], ["72", "Past 3 days"], ["168", "Past week"], ["720", "Past month"]]))}
       ${chip("locations", "Location", changed("locations"), checks("locations", LOCATIONS), (f.locations || []).length)}
       ${chip("workMode", "Workplace", changed("workMode"), radios("workMode", [["ALL", "Any"], ["Remote", "Remote"], ["Hybrid", "Hybrid"], ["On-site", "On-site"]]))}
@@ -565,7 +596,7 @@ function filterBar() {
       <button class="fchip toggle ${f.sponsorship === "not_blocked" ? "on" : ""}" data-toggle-visa aria-pressed="${f.sponsorship === "not_blocked"}">${f.sponsorship === "not_blocked" ? icon("check", 13) : ""}Open to visa holders</button>
       ${chip("roles", "Role", changed("roles"), checks("roles", Object.keys(ROLE_GROUPS)), (f.roles || []).length)}
       ${chip("platform", "Source", changed("platform"), radios("platform", [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"], ["hn", "HN Who's Hiring"]]))}
-      ${chip("sortBy", "Sort", f.sortBy !== "match", radios("sortBy", [["match", "Best match"], ["newest", "Newest first"]]))}
+      ${chip("sortBy", `Sort: ${sortLabel(f.sortBy)}`, f.sortBy !== "match", radios("sortBy", SORTS))}
       ${searchLinks ? chip("external", "Other boards", false, searchLinks) : ""}
       <span class="chip-tools">${profileFilters() ? `<button class="link-btn" data-action="profile-filters" title="Set experience and visa filters from your profile">${icon("check", 12)}Match my profile</button>` : ""}${anyActive ? `<button class="link-btn" data-action="clear-filters">${icon("close", 12)}Clear</button>` : ""}<button class="link-btn ${f.onlySaved ? "on" : ""}" data-quick="onlySaved" aria-pressed="${f.onlySaved}">${icon("bookmark", 14)}Saved <b>${state.savedJobs.length}</b></button><button class="link-btn ${f.hideApplied ? "on" : ""}" data-quick="hideApplied" aria-pressed="${f.hideApplied}">${icon("eyeOff", 14)}Hide applied</button></span>
     </div>
@@ -609,6 +640,7 @@ function jobDetail(job) {
       <a href="${esc(job.url)}" target="_blank" rel="noreferrer">${icon("external", 13)}View original posting</a>
       ${moreAtCompany ? `<button class="link-btn" data-more-roles="${esc(job.company)}">${plural(moreAtCompany, "more role")} at ${esc(job.company)}</button>` : ""}
       <button class="link-btn" data-hide-job="${esc(job.id)}">${icon("eyeOff", 13)}Not interested</button>
+      <button class="link-btn" data-hide-company="${esc(job.company)}">${icon("eyeOff", 13)}Hide ${esc(job.company)}</button>
       <button class="link-btn" data-mark-applied="${esc(job.id)}">${icon("check", 13)}I already applied</button>
     </div>
     <div class="detail-actions sticky">
@@ -706,13 +738,72 @@ function jobsResultsHtml(jobs, hiddenAppliedCount) {
   const resetBtn = showFilteredReset
     ? `<button class="btn small" data-action="clear-filters">Show all ${(totalLoaded - hiddenAppliedCount).toLocaleString()} jobs</button>`
     : "";
-  return `<div class="result-head"><p class="result-count">${plural(jobs.length, "job")}${filteredNote}${hiddenAppliedCount ? ` · ${hiddenAppliedCount} applied or hidden not shown` : ""} · ${state.filters.sortBy === "newest" ? "newest first" : "best match first"}</p><div style="display:flex;gap:8px;align-items:center;">${resetBtn}${pullJobsButton("primary")}</div></div>
+  return `<div class="result-head"><p class="result-count">${plural(jobs.length, "job")}${filteredNote}${hiddenAppliedCount ? ` · ${hiddenAppliedCount} applied or hidden not shown` : ""} · ${esc(sortLabel(state.filters.sortBy).toLowerCase())}${state.filters.sortBy === "pay" ? " (jobs without pay last)" : /^exp_/.test(state.filters.sortBy) ? " (years not listed last)" : ""}</p><div style="display:flex;gap:8px;align-items:center;">${resetBtn}${pullJobsButton("primary")}</div></div>
     <div class="job-grid">${addLinkCard()}${visible.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : "")}</div>
     ${!jobs.length && !state.loading ? emptyFilters() : ""}${jobs.length > visible.length ? `<div class="more-row" style="display:flex;gap:8px;justify-content:center;align-items:center;margin-top:14px;"><button class="btn" data-action="more" data-auto-more>Show ${Math.min(PAGE_SIZE, jobs.length - visible.length)} more (${visible.length.toLocaleString()} of ${jobs.length.toLocaleString()})</button><button class="btn" data-action="show-all">Show all ${jobs.length.toLocaleString()} jobs</button></div>` : ""}`;
 }
 
+function activeFilterCount(f = state.filters) {
+  const changed = (key) => (Array.isArray(DEFAULT_FILTERS[key]) ? (f[key] || []).length > 0 : String(f[key]) !== String(DEFAULT_FILTERS[key]));
+  return ["maxHoursAgo", "workMode", "sponsorship", "platform", "experienceRange", "degreeLevel", "exclude", "locations", "companies", "roles"].filter(changed).length
+    + ["hideBlocked", "onlySaved", "onlyNew"].filter((key) => f[key]).length;
+}
+
+// Right-side panel with every filter in one place, grouped like the filter bar. It re-renders with
+// the page, so the "Show N jobs" count follows each change.
+function filtersDrawer() {
+  const f = state.filters;
+  const { jobs } = allJobsWithStats();
+  const radios = (key, options) => options.map(([value, label]) => `<label class="opt"><input type="radio" name="${key}" value="${value}" data-chip-input ${String(f[key]) === value ? "checked" : ""}>${esc(label)}</label>`).join("");
+  const checks = (key, options) => options.map((value) => `<label class="opt"><input type="checkbox" name="${key}" value="${esc(value)}" data-chip-input ${(f[key] || []).includes(value) ? "checked" : ""}>${esc(value)}</label>`).join("");
+  const pick = (options, key) => (options.find(([v]) => String(v) === String(f[key])) || options[0])[1];
+  const companies = [...new Set((state.feed?.jobs || []).map((job) => job.company))].sort();
+  const DATES = [["0", "Any time"], ["24", "Past 24 hours"], ["72", "Past 3 days"], ["168", "Past week"], ["720", "Past month"]];
+  const MODES = [["ALL", "Any"], ["Remote", "Remote"], ["Hybrid", "Hybrid"], ["On-site", "On-site"]];
+  const DEGREES = [["ALL", "Any"], ["Bachelor's", "Bachelor's"], ["Master's", "Master's"], ["PhD", "PhD"]];
+  const EXPERIENCE = [["ALL", "Any"], ["0-1", "Up to 1 year"], ["2-3", "Up to 3 years"], ["4-6", "Up to 6 years"]];
+  const SOURCES = [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"], ["hn", "HN Who's Hiring"]];
+  const list = (values) => (values.length ? values.slice(0, 2).join(", ") + (values.length > 2 ? ` +${values.length - 2}` : "") : "Any");
+  const group = (key, label, value, body) => `<details class="fd-group" data-fd-group="${key}" ${state.filterGroupsOpen.has(key) ? "open" : ""}><summary><span>${esc(label)}</span><small>${esc(value)}</small></summary><div class="fd-body">${body}</div></details>`;
+  const quick = (attr, on, label) => `<button class="fd-quick ${on ? "on" : ""}" ${attr} aria-pressed="${on}">${on ? icon("check", 12) : ""}${esc(label)}</button>`;
+  const hiddenCos = state.hiddenCompanies || [];
+  return `<div class="fd-head"><h2>All filters</h2><button class="icon-btn" data-close-modal aria-label="Close filters">${icon("close")}</button></div>
+    <div class="fd-scroll">
+      <div class="fd-quicks">
+        ${quick('data-quick="remote"', f.workMode === "Remote", "Remote")}
+        ${quick('data-quick="fresh24"', f.maxHoursAgo === "24", "Past 24 hours")}
+        ${quick("data-toggle-visa", f.sponsorship === "not_blocked", "Open to visa holders")}
+        ${quick('data-quick="onlyNew"', Boolean(f.onlyNew), "New since last visit")}
+        ${quick('data-quick="hideBlocked"', Boolean(f.hideBlocked), "Hide blocked")}
+        ${quick('data-quick="onlySaved"', Boolean(f.onlySaved), "Saved only")}
+        ${quick('data-quick="hideApplied"', f.hideApplied !== false, "Hide applied")}
+      </div>
+      ${group("sortBy", "Sort by", sortLabel(f.sortBy), radios("sortBy", SORTS))}
+      ${group("maxHoursAgo", "Date posted", pick(DATES, "maxHoursAgo"), radios("maxHoursAgo", DATES))}
+      ${group("locations", "Location", list(f.locations || []), checks("locations", LOCATIONS))}
+      ${group("workMode", "Workplace", pick(MODES, "workMode"), radios("workMode", MODES))}
+      ${group("roles", "Role", list(f.roles || []), checks("roles", Object.keys(ROLE_GROUPS)))}
+      ${group("experienceRange", "Max experience", pick(EXPERIENCE, "experienceRange"), radios("experienceRange", EXPERIENCE))}
+      ${group("degreeLevel", "Degree level", pick(DEGREES, "degreeLevel"), radios("degreeLevel", DEGREES))}
+      ${group("companies", "Companies", list(f.companies || []), `<div class="opt-scroll">${checks("companies", companies)}</div>`)}
+      ${group("platform", "Source", pick(SOURCES, "platform"), radios("platform", SOURCES))}
+      ${group("exclude", "Excluded words", list(f.exclude || []), (f.exclude || []).length ? `<div class="fd-tags">${f.exclude.map((word) => `<button class="tag" data-unexclude="${esc(word)}" aria-label="Stop excluding ${esc(word)}">${esc(word)}${icon("close", 11)}</button>`).join("")}</div>` : `<p class="caption">Add words in the Exclude box above the jobs.</p>`)}
+      ${group("hiddenCompanies", "Hidden companies", hiddenCos.length ? String(hiddenCos.length) : "None", hiddenCos.length ? `<div class="fd-tags">${hiddenCos.map((name) => `<button class="tag" data-unhide-company="${esc(name)}" aria-label="Show ${esc(name)} again">${esc(name)}${icon("close", 11)}</button>`).join("")}</div>` : `<p class="caption">Use Hide company in a job's details to stop seeing a company.</p>`)}
+    </div>
+    <div class="fd-foot"><button class="btn" data-action="clear-filters" ${hasActiveUserFilters() || f.sortBy !== "match" ? "" : "disabled"}>Clear all</button><button class="btn primary" data-close-modal>Show ${jobs.length.toLocaleString()} ${jobs.length === 1 ? "job" : "jobs"}</button></div>`;
+}
+
 function renderDrawer() {
   const drawer = $("#modal");
+  if (state.filtersOpen) {
+    if (state.route !== "jobs") { state.filtersOpen = false; if (drawer.open) drawer.close(); return; }
+    const scroll = drawer.querySelector(".fd-scroll")?.scrollTop || 0;
+    drawer.className = "drawer filters-drawer";
+    drawer.innerHTML = filtersDrawer();
+    drawer.querySelector(".fd-scroll").scrollTop = scroll;
+    if (!drawer.open) drawer.showModal();
+    return;
+  }
   const job = state.mobileDetailOpen && state.selectedId ? findJob(state.selectedId) : null;
   if (!job) {
     if (drawer.open && drawer.classList.contains("drawer")) drawer.close();
@@ -1159,7 +1250,7 @@ const views = {
           <label class="stack-label"><span>Email you registered with USAJobs</span><input name="usajobsEmail" type="email" value="${esc(settings.usajobsEmail || "")}" autocomplete="off" placeholder="you@example.com"></label>
           <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save job sources</button>${settings.usajobsApiKey ? `<button class="btn small ghosted" type="button" data-action="usajobs-off" ${canSave ? "" : "disabled"}>Turn off USAJobs</button>` : ""}</div>
         </form>
-        ${section("Local Data & Backup", `<p class="caption">Cached live roles: ${plural(state.feed?.jobs?.length || 0, "role")}. Manual applied: ${state.manualApplied.length}, hidden: ${state.hiddenIds.size}.</p><div class="head-actions"><button class="btn small" data-action="clear-cache">Refresh &amp; clear job cache</button>${state.hiddenIds.size || state.manualApplied.length ? `<button class="btn small ghost" data-action="clear-hidden">Restore hidden jobs</button>` : ""}${IN_EXTENSION ? `<button class="btn small" data-action="export-backup">${icon("download", 14)}Export JSON</button><label class="btn small" for="import-backup-file">Import JSON<input id="import-backup-file" type="file" accept="application/json" hidden></label>` : ""}</div>${canUse("RESET_ACTIVITY") ? `<div class="kv start-fresh"><span><strong>Start fresh</strong><small>Clears the tracker, run logs, tailored resumes, cover letters and the inbox cache. Keeps your profile, settings, logins, saved answers and job feed. Jobs already sent stay blocked so nothing is applied to twice.</small></span><button class="btn small danger-ghost" data-action="start-fresh">${icon("trash", 14)}Start fresh</button></div>` : ""}`)}
+        ${section("Local Data & Backup", `<p class="caption">Cached live roles: ${plural(state.feed?.jobs?.length || 0, "role")}. Manual applied: ${state.manualApplied.length}, hidden: ${state.hiddenIds.size}, hidden companies: ${state.hiddenCompanies.length}.</p><div class="head-actions"><button class="btn small" data-action="clear-cache">Refresh &amp; clear job cache</button>${state.hiddenIds.size || state.manualApplied.length || state.hiddenCompanies.length ? `<button class="btn small ghost" data-action="clear-hidden">Restore hidden jobs</button>` : ""}${IN_EXTENSION ? `<button class="btn small" data-action="export-backup">${icon("download", 14)}Export JSON</button><label class="btn small" for="import-backup-file">Import JSON<input id="import-backup-file" type="file" accept="application/json" hidden></label>` : ""}</div>${canUse("RESET_ACTIVITY") ? `<div class="kv start-fresh"><span><strong>Start fresh</strong><small>Clears the tracker, run logs, tailored resumes, cover letters and the inbox cache. Keeps your profile, settings, logins, saved answers and job feed. Jobs already sent stay blocked so nothing is applied to twice.</small></span><button class="btn small danger-ghost" data-action="start-fresh">${icon("trash", 14)}Start fresh</button></div>` : ""}`)}
         ${IN_EXTENSION ? section("Local Diagnostics (Redacted)", state.diagnostics.length ? `<div class="diag-list">${state.diagnostics.slice(-10).reverse().map((d) => `<div class="kv"><span><strong>${esc(d.scope)}</strong> · ${esc(d.message)}</span><small>${esc(ago(d.at))}</small></div>`).join("")}</div>` : "<p class='caption'>No recent warnings or errors recorded.</p>", `<button class="btn small ghost" data-action="load-diagnostics">Refresh log</button>`) : ""}
       </div></div>`;
   }
@@ -2129,6 +2220,17 @@ document.addEventListener("click", async (event) => {
     if (d.quick === "onlySaved") { state.filters.onlySaved = !state.filters.onlySaved; local.set("filters", state.filters); render(); }
     if (d.quick === "onlyNew") { state.filters.onlyNew = !state.filters.onlyNew; local.set("filters", state.filters); render(); }
     if (d.open) openJob(d.open);
+    if (d.hideCompany) {
+      const name = d.hideCompany;
+      if (!state.hiddenCompanies.includes(name)) state.hiddenCompanies = [...state.hiddenCompanies, name];
+      await saveLists();
+      state.mobileDetailOpen = false;
+      state.selectedId = null;
+      if ($("#modal").open) $("#modal").close();
+      render();
+      toast(`Hidden ${name}. Its jobs won't show in Browse or Auto Apply.`, async () => { state.hiddenCompanies = state.hiddenCompanies.filter((c) => c !== name); await saveLists(); render(); });
+    }
+    if (d.unhideCompany) { state.hiddenCompanies = state.hiddenCompanies.filter((c) => c !== d.unhideCompany); await saveLists(); render(); }
     if ("toggleVisa" in d) { state.filters.sponsorship = state.filters.sponsorship === "not_blocked" ? "ALL" : "not_blocked"; local.set("filters", state.filters); render(); }
     if (d.unexclude) { state.filters.exclude = (state.filters.exclude || []).filter((word) => word !== d.unexclude); local.set("filters", state.filters); render(); }
     if (d.agencyFilter) { state.agencyFilter = d.agencyFilter; render(); }
@@ -2409,8 +2511,9 @@ document.addEventListener("click", async (event) => {
     if (action === "stop") { await extensionRequest("JOBIFY_WEB_STOP_AUTO_APPLY"); toast("Stopping the current run"); }
     if (action === "theme") setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
     if (action === "clear-filters") { state.filters = { ...DEFAULT_FILTERS, exclude: [], locations: [], companies: [], roles: [] }; local.set("filters", state.filters); render(); }
+    if (action === "all-filters") { state.filtersOpen = true; state.mobileDetailOpen = false; renderDrawer(); }
     if (action === "clear-cache") { await clearCachedFeed(); state.feed = null; state.newJobIds.clear(); toast("Clearing cache and refreshing live boards..."); refreshFeed(); }
-    if (action === "clear-hidden") { state.hiddenIds.clear(); state.manualApplied = state.manualApplied.filter((item) => item.fromClear && item.submitted === true); await saveLists(); toast("Restored hidden jobs. Jobs already sent stay hidden."); render(); }
+    if (action === "clear-hidden") { state.hiddenIds.clear(); state.hiddenCompanies = []; state.manualApplied = state.manualApplied.filter((item) => item.fromClear && item.submitted === true); await saveLists(); toast("Restored hidden jobs. Jobs already sent stay hidden."); render(); }
     if (action === "save-filter") {
       const name = state.filters.query || [state.filters.workMode, state.filters.sponsorship, state.filters.experienceRange].filter((v) => v !== "ALL").join(" · ") || "All jobs";
       state.savedFilters = [...state.savedFilters.filter((item) => item.name !== name), { name, filters: { ...state.filters } }].slice(-6);
@@ -2892,7 +2995,13 @@ document.addEventListener("keydown", (event) => {
   if (goPrefix) { const route = { t: "today", j: "jobs", r: "review", a: "tracker", s: "sources", i: "interview" }[event.key]; if (route) location.hash = `#/${route}`; goPrefix = false; return; }
   if (event.key === "g") { goPrefix = true; setTimeout(() => { goPrefix = false; }, 900); }
 });
-$("#modal").addEventListener("close", () => { state.mobileDetailOpen = false; });
+$("#modal").addEventListener("close", () => { state.mobileDetailOpen = false; state.filtersOpen = false; });
+// Remember which All filters groups are open so they stay open when the panel re-renders.
+document.addEventListener("toggle", (event) => {
+  const key = event.target?.dataset?.fdGroup;
+  if (!key) return;
+  if (event.target.open) state.filterGroupsOpen.add(key); else state.filterGroupsOpen.delete(key);
+}, true);
 addEventListener("hashchange", () => { render(); $("#main").focus({ preventScroll: true }); scrollTo(0, 0); });
 onExtensionEvent((type, payload) => {
   if (type === "JOBIFY_EXT_READY") syncExtension();

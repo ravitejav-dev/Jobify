@@ -266,13 +266,34 @@ async function main() {
       if (visa && visa.getAttribute("aria-pressed") !== "true") { visa.click(); await wait(900); }
       return {
         filtersApplied: applied.slice(0, 2).every(Boolean) && document.querySelector("[data-toggle-visa]")?.getAttribute("aria-pressed") === "true",
-        activeChips: document.querySelectorAll(".fchip.on").length,
+        activeChips: document.querySelectorAll(".fchip.on:not(.all-filters)").length,
+        allFiltersBadge: Number(document.querySelector("[data-action=all-filters] b")?.textContent || 0),
+        drawer: await (async () => {
+          document.querySelector("[data-action=all-filters]")?.click();
+          await wait(400);
+          const d = document.getElementById("modal");
+          const showCount = () => Number((d.querySelector(".fd-foot .btn.primary")?.textContent || "").replace(/[^0-9]/g, ""));
+          const total = () => Number((document.querySelector(".result-count")?.textContent || "").match(/^[\\d,]+/)?.[0]?.replace(/,/g, "") || 0);
+          const out = { open: d.open && d.classList.contains("filters-drawer"), groups: d.querySelectorAll(".fd-group").length, countMatches: showCount() === total() };
+          d.querySelector("input[name=sortBy][value=pay]")?.click();
+          await wait(700);
+          out.staysOpen = d.open;
+          out.sortedByPay = /highest pay/.test(document.querySelector(".result-count")?.textContent || "");
+          d.querySelector(".fd-foot .btn.primary")?.click();
+          await wait(200);
+          out.closed = !d.open;
+          return out;
+        })(),
         cards: document.querySelectorAll(".jcard[data-job]").length,
         explained: Boolean(document.querySelector(".empty")),
         dropButtons: document.querySelectorAll("[data-drop-filter]").length
       };
     })()`, 30000);
     await hub.eval(`localStorage.removeItem("jobify.filters")`).catch(() => null);
+    {
+      const dr = report.hubFilters.drawer || {};
+      if (!dr.open || dr.groups < 10 || !dr.countMatches || !dr.staysOpen || !dr.sortedByPay || !dr.closed || report.hubFilters.allFiltersBadge < 3) report.problems.push(`Hub All filters panel: ${JSON.stringify({ ...dr, badge: report.hubFilters.allFiltersBadge })}`);
+    }
     if (!report.hubFilters.filtersApplied || report.hubFilters.activeChips < 2) report.problems.push(`Hub filters: could not apply the visa filter set ${JSON.stringify(report.hubFilters)}`);
     if (!report.hubFilters.cards && !report.hubFilters.dropButtons) report.problems.push("Hub filters: no jobs and no explanation for the common visa filter set");
     await closeTab(hub);

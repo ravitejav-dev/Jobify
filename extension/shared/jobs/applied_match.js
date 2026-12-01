@@ -78,13 +78,18 @@ export function findTrackedApplication(job, applications = []) {
   return null;
 }
 
-export function isJobExcluded(job, { applications = [], manualApplied = [], hiddenIds = [] } = {}) {
+export function isJobExcluded(job, { applications = [], manualApplied = [], hiddenIds = [], hiddenCompanies = [] } = {}) {
   if (!job) return { excluded: false, reason: null, trackedApp: null };
   const hiddenSet = hiddenIds instanceof Set ? hiddenIds : new Set(hiddenIds || []);
   const targetUrl = canonicalJobUrl(job.url);
   const targetKey = canonicalCompanyTitle(job.company, job.title || job.role);
 
   if (hiddenSet.has(job.id) || (targetUrl && hiddenSet.has(targetUrl))) {
+    return { excluded: true, reason: "hidden", trackedApp: null };
+  }
+  // A hidden company hides all of its jobs ("Hide company" in the Hub).
+  const companyName = String(job.company || "").trim().toLowerCase();
+  if (companyName && (hiddenCompanies || []).some((name) => String(name || "").trim().toLowerCase() === companyName)) {
     return { excluded: true, reason: "hidden", trackedApp: null };
   }
 

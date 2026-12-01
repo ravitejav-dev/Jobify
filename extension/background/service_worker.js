@@ -539,7 +539,7 @@ async function runAutoApplyDiscovery({ manual = false } = {}) {
   const usable = (job) =>
     !interviewing.has(companyKey(job.company)) &&
     !isAggregatorJob(job) && !job.match?.blockers?.length &&
-    !isJobExcluded(job, { applications: state.applications || [], manualApplied: lists.manualApplied || [], hiddenIds: lists.hiddenIds || [] }).excluded;
+    !isJobExcluded(job, { applications: state.applications || [], manualApplied: lists.manualApplied || [], hiddenIds: lists.hiddenIds || [], hiddenCompanies: lists.hiddenCompanies || [] }).excluded;
   const jobsByLane = [];
   let considered = 0;
   for (const lane of config.lanes.filter((l) => l.enabled)) {

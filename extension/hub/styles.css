@@ -864,3 +864,25 @@ textarea.full { width: 100%; }
 .start-fresh span { display: grid; gap: 3px; }
 .start-fresh small { color: var(--jf-muted, inherit); max-width: 60ch; }
 .btn.danger-ghost { color: var(--jf-danger); border-color: currentColor; background: transparent; }
+
+/* All filters panel */
+button.fchip b { padding: 0 6px; border-radius: 6px; background: color-mix(in srgb, currentColor 18%, transparent); font-size: .74rem; }
+dialog.filters-drawer[open] { display: flex; flex-direction: column; width: min(440px, 100vw); padding: 0; overflow: hidden; }
+.fd-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px 12px; border-bottom: 1px solid var(--jf-line); }
+.fd-head h2 { margin: 0; font-size: 1.15rem; }
+.fd-scroll { flex: 1; overflow: auto; padding: 14px 22px 8px; }
+.fd-quicks { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.fd-quick { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 12px; border: 1px solid var(--jf-line-strong); border-radius: 99px; background: var(--jf-surface); color: var(--jf-ink); font: inherit; font-size: .85rem; font-weight: 560; cursor: pointer; }
+.fd-quick:hover { border-color: var(--jf-ink-2); }
+.fd-quick.on { background: var(--jf-ink); border-color: var(--jf-ink); color: var(--jf-bg); }
+.fd-group { border-bottom: 1px solid var(--jf-line); }
+.fd-group > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 2px; cursor: pointer; list-style: none; font-weight: 620; }
+.fd-group > summary::-webkit-details-marker { display: none; }
+.fd-group > summary::after { content: ""; width: 7px; height: 7px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(45deg); opacity: .6; flex: none; }
+.fd-group[open] > summary::after { transform: rotate(225deg); }
+.fd-group > summary small { margin-left: auto; color: var(--jf-muted); font-weight: 500; text-align: right; }
+.fd-body { display: grid; gap: 2px; padding: 0 2px 14px; }
+.fd-body .opt-scroll { max-height: 260px; overflow: auto; }
+.fd-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.fd-foot { display: flex; gap: 10px; justify-content: space-between; padding: 14px 22px; border-top: 1px solid var(--jf-line); background: var(--jf-surface); }
+.fd-foot .btn.primary { flex: 1; justify-content: center; }

@@ -1819,7 +1819,7 @@ async function main() {
         // Browse jobs: cards, no filter active at start, Details, Pass, degree + date filters, reset.
         await go("jobs");
         const cards = () => document.querySelectorAll(".jcard[data-job]").length;
-        const activeChips = () => document.querySelectorAll(".fchip.on").length;
+        const activeChips = () => document.querySelectorAll(".fchip.on:not(.all-filters)").length;
         const pick = async (name, value) => { const el = Array.from(document.querySelectorAll("input[name='" + name + "']")).find((x) => x.value === value); el.checked = true; el.dispatchEvent(new Event("change", { bubbles: true })); await wait(300); };
         const reset = async () => { document.querySelector("[data-action=clear-filters]")?.click(); await wait(300); };
         const hubLiveJobCards = await until(() => cards() >= 30 && cards());
