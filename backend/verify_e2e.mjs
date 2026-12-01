@@ -589,6 +589,25 @@ async function main() {
       throw new Error(`Fail-check hold + queue continuation gate failed: ${JSON.stringify(queueContOut)}`);
     }
 
+    // Jobs run in the minimized worker window, never as tabs in the user's window.
+    const workerAudit = await swCdp.eval(`
+      (async () => {
+        const stored = (await chrome.storage.session.get("jobify_worker_window_id")).jobify_worker_window_id;
+        const tabs = await chrome.tabs.query({});
+        const jobTabs = tabs.filter((t) => /queue_block=1|queue_pass=1/.test(String(t.url || t.pendingUrl || "")));
+        const win = stored ? await chrome.windows.get(stored).catch(() => null) : null;
+        return { stored: stored || null, workerState: win?.state || null, jobTabWindows: jobTabs.map((t) => t.windowId), keptHeld: jobTabs.some((t) => String(t.url || "").includes("queue_block=1")) };
+      })()
+    `);
+    if (
+      !workerAudit?.stored ||
+      workerAudit.workerState !== "minimized" ||
+      !workerAudit.keptHeld ||
+      !workerAudit.jobTabWindows.length ||
+      workerAudit.jobTabWindows.some((id) => id !== workerAudit.stored)
+    ) {
+      throw new Error(`Background worker window gate failed: ${JSON.stringify(workerAudit)}`);
+    }
     await swCdp.eval(`
       (async () => {
         await chrome.storage.local.set({
@@ -607,7 +626,7 @@ async function main() {
       })()
     `);
     gateDashCdp.close();
-    console.log("1b. ✅ Default Safety (Dry-Run ON, Unconfirmed WorkAuth Hold), Evidence Isolation & Fail+Continue Queue Gates Verified!");
+    console.log("1b. ✅ Default Safety (Dry-Run ON, Unconfirmed WorkAuth Hold), Evidence Isolation, Fail+Continue Queue & Minimized Worker Window Gates Verified!");
     });
 
     // 1. Real Live Production Greenhouse Remix Application (Anthropic)
