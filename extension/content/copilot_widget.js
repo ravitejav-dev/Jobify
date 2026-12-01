@@ -1801,7 +1801,11 @@
   ]);
 
   function applyAutoApplyProgressUpdate(payload) {
-    autoApplyStatus = payload ? { ...payload, _hudDismissed: false } : null;
+    // The same finished status is often written more than once (tracker, receipt). A repeat must
+    // not restart the collapse timer or bring a dismissed HUD back.
+    const prev = autoApplyStatus;
+    const sameFinish = Boolean(prev && payload && !prev.running && !payload.running && prev.stage === payload.stage);
+    autoApplyStatus = payload ? { ...payload, _hudDismissed: Boolean(sameFinish && prev._hudDismissed) } : null;
     if (autoApplyStatus?.running) {
       clearTimeout(collapseTimer);
       hiddenForTab = false;
@@ -1809,7 +1813,8 @@
     } else if (
       autoApplyStatus &&
       !autoApplyStatus.running &&
-      (autoApplyStatus.stage === "completed" || autoApplyStatus.stage === "ready_for_review")
+      (autoApplyStatus.stage === "completed" || autoApplyStatus.stage === "ready_for_review") &&
+      !sameFinish
     ) {
       clearTimeout(collapseTimer);
       const delayMs = autoApplyStatus.stage === "completed" ? 1350 : 2200;

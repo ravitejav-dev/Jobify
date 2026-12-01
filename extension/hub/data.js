@@ -80,6 +80,8 @@ export async function writeUserLists(lists) {
   const payload = {
     manualApplied: lists?.manualApplied || [],
     hiddenIds: lists?.hiddenIds || [],
+    // Companies hidden from Browse and Auto Apply (Hide company in job details).
+    hiddenCompanies: lists?.hiddenCompanies || [],
     customSources: lists?.customSources || []
   };
   try {
