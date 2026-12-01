@@ -2142,7 +2142,7 @@
           return;
         }
         if (data.type === "JOBIFY_WEB_GET_SCORES") {
-          const res = await safeSendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 2000 } });
+          const res = await safeSendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 12000 } });
           const scores = (res?.jobs || [])
             .filter((j) => j?.match)
             .map((j) => [j.id, j.match]);

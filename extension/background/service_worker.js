@@ -4182,7 +4182,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "UPSERT_SAVED_ANSWER": {
-        const item = await upsertSavedAnswer(payload.entry);
+        // Hub forms, the page widget and the Needs-you panel all send `savedAnswer`.
+        const entry = payload?.savedAnswer || payload?.entry;
+        if (!entry || !String(entry.questionLabel || "").trim() || !String(entry.answer || "").trim()) {
+          return { ok: false, error: "A saved answer needs a question and an answer." };
+        }
+        const item = await upsertSavedAnswer(entry);
         return { ok: true, item };
       }
 

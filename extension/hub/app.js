@@ -28,7 +28,7 @@ const DEFAULT_FILTERS = {
   sponsorship: "ALL",
   platform: "ALL",
   experienceRange: "ALL",
-  sortBy: "newest",
+  sortBy: "match",
   hideApplied: true,
   hideBlocked: false,
   onlySaved: false,
@@ -83,6 +83,18 @@ const HOLD_TEXT = {
 const PAGE_SIZE = 120;
 const userLists = await readUserLists();
 
+// Best match became the default sort. Filters saved before that still say "newest" only because it
+// was the old default, so they move to best match once; a later choice of "newest" is kept.
+function loadFilters() {
+  const saved = local.get("filters", {});
+  if (!local.get("sortDefaultV2", false)) {
+    if (saved.sortBy === "newest") delete saved.sortBy;
+    local.set("sortDefaultV2", true);
+    local.set("filters", saved);
+  }
+  return { ...DEFAULT_FILTERS, ...saved };
+}
+
 const state = {
   route: "jobs",
   arg: null,
@@ -93,7 +105,7 @@ const state = {
   extension: null,
   run: null,
   connected: false,
-  filters: { ...DEFAULT_FILTERS, ...local.get("filters", {}) },
+  filters: loadFilters(),
   agencyFilter: "all",
   resumeStyle: { template: "standard", font: "Georgia", size: 10.5, align: "left", fit: true, ...local.get("resumeStyle", {}) },
   filtersExpanded: false,
@@ -217,7 +229,7 @@ function rankWithStats(filters = {}, limit = 25000) {
     return true;
   });
 
-  const sortBy = filters.sortBy || "newest";
+  const sortBy = filters.sortBy || "match";
   if (sortBy === "newest") {
     filtered.sort(
       (a, b) =>
@@ -347,8 +359,128 @@ function portalRow(row) {
 function pageHead(title, description, actions = "", descId = "") {
   return `<div class="page-head"><div><h1>${esc(title)}</h1><p${descId ? ` id="${esc(descId)}"` : ""}>${esc(description)}</p></div>${actions ? `<div class="head-actions">${actions}</div>` : ""}</div>`;
 }
+// One saved answer: read view, plus an inline editor. Edits keep the id, so the same entry is updated.
+function savedAnswerItem(sa) {
+  const canEdit = state.connected && canUse("JOBIFY_WEB_UPSERT_SAVED_ANSWER");
+  const canDelete = state.connected && canUse("JOBIFY_WEB_DELETE_SAVED_ANSWER");
+  const used = sa.userConfirmed === true || !String(sa.id || "").startsWith("sa_");
+  return `<article class="sa-item"><div class="sa-body"><strong>${esc(sa.questionLabel || "Question")}</strong><p class="caption">${esc(sa.answer || "")}</p>${used ? "" : `<small class="caption">Not confirmed yet, so forms don't use it. Edit and save to confirm.</small>`}
+    ${canEdit ? `<details class="sa-edit"><summary>Edit</summary><form class="stack-sm" data-save-field-answer><input type="hidden" name="id" value="${esc(sa.id)}"><label class="stack-label"><span>Question</span><input name="questionLabel" value="${esc(sa.questionLabel || "")}" required></label><label class="stack-label"><span>Answer</span><textarea name="answer" rows="3" required>${esc(sa.answer || "")}</textarea></label><div class="form-actions"><button class="btn small primary" type="submit" value="save">Save</button></div></form></details>` : ""}</div>
+    ${canDelete ? `<button class="icon-btn ghost small" data-del-answer="${esc(sa.id)}" aria-label="Delete saved answer">${icon("trash", 15)}</button>` : ""}</article>`;
+}
+
+// What happened after submit. A submitted application with no reply for GHOSTED_DAYS counts as ghosted.
+const GHOSTED_DAYS = 21;
+function outcomeOf(app = {}) {
+  if (statusOf(app) !== "Submitted") return "";
+  const value = `${app.status || ""} ${app.pipelineStage || ""}`.toLowerCase();
+  if (/offer/.test(value)) return "Offer";
+  if (/reject/.test(value)) return "Rejected";
+  if (/interview|screen|assessment|final round/.test(value)) return "Interviewing";
+  const last = Date.parse(app.updatedAt || app.appliedAt || app.createdAt || "") || 0;
+  return last && Date.now() - last > GHOSTED_DAYS * 86400000 ? "Ghosted" : "Waiting";
+}
+
+function pipelineSummary() {
+  const submitted = apps().filter((app) => statusOf(app) === "Submitted");
+  if (!submitted.length) return "";
+  const counts = { Waiting: 0, Interviewing: 0, Offer: 0, Rejected: 0, Ghosted: 0 };
+  for (const app of submitted) counts[outcomeOf(app)] += 1;
+  const tone = { Waiting: "neutral", Interviewing: "ok", Offer: "ok", Rejected: "danger", Ghosted: "warn" };
+  const pct = (n) => Math.round((n / submitted.length) * 100);
+  const bar = Object.entries(counts).filter(([, n]) => n).map(([k, n]) => `<span class="funnel-seg ${tone[k]}" style="flex:${n}" title="${esc(k)}: ${n}"></span>`).join("");
+  const legend = Object.entries(counts).map(([k, n]) => `<span class="funnel-key"><i class="funnel-dot ${tone[k]}"></i>${esc(k)} <strong>${n}</strong>${n ? ` <small>${pct(n)}%</small>` : ""}</span>`).join("");
+  return `<section class="panel funnel"><div class="panel-head"><h2>Pipeline</h2><small class="caption">${plural(submitted.length, "submitted application")} · no reply in ${GHOSTED_DAYS} days counts as ghosted</small></div><div class="funnel-bar">${bar}</div><div class="funnel-legend">${legend}</div></section>`;
+}
+
+const CSV_COLUMNS = ["company", "role", "location", "status", "outcome", "url", "ats", "appliedAt", "updatedAt"];
+function csvCell(value) {
+  const text = String(value ?? "");
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+function exportApplicationsCsv() {
+  // Only job facts go out; no answers, credentials or resume content.
+  const rows = apps().map((app) => [app.company, app.role, app.location, app.status, outcomeOf(app), app.url, app.ats, app.appliedAt || app.createdAt, app.updatedAt].map(csvCell).join(","));
+  const blob = new Blob([[CSV_COLUMNS.join(","), ...rows].join("\n")], { type: "text/csv" });
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: `jobify-applications-${new Date().toISOString().slice(0, 10)}.csv` });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast(`Exported ${plural(rows.length, "application")}`);
+}
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); cell = "";
+      if (row.some((c) => c.trim())) rows.push(row);
+      row = [];
+    } else cell += ch;
+  }
+  row.push(cell);
+  if (row.some((c) => c.trim())) rows.push(row);
+  return rows;
+}
+
+// Accepts our own export and common tracker exports: needs a company and a role (or title) column.
+async function importApplicationsCsv(file) {
+  const rows = parseCsv(await file.text());
+  if (rows.length < 2) throw new Error("That CSV has no rows.");
+  const head = rows[0].map((h) => h.trim().toLowerCase());
+  const col = (...names) => head.findIndex((h) => names.includes(h));
+  const at = { company: col("company", "company name", "employer"), role: col("role", "title", "job title", "position"), location: col("location"), status: col("status", "stage"), url: col("url", "link", "job url", "job link") };
+  if (at.company < 0 || at.role < 0) throw new Error("The CSV needs a company column and a role or title column.");
+  const allowed = new Set(APP_STAGES);
+  let added = 0, skipped = 0;
+  const known = [...apps()];
+  for (const r of rows.slice(1).slice(0, 2000)) {
+    const get = (k) => (at[k] >= 0 ? String(r[at[k]] || "").trim() : "");
+    const company = get("company"), role = get("role"), url = get("url");
+    if (!company || !role) { skipped += 1; continue; }
+    if (findTrackedApplication({ company, title: role, url }, known)) { skipped += 1; continue; }
+    known.push({ company, role, url });
+    const rawStatus = get("status");
+    const status = [...allowed].find((s) => s.toLowerCase() === rawStatus.toLowerCase()) || "Applied";
+    const resp = await extensionRequest("JOBIFY_WEB_UPSERT_APPLICATION", { application: { company, role, url: /^https?:\/\//i.test(url) ? url : "", location: get("location"), status, pipelineStage: status === "Skipped" ? "skipped" : status === "Bookmarked" ? "bookmarked" : "submitted", stepLabel: "Imported from CSV" } });
+    if (resp?.ok === false) skipped += 1; else added += 1;
+  }
+  await syncExtension();
+  toast(`Imported ${plural(added, "application")}${skipped ? ` · ${skipped} skipped (duplicates or missing fields)` : ""}`);
+}
+
+// Filters that follow from the profile: an experience cap a little above the user's years, and
+// hiding jobs that rule out visa holders when the profile says sponsorship is needed.
+function profileFilters() {
+  const p = profile();
+  if (!p) return null;
+  const patch = {};
+  const years = Number(p.personal?.totalYearsNumeric ?? String(p.personal?.yearsOfExperienceRange || "").match(/\d+(\.\d+)?/)?.[0]);
+  if (Number.isFinite(years) && years >= 0) patch.experienceRange = years <= 1 ? "0-1" : years <= 3 ? "2-3" : years <= 6 ? "4-6" : "ALL";
+  if (/^(yes|true)$/i.test(String(p.workAuthAndEEO?.requireSponsorship ?? "").trim())) patch.sponsorship = "not_blocked";
+  return Object.keys(patch).length ? patch : null;
+}
+
 function holdLabel(app) {
-  return HOLD_TEXT[app.holdReason] || (app.holdReason ? String(app.holdReason).replace(/_/g, " ") : "");
+  return questionsLabel(app) || HOLD_TEXT[app.holdReason] || (app.holdReason ? String(app.holdReason).replace(/_/g, " ") : "");
+}
+
+// "Needs you: Work authorization" or "Needs you: 3 answers": names what the form is waiting for.
+function questionsLabel(app) {
+  if (statusOf(app) !== "Needs You") return "";
+  const fields = answerableFields(app.errorFields);
+  if (!fields.length) return "";
+  if (fields.length > 1) return `Needs you: ${fields.length} answers`;
+  const label = String(fields[0].label || "").replace(/\s*\*+\s*$/, "").replace(/\s+/g, " ").trim();
+  return label ? `Needs you: ${label.length > 60 ? `${label.slice(0, 57)}…` : label}` : "Needs you: 1 answer";
 }
 
 // The card's main button follows the job's tracked application: Apply -> In flight -> Needs you / Applied.
@@ -433,9 +565,9 @@ function filterBar() {
       <button class="fchip toggle ${f.sponsorship === "not_blocked" ? "on" : ""}" data-toggle-visa aria-pressed="${f.sponsorship === "not_blocked"}">${f.sponsorship === "not_blocked" ? icon("check", 13) : ""}Open to visa holders</button>
       ${chip("roles", "Role", changed("roles"), checks("roles", Object.keys(ROLE_GROUPS)), (f.roles || []).length)}
       ${chip("platform", "Source", changed("platform"), radios("platform", [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"], ["hn", "HN Who's Hiring"]]))}
-      ${chip("sortBy", "Sort", f.sortBy !== "newest", radios("sortBy", [["newest", "Newest first"], ["match", "Best match"]]))}
+      ${chip("sortBy", "Sort", f.sortBy !== "match", radios("sortBy", [["match", "Best match"], ["newest", "Newest first"]]))}
       ${searchLinks ? chip("external", "Other boards", false, searchLinks) : ""}
-      <span class="chip-tools">${anyActive ? `<button class="link-btn" data-action="clear-filters">${icon("close", 12)}Clear</button>` : ""}<button class="link-btn ${f.onlySaved ? "on" : ""}" data-quick="onlySaved" aria-pressed="${f.onlySaved}">${icon("bookmark", 14)}Saved <b>${state.savedJobs.length}</b></button><button class="link-btn ${f.hideApplied ? "on" : ""}" data-quick="hideApplied" aria-pressed="${f.hideApplied}">${icon("eyeOff", 14)}Hide applied</button></span>
+      <span class="chip-tools">${profileFilters() ? `<button class="link-btn" data-action="profile-filters" title="Set experience and visa filters from your profile">${icon("check", 12)}Match my profile</button>` : ""}${anyActive ? `<button class="link-btn" data-action="clear-filters">${icon("close", 12)}Clear</button>` : ""}<button class="link-btn ${f.onlySaved ? "on" : ""}" data-quick="onlySaved" aria-pressed="${f.onlySaved}">${icon("bookmark", 14)}Saved <b>${state.savedJobs.length}</b></button><button class="link-btn ${f.hideApplied ? "on" : ""}" data-quick="hideApplied" aria-pressed="${f.hideApplied}">${icon("eyeOff", 14)}Hide applied</button></span>
     </div>
   </div>`;
 }
@@ -565,7 +697,7 @@ function jobsResultsHtml(jobs, hiddenAppliedCount) {
   const resetBtn = showFilteredReset
     ? `<button class="btn small" data-action="clear-filters">Show all ${(totalLoaded - hiddenAppliedCount).toLocaleString()} jobs</button>`
     : "";
-  return `<div class="result-head"><p class="result-count">${plural(jobs.length, "job")}${filteredNote}${hiddenAppliedCount ? ` · ${hiddenAppliedCount} applied or hidden not shown` : ""} · ${state.filters.sortBy === "match" ? "best match first" : "newest first"}</p><div style="display:flex;gap:8px;align-items:center;">${resetBtn}${pullJobsButton("primary")}</div></div>
+  return `<div class="result-head"><p class="result-count">${plural(jobs.length, "job")}${filteredNote}${hiddenAppliedCount ? ` · ${hiddenAppliedCount} applied or hidden not shown` : ""} · ${state.filters.sortBy === "newest" ? "newest first" : "best match first"}</p><div style="display:flex;gap:8px;align-items:center;">${resetBtn}${pullJobsButton("primary")}</div></div>
     <div class="job-grid">${addLinkCard()}${visible.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : "")}</div>
     ${!jobs.length && !state.loading ? emptyFilters() : ""}${jobs.length > visible.length ? `<div class="more-row" style="display:flex;gap:8px;justify-content:center;align-items:center;margin-top:14px;"><button class="btn" data-action="more" data-auto-more>Show ${Math.min(PAGE_SIZE, jobs.length - visible.length)} more (${visible.length.toLocaleString()} of ${jobs.length.toLocaleString()})</button><button class="btn" data-action="show-all">Show all ${jobs.length.toLocaleString()} jobs</button></div>` : ""}`;
 }
@@ -697,8 +829,8 @@ const views = {
       ? `<div class="notice">${icon("shield")}<div>${dryRunOn ? `<strong>Dry run is on.</strong> Jobs are prepared and held in Needs you before final submit. <button class="link-btn" type="button" data-action="toggle-dry-run">Turn off Dry run &amp; enable Auto-submit</button> or edit in <a href="#/settings">Settings</a>.` : autoSubmitOff ? `<strong>Auto-submit is off.</strong> Turn it on in <a href="#/settings">Settings</a> to allow verified submissions.` : `<strong>Work authorization is not confirmed.</strong> Confirm it in <a href="#/profile">Profile</a> so sponsorship questions do not hold.`}</div></div>`
       : "";
     const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${apps().filter((app) => statusOf(app) === status).length}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => { const act = appLiveActivity(app); return `<article class="board-card">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${act.stepLabel ? `<small class="reason ${status === "In Flight" ? "live-step-text" : ""}">${esc(act.stepLabel)}</small>` : app.holdReason ? badge(holdLabel(app), "warn") : ""}</div></article>`; }).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
-    const headActions = `${canUse("CLEAR_APPLICATIONS") && apps().length ? `<button class="btn small ghosted" data-action="clear-apps">${icon("trash", 14)}Clear all</button>` : ""}${canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small" data-action="open-log-app-modal">${icon("plus", 14)}Log application</button>` : ""}<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">Table</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`;
-    return `${pageHead("Tracker", "Every application with its status, the reason and the next step.", headActions)}${connectNote()}${submitNote}${liveRunCard()}${failureInsights()}${state.trackerView === "board" ? `<div class="board">${board}</div>` : applicationsTable()}`;
+    const headActions = `${canUse("CLEAR_APPLICATIONS") && apps().length ? `<button class="btn small ghosted" data-action="clear-apps">${icon("trash", 14)}Clear all</button>` : ""}${canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small" data-action="open-log-app-modal">${icon("plus", 14)}Log application</button><label class="btn small" title="Import applications from a CSV file">${icon("upload", 14)}Import CSV<input type="file" accept=".csv,text/csv" data-import-csv hidden></label>` : ""}${apps().length ? `<button class="btn small" data-action="export-csv">${icon("download", 14)}Export CSV</button>` : ""}<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">Table</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`;
+    return `${pageHead("Tracker", "Every application with its status, the reason and the next step.", headActions)}${connectNote()}${submitNote}${liveRunCard()}${pipelineSummary()}${failureInsights()}${state.trackerView === "board" ? `<div class="board">${board}</div>` : applicationsTable()}`;
   },
   resume() {
     const resumes = state.extension?.tailoredResumes || [];
@@ -889,7 +1021,7 @@ const views = {
           <label class="stack-label"><span>Verified answer</span><textarea name="answer" rows="5" placeholder="Write the exact answer Jobify should reuse..." required></textarea></label>
           <div class="form-actions"><button class="btn primary small" type="submit" ${state.connected && canUse("JOBIFY_WEB_UPSERT_SAVED_ANSWER") ? "" : "disabled"}>${icon("plus", 14)}Save answer</button></div>
         </form>
-        ${section("Saved Answers Vault", savedAnswers.length ? `<div class="stack-sm">${savedAnswers.map((sa) => `<article class="sa-item"><div><strong>${esc(sa.questionLabel || "Question")}</strong><p class="caption">${esc(sa.answer || "")}</p></div>${state.connected && canUse("JOBIFY_WEB_DELETE_SAVED_ANSWER") ? `<button class="icon-btn ghost small" data-del-answer="${esc(sa.id)}" aria-label="Delete saved answer">${icon("trash", 15)}</button>` : ""}</article>`).join("")}</div>` : "<p class='caption'>No saved screening answers yet.</p>")}
+        ${section("Saved Answers Vault", savedAnswers.length ? `<input type="search" class="sa-search" data-sa-search placeholder="Search ${savedAnswers.length} saved answers" value="${esc(state.saSearch || "")}" aria-label="Search saved answers"><div class="stack-sm">${savedAnswers.filter((sa) => !state.saSearch || `${sa.questionLabel} ${sa.answer}`.toLowerCase().includes(state.saSearch.toLowerCase())).map(savedAnswerItem).join("")}</div>` : "<p class='caption'>No saved screening answers yet.</p>")}
       </div>`;
     } else {
       tabBody = `<div class="two-pane"><div class="pane-col">
@@ -1806,6 +1938,11 @@ document.addEventListener("click", async (event) => {
     if (action === "refresh") refreshFeed();
     if (action === "open-url-modal") openUrlModal();
     if (action === "open-log-app-modal") openLogAppModal();
+    if (action === "export-csv") exportApplicationsCsv();
+    if (action === "profile-filters") {
+      const patch = profileFilters();
+      if (patch) { state.filters = { ...state.filters, ...patch, sortBy: "match" }; local.set("filters", state.filters); render(); toast("Filters set from your profile"); }
+    }
     if (action === "toggle-more-filters") { state.filtersExpanded = !state.filtersExpanded; render(); }
     if (action === "dl-tailor-draft" && state.tailorDraft.result?.pdfBase64) {
       downloadBase64Pdf(state.tailorDraft.result.pdfBase64, state.tailorDraft.result.fileName);
@@ -1929,6 +2066,17 @@ document.addEventListener("click", async (event) => {
 });
 
 document.addEventListener("change", async (event) => {
+  if (event.target.matches?.("[data-import-csv]")) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      await importApplicationsCsv(file);
+    } catch (err) {
+      toast(err.message || "Could not import that CSV.");
+    }
+    return;
+  }
   if (event.target.id === "import-backup-file") {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -1984,6 +2132,11 @@ document.addEventListener("change", async (event) => {
 
 let searchTimer = null;
 document.addEventListener("input", (event) => {
+  if (event.target.matches?.("[data-sa-search]")) {
+    state.saSearch = event.target.value;
+    render({ preserveFocus: true });
+    return;
+  }
   if (event.target.id === "modal-job-url") {
     const count = $("#modal-link-count");
     if (count) count.textContent = linkCountText(event.target.value);
@@ -2062,9 +2215,10 @@ document.addEventListener("submit", async (event) => {
       await syncExtension();
     } else if (form.matches("[data-save-field-answer]")) {
       const fd = new FormData(form);
-      await extensionRequest("JOBIFY_WEB_UPSERT_SAVED_ANSWER", {
-        savedAnswer: { questionLabel: String(fd.get("questionLabel") || "").trim(), answer: String(fd.get("answer") || "").trim() }
+      const saved = await extensionRequest("JOBIFY_WEB_UPSERT_SAVED_ANSWER", {
+        savedAnswer: { id: String(fd.get("id") || "").trim() || undefined, questionLabel: String(fd.get("questionLabel") || "").trim(), answer: String(fd.get("answer") || "").trim(), userConfirmed: true }
       });
+      if (!saved?.ok) throw new Error(saved?.error || "Could not save the answer.");
       const appId = String(fd.get("appId") || "").trim();
       if (event.submitter?.value === "rerun" && appId) {
         await retryApplication(appId);
@@ -2138,9 +2292,11 @@ document.addEventListener("submit", async (event) => {
       }
     } else if (form.id === "saved-answer-form") {
       const fd = new FormData(form);
-      await extensionRequest("JOBIFY_WEB_UPSERT_SAVED_ANSWER", {
-        savedAnswer: { questionLabel: String(fd.get("questionLabel") || "").trim(), answer: String(fd.get("answer") || "").trim() }
+      const saved = await extensionRequest("JOBIFY_WEB_UPSERT_SAVED_ANSWER", {
+        savedAnswer: { questionLabel: String(fd.get("questionLabel") || "").trim(), answer: String(fd.get("answer") || "").trim(), userConfirmed: true }
       });
+      if (!saved?.ok) throw new Error(saved?.error || "Could not save the answer.");
+      form.reset();
       toast("Saved answer added");
       await syncExtension();
     } else if (form.id === "credentials-form") {
@@ -2392,7 +2548,12 @@ onExtensionEvent((type, payload) => {
 state.feed = await readCachedFeed();
 render();
 syncExtension();
-if (!IN_EXTENSION) setTimeout(syncExtension, 1000);
+// On the web app the extension's bridge script loads at "document idle", which can be well
+// after this first check, so keep asking for a while before showing it as not connected.
+if (!IN_EXTENSION) {
+  [700, 1500, 3000, 5000, 8000, 12000, 20000].forEach((ms) => setTimeout(() => { if (!state.connected) syncExtension(); }, ms));
+  addEventListener("focus", () => { if (!state.connected) syncExtension(); });
+}
 const initialExtraCount = IN_EXTENSION ? state.customSources.length : 0;
 if (!isFeedFresh(state.feed, initialExtraCount)) {
   refreshFeed({ silent: Boolean(state.feed?.jobs?.length) });
