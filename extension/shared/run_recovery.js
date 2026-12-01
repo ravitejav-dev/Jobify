@@ -1,0 +1,52 @@
+// What to do with unfinished auto-apply jobs after Chrome stops and restarts the service worker.
+// A job that never reached a submit click is safe to run again, so it is queued again
+// (at most MAX_AUTO_RESUMES times). Anything that may have been submitted is held for the user.
+import { jobKeyFromUrl } from "./run_ledger.js";
+import { isAggregatorJob } from "./jobs/registry.js";
+
+export const MAX_AUTO_RESUMES = 2;
+
+export const RECOVERY_HOLD_TEXT = {
+  interrupted_by_restart: "This run stopped when the browser restarted Jobify and was already retried. Start it again when ready.",
+  submission_unconfirmed: "The browser stopped Jobify after a submit attempt. Check the site before trying again.",
+  aggregator_listing: "This link is a job-board listing, not the employer's application. Open it and use the employer's apply link."
+};
+
+// Returns { resume: [{ app, item }], hold: [{ app, reason }] }. `item` is a run-ledger queue entry.
+export function planRestartRecovery({ applications = [], pausedQueue = [], unresolvedSubmissions = [], interruptedRun = null } = {}) {
+  const submitKeys = new Set(unresolvedSubmissions.map((item) => item.jobKey));
+  const resume = [];
+  const hold = [];
+  const seen = new Set();
+  const byId = new Map(applications.map((app) => [app.id, app]));
+
+  const consider = (app, queueItem = null) => {
+    if (!app?.id || seen.has(app.id)) return;
+    seen.add(app.id);
+    const url = queueItem?.url || app.url || "";
+    const tries = Number(app.autoResumeCount) || 0;
+    if (!url) return hold.push({ app, reason: "interrupted_by_restart" });
+    if (submitKeys.has(jobKeyFromUrl(url))) return hold.push({ app, reason: "submission_unconfirmed" });
+    if (isAggregatorJob({ url, ats: app.ats })) return hold.push({ app, reason: "aggregator_listing" });
+    if (tries >= MAX_AUTO_RESUMES) return hold.push({ app, reason: "interrupted_by_restart" });
+    resume.push({
+      app,
+      item: queueItem || {
+        id: app.id,
+        url,
+        jobMeta: { company: app.company || "", title: app.role || "", location: app.location || "", ats: app.ats || "", url },
+        options: {}
+      }
+    });
+  };
+
+  // The run that was active first, then jobs waiting in the queue, then rows still marked In Flight.
+  if (interruptedRun?.url) {
+    const key = jobKeyFromUrl(interruptedRun.url);
+    const app = applications.find((a) => a.url && jobKeyFromUrl(a.url) === key && !/^(Applied|Submitted)$/.test(a.status));
+    if (app) consider(app);
+  }
+  for (const item of pausedQueue) consider(byId.get(item.id) || { id: item.id, url: item.url }, item);
+  for (const app of applications) if (app.status === "In Flight") consider(app);
+  return { resume, hold };
+}

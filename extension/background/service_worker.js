@@ -54,6 +54,7 @@ import {
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
 import { labelFromJobUrl } from "../shared/job_links.js";
 import { createRunLedger, jobKeyFromUrl } from "../shared/run_ledger.js";
+import { RECOVERY_HOLD_TEXT, planRestartRecovery } from "../shared/run_recovery.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
 import { feedSummary, hydrateJob } from "../shared/jobs/pipeline.js";
@@ -131,27 +132,52 @@ async function syncConsentConfirmations(tabId) {
   await executeAdapterAcrossTab(tabId, "setConsentConfirmations", [await getConsentConfirmations()], { timeoutMs: 2500 });
 }
 
+// Jobs from a queue that Chrome cut short (see shared/run_recovery.js).
+function runQueuedJob(item) {
+  return enqueueAutoApplyTask(async () => {
+    await runLedger.dequeue(item.id);
+    const tab = await chrome.tabs.create({ url: item.url, active: Boolean(item.active) });
+    await waitForTabComplete(tab.id, 18000);
+    await ensureTabScripts(tab.id);
+    return runFullAutoApplyWorkflow(tab.id, { ...item.options, _fromQueue: true, applicationId: item.id, jobMeta: item.jobMeta });
+  });
+}
+
 async function recoverInterruptedAutoApply() {
   try {
     const recovery = await runLedger.recoverAfterRestart();
-    // Rows left "In Flight" by an earlier worker cannot still be running after a restart.
-    const queuedIds = new Set(recovery.pausedQueue.map((item) => item.id));
-    const orphanedApps = ((await getAllState()).applications || []).filter((app) => app.status === "In Flight" && !queuedIds.has(app.id));
-    for (const app of orphanedApps) {
+    const applications = (await getAllState()).applications || [];
+    const plan = planRestartRecovery({ applications, ...recovery });
+    for (const { app, reason } of plan.hold) {
+      await runLedger.dequeue(app.id);
       await upsertApplication({
         id: app.id,
         status: "Needs You",
         pipelineStage: "needs_you",
-        stepLabel: "Held: interrupted_by_restart",
-        holdReason: "interrupted_by_restart",
-        detail: "This run stopped when the browser restarted Jobify. Start it again when ready."
+        stepLabel: `Held: ${reason}`,
+        holdReason: reason,
+        detail: RECOVERY_HOLD_TEXT[reason]
       });
     }
+    for (const { app, item } of plan.resume) {
+      await upsertApplication({
+        id: app.id,
+        status: "In Flight",
+        pipelineStage: "in_flight",
+        autoResumeCount: (Number(app.autoResumeCount) || 0) + 1,
+        stepLabel: "Resumed after browser restart",
+        detail: "The browser stopped Jobify before this job was submitted, so it is queued again."
+      });
+      await runLedger.enqueue(item);
+      runQueuedJob(item).catch((err) => noteIgnoredError("worker:autoResume", err));
+    }
     const run = recovery.interruptedRun;
-    if (run) {
+    const runKey = run?.url ? jobKeyFromUrl(run.url) : "";
+    const planned = [...plan.resume, ...plan.hold].some(({ app }) => app.url && jobKeyFromUrl(app.url) === runKey);
+    if (run && !planned) {
       const unconfirmed = recovery.unresolvedSubmissions.some((item) => item.runId === run.runId);
       const detail = unconfirmed
-        ? "The browser stopped Jobify after a submit attempt. Check the site before trying again."
+        ? RECOVERY_HOLD_TEXT.submission_unconfirmed
         : "The browser stopped Jobify before this run finished. Review the page, then start it again.";
       if (run.url) await upsertApplication({
         url: run.url,
@@ -173,7 +199,28 @@ async function recoverInterruptedAutoApply() {
   }
 }
 
+// Chrome stops an idle service worker after about 30 seconds, which drops every job still
+// waiting in the in-memory chain. A light extension API call keeps it awake until the queue empties.
+let queuedTaskCount = 0;
+let queueKeepAliveTimer = null;
+function holdWorkerAwake(delta) {
+  queuedTaskCount = Math.max(0, queuedTaskCount + delta);
+  if (queuedTaskCount > 0 && !queueKeepAliveTimer) {
+    queueKeepAliveTimer = setInterval(() => {
+      try {
+        chrome.runtime.getPlatformInfo(() => {});
+      } catch (err) {
+        noteIgnoredError("worker:queueKeepAlive", err);
+      }
+    }, 20000);
+  } else if (queuedTaskCount === 0 && queueKeepAliveTimer) {
+    clearInterval(queueKeepAliveTimer);
+    queueKeepAliveTimer = null;
+  }
+}
+
 function enqueueAutoApplyTask(taskFn) {
+  holdWorkerAwake(1);
   const scheduledGen = autoApplyQueueGeneration;
   const wasBusy = Boolean(autoApplyRunning || pendingAutoApplyCount > 0);
   if (wasBusy) pendingAutoApplyCount++;
@@ -188,7 +235,7 @@ function enqueueAutoApplyTask(taskFn) {
     return await taskFn();
   };
 
-  const nextPromise = autoApplyExecutionChain.then(runNext, runNext);
+  const nextPromise = autoApplyExecutionChain.then(runNext, runNext).finally(() => holdWorkerAwake(-1));
   autoApplyExecutionChain = nextPromise.catch((err) => noteIgnoredError("worker:runNext", err));
   return nextPromise;
 }
@@ -4785,13 +4832,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const items = await runLedger.takePausedQueue();
         for (const item of items) {
           await runLedger.enqueue(item);
-          enqueueAutoApplyTask(async () => {
-            await runLedger.dequeue(item.id);
-            const tab = await chrome.tabs.create({ url: item.url, active: Boolean(item.active) });
-            await waitForTabComplete(tab.id, 18000);
-            await ensureTabScripts(tab.id);
-            return runFullAutoApplyWorkflow(tab.id, { ...item.options, _fromQueue: true, applicationId: item.id, jobMeta: item.jobMeta });
-          }).catch((err) => noteIgnoredError("worker:RESUME_PAUSED_QUEUE", err));
+          runQueuedJob(item).catch((err) => noteIgnoredError("worker:RESUME_PAUSED_QUEUE", err));
         }
         return { ok: true, resumed: items.length };
       }

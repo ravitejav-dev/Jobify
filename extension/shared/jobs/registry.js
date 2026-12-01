@@ -7,7 +7,21 @@ export const JOB_SOURCES = Object.freeze(sources);
 // Aggregator postings link to a listing page (HN thread, Remotive, USAJobs...), not an ATS form,
 // so Jobify can't fill them: they are opened for the user instead of auto-applied.
 const AGGREGATOR_IDS = new Set(sources.filter((s) => s.aggregator).map((s) => s.id));
-export const isAggregatorJob = (job) => AGGREGATOR_IDS.has(job?.sourceId);
+const AGGREGATOR_TYPES = new Set(sources.filter((s) => s.aggregator).map((s) => s.type));
+// Cached feeds and tracker rows can lose sourceId, so the board's own host also counts.
+const AGGREGATOR_HOST_RE = /(^|\.)(remotive\.com|remoteok\.com|himalayas\.app|jobicy\.com|usajobs\.gov|news\.ycombinator\.com)$/i;
+const AGGREGATOR_ATS_RE = /^(remotive|remote ok|himalayas|jobicy|usajobs|hn who's hiring)$/i;
+
+export function isAggregatorJob(job) {
+  if (!job) return false;
+  if (AGGREGATOR_IDS.has(job.sourceId) || AGGREGATOR_TYPES.has(job.source)) return true;
+  if (AGGREGATOR_ATS_RE.test(String(job.ats || "").trim())) return true;
+  try {
+    return AGGREGATOR_HOST_RE.test(new URL(job.url || job.applyUrl || "").hostname);
+  } catch {
+    return false;
+  }
+}
 
 // Fixed public endpoints for multi-employer boards. Their terms ask that jobs link back to
 // the board's own posting URL and name the board as the source, which the feed does.

@@ -3370,3 +3370,105 @@ test("44. Unset pronouns, pronunciation, EEO demographics, workArrangement, and 
   assert.equal(adapters.resolveDesiredValueForField(ctxFor("Comfortable working hybrid 3 days per week?"), populated, null, null, [])?.[0], "No");
   assert.equal(adapters.resolveDesiredValueForField(ctxFor("Desired salary", { type: "number" }), populated, { type: "number" }, null, [])?.[0], "165000");
 });
+
+test("45. Stuck runs: restart recovery requeues unsubmitted jobs, aggregator listings are caught, cover letters self-repair", async () => {
+  const { planRestartRecovery, MAX_AUTO_RESUMES } = await import("../extension/shared/run_recovery.js");
+  const { isAggregatorJob } = await import("../extension/shared/jobs/registry.js");
+  const { generateVerifiedCoverLetter, repairCoverLetterDraft } = await import("../extension/shared/verified_tailor.js");
+
+  // Aggregator listings are recognised even when the cached job has lost its sourceId.
+  assert.equal(isAggregatorJob({ url: "https://himalayas.app/companies/acme/jobs/ml-engineer" }), true);
+  assert.equal(isAggregatorJob({ url: "https://jobicy.com/jobs/12345-engineer" }), true);
+  assert.equal(isAggregatorJob({ ats: "Jobicy", url: "" }), true);
+  assert.equal(isAggregatorJob({ sourceId: "himalayas:us-engineering" }), true);
+  assert.equal(isAggregatorJob({ source: "remotive" }), true);
+  assert.equal(isAggregatorJob({ url: "https://job-boards.greenhouse.io/acme/jobs/1", ats: "Greenhouse" }), false);
+  assert.equal(isAggregatorJob({ url: "https://evilhimalayas.app.example.com/x" }), false);
+
+  // Restart recovery: never-submitted jobs go back in the queue; anything else is held.
+  const gh = (n) => `https://job-boards.greenhouse.io/acme/jobs/${n}`;
+  const applications = [
+    { id: "a_queued", status: "In Flight", url: gh(1), company: "Acme", role: "Engineer", ats: "Greenhouse" },
+    { id: "a_orphan", status: "In Flight", url: gh(2), company: "Acme", role: "Engineer II", ats: "Greenhouse" },
+    { id: "a_clicked", status: "In Flight", url: gh(3), company: "Acme", role: "Engineer III", ats: "Greenhouse" },
+    { id: "a_board", status: "In Flight", url: "https://himalayas.app/companies/acme/jobs/x", company: "Acme", ats: "Himalayas" },
+    { id: "a_tired", status: "In Flight", url: gh(5), autoResumeCount: MAX_AUTO_RESUMES },
+    { id: "a_done", status: "Applied", url: gh(6) },
+    { id: "a_held", status: "Needs You", url: gh(7) },
+    { id: "a_nourl", status: "In Flight", url: "" }
+  ];
+  const plan = planRestartRecovery({
+    applications,
+    pausedQueue: [{ id: "a_queued", url: gh(1), jobMeta: { company: "Acme" }, options: { tailorResume: true }, status: "paused" }],
+    unresolvedSubmissions: [{ jobKey: jobKeyFromUrl(gh(3)), runId: "r1", status: "clicked" }],
+    interruptedRun: { runId: "r1", url: gh(3) }
+  });
+  const resumed = Object.fromEntries(plan.resume.map(({ app, item }) => [app.id, item]));
+  const held = Object.fromEntries(plan.hold.map(({ app, reason }) => [app.id, reason]));
+  assert.deepEqual(Object.keys(resumed).sort(), ["a_orphan", "a_queued"]);
+  assert.deepEqual(resumed.a_queued.options, { tailorResume: true }, "queued item keeps its options");
+  assert.equal(resumed.a_orphan.url, gh(2));
+  assert.equal(resumed.a_orphan.jobMeta.company, "Acme");
+  assert.deepEqual(held, {
+    a_clicked: "submission_unconfirmed",
+    a_board: "aggregator_listing",
+    a_tired: "interrupted_by_restart",
+    a_nourl: "interrupted_by_restart"
+  });
+  assert.equal(planRestartRecovery({}).resume.length, 0);
+
+  // The worker uses the planner and keeps itself awake while jobs wait.
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  assert.match(sw, /planRestartRecovery\(\{ applications, \.\.\.recovery \}\)/);
+  assert.match(sw, /autoResumeCount: \(Number\(app\.autoResumeCount\) \|\| 0\) \+ 1/);
+  assert.match(sw, /holdWorkerAwake\(1\)/);
+  assert.match(sw, /\.finally\(\(\) => holdWorkerAwake\(-1\)\)/);
+
+  // Cover letter: an employer number copied from the posting is removed, not held.
+  const bank = makeSyntheticEvidenceBank();
+  const filler =
+    "I enjoy careful testing work and clear written reports for the teams I support. " +
+    "I care about reliable releases, honest status updates and steady progress on shared goals. " +
+    "I like reviewing results with teammates and turning feedback into small, safe improvements. ";
+  const body =
+    "Dear Hiring Team,\n\nI am applying for the Software Developer role. " +
+    "I built 12 sandboxed web apps in TypeScript and Angular. " +
+    "Your platform already serves 2,000 customers around the world.\n\n" +
+    filler.repeat(3) +
+    "\n\nSincerely,\nJordan Taylor";
+  const draft = { text: body, evidenceIds: ["ev_primary_a1"] };
+  const firstCheck = verifyCoverLetter(draft, bank);
+  assert.equal(firstCheck.passed, false);
+  assert.ok(firstCheck.blockers.some((b) => b.code === "unverified_number" && /2,000/.test(b.message)));
+  const fixed = repairCoverLetterDraft(draft, firstCheck);
+  assert.ok(fixed && !/2,000/.test(fixed.text) && /12 sandboxed web apps/.test(fixed.text));
+  assert.equal(verifyCoverLetter(fixed, bank).passed, true, JSON.stringify(verifyCoverLetter(fixed, bank).blockers));
+  // Only number problems are repaired; other failures are not papered over.
+  assert.equal(repairCoverLetterDraft(draft, { blockers: [{ code: "unconfirmed_skill", message: 'Cover letter mentions unconfirmed skill/tool "Rust".' }] }), null);
+  assert.equal(repairCoverLetterDraft({ text: "Short letter about 2,000 users. Thanks." }, { blockers: [{ code: "unverified_number", message: 'Unverified number "2,000" in cover letter.' }] }), null);
+
+  const stubPdf = async () => ({ pdfBase64: "JVBERi0=", engine: "stub" });
+  const out = await generateVerifiedCoverLetter({
+    jobMeta: { company: "Acme", title: "Software Developer", description: "Acme serves 2,000 customers." },
+    evidenceBank: bank,
+    callGeminiFn: async () => ({ text: JSON.stringify(draft), modelUsed: "stub" }),
+    generatePdfFn: stubPdf
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.modelUsed, "verified-repaired-draft");
+  assert.ok(!/2,000/.test(out.coverLetter));
+  assert.equal(out.verification.passed, true);
+
+  // Gemini down: the letter is built from confirmed evidence and still verified.
+  const down = await generateVerifiedCoverLetter({
+    jobMeta: { company: "Acme", title: "Software Developer", description: "Build things." },
+    evidenceBank: bank,
+    callGeminiFn: async () => {
+      throw new Error("All Gemini models failed. [503]");
+    },
+    generatePdfFn: stubPdf
+  });
+  assert.equal(down.ok, true, down.detail);
+  assert.equal(down.modelUsed, "verified-evidence-template");
+  assert.equal(down.verification.passed, true);
+});
