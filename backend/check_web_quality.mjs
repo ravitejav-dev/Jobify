@@ -49,7 +49,8 @@ try {
   await page.send("Page.enable");
   await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/#/jobs` });
   let jobs = 0;
-  for (let i = 0; i < 180 && !jobs; i++) { await sleep(500); jobs = await page.eval(`document.querySelector(".progress") ? 0 : document.querySelectorAll(".jcard[data-job]").length`).catch(() => 0); }
+  // All 276 boards must finish loading; on a slow network that can take a few minutes.
+  for (let i = 0; i < 480 && !jobs; i++) { await sleep(500); jobs = await page.eval(`document.querySelector(".progress") ? 0 : document.querySelectorAll(".jcard[data-job]").length`).catch(() => 0); }
   if (!jobs) throw new Error("Web app loaded no live jobs");
   for (const theme of THEMES) {
     await page.eval(`localStorage.setItem("jobify.theme", ${JSON.stringify(theme)}); document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);

@@ -150,6 +150,9 @@ const state = {
   diagnostics: [],
   checked: new Set(),
   trackerTab: "All",
+  appsPage: 1,
+  dashPerPage: 12,
+  trackerPerPage: 25,
   trackerQuery: "",
   trackerView: local.get("trackerView", "list"),
   expanded: new Set(),
@@ -279,6 +282,7 @@ function rankWithStats(filters = {}, limit = 25000) {
 }
 
 const allJobsWithStats = () => rankWithStats(state.filters);
+const dashboardTop = () => rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5);
 const findJob = (id) => state.feed?.jobs.find((job) => job.id === id);
 const scoredJob = (job) => (job ? rankWithStats({ hideApplied: false }, 25000).jobs.find((item) => item.id === job.id) || { ...job, match: { score: null, matched: [], gaps: [], blockers: [] } } : null);
 const appFor = (job) => findTrackedApplication(job, apps());
@@ -292,10 +296,10 @@ function avatar(name = "?", size = "md") {
   const initials = String(name).replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "?";
   return `<span class="avatar ${size}" style="--h:${hue(name)}" aria-hidden="true">${esc(initials)}</span>`;
 }
-function ring(score, size = 42) {
+function ring(score, size = 42, label = "") {
   if (!Number.isFinite(score)) return `<span class="ring empty" style="--s:${size}px" title="Not scored yet"><span>–</span></span>`;
   const tone = score >= 75 ? "ok" : score >= 50 ? "warn" : "danger";
-  return `<span class="ring ${tone}" style="--s:${size}px;--p:${score}" title="${score}% evidence match"><span>${score}</span></span>`;
+  return `<span class="ring ${tone}${label ? " labelled" : ""}" style="--s:${size}px;--p:${score}" title="${score}% evidence match"><span>${score}%${label ? `<small>${esc(label)}</small>` : ""}</span></span>`;
 }
 function badge(text, tone = "neutral", title = "") {
   return `<span class="badge ${tone}"${title ? ` title="${esc(title)}"` : ""}>${esc(text)}</span>`;
@@ -547,7 +551,8 @@ function jobCard(job) {
   const excl = job.exclusion || isJobExcluded(job, exclusionCtx());
   const blocker = job.match?.blockers?.[0];
   const skills = [...(job.match?.matched || []), ...(job.match?.gaps || [])].slice(0, 5);
-  const where = String(job.location || "").split(/[•;|]/)[0].trim();
+  const places = String(job.location || "").split(/[•;|]/).map((x) => x.trim()).filter(Boolean);
+  const where = places[0] || "Location not listed";
   const autoNow = canAutoSubmitNow();
   const cardStateClass = status === "In Flight" ? " in-flight-card" : (status === "Submitted" || excl.reason === "applied") ? " applied-card" : "";
   const statusLine = status === "In Flight"
@@ -555,15 +560,32 @@ function jobCard(job) {
     : excl.reason === "applied" || status === "Submitted"
     ? `${sponsorshipBadge(job)}${pill("Submitted")}${activity.stepLabel ? `<span class="live-step-inline">${esc(activity.stepLabel)}</span>` : ""}`
     : `${sponsorshipBadge(job)}${excl.excluded && excl.reason !== "in_progress" ? badge(excl.reason === "skipped" ? "Skipped" : "Hidden", "warn") : status ? pill(status) : ""}${job.staleSince ? badge("Stale", "warn") : ""}`;
-  return `<article class="jcard${cardStateClass}" style="--h:${hue(job.company)}" data-job="${esc(job.id)}">
+  return `<article class="jcard${cardStateClass}" style="--h:${hue(job.company)}" data-job="${esc(job.id)}" data-card-open="${esc(job.id)}">
     <div class="jcard-body">
-      <div class="jcard-top"><div class="jcard-meta"><span class="where">${esc(where)}</span><span class="when">${job.workMode !== "Unknown" ? `<em class="mode">${esc(job.workMode)}</em>` : ""}${isNew ? '<em class="mode new">New</em>' : ""}${esc(job.postedAt.label.replace(/^Posted /, ""))}</span></div>${ring(job.matchScore, 58)}</div>
+      <div class="jcard-top"><div class="jcard-meta"><span class="where">${esc(where)}${places.length > 1 ? `<em class="more">+${places.length - 1}</em>` : ""}</span><span class="when">${job.compensation ? `<em class="mode pay">${esc(job.compensation.text)}</em>` : ""}${job.workMode !== "Unknown" ? `<em class="mode">${esc(job.workMode)}</em>` : ""}${isNew ? '<em class="mode new">New</em>' : ""}${esc(job.postedAt.label.replace(/^Posted /, ""))}</span></div>${ring(job.matchScore, 58, "match")}</div>
       <h3><button class="jtitle" data-open="${esc(job.id)}">${esc(job.title)}</button></h3>
-      <div class="skill-row">${skills.map((skill) => `<span class="skill">${esc(skill)}</span>`).join("")}${job.compensation ? `<span class="skill pay">${esc(job.compensation.text)}</span>` : ""}</div>
+      ${skills.length ? `<div class="skill-row">${skills.map((skill) => `<span class="skill">${esc(skill)}</span>`).join("")}</div>` : ""}
       ${blocker ? `<p class="jblock">${icon("alert", 13)}${esc(blocker)}</p>` : `<p class="jstatus">${statusLine}</p>`}
-      <div class="jcard-tools"><button data-save="${esc(job.id)}" aria-pressed="${saved}">${icon("bookmark", 14)}${saved ? "Saved" : "Save"}</button><button data-open="${esc(job.id)}">${icon("review", 14)}Details</button>${excl.reason === "applied" ? "" : `<button data-mark-applied="${esc(job.id)}">${icon("check", 14)}Applied</button>`}</div>
+      <div class="jcard-tools"><button data-save="${esc(job.id)}" aria-pressed="${saved}">${icon("bookmark", 14)}${saved ? "Saved" : "Save"}</button><button data-open="${esc(job.id)}">${icon("review", 14)}Details</button></div>
     </div>
     <div class="jcard-foot">${avatar(job.company, "sm")}<strong>${esc(job.company)}</strong><span class="spacer"></span><a class="icon-btn small open-post" href="${esc(job.url)}" target="_blank" rel="noreferrer" aria-label="Open the original ${esc(job.company)} posting" title="Open original posting">${icon("external", 15)}</a><button class="btn small ghosted" data-hide-job="${esc(job.id)}">Pass</button>${applyButton(job, tracked, excl, blocker, autoNow)}</div>
+  </article>`;
+}
+
+// Dashboard "Top job matches" card: where and when, the match ring, a large title, then the
+// company with Pass and the main action. The whole card opens the job's details.
+function topMatchCard(job) {
+  const tracked = appFor(job);
+  const excl = job.exclusion || isJobExcluded(job, exclusionCtx());
+  const blocker = job.match?.blockers?.[0];
+  const places = String(job.location || "").split(/[•;|]/).map((x) => x.trim()).filter(Boolean);
+  const sub = [job.workMode !== "Unknown" ? job.workMode : "", job.compensation?.text || job.ats || ""].filter(Boolean).join(" · ");
+  return `<article class="jcard topcard" style="--h:${hue(job.company)}" data-job="${esc(job.id)}" data-card-open="${esc(job.id)}" tabindex="0" aria-label="${esc(job.title)} at ${esc(job.company)}">
+    <div class="tc-panel">
+      <div class="tc-top"><div class="tc-meta"><span class="where">${esc(places[0] || "Location not listed")}${places.length > 1 ? `<em class="more">+${places.length - 1}</em>` : ""}</span><span class="when">${esc(job.postedAt.label.replace(/^Posted /, ""))}</span></div>${ring(job.matchScore, 50, "match")}</div>
+      <h3><button class="jtitle" data-open="${esc(job.id)}">${esc(job.title)}</button></h3>
+      <div class="tc-foot">${avatar(job.company, "sm")}<span class="tc-co"><strong>${esc(job.company)}</strong>${sub ? `<small>${esc(sub)}</small>` : ""}</span><button class="btn small pill-btn" data-hide-job="${esc(job.id)}">Pass</button>${applyButton(job, tracked, excl, blocker, canAutoSubmitNow()).replace(">Open posting</a>", ">Open</a>")}</div>
+    </div>
   </article>`;
 }
 
@@ -579,26 +601,21 @@ function filterBar() {
   const radios = (key, options) => options.map(([value, label]) => `<label class="opt"><input type="radio" name="${key}" value="${value}" data-chip-input ${String(f[key]) === value ? "checked" : ""}>${esc(label)}</label>`).join("");
   const checks = (key, options) => options.map((value) => `<label class="opt"><input type="checkbox" name="${key}" value="${esc(value)}" data-chip-input ${(f[key] || []).includes(value) ? "checked" : ""}>${esc(value)}</label>`).join("");
   const changed = (key) => (Array.isArray(DEFAULT_FILTERS[key]) ? (f[key] || []).length > 0 : String(f[key]) !== String(DEFAULT_FILTERS[key]));
-  const companies = [...new Set((state.feed?.jobs || []).map((job) => job.company))].sort();
   const anyActive = ["maxHoursAgo", "workMode", "sponsorship", "platform", "experienceRange", "degreeLevel", "exclude", "locations", "companies", "roles", "query"].some(changed);
-  const searchLinks = externalSearchLinks(f.query, { workMode: f.workMode, maxHoursAgo: f.maxHoursAgo, location: (f.locations || [])[0] || "" }).map((item) => `<a class="opt link-opt" href="${esc(item.url)}" target="_blank" rel="noreferrer" aria-label="Search ${esc(item.label)} in a new tab">${icon("external", 13)}${esc(item.label)}</a>`).join("");
+  // Like Tsenta's bar: one search box, then the filters people change most. Everything else
+  // (companies, role, source, excluded words, saved, other boards) lives in All filters.
   return `<div class="filterbar">
     <div class="searchbox"><select aria-label="Search in" data-scope>${[["title", "Title"], ["company", "Company"], ["anywhere", "Anywhere"]].map(([v, l]) => `<option value="${v}" ${f.scope === v ? "selected" : ""}>${l}</option>`).join("")}</select>${icon("search", 18)}<input id="job-search" value="${esc(f.query)}" placeholder="Search by title or keyword" aria-label="Search jobs"></div>
-    <div class="excludes"><span>Exclude</span>${(f.exclude || []).map((word) => `<button class="tag" data-unexclude="${esc(word)}" aria-label="Stop excluding ${esc(word)}">${esc(word)}${icon("close", 11)}</button>`).join("")}<input id="exclude-input" placeholder="Add a word, then press Enter" aria-label="Exclude jobs containing a word"></div>
     <div class="chips">
-      <button class="fchip toggle all-filters ${activeFilterCount() ? "on" : ""}" data-action="all-filters" aria-haspopup="dialog">${icon("sliders", 14)}All filters${activeFilterCount() ? `<b>${activeFilterCount()}</b>` : ""}</button>
-      ${chip("maxHoursAgo", "Date", changed("maxHoursAgo"), radios("maxHoursAgo", [["0", "Any time"], ["24", "Past 24 hours"], ["72", "Past 3 days"], ["168", "Past week"], ["720", "Past month"]]))}
-      ${chip("locations", "Location", changed("locations"), checks("locations", LOCATIONS), (f.locations || []).length)}
+      ${chip("locations", "Where", changed("locations"), checks("locations", LOCATIONS), (f.locations || []).length)}
       ${chip("workMode", "Workplace", changed("workMode"), radios("workMode", [["ALL", "Any"], ["Remote", "Remote"], ["Hybrid", "Hybrid"], ["On-site", "On-site"]]))}
-      ${chip("companies", "Companies", changed("companies"), `<div class="opt-scroll">${checks("companies", companies)}</div>`, (f.companies || []).length)}
-      ${chip("degreeLevel", "Degree level", changed("degreeLevel"), radios("degreeLevel", [["ALL", "Any"], ["Bachelor's", "Bachelor's"], ["Master's", "Master's"], ["PhD", "PhD"]]))}
-      ${chip("experienceRange", "Max experience", changed("experienceRange"), radios("experienceRange", [["ALL", "Any"], ["0-1", "Up to 1 year"], ["2-3", "Up to 3 years"], ["4-6", "Up to 6 years"]]))}
+      ${chip("experienceRange", "Experience", changed("experienceRange"), radios("experienceRange", [["ALL", "Any"], ["0-1", "Up to 1 year"], ["2-3", "Up to 3 years"], ["4-6", "Up to 6 years"]]))}
+      ${chip("degreeLevel", "Degree", changed("degreeLevel"), radios("degreeLevel", [["ALL", "Any"], ["Bachelor's", "Bachelor's"], ["Master's", "Master's"], ["PhD", "PhD"]]))}
+      ${chip("maxHoursAgo", "Date posted", changed("maxHoursAgo"), radios("maxHoursAgo", [["0", "Any time"], ["24", "Past 24 hours"], ["72", "Past 3 days"], ["168", "Past week"], ["720", "Past month"]]))}
       <button class="fchip toggle ${f.sponsorship === "not_blocked" ? "on" : ""}" data-toggle-visa aria-pressed="${f.sponsorship === "not_blocked"}">${f.sponsorship === "not_blocked" ? icon("check", 13) : ""}Open to visa holders</button>
-      ${chip("roles", "Role", changed("roles"), checks("roles", Object.keys(ROLE_GROUPS)), (f.roles || []).length)}
-      ${chip("platform", "Source", changed("platform"), radios("platform", [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"], ["hn", "HN Who's Hiring"]]))}
-      ${chip("sortBy", `Sort: ${sortLabel(f.sortBy)}`, f.sortBy !== "match", radios("sortBy", SORTS))}
-      ${searchLinks ? chip("external", "Other boards", false, searchLinks) : ""}
-      <span class="chip-tools">${profileFilters() ? `<button class="link-btn" data-action="profile-filters" title="Set experience and visa filters from your profile">${icon("check", 12)}Match my profile</button>` : ""}${anyActive ? `<button class="link-btn" data-action="clear-filters">${icon("close", 12)}Clear</button>` : ""}<button class="link-btn ${f.onlySaved ? "on" : ""}" data-quick="onlySaved" aria-pressed="${f.onlySaved}">${icon("bookmark", 14)}Saved <b>${state.savedJobs.length}</b></button><button class="link-btn ${f.hideApplied ? "on" : ""}" data-quick="hideApplied" aria-pressed="${f.hideApplied}">${icon("eyeOff", 14)}Hide applied</button></span>
+      <button class="fchip toggle all-filters ${activeFilterCount() ? "on" : ""}" data-action="all-filters" aria-haspopup="dialog">${icon("sliders", 14)}All filters${activeFilterCount() ? `<b>${activeFilterCount()}</b>` : ""}</button>
+      ${anyActive ? `<button class="link-btn" data-action="clear-filters">Clear all</button>` : ""}
+      <span class="chip-tools">${profileFilters() ? `<button class="link-btn" data-action="profile-filters" title="Set experience and visa filters from your profile">${icon("check", 12)}Match my profile</button>` : ""}${chip("sortBy", `Sort: ${sortLabel(f.sortBy)}`, f.sortBy !== "match", radios("sortBy", SORTS))}</span>
     </div>
   </div>`;
 }
@@ -787,7 +804,8 @@ function filtersDrawer() {
       ${group("degreeLevel", "Degree level", pick(DEGREES, "degreeLevel"), radios("degreeLevel", DEGREES))}
       ${group("companies", "Companies", list(f.companies || []), `<div class="opt-scroll">${checks("companies", companies)}</div>`)}
       ${group("platform", "Source", pick(SOURCES, "platform"), radios("platform", SOURCES))}
-      ${group("exclude", "Excluded words", list(f.exclude || []), (f.exclude || []).length ? `<div class="fd-tags">${f.exclude.map((word) => `<button class="tag" data-unexclude="${esc(word)}" aria-label="Stop excluding ${esc(word)}">${esc(word)}${icon("close", 11)}</button>`).join("")}</div>` : `<p class="caption">Add words in the Exclude box above the jobs.</p>`)}
+      ${group("exclude", "Excluded words", list(f.exclude || []), `<input id="exclude-input" placeholder="Add a word, then press Enter" aria-label="Exclude jobs containing a word">${(f.exclude || []).length ? `<div class="fd-tags">${f.exclude.map((word) => `<button class="tag" data-unexclude="${esc(word)}" aria-label="Stop excluding ${esc(word)}">${esc(word)}${icon("close", 11)}</button>`).join("")}</div>` : ""}`)}
+      ${(() => { const links = externalSearchLinks(f.query, { workMode: f.workMode, maxHoursAgo: f.maxHoursAgo, location: (f.locations || [])[0] || "" }); return links.length ? group("external", "Search other boards", "Opens a new tab", links.map((item) => `<a class="opt link-opt" href="${esc(item.url)}" target="_blank" rel="noreferrer" aria-label="Search ${esc(item.label)} in a new tab">${icon("external", 13)}${esc(item.label)}</a>`).join("")) : ""; })()}
       ${group("hiddenCompanies", "Hidden companies", hiddenCos.length ? String(hiddenCos.length) : "None", hiddenCos.length ? `<div class="fd-tags">${hiddenCos.map((name) => `<button class="tag" data-unhide-company="${esc(name)}" aria-label="Show ${esc(name)} again">${esc(name)}${icon("close", 11)}</button>`).join("")}</div>` : `<p class="caption">Use Hide company in a job's details to stop seeing a company.</p>`)}
     </div>
     <div class="fd-foot"><button class="btn" data-action="clear-filters" ${hasActiveUserFilters() || f.sortBy !== "match" ? "" : "disabled"}>Clear all</button><button class="btn primary" data-close-modal>Show ${jobs.length.toLocaleString()} ${jobs.length === 1 ? "job" : "jobs"}</button></div>`;
@@ -835,18 +853,12 @@ const views = {
       <div class="product-panel" aria-label="Freshest unblocked matches"><div class="panel-top"><strong>Freshest openings</strong>${badge(summary.total ? `${summary.healthy}/${summary.sources} sources healthy` : "Loading", summary.failed.length ? "warn" : "ok")}</div>${top.map((job) => jobCard(job, { compact: true })).join("") || skeleton(3)}</div></section>`;
   },
   today() {
-    const list = apps();
-    const needs = list.filter((app) => statusOf(app) === "Needs You").sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
-    const { jobs: allJobs, hiddenAppliedCount } = allJobsWithStats();
-    const top = rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5);
+    const top = dashboardTop();
     const autoNow = canAutoSubmitNow();
     return `<h1 class="sr-only">Dashboard</h1>${connectNote()}${filterBar()}${feedBanner()}${progressBar()}<div id="live-run-slot">${liveRunCard()}</div>
-      <div class="section-head"><h2>Top job matches</h2><div class="head-actions">${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 14)}Add your own</button>` : ""}${pullJobsButton()}<a class="btn" href="#/jobs">${icon("jobs", 14)}Browse jobs</a><button class="btn dark" data-action="bulk-top" ${top.length && state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}</button></div></div>
-      <div class="top-row">${top.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : emptyFilters())}</div>
-      ${needs.length ? `<div class="section-head"><h2>Needs your decision <span class="count-inline">${needs.length}</span></h2>${needs.length > 3 ? `<a class="link" href="#/tracker" data-tracker-tab="Needs You">See all</a>` : ""}</div><div class="decisions">${needs.slice(0, 3).map(decisionCard).join("")}</div>` : ""}
-      <div class="section-head"><h2>All live jobs <span class="count-inline" id="today-all-count">${allJobs.length.toLocaleString()}</span></h2><a class="link" href="#/jobs">Open dedicated Jobs view</a></div>
-      <div id="jobs-dynamic-area">${jobsResultsHtml(allJobs, hiddenAppliedCount)}</div>
-      <div class="section-head"><h2>All applications</h2><a class="link" href="#/tracker">Open tracker</a></div>${applicationsTable(10)}`;
+      <section class="dash-block"><div class="section-head"><h2>Top job matches</h2><div class="head-actions">${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 14)}Add your own</button>` : ""}${pullJobsButton()}<a class="btn" href="#/jobs">${icon("jobs", 14)}Browse jobs</a><button class="btn dark" data-action="bulk-top" ${top.length && state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}${icon("arrow", 14)}</button></div></div>
+      <div class="top-row">${top.map((job) => topMatchCard(job)).join("") || (state.loading ? skeleton(5, "skeleton topcard") : emptyFilters())}</div></section>
+      <section class="dash-block"><div class="section-head"><h2>All applications</h2><div class="head-actions"><a class="btn" href="#/tracker">${icon("tracker", 14)}Open tracker</a></div></div>${applicationsTable({ perPage: state.dashPerPage })}</section>`;
   },
   jobs() {
     const { jobs, hiddenAppliedCount } = allJobsWithStats();
@@ -856,12 +868,15 @@ const views = {
     const flight = apps().filter((app) => statusOf(app) === "In Flight");
     const dry = state.extension?.settings?.tailoringDryRun !== false;
     const autoNow = canAutoSubmitNow();
-    return `${pageHead("Auto apply", "Jobs run one at a time. Role fit, sponsorship, consent and final checks run before anything is sent.", `<a class="btn" href="#/settings">${icon("settings", 14)}Safety settings</a>`)}${connectNote()}
-      <div class="queue-grid"><section class="panel status-card ${dry ? "safe" : "live"}">${icon("shield", 24)}<div><h2>${dry ? "Dry run is on" : autoNow ? "Auto-submit is on" : "Auto-submit is paused"}</h2><p>${dry ? "Every application is prepared and held in Needs you. Nothing is submitted." : autoNow ? "Applications that pass every check are submitted." : "Applications are prepared and held before submit."}</p></div></section>
-      ${state.run?.running ? liveRunCard() : section("Current run", "<p class='caption'>Nothing is running. Choose Apply on a job, or paste a link.</p>", canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn small" data-action="open-url-modal">${icon("plus", 14)}Add a link</button>` : "")}</div>
-      ${autoApplyPanel()}
-      <div class="section-head"><h2>In flight <span class="count-inline">${flight.length}</span></h2>${IN_EXTENSION ? `<button class="btn small" data-action="resume-queue">Resume paused jobs</button>` : ""}</div>
-      ${flight.length ? `<div class="apps-table">${flight.map(applicationRow).join("")}</div>` : `<section class="panel"><p class="caption">No jobs are being prepared.</p></section>`}`;
+    const c = state.autoConfig || null;
+    const hero = `<section class="panel aa-hero"><div><span class="eyebrow-chip">${icon("play", 12)}Auto Apply</span><h1>Set your filters once. Jobify keeps applying for you.</h1><p>Pick lanes of roles and the times to check. Jobify finds new matches in your live feed, runs every check, and ${dry ? "prepares each application for your review, because dry run is on" : autoNow ? "submits the ones that pass" : "holds them, because auto-submit is paused"}.</p></div><div class="aa-hero-side">${c ? badge(c.enabled ? "On" : "Off", c.enabled ? "ok" : "neutral") : ""}<a class="btn" href="#/settings">${icon("shield", 14)}Safety settings</a></div></section>`;
+    return `${connectNote()}${hero}
+      <div class="aa-layout"><div class="aa-main">${assistantPanel()}
+        ${state.run?.running ? liveRunCard() : ""}
+        <div class="section-head"><h2>In flight <span class="count-inline">${flight.length}</span></h2>${IN_EXTENSION ? `<button class="btn small" data-action="resume-queue">Resume paused jobs</button>` : ""}</div>
+        ${flight.length ? `<div class="apps-table">${flight.map(applicationRow).join("")}</div>` : `<section class="panel"><p class="caption">No jobs are being prepared. Choose Apply on a job${canUse("JOBIFY_WEB_AUTO_APPLY") ? `, or <button class="link-btn inline" data-action="open-url-modal">paste a link</button>` : ""}.</p></section>`}
+      </div><aside class="aa-side">${autoSideSummary()}</aside></div>
+      ${canUse("SET_AUTO_APPLY_CONFIG") ? `<section class="manual-settings" id="manual-settings"><button class="ms-toggle" data-action="toggle-auto-settings" aria-expanded="${Boolean(state.autoSettingsOpen)}" aria-controls="manual-settings-body">${icon("sliders", 14)}Manual settings<small>Lanes, run times, daily limit and links</small><span class="caret" aria-hidden="true"></span></button><div id="manual-settings-body" ${state.autoSettingsOpen ? "" : "hidden"}>${autoApplyPanel()}</div></section>` : ""}`;
   },
   inbox() {
     return views.tracker("inbox");
@@ -1426,17 +1441,26 @@ function resumePaper(p) {
   </article>`;
 }
 
-function applicationsTable(limit = 0) {
+// The applications table used on the Dashboard and in the Tracker: status tabs with counts, a
+// company search, then one page of rows with rows-per-page and page buttons.
+function applicationsTable({ perPage = state.trackerPerPage } = {}) {
   const tabs = ["All", ...STATUS_ORDER.filter((status) => status !== "Saved"), "Saved"];
   const q = state.trackerQuery.trim().toLowerCase();
   const counts = Object.fromEntries(tabs.map((tab) => [tab, tab === "All" ? apps().length : apps().filter((app) => statusOf(app) === tab).length]));
-  let rows = apps().filter((app) => state.trackerTab === "All" || statusOf(app) === state.trackerTab).filter((app) => !q || `${app.company} ${app.role} ${app.location}`.toLowerCase().includes(q)).sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+  const rows = apps().filter((app) => state.trackerTab === "All" || statusOf(app) === state.trackerTab).filter((app) => !q || `${app.company} ${app.role} ${app.location}`.toLowerCase().includes(q)).sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
   const total = rows.length;
-  if (limit) rows = rows.slice(0, limit);
-  return `<div class="table-tools"><div class="seg-tabs" role="tablist" aria-label="Application status">${tabs.map((tab) => `<button role="tab" aria-selected="${tab === state.trackerTab}" data-tab="${tab}">${tab}<span>${counts[tab]}</span></button>`).join("")}</div><label class="search compact">${icon("search", 16)}<span class="sr-only">Search applications</span><input id="tracker-search" value="${esc(state.trackerQuery)}" placeholder="Search company or role"></label></div>
+  const pages = Math.max(1, Math.ceil(total / perPage));
+  const page = Math.min(Math.max(1, state.appsPage), pages);
+  const shown = rows.slice((page - 1) * perPage, page * perPage);
+  const perKey = state.route === "today" ? "dashPerPage" : "trackerPerPage";
+  const pageBtn = (n, label = String(n), aria = `Page ${n}`, disabled = false) => `<button class="pg ${n === page && label === String(n) ? "on" : ""}" data-page="${n}" aria-label="${aria}" ${n === page && label === String(n) ? 'aria-current="page"' : ""} ${disabled ? "disabled" : ""}>${label}</button>`;
+  const near = [...new Set([1, page - 1, page, page + 1, pages])].filter((n) => n >= 1 && n <= pages).sort((a, b) => a - b);
+  const numbers = near.map((n, idx) => `${idx && n - near[idx - 1] > 1 ? '<span class="pg-gap" aria-hidden="true">…</span>' : ""}${pageBtn(n)}`).join("");
+  const pager = total ? `<div class="pager-bar"><label class="per-page">Rows per page <select data-per-page="${perKey}" aria-label="Rows per page">${[12, 25, 50, 100].map((n) => `<option value="${n}" ${n === perPage ? "selected" : ""}>${n}</option>`).join("")}</select></label><span class="caption">Showing <strong>${((page - 1) * perPage + 1).toLocaleString()}–${Math.min(page * perPage, total).toLocaleString()}</strong> of <strong>${total.toLocaleString()}</strong></span><span class="spacer"></span>${pages > 1 ? `<nav class="pages" aria-label="Pages">${pageBtn(1, "«", "First page", page === 1)}${pageBtn(Math.max(1, page - 1), "‹", "Previous page", page === 1)}${numbers}${pageBtn(Math.min(pages, page + 1), "›", "Next page", page === pages)}${pageBtn(pages, "»", "Last page", page === pages)}</nav>` : ""}</div>` : "";
+  return `<div class="apps-card"><div class="table-tools"><div class="seg-tabs" role="tablist" aria-label="Application status">${tabs.map((tab) => `<button role="tab" aria-selected="${tab === state.trackerTab}" data-tab="${tab}">${tab}<span>${counts[tab]}</span></button>`).join("")}</div><label class="search compact">${icon("search", 16)}<span class="sr-only">Search applications</span><input id="tracker-search" value="${esc(state.trackerQuery)}" placeholder="Search company or role"></label></div>
     <div class="apps-table"><div class="tr th" aria-hidden="true"><span>Company</span><span>Resume</span><span>Status</span><span>Applied</span><span></span></div>
-    ${rows.map(applicationRow).join("") || `<div class="tr-empty">${empty(`Nothing in ${state.trackerTab}`, state.connected ? "Applications appear here as Jobify works, or log one yourself." : "Connect the extension to see your applications.")}</div>`}</div>
-    ${limit && total > limit ? `<p class="more-row"><a class="link" href="#/tracker">See all ${total}</a></p>` : ""}`;
+    ${shown.map(applicationRow).join("") || `<div class="tr-empty">${empty(`Nothing in ${state.trackerTab}`, state.connected ? "Applications appear here as Jobify works, or log one yourself." : "Connect the extension to see your applications.")}</div>`}</div>
+    ${pager}</div>`;
 }
 
 function applicationRow(app) {
@@ -1513,21 +1537,18 @@ function bindAutoMoreObserver() {
 }
 
 function updateJobsPartial() {
+  if (state.route === "today" && $(".top-row")) {
+    const top = dashboardTop();
+    $(".top-row").innerHTML = top.map((job) => topMatchCard(job)).join("") || (state.loading ? skeleton(5, "skeleton topcard") : emptyFilters());
+    renderDrawer();
+    return;
+  }
   const dyn = $("#jobs-dynamic-area");
   if (!dyn) return render({ preserveFocus: true });
   const { jobs, hiddenAppliedCount } = allJobsWithStats();
   const sub = $("#jobs-subtitle");
   if (sub) sub.textContent = jobsFilterSubtitle(jobs, hiddenAppliedCount);
   dyn.innerHTML = jobsResultsHtml(jobs, hiddenAppliedCount);
-  if (state.route === "today") {
-    const topRow = $(".top-row");
-    if (topRow) {
-      const top = rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, sortBy: "match" }, 400).jobs.slice(0, 5);
-      topRow.innerHTML = top.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : emptyFilters());
-    }
-    const allCount = $("#today-all-count");
-    if (allCount) allCount.textContent = jobs.length.toLocaleString();
-  }
   renderDrawer();
   bindAutoMoreObserver();
 }
@@ -1536,9 +1557,22 @@ function render({ preserveFocus = false } = {}) {
   const active = preserveFocus ? document.activeElement?.id : null;
   const position = active ? document.activeElement.selectionStart : null;
   const [route, arg] = location.hash.replace(/^#\/?/, "").split("/");
-  state.route = ROUTES.includes(route) ? route : "today";
+  const nextRoute = ROUTES.includes(route) ? route : "today";
+  // A new page plays the entrance motion once; re-renders of the same page stay still.
+  const pageChanged = `${nextRoute}/${arg || ""}` !== state.lastPage;
+  if (pageChanged && nextRoute !== state.route) state.appsPage = 1;
+  state.route = nextRoute;
+  state.lastPage = `${nextRoute}/${arg || ""}`;
   renderChrome();
-  $("#main").innerHTML = views[state.route](arg ? decodeURIComponent(arg) : undefined);
+  const main = $("#main");
+  main.innerHTML = views[state.route](arg ? decodeURIComponent(arg) : undefined);
+  if (pageChanged && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    main.classList.remove("enter");
+    void main.offsetWidth;
+    main.classList.add("enter");
+    clearTimeout(state.enterTimer);
+    state.enterTimer = setTimeout(() => main.classList.remove("enter"), 1100);
+  }
   document.title = `${TITLES[state.route]} · Jobify`;
   renderDrawer();
   bindAutoMoreObserver();
@@ -1835,6 +1869,82 @@ function filterSummary(filters = {}) {
 function hourLabel(h) {
   const n = Number(h);
   return `${n % 12 || 12}${n < 12 ? " AM" : " PM"}`;
+}
+
+// Right column on Auto apply: lanes, run times and today's use of the daily limit.
+function autoSideSummary() {
+  if (!canUse("SET_AUTO_APPLY_CONFIG")) return `<section class="side-sum"><h3>Lanes</h3><p class="caption">Lanes, run times and the daily limit are set in the extension's Hub.</p></section>`;
+  const c = state.autoConfig || { enabled: false, dailyCap: 10 };
+  const lanes = autoLanes();
+  const runHours = Array.isArray(c.runHours) ? c.runHours : [];
+  const today = new Date().toDateString();
+  const used = apps().filter((app) => app.autoDiscovered && new Date(app.createdAt || 0).toDateString() === today).length;
+  const cap = Number(c.dailyCap) || 10;
+  const edit = `<button class="link-btn" data-action="edit-auto-settings">Edit</button>`;
+  return `<section class="side-sum"><div class="side-sum-head"><h3>Lanes</h3><small>${lanes.filter((l) => l.enabled !== false).length} of ${MAX_LANES} active</small></div>
+      ${lanes.map((lane) => `<div class="lane-chip ${lane.enabled !== false ? "on" : ""}"><strong>${esc(lane.name)}</strong><small>Match ${Number(lane.minScore ?? 70)}%+ · ${esc(filterSummary(lane.filters))}</small></div>`).join("")}
+      ${lanes.length < MAX_LANES ? `<button class="lane-add" data-action="edit-auto-settings">${icon("plus", 13)}Add a lane for another kind of role</button>` : ""}</section>
+    <section class="side-sum"><div class="side-sum-head"><h3>Run times</h3>${edit}</div><p>${runHours.length ? runHours.map(hourLabel).join(", ") : `Every ${Number(c.intervalMinutes) >= 60 ? `${Math.round(Number(c.intervalMinutes) / 60)} hour${Number(c.intervalMinutes) >= 120 ? "s" : ""}` : `${Number(c.intervalMinutes) || 60} minutes`}`}</p><small class="caption">${c.enabled ? (c.nextRunAt ? `Next run ${esc(new Date(c.nextRunAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))}` : "On") : "Auto Apply is off. Turn it on in Manual settings."}</small></section>
+    <section class="side-sum"><div class="side-sum-head"><h3>Shared daily limit</h3><small>${cap} / day</small></div><div class="meter" role="meter" aria-valuemin="0" aria-valuemax="${cap}" aria-valuenow="${used}" aria-label="Used today"><span style="width:${Math.min(100, Math.round((used / cap) * 100))}%"></span></div><small class="caption">${used} of ${cap} used today. Every lane draws from this one limit, best matches first.</small></section>
+    ${c.lastRun ? `<section class="side-sum"><div class="side-sum-head"><h3>Last run</h3><small>${esc(ago(c.lastRun.at))}</small></div><p>${c.lastRun.queued ? `Queued ${plural(c.lastRun.queued, "job")} from ${plural(c.lastRun.considered || 0, "match")}.` : esc(c.lastRun.reason || "Nothing queued.")}</p></section>` : ""}`;
+}
+
+// The Auto apply assistant answers three questions from your own data: the jobs your lanes would pick
+// now, how Auto Apply works, and whether your profile and resume are ready. No AI call is made.
+const ASSISTANT_PROMPTS = [["preview", "What would it apply to for me?", "target"], ["how", "How does Auto Apply work?", "sliders"], ["ready", "Is my resume ready for it?", "resume"]];
+function assistantAnswer(kind) {
+  if (kind === "preview") {
+    const lanes = autoLanes().filter((lane) => lane.enabled !== false);
+    const interviewing = new Set(apps().filter((app) => /interview|screen|final round|assessment|offer/i.test(`${app.status || ""} ${app.pipelineStage || ""}`)).map((app) => String(app.company || "").toLowerCase()));
+    const seen = new Set();
+    const blocks = lanes.map((lane) => {
+      const picks = rankWithStats({ ...(lane.filters || {}), hideApplied: true, hideBlocked: true, excludeInProgress: true, sortBy: "match" }, 400).jobs
+        .filter((job) => Number.isFinite(job.matchScore) && job.matchScore >= Number(lane.minScore ?? 70) && !isAggregatorJob(job) && !interviewing.has(String(job.company || "").toLowerCase()) && !seen.has(job.id))
+        .slice(0, 5);
+      picks.forEach((job) => seen.add(job.id));
+      return `<div class="as-lane"><strong>${esc(lane.name)}</strong> <small>match ${Number(lane.minScore ?? 70)}%+ · ${esc(filterSummary(lane.filters))}</small>${picks.length ? `<ol>${picks.map((job) => `<li><button class="link-btn" data-open="${esc(job.id)}">${esc(job.title)}</button> <small>${esc(job.company)} · ${job.matchScore}%</small></li>`).join("")}</ol>` : `<p class="caption">No unapplied jobs in the feed meet this lane right now.</p>`}</div>`;
+    });
+    const cap = Number(state.autoConfig?.dailyCap) || 10;
+    if (!state.feed?.jobs?.length) return "<p>The live feed hasn't loaded yet, so I can't preview picks. Try again once jobs show on Browse jobs.</p>";
+    return `<p>If it ran now, these are the best matches each lane would pick, up to ${cap} a day across all lanes:</p>${blocks.join("") || "<p>No lanes are on. Turn one on in Manual settings.</p>"}`;
+  }
+  if (kind === "how") {
+    const dry = state.extension?.settings?.tailoringDryRun !== false;
+    return `<ol class="as-steps"><li><strong>Lanes pick jobs.</strong> Each lane is a set of Browse filters and a minimum match score. Up to ${MAX_LANES} lanes share one daily limit.</li><li><strong>It runs at your times.</strong> Up to ${MAX_RUN_TIMES} times a day, or every interval you choose. It can also queue new matches as soon as they appear.</li><li><strong>Every job is checked.</strong> Jobs you already applied to, blocked roles, sponsorship conflicts and companies where you're interviewing are skipped.</li><li><strong>The resume is tailored and verified.</strong> Only facts from your own resume are used.</li><li><strong>${dry ? "Dry run is on, so each application is held" : "Applications that pass the final checks are submitted"}.</strong> Anything it can't answer waits in Needs you.</li></ol>`;
+  }
+  const p = profile() || {};
+  const personal = p.personal || {};
+  const checks = [
+    [Boolean(personal.firstName && personal.lastName && personal.email && personal.phone), "Name, email and phone are filled in", "#/profile"],
+    [(p.resumes || []).length > 0, "A resume is uploaded", "#/profile"],
+    [p.workAuthAndEEO?.workAuthConfirmed === true, "Work authorization is confirmed", "#/profile/identity"],
+    [Boolean(state.extension?.settings?.geminiApiKey), "A Gemini key is set for tailoring", "#/settings"],
+    [(state.extension?.savedAnswers || []).length > 0, `Saved answers: ${(state.extension?.savedAnswers || []).length}`, "#/profile"]
+  ];
+  if (!state.extension) return "<p>Connect the extension so I can read your profile.</p>";
+  const missing = checks.filter(([ok]) => !ok).length;
+  return `<p>${missing ? `${plural(missing, "thing")} to fix before Auto Apply runs smoothly:` : "Your profile and resume are ready."}</p><ul class="as-checks">${checks.map(([ok, label, href]) => `<li class="${ok ? "ok" : "bad"}">${icon(ok ? "check" : "alert", 13)}<span>${esc(label)}</span>${ok ? "" : `<a class="link" href="${href}">Fix</a>`}</li>`).join("")}</ul>`;
+}
+
+function assistantPanel() {
+  const thread = state.assistantThread || [];
+  const bubbles = thread.map((turn) => `<div class="as-msg me">${esc(turn.q)}</div><div class="as-msg bot">${turn.pending ? '<span class="typing" aria-label="Working"><i></i><i></i><i></i></span>' : turn.html}</div>`).join("");
+  return `<section class="panel assistant" aria-label="Auto Apply assistant"><div class="as-head"><h2>See what Auto Apply would do for you</h2>${thread.length ? `<button class="link-btn" data-action="assistant-clear">New chat</button>` : ""}</div>
+    ${thread.length ? `<div class="as-thread" aria-live="polite">${bubbles}</div>` : `<p class="caption">Ask about it. I read your lanes, live feed and profile to answer.</p>`}
+    <div class="as-prompts">${ASSISTANT_PROMPTS.map(([kind, label, ic]) => `<button class="as-prompt" data-assistant="${kind}">${icon(ic === "target" ? "jobs" : ic, 15)}<span>${esc(label)}</span></button>`).join("")}</div>
+    <form class="as-ask" data-assistant-ask><input name="q" placeholder="Ask about Auto Apply" aria-label="Ask about Auto Apply" autocomplete="off"><button class="btn small dark" type="submit">Ask</button></form></section>`;
+}
+
+function askAssistant(kind, question) {
+  state.assistantThread = [...(state.assistantThread || []), { q: question, pending: true }].slice(-6);
+  render();
+  const turn = state.assistantThread[state.assistantThread.length - 1];
+  setTimeout(() => {
+    turn.html = kind ? assistantAnswer(kind) : `<p>I can answer three things right now: what Auto Apply would pick for you, how it works, and whether your resume is ready. Choose one below.</p>`;
+    turn.pending = false;
+    if (state.route === "queue") render();
+    $(".as-thread")?.lastElementChild?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, 450);
 }
 
 function autoApplyPanel() {
@@ -2201,6 +2311,9 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (!event.target.closest("details.fchip")) document.querySelectorAll("details.fchip[open]").forEach((node) => node.removeAttribute("open"));
+  // The whole job card opens its details; buttons, links and fields inside keep their own action.
+  const wholeCard = event.target.closest("[data-card-open]");
+  if (wholeCard && !event.target.closest("button, a, input, select, textarea, label, form")) { openJob(wholeCard.dataset.cardOpen); return; }
   const target = event.target.closest("button, a");
   if (!target) return;
   const d = target.dataset;
@@ -2220,6 +2333,7 @@ document.addEventListener("click", async (event) => {
     if (d.quick === "onlySaved") { state.filters.onlySaved = !state.filters.onlySaved; local.set("filters", state.filters); render(); }
     if (d.quick === "onlyNew") { state.filters.onlyNew = !state.filters.onlyNew; local.set("filters", state.filters); render(); }
     if (d.open) openJob(d.open);
+    if (d.assistant) { const item = ASSISTANT_PROMPTS.find(([kind]) => kind === d.assistant); if (item) askAssistant(item[0], item[1]); }
     if (d.hideCompany) {
       const name = d.hideCompany;
       if (!state.hiddenCompanies.includes(name)) state.hiddenCompanies = [...state.hiddenCompanies, name];
@@ -2276,7 +2390,8 @@ document.addEventListener("click", async (event) => {
       toast(`Downloaded ${resp.fileName}`);
     }
     if (d.detailTab) { state.detailTab = d.detailTab; render(); }
-    if (d.tab) { state.trackerTab = d.tab; render(); }
+    if (d.tab) { state.trackerTab = d.tab; state.appsPage = 1; render(); }
+    if (d.page) { state.appsPage = Number(d.page) || 1; render(); $(".apps-card")?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
     if (d.trackerView) { state.trackerView = d.trackerView; local.set("trackerView", d.trackerView); render(); }
     if (d.expand) { state.expanded.has(d.expand) ? state.expanded.delete(d.expand) : state.expanded.add(d.expand); render(); }
     if (d.themeChoice) setTheme(d.themeChoice);
@@ -2511,6 +2626,9 @@ document.addEventListener("click", async (event) => {
     if (action === "stop") { await extensionRequest("JOBIFY_WEB_STOP_AUTO_APPLY"); toast("Stopping the current run"); }
     if (action === "theme") setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
     if (action === "clear-filters") { state.filters = { ...DEFAULT_FILTERS, exclude: [], locations: [], companies: [], roles: [] }; local.set("filters", state.filters); render(); }
+    if (action === "toggle-auto-settings") { state.autoSettingsOpen = !state.autoSettingsOpen; render(); }
+    if (action === "edit-auto-settings") { state.autoSettingsOpen = true; render(); $("#manual-settings")?.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    if (action === "assistant-clear") { state.assistantThread = []; render(); }
     if (action === "all-filters") { state.filtersOpen = true; state.mobileDetailOpen = false; renderDrawer(); }
     if (action === "clear-cache") { await clearCachedFeed(); state.feed = null; state.newJobIds.clear(); toast("Clearing cache and refreshing live boards..."); refreshFeed(); }
     if (action === "clear-hidden") { state.hiddenIds.clear(); state.hiddenCompanies = []; state.manualApplied = state.manualApplied.filter((item) => item.fromClear && item.submitted === true); await saveLists(); toast("Restored hidden jobs. Jobs already sent stay hidden."); render(); }
@@ -2567,6 +2685,7 @@ document.addEventListener("change", async (event) => {
     if (openChip) $(`details[data-chip="${openChip}"]`)?.setAttribute("open", "");
     return;
   }
+  if (event.target.dataset.perPage) { state[event.target.dataset.perPage] = Number(event.target.value) || 12; state.appsPage = 1; render(); return; }
   if ("scope" in event.target.dataset) { state.filters.scope = event.target.value; local.set("filters", state.filters); updateJobsPartial(); return; }
   if ("pipelineDays" in event.target.dataset) { state.pipelineDays = Number(event.target.value); render(); return; }
   if (event.target.dataset.check) {
@@ -2622,6 +2741,7 @@ document.addEventListener("input", (event) => {
   }
   if (event.target.id === "tracker-search") {
     state.trackerQuery = event.target.value;
+    state.appsPage = 1;
     render({ preserveFocus: true });
   }
   if (event.target.id === "inbox-search") {
@@ -2644,6 +2764,11 @@ document.addEventListener("submit", async (event) => {
   try {
     if (form.matches("[data-answer-needs-you]")) {
       await submitAnswerForm(form);
+    } else if (form.matches("[data-assistant-ask]")) {
+      const q = String(new FormData(form).get("q") || "").trim();
+      if (!q) return;
+      const kind = /\b(ready|resume|profile|missing|set ?up)\b/i.test(q) ? "ready" : /\b(how|work|works|explain|checks?|safe)\b/i.test(q) ? "how" : /\b(what|which|apply|jobs?|pick|preview|matches?)\b/i.test(q) ? "preview" : "";
+      askAssistant(kind, q);
     } else if (form.matches("[data-url-prepare], [data-add-link]")) {
       const rawText = ($("#modal-job-url", form) || $("#own-link", form))?.value?.trim();
       if (!rawText) return;
@@ -2989,6 +3114,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (event.key === "Escape") document.querySelectorAll("details.fchip[open]").forEach((node) => node.removeAttribute("open"));
+  if ((event.key === "Enter" || event.key === " ") && event.target.matches?.("[data-card-open]")) { event.preventDefault(); openJob(event.target.dataset.cardOpen); return; }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openPalette(); return; }
   if (event.target.matches("input, select, textarea") || event.metaKey || event.ctrlKey) return;
   if (event.key === "/") { event.preventDefault(); if (state.route !== "jobs") location.hash = "#/jobs"; setTimeout(() => $("#job-search")?.focus()); }

@@ -1633,6 +1633,8 @@
 
   function mountWidget() {
     if (!IS_TOP_FRAME) return;
+    // The Hub shows run progress itself; the floating panel would cover its top bar.
+    if (isJobifyWebAppPage()) return;
     const existingHost = document.getElementById("jobify-copilot-host");
     if (existingHost) {
       hostEl = existingHost;
