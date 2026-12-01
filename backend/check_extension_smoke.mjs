@@ -207,7 +207,7 @@ async function main() {
             else if (view) { await c.eval(`document.querySelector('#main-nav [data-view="${view}"]')?.click()`); await sleep(view === "jobs" ? 500 : 260); } else await sleep(250);
             const audit = await c.eval(AUDIT);
             report.ui.push({ surface: name, view, width, theme, overflow: audit.overflow, issues: audit.issues });
-            if (shots && (!view || ["overview", "jobs", "tracker", "today", "portals"].includes(view)) && [360, 1440].includes(width)) {
+            if (shots && (!view || ["overview", "jobs", "tracker", "today", "queue", "portals"].includes(view)) && [360, 1440].includes(width)) {
               const shot = await c.send("Page.captureScreenshot", { format: "png" });
               fs.writeFileSync(path.join(shots, `${name}-${view || "main"}-${width}-${theme}.png`), Buffer.from(shot.data, "base64"));
             }
@@ -319,6 +319,34 @@ async function main() {
       await closeTab(box);
     }
     // The Hub's Saved answers form sends { savedAnswer }; a saved answer stays user-confirmed after an edit.
+    // Dashboard applications card: 30 seeded applications show 12 per page with page buttons,
+    // page 2 shows the next 12, and a status tab filters and starts again at page 1.
+    {
+      const before = await ctl.eval(`chrome.storage.local.get("jobify_applications").then((r) => r.jobify_applications || [])`);
+      await ctl.eval(`chrome.storage.local.set({ jobify_applications: Array.from({ length: 30 }, (_, i) => ({ id: "dash_" + i, company: "Example Co " + i, role: "Engineer " + i, url: "https://boards.greenhouse.io/example/jobs/" + (1000 + i), status: i < 4 ? "Failed" : "Applied", appliedAt: new Date(Date.now() - i * 60000).toISOString(), updatedAt: new Date(Date.now() - i * 60000).toISOString() })) })`);
+      const dash = await openTab(`chrome-extension://${extId}/hub/index.html#/today`);
+      await sleep(1500);
+      report.dashTable = await dash.eval(`(async () => {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        for (let i = 0; i < 40 && document.querySelectorAll(".apps-card .tr:not(.th)").length < 12; i++) await wait(150);
+        const rows = () => document.querySelectorAll(".apps-card .tr:not(.th)").length;
+        const showing = () => (document.querySelector(".pager-bar .caption")?.textContent || "").replace(/\\s+/g, " ").trim();
+        const first = { rows: rows(), showing: showing(), pages: [...document.querySelectorAll(".pages .pg")].map((b) => b.textContent).join(" ") };
+        document.querySelector('.pages .pg[data-page="2"]')?.click();
+        await wait(300);
+        const second = { rows: rows(), showing: showing(), firstCompany: document.querySelector(".apps-card .tr:not(.th) strong")?.textContent };
+        document.querySelector('.seg-tabs [data-tab="Failed"]')?.click();
+        await wait(300);
+        const failed = { rows: rows(), showing: showing() };
+        document.querySelector('.seg-tabs [data-tab="All"]')?.click();
+        await wait(200);
+        return { first, second, failed, topCards: document.querySelectorAll(".top-row .topcard").length, wall: Boolean(document.querySelector("#jobs-dynamic-area")) };
+      })()`, 30000);
+      await closeTab(dash);
+      await ctl.eval(`chrome.storage.local.set({ jobify_applications: ${JSON.stringify(before)} })`);
+      const t = report.dashTable;
+      if (t.first.rows !== 12 || t.first.showing !== "Showing 1–12 of 30" || !/« ‹ 1 2 3 › »/.test(t.first.pages) || t.second.rows !== 12 || t.second.showing !== "Showing 13–24 of 30" || t.second.firstCompany !== "Example Co 12" || t.failed.rows !== 4 || t.failed.showing !== "Showing 1–4 of 4" || t.wall) report.problems.push(`Dashboard applications table: ${JSON.stringify(t)}`);
+    }
     report.savedAnswer = await ctl.eval(`(async () => {
       const send = (payload) => chrome.runtime.sendMessage({ type: "UPSERT_SAVED_ANSWER", payload });
       const first = await send({ savedAnswer: { questionLabel: "Smoke test saved question", answer: "first", userConfirmed: true } });
