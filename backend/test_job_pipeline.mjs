@@ -595,3 +595,38 @@ test("expanded job registry has 230+ unique sources, missing-source feeds refres
   assert.equal(after.feed.health.length, 2, "background refresh populated all sources");
   resetJobFeedForTests();
 });
+
+test("Auto Apply lanes share one daily limit, best matches first, and run at set times", async () => {
+  const { normalizeAutoConfig, nextRunAt, pickAcrossLanes, MAX_LANES } = await import("../extension/shared/auto_lanes.js");
+  // An old single-filter config becomes the Default lane.
+  const old = normalizeAutoConfig({ minScore: 72, filters: { workMode: "Remote" } });
+  assert.equal(old.lanes.length, 1);
+  assert.deepEqual(old.lanes[0], { id: "default", name: "Default", enabled: true, minScore: 72, filters: { workMode: "Remote" } });
+  // At most five lanes and four run times; bad hours are dropped and duplicates merged.
+  const many = normalizeAutoConfig({ lanes: Array.from({ length: 8 }, (_, i) => ({ id: "same", name: `L${i}`, minScore: 500 })), runHours: [23, 5, 5, 11, 17, 25, -1, "x", 2] });
+  assert.equal(many.lanes.length, MAX_LANES);
+  assert.equal(new Set(many.lanes.map((l) => l.id)).size, MAX_LANES);
+  assert.ok(many.lanes.every((l) => l.minScore === 100));
+  assert.deepEqual(many.runHours, [2, 5, 11, 17]);
+
+  const job = (id, score, age = 1) => ({ id, matchScore: score, postedAt: { ageHours: age } });
+  const remote = { id: "r", name: "Remote", enabled: true, minScore: 80 };
+  const bay = { id: "b", name: "Bay Area", enabled: true, minScore: 60 };
+  const off = { id: "o", name: "Off", enabled: false, minScore: 0 };
+  const picks = pickAcrossLanes([
+    { lane: remote, jobs: [job("a", 95), job("b", 79), job("c", 85)] },
+    { lane: bay, jobs: [job("a", 95), job("d", 70), job("e", 88, 5), job("f", 88, 2)] },
+    { lane: off, jobs: [job("z", 99)] }
+  ], 4);
+  assert.deepEqual(picks.map((p) => p.job.id), ["a", "f", "e", "c"], "shared cap, best first, newer wins a tie, disabled lane skipped");
+  assert.equal(picks[0].lane.id, "r", "a job found by two lanes counts once, under the first lane");
+  assert.equal(pickAcrossLanes([{ lane: remote, jobs: [job("b", 79)] }], 5).length, 0, "below the lane's score");
+  assert.equal(pickAcrossLanes([{ lane: bay, jobs: [job("d", 70)] }], 0).length, 0, "no room left today");
+
+  const now = new Date(2026, 10, 30, 12, 30);
+  assert.equal(nextRunAt([], now), null);
+  assert.equal(nextRunAt([5, 17], now).getHours(), 17);
+  const tomorrow = nextRunAt([5, 11], now);
+  assert.equal(tomorrow.getDate(), 1);
+  assert.equal(tomorrow.getHours(), 5);
+});
