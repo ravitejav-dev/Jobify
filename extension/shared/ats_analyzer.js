@@ -350,16 +350,24 @@ function roleFamily(text = "") {
   return ROLE_NOUN_FAMILIES.find(([, re]) => re.test(t))?.[0] || "";
 }
 
+// Words that turn an engineering title into a different job (support, sales, testing, IT, ...).
+// A title carrying one only matches a target role that carries it too, so "Technical Software
+// Support Engineer" is not a "Backend Software Engineer" just because both say "software".
+const OFF_TRACK_ROLE_WORDS = new Set(["support", "sales", "presales", "solutions", "solution", "customer", "success", "account", "consultant", "consulting", "recruiter", "recruiting", "writer", "documentation", "qa", "quality", "test", "tester", "testing", "sdet", "it", "helpdesk", "desk", "field", "implementation", "partner", "technician", "administrator", "admin", "operations", "network", "hardware", "mechanical", "electrical", "manufacturing"]);
+const offTrackWords = (tokens) => [...tokens].filter((w) => OFF_TRACK_ROLE_WORDS.has(w));
+
 export function matchTargetRole(title = "", targetRoles = []) {
   const targets = (Array.isArray(targetRoles) ? targetRoles : []).map((r) => String(r || "").trim()).filter(Boolean);
   if (!targets.length || !String(title || "").trim()) return null;
   const family = roleFamily(title);
-  const tokens = roleTokens(title);
+  const tokens = roleTokens(String(title).replace(/\bpre[- ]sales\b/gi, "presales"));
+  const offTrack = offTrackWords(tokens);
   for (const target of targets) {
     const tFamily = roleFamily(target);
     if (tFamily && tFamily !== family) continue;
-    const tTokens = roleTokens(target);
+    const tTokens = roleTokens(String(target).replace(/\bpre[- ]sales\b/gi, "presales"));
     if (tTokens.has("ai") && !tokens.has("ai")) continue;
+    if (offTrack.some((w) => !tTokens.has(w))) continue;
     if (tTokens.size === 0 || [...tTokens].some((w) => tokens.has(w))) return { matched: true, role: target };
   }
   return { matched: false, role: null };
@@ -424,8 +432,21 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   // Mostly evidence-backed must-have coverage, plus how much of the posting's wider skill list
   // your profile covers. A posting with two must-haves you both have is a good match, not a
   // perfect one, unless the rest of its skills are yours too.
-  const keywordPct = Number.isFinite(kw.keywordCoveragePct) ? kw.keywordCoveragePct : reqMap.mustHaveCoveragePct;
-  let matchScore = 0.7 * reqMap.mustHaveCoveragePct + 0.3 * keywordPct;
+  //
+  // A posting that names only a few checkable requirements says little either way, so both parts
+  // are pulled toward a neutral 50% until the posting names about six (must-haves count double).
+  // Three matched skills out of three is a decent match, not a perfect one; 100 needs a long list
+  // that is nearly all yours. Without this, thin postings filled the top of the feed at 100%.
+  const PRIOR_WEIGHT = 6;
+  const smoothed = (got, total) => ((got + 0.5 * PRIOR_WEIGHT) / (total + PRIOR_WEIGHT)) * 100;
+  const mustMaps = reqMap.mustHaveMappings || [];
+  const niceMaps = reqMap.niceToHaveMappings || [];
+  const reqTotal = mustMaps.length * 2 + niceMaps.length;
+  const reqGot = mustMaps.reduce((sum, m) => sum + 2 * (Number(m.weight) || 0), 0) + niceMaps.reduce((sum, m) => sum + (Number(m.weight) || 0), 0);
+  const evidencePct = reqTotal ? smoothed(reqGot, reqTotal) : reqMap.mustHaveCoveragePct;
+  const kwTotal = Number(kw.totalDetected) || 0;
+  const keywordPct = kwTotal ? smoothed((kw.matched || []).length, kwTotal) : evidencePct;
+  let matchScore = 0.7 * evidencePct + 0.3 * keywordPct;
   if (kw.totalDetected === 0 && analysis.mustHaves.length === 0) {
     matchScore = 0;
   }

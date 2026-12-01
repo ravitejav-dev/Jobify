@@ -385,6 +385,34 @@ function isHotSource(source, previous) {
   return (previous?.jobs || []).some((job) => job.sourceId === source.id && Number.isFinite(job.postedAt?.ageHours) && job.postedAt.ageHours <= HOT_POSTING_HOURS);
 }
 
+// A board that answered 404 on two reads in a row has most likely moved or closed. It is parked
+// (status "disabled", so it no longer counts as a failure or slows refreshes) and checked again
+// once a day; one good read brings it straight back.
+const GONE_AFTER_404S = 2;
+const GONE_RECHECK_MS = 24 * 3600 * 1000;
+function parkGoneBoard(source, previous, now) {
+  const health = (previous?.health || []).find((h) => h.sourceId === source.id);
+  if (!health || (health.notFoundStreak || 0) < GONE_AFTER_404S) return null;
+  const checked = new Date(health.checkedAt || 0).getTime();
+  if (new Date(now()).getTime() - checked >= GONE_RECHECK_MS) return null;
+  return { jobs: [], health: { ...health, status: "disabled", jobCount: 0, reusedFromLastRead: true } };
+}
+function goneBoardHealth(result, source, previous, now) {
+  const before = (previous?.health || []).find((h) => h.sourceId === source.id);
+  const health = { ...result.health, checkedAt: new Date(now()).toISOString() };
+  if (health.status !== "failed" || health.lastError?.type !== "not_found") return { ...result, health: { ...health, notFoundStreak: 0 } };
+  const streak = (before?.notFoundStreak || 0) + 1;
+  const gone = streak >= GONE_AFTER_404S;
+  return {
+    ...result,
+    health: {
+      ...health,
+      notFoundStreak: streak,
+      ...(gone ? { status: "disabled", lastError: { type: "board_gone", message: "This board returned 404 on two reads in a row, so the company likely moved or closed it. Jobify checks it again once a day.", httpStatus: 404 } } : {})
+    }
+  };
+}
+
 function reuseRecent(source, previous, now) {
   const minutes = Number(source.minRefreshMinutes) || (isHotSource(source, previous) ? MIN_REREAD_MINUTES : QUIET_REREAD_MINUTES);
   if (!minutes || !previous) return null;
@@ -423,7 +451,10 @@ export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES,
   }
   await mapLimit(order, concurrency, async (index) => {
     const source = sources[index];
-    const result = reuseRecent(source, previous, now) || (await fetchSource(source, { fetchImpl, now, timeoutMs, wait, credentials, previousJobs: previousBySource.get(source.id) || [] }));
+    const result =
+      reuseRecent(source, previous, now) ||
+      parkGoneBoard(source, previous, now) ||
+      goneBoardHealth(await fetchSource(source, { fetchImpl, now, timeoutMs, wait, credentials, previousJobs: previousBySource.get(source.id) || [] }), source, previous, now);
     completed += 1;
     done[index] = result;
     onProgress?.({ completed, total: sources.length, sourceId: source.id });
