@@ -501,7 +501,7 @@ dialog.drawer { position: fixed; inset: 0 0 0 auto; width: min(640px, 100vw); he
 .seg-tabs button[aria-selected="true"] { background: var(--jf-ink); border-color: var(--jf-ink); color: var(--jf-bg); }
 .seg-tabs button[aria-selected="true"] span { color: color-mix(in srgb, var(--jf-bg) 75%, transparent); }
 .apps-table { overflow: hidden; border: 1px solid var(--jf-line); border-radius: 18px; background: var(--jf-surface); box-shadow: var(--jf-shadow-1); }
-.tr { display: grid; grid-template-columns: minmax(220px, 2.2fr) minmax(140px, 1.4fr) minmax(150px, 1.2fr) 90px minmax(170px, auto); align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--jf-line); }
+.tr { display: grid; grid-template-columns: minmax(220px, 2.4fr) 110px minmax(180px, 2fr) 100px 170px; align-items: center; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--jf-line); }
 .tr:first-child { border-top: 0; }
 .tr.th { padding: 12px 16px; background: var(--jf-surface-2); color: var(--jf-muted); font-size: .74rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .tr .cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -800,3 +800,67 @@ textarea.full { width: 100%; }
 .paper.tpl-modern header { text-align: left; }
 .paper.tpl-modern h3 { border-bottom: 0; }
 .lane-focus { grid-column: 1 / -1; font-size: 13px; }
+
+/* Application rows: one action plus a More menu */
+.tr .company-cell { gap: 4px; }
+.tr .peek { flex: none; width: 24px; height: 24px; color: var(--jf-muted); }
+.tr a.cell.company { display: flex; align-items: center; gap: 8px; min-width: 0; color: inherit; text-decoration: none; }
+.tr a.cell.company:hover strong { text-decoration: underline; }
+.tr a.cell.company > span { display: grid; min-width: 0; }
+.tr .reason { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.row-menu { position: relative; }
+.row-menu > summary { list-style: none; display: inline-grid; place-items: center; width: 32px; height: 32px; font-weight: 700; cursor: pointer; }
+.row-menu > summary::-webkit-details-marker { display: none; }
+.row-menu .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; display: grid; gap: 2px; min-width: 210px; padding: 6px; border: 1px solid var(--jf-line); border-radius: 12px; background: var(--jf-surface); box-shadow: var(--jf-shadow-2); }
+.menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--jf-ink); font: inherit; font-size: .86rem; text-align: left; text-decoration: none; cursor: pointer; }
+.menu-item:hover { background: var(--jf-surface-2); }
+.menu-item.danger { color: var(--jf-danger); }
+.menu-select { justify-content: space-between; cursor: default; }
+.menu-select select { width: auto; min-height: 30px; }
+@media (max-width: 900px) {
+  .tr { grid-template-columns: minmax(0, 1fr) auto; }
+  .tr.th { display: none; }
+  .tr .resume, .tr .when { display: none; }
+  .tr .status { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* One application, with Form / Resume / Cover / Job tabs */
+.app-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; }
+.app-head-title { flex: 1; min-width: 200px; }
+.app-head-title h1 { margin: 0; font-size: 1.45rem; }
+.app-head-title p { margin: 2px 0 0; color: var(--jf-muted); }
+.pager { display: inline-flex; align-items: center; gap: 6px; }
+.btn.disabled { opacity: .45; pointer-events: none; }
+.app-page { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px; align-items: start; }
+.app-side { display: grid; gap: 12px; position: sticky; top: 76px; }
+.app-tabs { display: flex; gap: 2px; padding: 4px; border: 1px solid var(--jf-line); border-radius: 12px; background: var(--jf-surface); }
+.app-tabs button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 7px 6px; border: 0; border-radius: 9px; background: transparent; color: var(--jf-ink-2); font: inherit; font-size: .84rem; font-weight: 580; cursor: pointer; }
+.app-tabs button[aria-selected="true"] { background: var(--jf-ink); color: var(--jf-bg); }
+.side-card { display: flex; gap: 10px; align-items: flex-start; color: inherit; text-decoration: none; }
+.side-card span { display: grid; gap: 2px; }
+.side-card small { color: var(--jf-muted); }
+.side-card:hover { border-color: var(--jf-line-strong); }
+.side-card-list h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: .78rem; letter-spacing: .05em; text-transform: uppercase; color: var(--jf-muted); }
+.side-mail { display: grid; gap: 3px; padding: 8px 0; border-top: 1px solid var(--jf-line); color: inherit; text-decoration: none; }
+.side-mail:first-of-type { border-top: 0; }
+.side-mail strong { font-size: .86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-mail small { color: var(--jf-muted); font-size: .78rem; }
+.side-mail .badge { justify-self: start; }
+.app-main { display: grid; gap: 16px; min-width: 0; }
+.form-receipt { display: grid; gap: 8px; }
+.field-row { display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--jf-surface-2); }
+.field-row span { color: var(--jf-muted); font-size: .74rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+.field-row strong { font-weight: 520; overflow-wrap: anywhere; }
+.job-desc { max-height: 520px; overflow-y: auto; margin-top: 12px; }
+.notice.warn { border-color: color-mix(in srgb, var(--jf-warn) 40%, transparent); }
+@media (max-width: 900px) { .app-page { grid-template-columns: 1fr; } .app-side { position: static; } }
+
+/* Job details: quiet links above the action bar */
+.detail-links { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 12px 0 4px; border-top: 1px solid var(--jf-line); font-size: .86rem; }
+.detail-links a, .detail-links .link-btn { display: inline-flex; align-items: center; gap: 5px; color: var(--jf-ink-2); }
+.detail-actions.sticky .spacer { flex: 1; }
+.detail-actions.sticky [data-save][aria-pressed="true"] { color: var(--jf-accent); }
+.start-fresh { margin-top: 14px; border-top: 1px solid var(--jf-line); border-bottom: 0; padding-top: 14px; }
+.start-fresh span { display: grid; gap: 3px; }
+.start-fresh small { color: var(--jf-muted, inherit); max-width: 60ch; }
+.btn.danger-ghost { color: var(--jf-danger); border-color: currentColor; background: transparent; }

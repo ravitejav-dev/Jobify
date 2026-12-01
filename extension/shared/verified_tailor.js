@@ -277,7 +277,14 @@ export function resolveRuntimeEvidenceBank(evidenceBank = {}, state = {}) {
 export async function loadVerifiedStandardResumePdfBase64(evidenceBank) {
   const relPath = evidenceBank?.standardResume?.pdfPath || "shared/standard_resume_verified.pdf";
   if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
-    const resp = await fetch(chrome.runtime.getURL(relPath));
+    // The verified PDF is a local, untracked file. When it's missing the extension's fetch throws
+    // instead of returning 404; that means "no standard resume", not a failed truth check.
+    let resp;
+    try {
+      resp = await fetch(chrome.runtime.getURL(relPath));
+    } catch {
+      return null;
+    }
     if (!resp.ok) return null;
     const buf = new Uint8Array(await resp.arrayBuffer());
     let bin = "";

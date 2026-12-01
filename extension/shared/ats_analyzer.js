@@ -421,8 +421,11 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
     }
   }
 
-  // Score strictly from evidence-backed must-have coverage (never keyword stuffing)
-  let matchScore = reqMap.mustHaveCoveragePct;
+  // Mostly evidence-backed must-have coverage, plus how much of the posting's wider skill list
+  // your profile covers. A posting with two must-haves you both have is a good match, not a
+  // perfect one, unless the rest of its skills are yours too.
+  const keywordPct = Number.isFinite(kw.keywordCoveragePct) ? kw.keywordCoveragePct : reqMap.mustHaveCoveragePct;
+  let matchScore = 0.7 * reqMap.mustHaveCoveragePct + 0.3 * keywordPct;
   if (kw.totalDetected === 0 && analysis.mustHaves.length === 0) {
     matchScore = 0;
   }
