@@ -1062,3 +1062,15 @@ dialog.modal[open] { animation: jf-pop 200ms cubic-bezier(.2, .7, .2, 1); }
 .answer-q .draft-note { flex: 1 1 200px; min-width: 0; }
 .answer-q .answer-for { display: block; margin: -2px 0 6px; }
 .needs-head .btn { margin-left: auto; flex: none; white-space: nowrap; }
+
+/* Dashboard "Today" tiles and the first-load "Connecting…" note. */
+.today-kpis .kpi small { color: var(--jf-muted); font-size: .78rem; overflow-wrap: anywhere; }
+.today-kpis .kpi strong { font-size: 1.6rem; }
+.notice.connecting { align-items: center; }
+.notice.connecting .spin-dot { flex: none; color: var(--jf-info); }
+/* On phones the four numbers stay a compact 2 x 2 block so the job list is still near the top. */
+@media (max-width: 460px) {
+  .kpis.today-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .today-kpis .kpi { padding: 12px 12px 12px 14px; min-height: 0; }
+  .today-kpis .kpi strong { font-size: 1.35rem; }
+}

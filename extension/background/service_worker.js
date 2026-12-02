@@ -61,6 +61,7 @@ import { labelFromJobUrl } from "../shared/job_links.js";
 import { createRunLedger, jobKeyFromUrl, RUN_LEDGER_KEY } from "../shared/run_ledger.js";
 import { RECOVERY_HOLD_TEXT, findStalledRuns, planRestartRecovery } from "../shared/run_recovery.js";
 import { isNonJobPageUrl } from "../shared/page_kind.js";
+import { needsYouCount } from "../shared/app_stats.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
 import { feedSummary, hydrateJob } from "../shared/jobs/pipeline.js";
@@ -314,6 +315,19 @@ async function recoverInterruptedAutoApply() {
     return null;
   }
 }
+
+// The Jobify icon shows how many applications are waiting on the user, so a stop is never silent
+// even with the Hub closed. (The Hub adds a browser notification while it is open.)
+function showNeedsYouBadge(applications) {
+  const count = needsYouCount(applications);
+  Promise.resolve(chrome.action?.setBadgeText?.({ text: count ? String(Math.min(count, 99)) : "" }))
+    .then(() => count && chrome.action?.setBadgeBackgroundColor?.({ color: "#d97706" }))
+    .catch((err) => noteIgnoredError("worker:needsYouBadge", err));
+}
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && changes[STORAGE_KEYS.APPLICATIONS]) showNeedsYouBadge(changes[STORAGE_KEYS.APPLICATIONS].newValue || []);
+});
+getAllState().then((all) => showNeedsYouBadge(all.applications || [])).catch((err) => noteIgnoredError("worker:needsYouBadge", err));
 
 const NOT_A_JOB_PAGE = "This page isn't a job posting. Open the job's application page, then start Jobify there.";
 
