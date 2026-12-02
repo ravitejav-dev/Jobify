@@ -9,6 +9,7 @@ import { explainEmptyQuery, feedSummary, fetchJson, fetchSource, mergeJobs, quer
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
 import { isAllowedSourceUrl, JOB_SOURCES } from "../extension/shared/jobs/registry.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "../extension/shared/jobs/applied_match.js";
+import { applicationStats, needsYouCount, needsYouNotice, newlyWaiting, waitingReason } from "../extension/shared/app_stats.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const NOW = new Date("2026-11-18T12:00:00Z");
@@ -834,4 +835,50 @@ test("job-board listings are matched to the employer's own posting only by compa
   assert.equal(needsOwnSignIn({ url: "https://www.amazon.jobs/en/jobs/10611925/software-dev-engineer-ii" }), true);
   assert.equal(needsOwnSignIn({ source: "amazon", url: "" }), true);
   assert.equal(needsOwnSignIn({ url: "https://job-boards.greenhouse.io/acme/jobs/1" }), false);
+});
+
+test("Today numbers come only from the tracker, and a notice fires only for jobs that newly need the user", () => {
+  const now = new Date("2026-11-18T15:00:00").getTime();
+  const today = new Date("2026-11-18T09:00:00").toISOString();
+  const yesterday = new Date("2026-11-17T09:00:00").toISOString();
+  const apps = [
+    { id: "a", company: "Acme", role: "Engineer", status: "Applied", appliedAt: today, elapsedSeconds: 120 },
+    { id: "b", company: "Beta", role: "Engineer", status: "Applied", appliedAt: today, elapsedSeconds: 360 },
+    { id: "c", company: "Gamma", role: "Engineer", status: "Applied", appliedAt: yesterday },
+    { id: "d", company: "Delta", role: "Engineer", status: "Needs You", consentItems: [{ label: "I agree" }], updatedAt: today },
+    { id: "e", company: "Echo", role: "Engineer", status: "Needs You", errorFields: [{ label: "Why us?", input: "textarea" }], updatedAt: today },
+    { id: "f", company: "Fox", role: "Engineer", status: "Needs You", errorFields: [{ label: "Resume", input: "file" }], holdReason: "run_timed_out", updatedAt: today },
+    { id: "g", company: "Golf", role: "Engineer", status: "In Flight", createdAt: today },
+    { id: "h", company: "Hotel", role: "Engineer", status: "Skipped", updatedAt: today }
+  ];
+  const stats = applicationStats(apps, { now, holdText: { run_timed_out: "Run timed out" } });
+  assert.equal(stats.submittedToday, 2);
+  assert.equal(stats.submittedWeek, 3);
+  assert.equal(stats.needsYou, 3);
+  assert.equal(stats.inFlight, 1);
+  assert.equal(stats.startedToday, 1);
+  // Only runs with a measured time count; the hand-marked row has none.
+  assert.equal(stats.runsMeasured, 2);
+  assert.equal(stats.medianRunMinutes, 2);
+  // Skips are not counted against the share sent.
+  assert.equal(stats.sentShareWeek, 50);
+  assert.deepEqual(stats.topReasons.map((r) => r.label).sort(), ["Consent needed", "Questions to answer", "Run timed out"]);
+  assert.equal(waitingReason({ holdReason: "captcha_blocked" }), "Captcha blocked");
+  assert.deepEqual(applicationStats([]), { submittedToday: 0, submittedWeek: 0, startedToday: 0, needsYou: 0, inFlight: 0, topReasons: [], medianRunMinutes: null, runsMeasured: 0, sentShareWeek: null });
+
+  assert.equal(needsYouCount(apps), 3);
+  assert.equal(needsYouCount(null), 0);
+  const before = [{ id: "d", status: "Needs You" }, { id: "e", status: "In Flight" }];
+  const fresh = newlyWaiting(before, apps);
+  assert.deepEqual(fresh.map((a) => a.id), ["e", "f"]);
+  assert.deepEqual(newlyWaiting(apps, apps), []);
+  const one = needsYouNotice([apps[4]]);
+  assert.equal(one.title, "Echo needs you");
+  assert.match(one.message, /^Engineer: Questions to answer\./);
+  // The notice names companies and reasons, never answers or field values.
+  assert.ok(!/Why us/.test(one.message));
+  const many = needsYouNotice(apps.slice(3, 8).map((a) => ({ ...a, status: "Needs You" })));
+  assert.equal(many.title, "5 applications need you");
+  assert.match(many.message, /^Delta, Echo, Fox and 2 more\./);
+  assert.equal(needsYouNotice([]), null);
 });

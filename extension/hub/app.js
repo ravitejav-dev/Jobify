@@ -1,6 +1,7 @@
 import { icon } from "/shared/ui/icons.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "/shared/jobs/applied_match.js";
 import { isAggregatorJob, needsOwnSignIn } from "/shared/jobs/registry.js";
+import { applicationStats, needsYouNotice, newlyWaiting } from "/shared/app_stats.js";
 import { buildNetworkCopilotPathways } from "/shared/job_feeds.js";
 import AGENCIES, { AGENCY_CHECKED_AT } from "/shared/jobs/agency_status.js";
 import {
@@ -119,6 +120,9 @@ const state = {
   extension: null,
   run: null,
   connected: false,
+  // True until the first check for the extension settles, so the page says "Connecting…"
+  // instead of "not connected" while the extension's bridge is still loading.
+  connecting: true,
   filters: loadFilters(),
   agencyFilter: "all",
   filtersExpanded: false,
@@ -351,7 +355,9 @@ function listItems(items, fallback, tone = "") {
   return items?.length ? `<ul class="check-list ${tone}">${items.map((item) => `<li>${icon(tone === "bad" ? "alert" : "check", 14)}<span>${esc(item)}</span></li>`).join("")}</ul>` : `<p class="caption">${esc(fallback)}</p>`;
 }
 function connectNote() {
-  return state.connected ? "" : `<div class="notice">${icon("alert")}<div><strong>Extension not connected.</strong> Live jobs still work. Load the Jobify extension in Chrome to sync your tracker and prepare applications.</div></div>`;
+  if (state.connected) return "";
+  if (state.connecting) return `<div class="notice info connecting" role="status"><i class="spin-dot" aria-hidden="true"></i><div><strong>Connecting to the extension…</strong> Your tracker and applications appear in a moment.</div></div>`;
+  return `<div class="notice">${icon("alert")}<div><strong>Extension not connected.</strong> Live jobs still work. Load the Jobify extension in Chrome to sync your tracker and prepare applications.</div></div>`;
 }
 // A board's bot check (for example Cloudflare's challenge) is not an outage: Jobify never tries
 // to get past one, keeps that board's last jobs, and reads it again on the next refresh.
@@ -368,10 +374,13 @@ function feedBanner() {
   const blocked = health.filter(isBlocked);
   if (state.feedError) return `<div class="notice danger">${icon("alert")}<div><strong>Jobs could not refresh.</strong> ${esc(state.feedError)}</div><button class="btn small" data-action="refresh">Try again</button></div>`;
   if (!failed.length && !blocked.length) return "";
+  // While a refresh runs, the last check's failures are out of date: the progress bar shows the new one.
+  if (state.loading) return "";
   const parts = [];
   if (failed.length) parts.push(`<strong>${plural(failed.length, "source")} failed.</strong> ${esc(failed.slice(0, 3).map((item) => item.company).join(", "))}.`);
   if (blocked.length) parts.push(`<strong>${plural(blocked.length, "board")} blocked by a bot check.</strong> ${esc(blocked.slice(0, 3).map((item) => item.company).join(", "))}.`);
-  return `<div class="notice">${icon("alert")}<div>${parts.join(" ")} Older jobs from those sources are marked stale.</div><a class="btn small" href="#/sources">Details</a></div>`;
+  const when = state.feed?.fetchedAt ? ` At the last check, ${ago(state.feed.fetchedAt)}.` : "";
+  return `<div class="notice">${icon("alert")}<div>${parts.join(" ")} Older jobs from those sources are marked stale.${esc(when)}</div><a class="btn small" href="#/sources">Details</a></div>`;
 }
 function progressBar() {
   if (!state.loading) return "";
@@ -531,6 +540,20 @@ function needsYouBanner() {
     return `<li class="needs-row">${avatar(app.company, "sm")}<span class="needs-text"><strong>${esc(app.company || "Company")} · ${esc(app.role || "Application")}</strong><small>${esc(what)}</small></span><button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${fields.length ? `Answer ${fields.length}` : "Answer"}</button></li>`;
   }).join("");
   return `<section class="panel needs-you-panel" aria-label="Applications that need you"><div class="needs-head">${icon("alert", 16)}<strong>${plural(waiting.length, "application")} ${waiting.length === 1 ? "needs" : "need"} you</strong><span class="caption">Jobify filled everything else. Answer these and it finishes the application.</span>${answerAllGroups().groups.length > 1 && waiting.length > 1 ? `<button class="btn small primary" data-action="answer-all">${icon("review", 13)}Answer all</button>` : ""}</div><ul class="needs-list">${rows}</ul>${waiting.length > 4 ? `<p class="caption">${waiting.length - 4} more below, marked Needs you.</p>` : ""}</section>`;
+}
+
+// Today at a glance: what was sent, what is waiting on you and why, and how long a run takes.
+function todayPanel() {
+  if (!state.connected || !apps().length) return "";
+  const s = applicationStats(apps(), { holdText: HOLD_TEXT });
+  const why = s.topReasons.map((r) => `${r.label} ${r.count}`).join(" · ");
+  const tiles = [
+    [`Sent today`, s.submittedToday, `${s.submittedWeek} this week`, "ok", "#/tracker"],
+    [`Need you`, s.needsYou, why || "Nothing waiting", s.needsYou ? "warn" : "ok", "#/tracker"],
+    [`Applying now`, s.inFlight, `${s.startedToday} started today`, "info", "#/tracker"],
+    [`Typical run`, s.medianRunMinutes === null ? "–" : `${s.medianRunMinutes} min`, s.runsMeasured ? `Middle of ${plural(s.runsMeasured, "run")} this week${s.sentShareWeek === null ? "" : `, ${s.sentShareWeek}% sent`}` : "No finished runs this week", "info", "#/tracker"]
+  ];
+  return `<section class="kpis today-kpis" aria-label="Today">${tiles.map(([label, value, note, tone, href]) => `<a class="kpi ${tone}" href="${href}"><span>${esc(label)}</span><strong>${esc(String(value))}</strong><small>${esc(note)}</small></a>`).join("")}</section>`;
 }
 
 function holdLabel(app) {
@@ -888,7 +911,7 @@ const views = {
   today() {
     const top = dashboardTop();
     const autoNow = canAutoSubmitNow();
-    return `<h1 class="sr-only">Dashboard</h1>${connectNote()}${filterBar()}${feedBanner()}${progressBar()}<div id="live-run-slot">${liveRunCard()}</div>
+    return `<h1 class="sr-only">Dashboard</h1>${connectNote()}${todayPanel()}${filterBar()}${feedBanner()}${progressBar()}<div id="live-run-slot">${liveRunCard()}</div>
       <section class="dash-block"><div class="section-head"><h2>Top job matches</h2><div class="head-actions">${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 14)}Add your own</button>` : ""}${pullJobsButton()}<a class="btn" href="#/jobs">${icon("jobs", 14)}Browse jobs</a><button class="btn dark" data-action="bulk-top" ${top.length && state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}${icon("arrow", 14)}</button></div></div>
       <div class="top-row">${top.map((job) => topMatchCard(job)).join("") || topRowFallback()}</div></section>
       <section class="dash-block"><div class="section-head"><h2>All applications</h2><div class="head-actions"><a class="btn" href="#/tracker">${icon("tracker", 14)}Open tracker</a></div></div>${applicationsTable({ perPage: state.dashPerPage })}</section>`;
@@ -1287,6 +1310,7 @@ const views = {
           <label class="toggle-row"><input type="checkbox" name="tailoringDryRun" ${dryRunOn ? "checked" : ""}><span><strong>Dry run mode</strong><small>Always hold before final submit so you can inspect the tailored resume and answers.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="autoSubmitEnabled" ${settings.autoSubmitEnabled !== false ? "checked" : ""}><span><strong>Allow final auto-submit (when Dry run is OFF)</strong><small>Submit automatically only after verified resume, work auth, sponsorship, and consent checks pass.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="allowSeniorTitles" ${settings.allowSeniorTitles ? "checked" : ""}><span><strong>Allow Senior / Staff titles</strong><small>Turn off to hold roles above your verified years of experience.</small></span></label>
+          <label class="toggle-row"><input type="checkbox" name="notifyNeedsYou" ${settings.notifyNeedsYou !== false ? "checked" : ""}><span><strong>Notify me when a job needs me</strong><small>A browser notification while the Hub is open when an application stops for your answer or consent (your browser asks once). It names the company and what is needed, never your answers. The Jobify icon always shows how many are waiting.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="duplicateApplyGuard" ${settings.duplicateApplyGuard !== false ? "checked" : ""}><span><strong>Duplicate-application guard</strong><small>Skip jobs you already applied to (same posting, or same company and title within 90 days). Turn off only to re-apply on purpose.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="handsFreePortalAutoApply" ${settings.handsFreePortalAutoApply === true ? "checked" : ""}><span><strong>Hands-free on application forms</strong><small>When you open a job application form in Chrome, Jobify starts filling it right away instead of waiting for you to click. Dry run, Needs You holds and every submit check still apply.</small></span></label>
           <label class="stack-label"><span>Gemini API key (stored locally in Chrome)</span><input name="geminiApiKey" type="password" placeholder="${settings.geminiApiKey ? "Saved — enter new key to replace" : "AIza..."}" autocomplete="off"></label>
@@ -1696,10 +1720,39 @@ async function refreshFeed({ queueIfBusy = false, silent = false } = {}) {
   }
 }
 
+// Browser notification while the Hub is open, for jobs that newly stopped for the user. Changes
+// are gathered for a few seconds so a batch gives one notification.
+let pendingNeedsYou = [];
+let needsYouTimer = null;
+function queueNeedsYouNotice(before, after) {
+  if (state.extension?.settings?.notifyNeedsYou === false) return;
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  const fresh = newlyWaiting(before || [], after || []);
+  if (!fresh.length) return;
+  pendingNeedsYou = [...pendingNeedsYou.filter((app) => !fresh.some((f) => f.id === app.id)), ...fresh];
+  clearTimeout(needsYouTimer);
+  needsYouTimer = setTimeout(() => {
+    const notice = needsYouNotice(pendingNeedsYou, HOLD_TEXT);
+    pendingNeedsYou = [];
+    if (!notice) return;
+    try {
+      const note = new Notification(notice.title, { body: notice.message, tag: "jobify-needs-you", icon: "/assets/icon128.png" });
+      note.onclick = () => {
+        window.focus();
+        location.hash = "#/tracker";
+        note.close();
+      };
+    } catch (err) {
+      console.warn("[Jobify] Notification not shown", err);
+    }
+  }, 4000);
+}
+
 async function syncExtension() {
   try {
     const ping = await extensionRequest("JOBIFY_WEB_PING", {}, 900);
     state.connected = Boolean(ping?.connected);
+    if (state.connected || IN_EXTENSION) state.connecting = false;
     if (state.connected) {
       const response = await extensionRequest("JOBIFY_WEB_GET_STATE");
       state.extension = response?.state || null;
@@ -1724,6 +1777,7 @@ async function syncExtension() {
   } catch {
     state.connected = false;
     state.extension = null;
+    if (IN_EXTENSION) state.connecting = false;
   }
   render({ preserveFocus: true });
 }
@@ -3288,6 +3342,10 @@ document.addEventListener("submit", async (event) => {
       await syncExtension();
     } else if (form.id === "settings-safety-form") {
       const fd = new FormData(form);
+      // Asked here because the browser only allows the request right after a click.
+      if (fd.get("notifyNeedsYou") === "on" && typeof Notification !== "undefined" && Notification.permission === "default") {
+        Notification.requestPermission().catch((err) => console.warn("[Jobify] Notification permission not asked", err));
+      }
       const cur = state.extension?.settings || {};
       const next = {
         ...cur,
@@ -3295,6 +3353,7 @@ document.addEventListener("submit", async (event) => {
         autoSubmitEnabled: fd.get("autoSubmitEnabled") === "on",
         allowSeniorTitles: fd.get("allowSeniorTitles") === "on",
         duplicateApplyGuard: fd.get("duplicateApplyGuard") === "on",
+        notifyNeedsYou: fd.get("notifyNeedsYou") === "on",
         handsFreePortalAutoApply: fd.get("handsFreePortalAutoApply") === "on"
       };
       const key = String(fd.get("geminiApiKey") || "").trim();
@@ -3376,7 +3435,10 @@ onExtensionEvent((type, payload) => {
     }
   }
   if (type === "JOBIFY_EXT_STATE_CHANGED" && state.extension) {
-    if (payload.applications) state.extension.applications = payload.applications;
+    if (payload.applications) {
+      queueNeedsYouNotice(state.extension.applications, payload.applications);
+      state.extension.applications = payload.applications;
+    }
     if (payload.tailoredResumes) state.extension.tailoredResumes = payload.tailoredResumes;
     if (payload.profile) state.extension.profile = payload.profile;
     if (payload.settings) state.extension.settings = payload.settings;
@@ -3396,6 +3458,12 @@ syncExtension();
 // after this first check, so keep asking for a while before showing it as not connected.
 if (!IN_EXTENSION) {
   [700, 1500, 3000, 5000, 8000, 12000, 20000].forEach((ms) => setTimeout(() => { if (!state.connected) syncExtension(); }, ms));
+  // After the last scheduled check, stop saying "Connecting…": the extension really isn't there.
+  setTimeout(() => {
+    if (state.connected || !state.connecting) return;
+    state.connecting = false;
+    render({ preserveFocus: true });
+  }, 21500);
   addEventListener("focus", () => { if (!state.connected) syncExtension(); });
 }
 const initialExtraCount = IN_EXTENSION ? state.customSources.length : 0;

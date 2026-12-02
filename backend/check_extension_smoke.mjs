@@ -200,6 +200,40 @@ async function consentFromHub(extId, ctl, shots = null) {
 
 // Tracker → Answer all: each question once across held jobs, written answers kept per company,
 // answers saved to the bank, and a job only restarts once nothing else is left for it.
+// Dashboard "Today" numbers from a seeded tracker, at desktop and phone widths, plus the count on
+// the Jobify icon. Tiles must show the tracker's own numbers and nothing may be clipped.
+async function todayNumbers(extId, ctl, shots = null) {
+  const badge = await ctl.eval(`(async () => {
+    const now = Date.now();
+    const at = (min) => new Date(now - min * 60000).toISOString();
+    await chrome.storage.local.set({ jobify_applications: [
+      { id: "t1", company: "Example One", role: "Engineer", status: "Applied", appliedAt: at(30), updatedAt: at(30), elapsedSeconds: 180 },
+      { id: "t2", company: "Example Two", role: "Engineer", status: "Applied", appliedAt: at(20), updatedAt: at(20), elapsedSeconds: 300 },
+      { id: "t3", company: "Example Three", role: "Engineer", status: "Needs You", holdReason: "consent_required", consentItems: [{ label: "I agree" }], updatedAt: at(10) },
+      { id: "t4", company: "Example Four", role: "Engineer", status: "In Flight", createdAt: at(1), updatedAt: at(1) }
+    ] });
+    await new Promise((r) => setTimeout(r, 500));
+    return chrome.action.getBadgeText({});
+  })()`);
+  const hub = await openTab(`chrome-extension://${extId}/hub/index.html#/today`);
+  await sleep(2500);
+  const results = [];
+  for (const width of [1440, 390]) {
+    await hub.send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
+    await sleep(500);
+    results.push(await hub.eval(`(() => {
+      const panel = document.querySelector(".today-kpis");
+      const tiles = panel ? [...panel.querySelectorAll(".kpi")] : [];
+      const clipped = tiles.filter((t) => t.scrollWidth > t.clientWidth + 1 || t.getBoundingClientRect().right > innerWidth + 1).length;
+      return { width: ${width}, tiles: tiles.length, values: tiles.map((t) => t.querySelector("strong")?.textContent.trim()), text: panel?.textContent.replace(/\\s+/g, " ").trim() || "", clipped, pageOverflow: document.documentElement.scrollWidth - innerWidth };
+    })()`));
+    if (shots) fs.writeFileSync(path.join(shots, `hub-today-numbers-${width}.png`), Buffer.from((await hub.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  }
+  await closeTab(hub);
+  await ctl.eval(`chrome.storage.local.set({ jobify_applications: [] }).then(() => new Promise((r) => setTimeout(r, 300))).then(() => chrome.action.getBadgeText({}))`).then((after) => results.push({ badgeAfterClear: after }));
+  return { badge, results };
+}
+
 async function answerAllFromHub(extId, ctl, shots = null) {
   await ctl.eval(`(async () => {
     const now = new Date().toISOString();
@@ -473,6 +507,13 @@ async function main() {
       const a = report.answerAll;
       const bad = a.results.filter((r) => r.heading !== "3 questions across 2 jobs" || r.questions !== 3 || r.relocTimes !== 1 || !r.sharedFor || r.drafts !== 1 || !r.consentNote || r.issues.length || r.overflow > 1);
       if (bad.length || a.after.saved !== 1 || a.after.statuses.some((s) => s !== "Needs You") || !a.closed || a.problems?.length) report.problems.push(`Answer all: ${JSON.stringify({ bad: bad.slice(0, 2), after: a.after, closed: a.closed, problems: (a.problems || []).slice(0, 2) })}`);
+    }
+    report.today = await todayNumbers(extId, ctl, shots);
+    {
+      const t = report.today;
+      const views = t.results.filter((r) => r.width);
+      const bad = views.filter((r) => r.tiles !== 4 || r.values.join("|") !== "2|1|1|3 min" || !/Consent needed 1/.test(r.text) || r.clipped || r.pageOverflow > 1);
+      if (t.badge !== "1" || bad.length || t.results.at(-1)?.badgeAfterClear !== "") report.problems.push(`Today numbers: ${JSON.stringify({ badge: t.badge, bad, after: t.results.at(-1) })}`);
     }
     // Settings → Start fresh: clears activity, keeps the profile, and still blocks jobs already sent.
     report.startFresh = await ctl.eval(`(async () => {
