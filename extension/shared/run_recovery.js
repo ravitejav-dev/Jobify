@@ -9,8 +9,34 @@ export const MAX_AUTO_RESUMES = 2;
 export const RECOVERY_HOLD_TEXT = {
   interrupted_by_restart: "This run stopped when the browser restarted Jobify and was already retried. Start it again when ready.",
   submission_unconfirmed: "The browser stopped Jobify after a submit attempt. Check the site before trying again.",
-  aggregator_listing: "This link is a job-board listing, not the employer's application. Open it and use the employer's apply link."
+  aggregator_listing: "This link is a job-board listing, not the employer's application. Open it and use the employer's apply link.",
+  run_timed_out: "This run stopped making progress and nothing was sent. Start it again when ready."
 };
+
+// A row still marked as applying with no update for this long has no live run behind it.
+export const STALLED_RUN_MS = 30 * 60 * 1000;
+const MID_RUN_FILLED = /^(Filled \d+ of \d+ fields|Submitting\b)/;
+
+// Rows left "In Flight" (or "Filled" mid-run) after their run died without a restart to catch it.
+// They are only moved to Needs You, never run again here. Anything that reached Submit is
+// held as submission_unconfirmed so the user checks the site first.
+export function findStalledRuns({ applications = [], activeRun = null, queue = [], submitIntents = {}, now = Date.now(), maxIdleMs = STALLED_RUN_MS } = {}) {
+  const activeKey = activeRun?.url ? jobKeyFromUrl(activeRun.url) : "";
+  const queuedIds = new Set(queue.map((item) => item.id));
+  const out = [];
+  for (const app of applications) {
+    const stepLabel = String(app.stepLabel || "");
+    const midRun = app.status === "In Flight" || (app.status === "Filled" && MID_RUN_FILLED.test(stepLabel));
+    if (!midRun || queuedIds.has(app.id)) continue;
+    const key = app.url ? jobKeyFromUrl(app.url) : "";
+    if (key && key === activeKey) continue;
+    const last = Date.parse(app.updatedAt || app.createdAt || "");
+    if (!Number.isFinite(last) || now - last < maxIdleMs) continue;
+    const submitted = /^Submitting\b/.test(stepLabel) || (key && submitIntents[key]);
+    out.push({ app, reason: submitted ? "submission_unconfirmed" : "run_timed_out" });
+  }
+  return out;
+}
 
 // Returns { resume: [{ app, item }], hold: [{ app, reason }] }. `item` is a run-ledger queue entry.
 export function planRestartRecovery({ applications = [], pausedQueue = [], unresolvedSubmissions = [], interruptedRun = null } = {}) {

@@ -10,6 +10,7 @@ import {
   updateSettings,
   updateCredentials,
   upsertApplication,
+  mergeDuplicateApplicationRows,
   deleteApplication,
   upsertSavedAnswer,
   deleteSavedAnswer,
@@ -58,7 +59,8 @@ import {
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
 import { labelFromJobUrl } from "../shared/job_links.js";
 import { createRunLedger, jobKeyFromUrl, RUN_LEDGER_KEY } from "../shared/run_ledger.js";
-import { RECOVERY_HOLD_TEXT, planRestartRecovery } from "../shared/run_recovery.js";
+import { RECOVERY_HOLD_TEXT, findStalledRuns, planRestartRecovery } from "../shared/run_recovery.js";
+import { isNonJobPageUrl } from "../shared/page_kind.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
 import { feedSummary, hydrateJob } from "../shared/jobs/pipeline.js";
@@ -140,6 +142,10 @@ let currentAutoApplyStatus = {
 const runLedger = createRunLedger();
 const CONSENT_CONFIRMATIONS_KEY = "jobify_consent_confirmations";
 const recoveryReady = recoverInterruptedAutoApply();
+recoveryReady.then(async () => {
+  await mergeDuplicateApplicationRows().catch((err) => noteIgnoredError("worker:mergeDuplicateRows", err));
+  await releaseStalledRuns();
+});
 
 async function getConsentConfirmations() {
   const stored = await chrome.storage.local.get(CONSENT_CONFIRMATIONS_KEY);
@@ -306,6 +312,29 @@ async function recoverInterruptedAutoApply() {
   } catch (err) {
     noteIgnoredError("worker:recoverInterruptedAutoApply", err);
     return null;
+  }
+}
+
+const NOT_A_JOB_PAGE = "This page isn't a job posting. Open the job's application page, then start Jobify there.";
+
+// Rows stuck "applying" whose run died without a browser restart (see findStalledRuns).
+async function releaseStalledRuns() {
+  try {
+    await recoveryReady;
+    const ledger = await runLedger.read();
+    const applications = (await getAllState()).applications || [];
+    for (const { app, reason } of findStalledRuns({ applications, ...ledger })) {
+      await upsertApplication({
+        id: app.id,
+        status: "Needs You",
+        pipelineStage: "needs_you",
+        stepLabel: `Held: ${reason}`,
+        holdReason: reason,
+        detail: RECOVERY_HOLD_TEXT[reason]
+      });
+    }
+  } catch (err) {
+    noteIgnoredError("worker:releaseStalledRuns", err);
   }
 }
 
@@ -671,6 +700,7 @@ async function runAutoApplyDiscovery({ manual = false } = {}) {
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === FEED_SYNC_ALARM) {
+    releaseStalledRuns();
     syncFeedAndApplyNewMatches().catch((err) => noteIgnoredError("worker:feedSyncAlarm", err));
     // The inbox follows the same alarm, at most once an hour, and only once Gmail is connected.
     chrome.storage.local.get(INBOX_KEY).then(async (got) => {
@@ -2232,6 +2262,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
   if (!initialTabId) {
     return { ok: false, error: "No active job tab provided." };
   }
+  // A chat assistant, mail or the Hub is never a job: don't start a run or add a tracker row for it.
+  const startTab = await chrome.tabs.get(initialTabId).catch(() => null);
+  if (isNonJobPageUrl(options.jobMeta?.url || startTab?.url || "")) return { ok: false, error: NOT_A_JOB_PAGE };
   if (!options._fromQueue && autoApplyRunning && activeAutoApplyTabId && activeAutoApplyTabId !== initialTabId) {
     return await enqueueAutoApplyTask(() =>
       runFullAutoApplyWorkflow(initialTabId, { ...options, _fromQueue: true })
@@ -4561,6 +4594,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!jobUrl) {
           return { ok: false, error: "This link is a LinkedIn company or search page, not a job posting. Add the job's own link." };
         }
+        if (isNonJobPageUrl(jobUrl)) return { ok: false, error: NOT_A_JOB_PAGE };
         // Hub → Vault "Duplicate-Application Guard" (on by default) can turn this off.
         const allowReapply = Boolean(payload.allowReapply) || state.settings?.duplicateApplyGuard === false;
         if (!allowReapply) {
