@@ -471,8 +471,22 @@ export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES,
     }
     return result;
   });
+  // A short outage (the laptop waking, Wi-Fi switching, the local Hub server restarting) fails
+  // every board read during it at once, and those boards would then show "failed" until the next
+  // sync. Boards that failed only on a network error or a timeout get one more read after a pause.
+  const transient = order.filter((index) => TRANSIENT_ERRORS.has(done[index]?.health?.status === "failed" && done[index].health.lastError?.type));
+  if (transient.length) {
+    await wait(RETRY_PASS_DELAY_MS);
+    await mapLimit(transient, concurrency, async (index) => {
+      const source = sources[index];
+      const retry = goneBoardHealth(await fetchSource(source, { fetchImpl, now, timeoutMs, wait, credentials, previousJobs: previousBySource.get(source.id) || [] }), source, previous, now);
+      done[index] = { ...retry, health: { ...retry.health, retriedAfterOutage: true } };
+    });
+  }
   return mergeJobs(done, previous, now());
 }
+const TRANSIENT_ERRORS = new Set(["network", "timeout"]);
+const RETRY_PASS_DELAY_MS = 4000;
 
 export function feedSummary(feed) {
   const health = feed?.health || [];

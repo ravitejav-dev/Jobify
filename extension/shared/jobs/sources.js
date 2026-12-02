@@ -1719,5 +1719,53 @@ export default [
     "type": "ashby",
     "slug": "clickup",
     "company": "ClickUp"
+  },
+  {
+    "id": "greenhouse:celonis",
+    "type": "greenhouse",
+    "slug": "celonis",
+    "company": "Celonis"
+  },
+  {
+    "id": "greenhouse:point72",
+    "type": "greenhouse",
+    "slug": "point72",
+    "company": "Point72"
+  },
+  {
+    "id": "greenhouse:sezzle",
+    "type": "greenhouse",
+    "slug": "sezzle",
+    "company": "Sezzle"
+  },
+  {
+    "id": "ashby:physicalintelligence",
+    "type": "ashby",
+    "slug": "physicalintelligence",
+    "company": "Physical Intelligence"
+  },
+  {
+    "id": "workday:redhat",
+    "type": "workday",
+    "host": "https://redhat.wd5.myworkdayjobs.com",
+    "tenant": "redhat",
+    "site": "jobs",
+    "company": "Red Hat"
+  },
+  {
+    "id": "workday:zillow",
+    "type": "workday",
+    "host": "https://zillow.wd5.myworkdayjobs.com",
+    "tenant": "zillow",
+    "site": "Zillow_Group_External",
+    "company": "Zillow"
+  },
+  {
+    "id": "workday:autodesk",
+    "type": "workday",
+    "host": "https://autodesk.wd1.myworkdayjobs.com",
+    "tenant": "autodesk",
+    "site": "Ext",
+    "company": "Autodesk"
   }
 ];
