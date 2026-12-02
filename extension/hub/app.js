@@ -517,7 +517,7 @@ function profileFilters() {
 
 // A held job Jobify can ask about here: it lists the missing fields, or a live tab can be read.
 function canAnswerApp(app) {
-  return statusOf(app) === "Needs You" && canUse("JOBIFY_WEB_ANSWER_NEEDS_YOU") && (answerableFields(app.errorFields).length > 0 || Boolean(app.workerTabId));
+  return statusOf(app) === "Needs You" && canUse("JOBIFY_WEB_ANSWER_NEEDS_YOU") && (answerableFields(app.errorFields).length > 0 || (app.consentItems || []).length > 0 || Boolean(app.workerTabId));
 }
 
 // Top of the Tracker: which jobs are waiting on you and what each needs, one click to answer.
@@ -541,7 +541,8 @@ function holdLabel(app) {
 function questionsLabel(app) {
   if (statusOf(app) !== "Needs You") return "";
   const fields = answerableFields(app.errorFields);
-  if (!fields.length) return "";
+  const consents = (app.consentItems || []).length;
+  if (!fields.length) return consents ? `Needs you: ${consents === 1 ? "a consent" : `${consents} consents`}` : "";
   if (fields.length > 1) return `Needs you: ${fields.length} answers`;
   const label = String(fields[0].label || "").replace(/\s*\*+\s*$/, "").replace(/\s+/g, " ").trim();
   return label ? `Needs you: ${label.length > 60 ? `${label.slice(0, 57)}…` : label}` : "Needs you: 1 answer";
@@ -2208,29 +2209,65 @@ async function openAnswerModal(appId) {
     openModal(`<h2>Couldn't read this form</h2><p class="caption">${esc(res?.error || "The extension did not respond.")}</p><div class="modal-actions"><button class="btn" type="button" data-close-modal>Close</button></div>`);
     return;
   }
-  const fields = (res.fields || []).slice(0, 25);
-  const answerable = answerableFields(fields);
+  const allFields = (res.fields || []).slice(0, 25);
   const autoNow = canAutoSubmitNow();
-  state.answerDraft = { appId, fields, live: Boolean(res.live) };
-  const consent = (res.consentItems || app.consentItems || []).map((item) => `<div class="kv"><span>${esc(item.label)}</span><button class="btn small" type="button" data-consent="${esc(item.key)}">I consent</button></div>`).join("");
-  const submitLabel = !res.live ? "Save & run again" : autoNow ? "Answer & submit" : "Fill answers";
-  const note = !res.live
+  // Consent statements come both as stored consent items (with the key "I consent" saves) and
+  // as consent fields read from the live form (with the full wording). Each is shown once: the
+  // item gets the field's complete text, and a consent field with no item can only be ticked on the page.
+  const norm = (t) => String(t || "").replace(/[*\s]+/g, " ").replace(/\(required\)|\brequired\b/gi, "").trim().toLowerCase();
+  const consentFields = allFields.filter((f) => f?.input === "consent");
+  const consentItems = (res.consentItems || app.consentItems || []).filter((item) => item?.key).map((item) => {
+    const head = norm(item.label).slice(0, 60);
+    const field = consentFields.find((f) => head && norm(f.label).startsWith(head));
+    const full = String(field?.label || item.label || "").replace(/\s*\(required\)\s*/gi, " ").replace(/\s*\*+\s*$/, "").trim();
+    return { key: item.key, text: full, field };
+  });
+  const fields = allFields.filter((f) => !(f?.input === "consent" && consentItems.some((c) => c.field === f)));
+  const answerable = answerableFields(fields);
+  const needsConsent = consentItems.length > 0;
+  state.answerDraft = { appId, fields, live: Boolean(res.live), consentKeys: consentItems.map((c) => c.key), consented: new Set() };
+  const total = answerable.length + consentItems.length;
+  const submitLabel = needsConsent ? "Continue application" : !res.live ? "Save & run again" : autoNow ? "Answer & submit" : "Fill answers";
+  const note = needsConsent
+    ? `Read the statement${consentItems.length === 1 ? "" : "s"} below and choose “I consent” if you agree. Jobify then starts this application again with your answers${autoNow ? " and submits it" : " and stops before the final Submit"}.`
+    : !res.live
     ? "The application tab was closed. Your answers are saved, and Jobify runs this job again and fills them in."
     : autoNow
     ? "Everything else is already filled. Jobify fills your answers in the live tab, checks the page again and submits."
     : "Dry run is on, so Jobify fills your answers in the live tab and leaves it for you to submit.";
-  if (!fields.length && !consent) {
+  if (!fields.length && !needsConsent) {
     openModal(`<h2>Nothing left to answer here</h2><p class="caption">${esc(app.detail || "This job is waiting on something Jobify can't answer from the Hub.")}</p><div class="modal-actions"><button class="btn" type="button" data-close-modal>Close</button>${app.workerTabId || app.url ? `<button class="btn primary" type="button" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}">${icon("external", 14)}Open live tab</button>` : ""}</div>`);
     return;
   }
+  const consentHtml = consentItems.map((c) => `<fieldset class="answer-q consent-q" data-consent-row="${esc(c.key)}"><legend>Consent ${badge("Required", "warn")}</legend><p class="consent-text">${esc(c.text)}</p><div class="consent-actions"><button class="btn small" type="button" data-consent-inline="${esc(c.key)}">${icon("check", 14)}I consent</button><small class="caption">Only for this statement on this site.</small></div></fieldset>`).join("");
+  const heading = total ? `${total} ${needsConsent && !answerable.length ? `consent${total === 1 ? "" : "s"}` : `detail${total === 1 ? "" : "s"}`} needed` : "Finish on the live page";
   openModal(`<div class="answer-head">${avatar(app.company, "sm")}<div><strong>${esc(app.role || "Application")}</strong><small>${esc(app.company || "")}</small></div></div>
-    <div class="answer-card"><h2>${icon("alert", 16)}${answerable.length} detail${answerable.length === 1 ? "" : "s"} needed</h2><p class="caption">${esc(note)}</p>
-    <form data-answer-needs-you novalidate>${fields.map(answerFieldHtml).join("")}
-      ${consent ? `<div class="answer-q"><legend>Consent</legend>${consent}</div>` : ""}
-      <label class="answer-remember"><input type="checkbox" name="remember" checked><span>Remember these answers for future applications</span></label>
+    <div class="answer-card"><h2>${icon("alert", 16)}${esc(heading)}</h2><p class="caption">${esc(note)}</p>
+    <form data-answer-needs-you novalidate>${fields.map(answerFieldHtml).join("")}${consentHtml}
+      ${answerable.length ? `<label class="answer-remember"><input type="checkbox" name="remember" checked ${needsConsent ? "disabled" : ""}><span>${needsConsent ? "Your answers are saved so the new run can use them" : "Remember these answers for future applications"}</span></label>` : ""}
       <p class="caption answer-error" role="alert" hidden></p>
-      <div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button>${res.live ? `<button class="btn" type="button" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}">${icon("external", 14)}Live tab</button>` : ""}<button class="btn primary" type="submit" ${answerable.length ? "" : "disabled"}>${icon("play", 14)}${esc(submitLabel)}</button></div>
+      <div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button>${res.live ? `<button class="btn" type="button" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}">${icon("external", 14)}Live tab</button>` : ""}${answerable.length || needsConsent ? `<button class="btn primary" type="submit" ${needsConsent ? "disabled" : ""}>${icon("play", 14)}${esc(submitLabel)}</button>` : ""}</div>
     </form></div>`);
+}
+
+// "I consent" inside the answer window: saves the confirmation for that exact statement, marks
+// the row done and enables Continue once every statement in the window is confirmed.
+async function confirmInlineConsent(button) {
+  const draft = state.answerDraft;
+  const key = button.dataset.consentInline;
+  button.disabled = true;
+  const res = await extensionRequest("JOBIFY_WEB_CONFIRM_CONSENT", { key }).catch((err) => ({ ok: false, error: err.message }));
+  if (!res?.ok) {
+    button.disabled = false;
+    throw new Error(res?.error || "Consent could not be saved.");
+  }
+  draft?.consented.add(key);
+  const row = button.closest("[data-consent-row]");
+  row?.classList.add("done");
+  button.outerHTML = `<span class="consent-done">${icon("check", 14)}You consented</span>`;
+  const form = row?.closest("form");
+  const submit = form?.querySelector("button[type=submit]");
+  if (submit && draft && draft.consentKeys.every((k) => draft.consented.has(k))) submit.disabled = false;
 }
 
 // Collects the panel's answers; returns { answers, missing }.
@@ -2265,9 +2302,25 @@ async function submitAnswerForm(form) {
     errorEl.textContent = `Still needed: ${missing.join(", ")}`;
     return;
   }
+  if (draft.consentKeys?.length && !draft.consentKeys.every((k) => draft.consented.has(k))) {
+    errorEl.hidden = false;
+    errorEl.textContent = "Choose “I consent” first, or close this and tick it yourself in the live tab.";
+    return;
+  }
   const button = form.querySelector("button[type=submit]");
   if (button) button.disabled = true;
   try {
+    if (draft.consentKeys?.length) {
+      // The consent box is ticked by a fresh run, which loads your confirmations before filling.
+      if (answers.length) {
+        const saved = await extensionRequest("JOBIFY_WEB_ANSWER_NEEDS_YOU", { applicationId: draft.appId, answers, remember: true, saveOnly: true }, 20000);
+        if (!saved?.ok) throw new Error(saved?.error || "Your answers could not be saved.");
+      }
+      $("#modal").close();
+      state.answerDraft = null;
+      await retryApplication(draft.appId);
+      return;
+    }
     const res = await extensionRequest("JOBIFY_WEB_ANSWER_NEEDS_YOU", { applicationId: draft.appId, answers, remember: form.remember?.checked !== false }, 20000);
     if (!res?.ok) throw new Error(res?.error || "Your answers could not be filled in.");
     $("#modal").close();
@@ -2430,6 +2483,7 @@ document.addEventListener("click", async (event) => {
     if (d.savedFilter !== undefined) { state.filters = { ...DEFAULT_FILTERS, ...state.savedFilters[d.savedFilter].filters }; local.set("filters", state.filters); render(); }
     if ("closeDetail" in d) { state.mobileDetailOpen = false; $("#modal").close(); }
     if ("closeModal" in d) $("#modal").close();
+    if (d.consentInline) await confirmInlineConsent(target);
     if (d.consent) {
       const result = await extensionRequest("JOBIFY_WEB_CONFIRM_CONSENT", { key: d.consent });
       if (!result?.ok) throw new Error(result?.error || "Consent could not be saved.");

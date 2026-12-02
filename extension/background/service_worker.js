@@ -5204,9 +5204,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }))
           .filter((a) => a.key && (a.values.length || a.text.trim()));
         if (!answers.length) return { ok: false, error: "Answer at least one question." };
+        // saveOnly: keep the answers for a fresh run (used after a consent, which a fresh run ticks).
+        const saveOnly = payload.saveOnly === true;
 
         // Single answers are saved so the same question is filled next time without asking.
-        if (payload.remember !== false) {
+        if (payload.remember !== false || saveOnly) {
           for (const a of answers) {
             const answer = a.text.trim() || (a.values.length === 1 ? a.values[0] : "");
             if (!a.label || !answer || a.label.length < 8) continue;
@@ -5221,7 +5223,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
         }
 
-        const tab = await liveApplicationTab(app);
+        const tab = saveOnly ? null : await liveApplicationTab(app);
         if (!tab) return { ok: true, applied: 0, live: false, rerun: Boolean(app.url) };
 
         await ensureTabScripts(tab.id).catch((err) => noteIgnoredError("worker:answerNeedsYou", err));
@@ -5251,7 +5253,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "CONFIRM_CONSENT": {
-        if (!isExtensionPageSender(sender)) return { ok: false, error: "Consent can only be confirmed in Jobify." };
+        // Only Jobify's own pages (the extension Hub or the trusted local web Hub) may record a consent,
+        // and only from the user's click there; consent boxes on job pages are never ticked unconfirmed.
+        if (!isExtensionPageSender(sender) && !isHubWebAppSender(sender)) return { ok: false, error: "Consent can only be confirmed in Jobify." };
         const key = String(payload.key || "");
         if (!/^[a-z0-9.:-]+\|.{3,}$/.test(key)) return { ok: false, error: "Invalid consent item." };
         const next = [...new Set([...(await getConsentConfirmations()), key])];
