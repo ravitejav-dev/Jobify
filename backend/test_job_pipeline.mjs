@@ -115,6 +115,31 @@ test("source failures are typed, visible, retried and keep the last good jobs as
   assert.equal(timeout.health.lastError.type, "timeout");
 });
 
+test("boards that failed during a short outage get one more read; real errors do not", async () => {
+  const ok = respond({ "/jobs?content=false": greenhousePayload, "/jobs/11": { content: `<p>${DESCRIPTION}</p>` } });
+  let online = false;
+  const waits = [];
+  const wait = async (ms) => { waits.push(ms); if (ms >= 4000) online = true; };
+  const feed = await refreshJobFeed({ sources: [gh], wait, now: () => NOW, fetchImpl: async (url, init) => { if (!online) throw new TypeError("Failed to fetch"); return ok(url, init); } });
+  assert.equal(feed.health[0].status, "ok");
+  assert.equal(feed.health[0].retriedAfterOutage, true);
+  assert.equal(feed.jobs.length, 1);
+  assert.ok(waits.includes(4000));
+
+  // Still offline after the pause: the board stays failed with the network error, read once more only.
+  let reads = 0;
+  const down = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl: async () => { reads += 1; throw new TypeError("Failed to fetch"); } });
+  assert.equal(down.health[0].status, "failed");
+  assert.equal(down.health[0].lastError.type, "network");
+  assert.equal(reads, 8);
+
+  // A 404 is not an outage, so there is no second pass for it.
+  let notFoundReads = 0;
+  const gone = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl: async () => { notFoundReads += 1; return new Response("{}", { status: 404 }); } });
+  assert.equal(gone.health[0].lastError.type, "not_found");
+  assert.equal(notFoundReads, 1);
+});
+
 test("closed jobs disappear and duplicates merge", async () => {
   const first = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl: respond({ "/jobs?content=false": greenhousePayload, "/jobs/11": { content: DESCRIPTION } }) });
   const second = await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: () => new Date(NOW.getTime() + 3600000), fetchImpl: respond({ "/jobs?content=false": { jobs: [] } }) });
