@@ -115,7 +115,7 @@ test("source failures are typed, visible, retried and keep the last good jobs as
   assert.equal(timeout.health.lastError.type, "timeout");
 });
 
-test("boards that failed during a short outage get one more read; real errors do not", async () => {
+test("boards that failed during a short outage or a rate limit get one more read; real errors do not", async () => {
   const ok = respond({ "/jobs?content=false": greenhousePayload, "/jobs/11": { content: `<p>${DESCRIPTION}</p>` } });
   let online = false;
   const waits = [];
@@ -132,6 +132,13 @@ test("boards that failed during a short outage get one more read; real errors do
   assert.equal(down.health[0].status, "failed");
   assert.equal(down.health[0].lastError.type, "network");
   assert.equal(reads, 8);
+
+  // A board that rate-limited the whole first read gets one more read after a longer pause.
+  let limited = true;
+  const pauses = [];
+  const later = await refreshJobFeed({ sources: [gh], wait: async (ms) => { pauses.push(ms); if (ms >= 15000) limited = false; }, now: () => NOW, fetchImpl: async (url, init) => (limited ? new Response("{}", { status: 429 }) : ok(url, init)) });
+  assert.equal(later.health[0].status, "ok");
+  assert.ok(pauses.includes(15000));
 
   // A 404 is not an outage, so there is no second pass for it.
   let notFoundReads = 0;
