@@ -3757,3 +3757,40 @@ test("50. Reliability: work-authorization wordings, uploads shown by name, stall
     assert.equal(kinds.isNonJobPageUrl(u), false, u);
   }
 });
+
+test("51. Answer bank reuses an answer only for the same question; consents stay with one company", async () => {
+  const dom = createDomEnvironment("https://job-boards.greenhouse.io/embed/job_app?for=waymo&token=7012345");
+  const adapters = dom.loadAdapters();
+  const shared = await import("../extension/shared/answer_match.js");
+  const saved = (questionLabel, answer, userConfirmed = true) => ({ id: "ua_1", questionPattern: questionLabel.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), questionLabel, answer, userConfirmed });
+  const cases = [
+    ["Are you legally authorized to work in the United States?", "Are you authorized to work in the US?", true],
+    ["Are you open to working on-site 3 days a week?", "Are you open to working onsite 3 days per week?", true],
+    ["Have you previously worked at Anthropic?", "Have you previously worked at Roblox?", false],
+    ["Will you now require sponsorship?", "Will you in the future require sponsorship?", false],
+    ["Do you require visa sponsorship?", "Do you not require visa sponsorship?", false],
+    ["Are you willing to relocate to San Francisco?", "Are you willing to relocate to New York?", false],
+    ["Do you have 5+ years of Python experience?", "Do you have 3+ years of Python experience?", false],
+    ["Why do you want to work at Anthropic?", "Why do you want to work at Roblox?", false]
+  ];
+  for (const [was, now, expected] of cases) {
+    const sa = saved(was, "Yes");
+    assert.equal(shared.savedAnswerMatches(sa, now), expected, `${was} -> ${now}`);
+    // The form filler's copy decides the same way.
+    assert.equal(adapters.savedAnswerMatches(sa, now), expected, `adapter: ${was} -> ${now}`);
+  }
+  // Rewording is trusted only for answers the user gave; built-in patterns still match as before.
+  assert.equal(shared.savedAnswerMatches(saved("Are you legally authorized to work in the United States?", "Yes", false), "Are you authorized to work in the US?"), false);
+  assert.equal(shared.savedAnswerMatches({ questionPattern: "salary|compensation", answer: "150000" }, "Desired compensation"), true);
+  assert.equal(shared.savedAnswerMatches({ questionPattern: "(", questionLabel: "x", answer: "y" }, "anything"), false);
+
+  // The same consent wording on another company's Greenhouse or Ashby board needs its own consent.
+  assert.equal(adapters.consentScope("https://job-boards.greenhouse.io/embed/job_app?for=waymo&token=7012345"), "job-boards.greenhouse.io/waymo");
+  assert.equal(adapters.consentScope("https://job-boards.greenhouse.io/stripe/jobs/7618977"), "job-boards.greenhouse.io/stripe");
+  assert.equal(adapters.consentScope("https://jobs.ashbyhq.com/Sierra/f3308520/application"), "jobs.ashbyhq.com/sierra");
+  assert.equal(adapters.consentScope("https://acme.wd1.myworkdayjobs.com/en-US/careers/job/1"), "acme.wd1.myworkdayjobs.com");
+  const text = "I consent to the processing of my personal data";
+  assert.notEqual(adapters.consentKey(text, adapters.consentScope("https://job-boards.greenhouse.io/waymo/jobs/1")), adapters.consentKey(text, adapters.consentScope("https://job-boards.greenhouse.io/stripe/jobs/2")));
+  // A company's own site keeps one key for the whole site, as before.
+  assert.equal(adapters.consentKey(text, adapters.consentScope("https://careers.example.com/jobs/1")), `careers.example.com|${text.toLowerCase()}`);
+});

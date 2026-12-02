@@ -1,4 +1,5 @@
 import { noteIgnoredError } from "./diagnostics.js";
+import { savedAnswerMatches } from "./answer_match.js";
 // Verified Resume Tailoring, Requirement Mapping, Repair, Fallback & Submit Gate.
 // Evidence bank is loaded strictly inside the service worker / Node test context
 // and must never be sent to content scripts or web pages.
@@ -1740,13 +1741,12 @@ export async function answerVerifiedApplicationQuestion({
 
   // 1. Check saved user answers first (for consent / essential functions, ONLY accept user-confirmed entries)
   for (const sa of savedAnswers || []) {
-    if (!sa.questionPattern) continue;
+    if (!sa.questionPattern && !sa.questionLabel) continue;
     if (isProtectedConsentOrFunc && !(sa.userConfirmed === true || !String(sa.id || "").startsWith("sa_"))) {
       continue;
     }
     try {
-      const re = new RegExp(sa.questionPattern, "i");
-      if (re.test(label.toLowerCase()) && (!(questionCtx.options || []).length || isProtectedConsentOrFunc)) {
+      if (savedAnswerMatches(sa, label) && (!(questionCtx.options || []).length || isProtectedConsentOrFunc)) {
         const candidate = { answer: sa.answer, source: "saved_vault", matchedLabel: sa.questionLabel };
         const ver = verifyScreeningAnswer(candidate, questionCtx, bank, savedAnswers);
         if (ver.passed) {

@@ -530,7 +530,7 @@ function needsYouBanner() {
     const what = names.length ? `${names.map((n) => (n.length > 48 ? `${n.slice(0, 45)}…` : n)).join(" · ")}${fields.length > names.length ? ` +${fields.length - names.length} more` : ""}` : holdLabel(app) || "Open the form to see what it needs";
     return `<li class="needs-row">${avatar(app.company, "sm")}<span class="needs-text"><strong>${esc(app.company || "Company")} · ${esc(app.role || "Application")}</strong><small>${esc(what)}</small></span><button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${fields.length ? `Answer ${fields.length}` : "Answer"}</button></li>`;
   }).join("");
-  return `<section class="panel needs-you-panel" aria-label="Applications that need you"><div class="needs-head">${icon("alert", 16)}<strong>${plural(waiting.length, "application")} ${waiting.length === 1 ? "needs" : "need"} you</strong><span class="caption">Jobify filled everything else. Answer these and it finishes the application.</span></div><ul class="needs-list">${rows}</ul>${waiting.length > 4 ? `<p class="caption">${waiting.length - 4} more below, marked Needs you.</p>` : ""}</section>`;
+  return `<section class="panel needs-you-panel" aria-label="Applications that need you"><div class="needs-head">${icon("alert", 16)}<strong>${plural(waiting.length, "application")} ${waiting.length === 1 ? "needs" : "need"} you</strong><span class="caption">Jobify filled everything else. Answer these and it finishes the application.</span>${answerAllGroups().groups.length > 1 && waiting.length > 1 ? `<button class="btn small primary" data-action="answer-all">${icon("review", 13)}Answer all</button>` : ""}</div><ul class="needs-list">${rows}</ul>${waiting.length > 4 ? `<p class="caption">${waiting.length - 4} more below, marked Needs you.</p>` : ""}</section>`;
 }
 
 function holdLabel(app) {
@@ -2028,7 +2028,7 @@ function failureInsights() {
   const total = failingApps().length;
   const interrupted = interruptedApps();
   const retryBtn = interrupted.length && canUse("JOBIFY_WEB_AUTO_APPLY")
-    ? `<button class="btn small primary" data-action="retry-interrupted" ${state.connected ? "" : "disabled"}>${icon("play", 14)}Retry ${plural(interrupted.length, "interrupted run")}</button>`
+    ? `<button class="btn small primary" data-action="retry-interrupted" ${state.connected ? "" : "disabled"}>${icon("play", 14)}Retry ${plural(interrupted.length, "stopped run")}</button>`
     : "";
   return `<section class="panel insights"><div class="panel-head"><h2>What went wrong <span class="count-inline">${total}</span></h2><div class="head-actions">${retryBtn}<button class="btn small" data-action="failure-report">${icon("download", 14)}Download report</button></div></div>
     <div class="insight-bars">${groups.slice(0, 8).map((group) => `<div class="insight"><div class="insight-top"><strong>${esc(group.label)}</strong><span>${group.apps.length}</span></div><div class="bar"><i style="width:${Math.round((group.apps.length / total) * 100)}%"></i></div><small>${esc(group.apps.slice(0, 3).map((app) => app.company).join(", "))}${group.apps[0]?.detail ? ` · ${esc(group.apps[0].detail.slice(0, 110))}` : ""}</small></div>`).join("")}</div></section>`;
@@ -2141,7 +2141,8 @@ async function prepareJobs(ids) {
 }
 
 function interruptedApps() {
-  return failingApps().filter((app) => app.holdReason === "interrupted_by_restart" && app.url);
+  // Runs that stopped before sending anything: a browser restart or a run that stalled.
+  return failingApps().filter((app) => ["interrupted_by_restart", "run_timed_out"].includes(app.holdReason) && app.url);
 }
 
 // Re-queue every run that a browser or extension restart cut short. Each one goes
@@ -2159,7 +2160,7 @@ async function retryInterrupted() {
     }
   }
   if (errors.length) console.warn("[Jobify] Some interrupted runs could not be re-queued", errors);
-  toast(`${plural(queued, "interrupted run")} queued again${errors.length ? `, ${errors.length} could not start` : ""}.`);
+  toast(`${plural(queued, "stopped run")} queued again${errors.length ? `, ${errors.length} could not start` : ""}.`);
   await syncExtension();
 }
 
@@ -2194,10 +2195,138 @@ function answerFieldHtml(field, i) {
   else if (options.length && field.multi) control = options.map((o, j) => `<label class="answer-opt"><input type="checkbox" name="${name}" value="${esc(o)}" id="${name}_${j}"><span>${esc(o)}</span></label>`).join("");
   else if (options.length && options.length <= 8) control = options.map((o, j) => `<label class="answer-opt"><input type="radio" name="${name}" value="${esc(o)}" id="${name}_${j}" ${required ? "required" : ""}><span>${esc(o)}</span></label>`).join("");
   else if (options.length) control = `<select name="${name}" ${required ? "required" : ""}><option value="">Choose…</option>${options.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join("")}</select>`;
-  else if (field.kind === "textarea") control = `<textarea name="${name}" rows="4" ${required ? "required" : ""}></textarea>`;
-  else control = `<input name="${name}" ${required ? "required" : ""} autocomplete="off">`;
+  else if (field.kind === "textarea") control = `<textarea name="${name}" rows="4" ${required ? "required" : ""}></textarea>${draftButton(i)}`;
+  else control = `<input name="${name}" ${required ? "required" : ""} autocomplete="off">${isWrittenQuestion(field) ? draftButton(i) : ""}`;
   const answerable = field.input !== "file" && field.input !== "consent" && field.kind !== "file";
   return `<fieldset class="answer-q" ${answerable ? `data-answer-index="${i}" data-multi="${field.multi ? "1" : ""}"` : ""}>${head}${control}</fieldset>`;
+}
+
+// Open questions ("Why do you want to work here?") get a draft button; short facts do not.
+function isWrittenQuestion(field) {
+  return field?.kind === "textarea" || String(field?.label || "").length > 60 || /\b(why|describe|tell us|explain|how would|what (?:interests|excites|draws))\b/i.test(String(field?.label || ""));
+}
+
+function draftButton(i) {
+  if (!canUse("JOBIFY_WEB_ANSWER_QUESTION")) return "";
+  return `<div class="draft-row"><button class="btn small" type="button" data-draft-answer="${i}">${icon("resume", 13)}Draft from my profile</button><small class="caption draft-note" aria-live="polite"></small></div>`;
+}
+
+// Writes a suggested answer into the box from the same checked answer path a run uses
+// (only facts from your profile and resume). Nothing is sent until you submit the form.
+async function draftAnswer(button) {
+  const draft = state.answerDraft;
+  const i = Number(button.dataset.draftAnswer);
+  const field = draft?.fields?.[i];
+  const box = button.closest("fieldset")?.querySelector("textarea, input:not([type])");
+  const note = button.parentElement?.querySelector(".draft-note");
+  if (!field || !box) return;
+  const appId = draft.mode === "all" ? draft.groups[i]?.appIds?.[0] : draft.appId;
+  const app = apps().find((item) => item.id === appId) || {};
+  button.disabled = true;
+  if (note) note.textContent = "Drafting from your profile…";
+  try {
+    const res = await extensionRequest("JOBIFY_WEB_ANSWER_QUESTION", {
+      questionCtx: { label: field.label, fieldType: field.kind || "text", maxLength: field.maxLength || null },
+      jobMeta: { company: app.company || "", title: app.role || "", url: app.url || "", ats: app.ats || "", location: app.location || "" }
+    }, 45000);
+    if (!res?.ok || !String(res.answer || "").trim()) throw new Error(res?.error || "No answer could be backed by your profile.");
+    box.value = String(res.answer).trim();
+    if (note) note.textContent = "Draft from your profile. Read it and edit anything before you send it.";
+  } catch (err) {
+    if (note) note.textContent = `Couldn't draft this one: ${err.message}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// One window for every held job: each question is asked once, even when several jobs ask it.
+// Written answers stay per company, so "Why Anthropic?" is never reused for another company.
+function answerAllGroups() {
+  const norm = (t) => String(t || "").replace(/\s*\*+\s*$/, "").replace(/\(required\)/gi, "").replace(/\s+/g, " ").trim().toLowerCase();
+  const groups = new Map();
+  const consentApps = [];
+  for (const app of apps().filter((item) => statusOf(item) === "Needs You")) {
+    if ((app.consentItems || []).length) consentApps.push(app);
+    for (const field of answerableFields(app.errorFields)) {
+      if (!field?.key || !norm(field.label)) continue;
+      const options = Array.isArray(field.options) ? field.options : [];
+      const key = `${norm(field.label)}|${options.map(norm).join("/")}|${isWrittenQuestion(field) && !options.length ? norm(app.company) : ""}`;
+      if (!groups.has(key)) groups.set(key, { field, appIds: [], perApp: new Map() });
+      const group = groups.get(key);
+      if (!group.perApp.has(app.id)) {
+        group.appIds.push(app.id);
+        group.perApp.set(app.id, field);
+      }
+    }
+  }
+  return { groups: [...groups.values()], consentApps };
+}
+
+function openAnswerAllModal() {
+  const { groups, consentApps } = answerAllGroups();
+  if (!groups.length) {
+    toast("No saved questions to answer here. Open a job's Answer button to read its live form.");
+    return;
+  }
+  const fields = groups.map((g) => g.field);
+  state.answerDraft = { mode: "all", fields, groups };
+  const jobCount = new Set(groups.flatMap((g) => g.appIds)).size;
+  const companyOf = (id) => apps().find((app) => app.id === id)?.company || "Job";
+  const body = fields.map((field, i) => answerFieldHtml(field, i).replace("</legend>", `</legend><small class="caption answer-for">For ${esc(groups[i].appIds.map(companyOf).join(", "))}</small>`)).join("");
+  openModal(`<div class="answer-card"><h2>${icon("alert", 16)}${esc(`${plural(groups.length, "question")} across ${plural(jobCount, "job")}`)}</h2>
+    <p class="caption">Each question is asked once. Your answers are saved for future applications, and every job you finish here starts again and uses them${canAutoSubmitNow() ? "" : " (dry run is on, so each stops before the final Submit)"}. Leave a question empty to skip it for now.</p>
+    ${consentApps.length ? `<p class="caption">${esc(`${plural(consentApps.length, "job")} also need${consentApps.length === 1 ? "s" : ""} a consent (${consentApps.map((app) => app.company).join(", ")}). Use each job's Answer button for those.`)}</p>` : ""}
+    <form data-answer-needs-you novalidate>${body}
+      <p class="caption answer-error" role="alert" hidden></p>
+      <div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button><button class="btn primary" type="submit">${icon("play", 14)}Save answers & continue</button></div>
+    </form></div>`);
+}
+
+async function submitAnswerAll(form, draft) {
+  const errorEl = form.querySelector(".answer-error");
+  const { answers } = readAnswerForm(form);
+  if (!answers.length) {
+    errorEl.hidden = false;
+    errorEl.textContent = "Answer at least one question.";
+    return;
+  }
+  const button = form.querySelector("button[type=submit]");
+  if (button) button.disabled = true;
+  try {
+    const byIndex = new Map(answers.map((a) => [draft.fields.findIndex((f) => f.key === a.key && f.label === a.label), a]));
+    const perApp = new Map();
+    draft.groups.forEach((group, i) => {
+      const answer = byIndex.get(i);
+      if (!answer) return;
+      for (const appId of group.appIds) {
+        const field = group.perApp.get(appId);
+        perApp.set(appId, [...(perApp.get(appId) || []), { ...answer, key: field.key, frameId: field.frameId ?? 0, label: field.label }]);
+      }
+    });
+    let restarted = 0;
+    const waiting = [];
+    for (const [appId, list] of perApp) {
+      const saved = await extensionRequest("JOBIFY_WEB_ANSWER_NEEDS_YOU", { applicationId: appId, answers: list, remember: true, saveOnly: true }, 20000);
+      if (!saved?.ok) throw new Error(saved?.error || "Your answers could not be saved.");
+      const app = apps().find((item) => item.id === appId);
+      const answeredKeys = new Set(list.map((a) => a.key));
+      const stillOpen = answerableFields(app?.errorFields).filter((f) => f.required !== false && !answeredKeys.has(f.key));
+      // A job restarts only when nothing else is left: every required question answered, no consent waiting.
+      if (app?.url && !stillOpen.length && !(app.consentItems || []).length) {
+        await launchApplication(app);
+        restarted++;
+      } else waiting.push(app?.company || "Job");
+    }
+    $("#modal").close();
+    state.answerDraft = null;
+    toast(`Answers saved. ${plural(restarted, "job")} started again${waiting.length ? `; ${waiting.join(", ")} still need${waiting.length === 1 ? "s" : ""} more from you` : ""}.`);
+    await syncExtension();
+  } catch (err) {
+    errorEl.hidden = false;
+    errorEl.textContent = err.message;
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 async function openAnswerModal(appId) {
@@ -2295,6 +2424,7 @@ function readAnswerForm(form) {
 async function submitAnswerForm(form) {
   const draft = state.answerDraft;
   if (!draft) return;
+  if (draft.mode === "all") return submitAnswerAll(form, draft);
   const errorEl = form.querySelector(".answer-error");
   const { answers, missing } = readAnswerForm(form);
   if (missing.length) {
@@ -2484,6 +2614,7 @@ document.addEventListener("click", async (event) => {
     if ("closeDetail" in d) { state.mobileDetailOpen = false; $("#modal").close(); }
     if ("closeModal" in d) $("#modal").close();
     if (d.consentInline) await confirmInlineConsent(target);
+    if (d.draftAnswer !== undefined) await draftAnswer(target);
     if (d.consent) {
       const result = await extensionRequest("JOBIFY_WEB_CONFIRM_CONSENT", { key: d.consent });
       if (!result?.ok) throw new Error(result?.error || "Consent could not be saved.");
@@ -2657,6 +2788,7 @@ document.addEventListener("click", async (event) => {
     }
     if (action === "failure-report") downloadFailureReport();
     if (action === "retry-interrupted") await retryInterrupted();
+    if (action === "answer-all") openAnswerAllModal();
     if (action === "run-auto-apply") {
       const result = await extensionRequest("RUN_AUTO_APPLY_NOW");
       toast(result?.result?.queued ? `Queued ${plural(result.result.queued, "job")}` : result?.result?.reason || "Nothing to queue right now");

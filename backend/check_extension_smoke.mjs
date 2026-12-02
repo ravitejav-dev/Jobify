@@ -198,6 +198,49 @@ async function consentFromHub(extId, ctl, shots = null) {
   return { results, after, saved, problems: hub.problems };
 }
 
+// Tracker → Answer all: each question once across held jobs, written answers kept per company,
+// answers saved to the bank, and a job only restarts once nothing else is left for it.
+async function answerAllFromHub(extId, ctl, shots = null) {
+  await ctl.eval(`(async () => {
+    const now = new Date().toISOString();
+    const reloc = (key) => ({ key, label: "Are you willing to relocate for this role?*", options: ["Yes", "No"], required: true });
+    await chrome.storage.local.set({ jobify_saved_answers: [], jobify_applications: [
+      { id: "aa1", company: "Example Alpha Co", role: "ML Engineer", status: "Needs You", pipelineStage: "needs_you", holdReason: "unanswered_questions", url: "https://careers.example.com/alpha/1", errorFields: [reloc("r1"), { key: "w1", label: "Why do you want to work at Example Alpha Co? Tell us what draws you to our mission.", kind: "textarea", required: true }], createdAt: now, updatedAt: now },
+      { id: "aa2", company: "Example Beta Co", role: "Backend Engineer", status: "Needs You", pipelineStage: "needs_you", holdReason: "unanswered_questions", url: "https://careers.example.com/beta/2", errorFields: [reloc("r2"), { key: "s2", label: "Earliest start date", required: true }], createdAt: now, updatedAt: now },
+      { id: "aa3", company: "Example Gamma Co", role: "Data Engineer", status: "Needs You", pipelineStage: "needs_you", holdReason: "consent_required", url: "https://careers.example.com/gamma/3", consentItems: [{ key: "careers.example.com|i agree", label: "I agree" }], errorFields: [], createdAt: now, updatedAt: now }
+    ] });
+  })()`);
+  const hub = await openTab(`chrome-extension://${extId}/hub/index.html#/tracker`);
+  await sleep(1800);
+  const results = [];
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    for (const theme of ["light", "dark"]) {
+      await hub.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+      await hub.eval(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}; document.querySelector("#modal")?.open && document.querySelector("#modal").close()`);
+      await sleep(300);
+      await hub.eval(`document.querySelector("[data-action=answer-all]")?.click()`);
+      for (let i = 0; i < 15 && !(await hub.eval(`Boolean(document.querySelector("form[data-answer-needs-you]"))`)); i++) await sleep(200);
+      await sleep(200);
+      const audit = await hub.eval(AUDIT);
+      const view = await hub.eval(`(() => {
+        const form = document.querySelector("form[data-answer-needs-you]");
+        const text = form?.closest(".answer-card")?.innerText || "";
+        return { heading: document.querySelector(".answer-card h2")?.innerText || "", questions: form?.querySelectorAll("fieldset[data-answer-index]").length || 0, relocTimes: text.split("willing to relocate").length - 1, sharedFor: text.includes("For Example Alpha Co, Example Beta Co"), drafts: form?.querySelectorAll("[data-draft-answer]").length || 0, consentNote: text.includes("Example Gamma Co") };
+      })()`);
+      results.push({ width, theme, ...view, issues: audit.issues.filter((i) => i.rule === "clipped" || i.rule === "contrast"), overflow: audit.overflow });
+      if (shots && theme === "light") fs.writeFileSync(path.join(shots, `hub-answer-all-${width}.png`), Buffer.from((await hub.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    }
+  }
+  // Answer only the shared question: both jobs still need something else, so neither restarts.
+  await hub.eval(`(() => { const set = [...document.querySelectorAll("form[data-answer-needs-you] fieldset[data-answer-index]")].find((f) => /relocate/.test(f.innerText)); set.querySelector("input[value=No]").click(); document.querySelector("form[data-answer-needs-you] button[type=submit]").click(); })()`);
+  await sleep(1500);
+  const after = await ctl.eval(`chrome.storage.local.get(["jobify_saved_answers", "jobify_applications"]).then((r) => ({ saved: (r.jobify_saved_answers || []).filter((a) => /relocate/i.test(a.questionLabel) && a.answer === "No" && a.userConfirmed === true).length, statuses: (r.jobify_applications || []).map((a) => a.status) }))`);
+  const closed = await hub.eval(`!document.querySelector("#modal")?.open`);
+  await ctl.eval(`chrome.storage.local.set({ jobify_applications: [], jobify_saved_answers: [] })`);
+  await closeTab(hub);
+  return { results, after, closed, problems: hub.problems };
+}
+
 async function main() {
   if (!CHROME) throw new Error("Chrome not found. Set CHROME_PATH.");
   fs.rmSync(PROFILE, { recursive: true, force: true });
@@ -424,6 +467,12 @@ async function main() {
       const c = report.consent;
       const bad = c.results.filter((r) => r.heading !== "1 consent needed" || r.times !== 1 || r.rows !== 1 || r.submitDisabled !== true || r.issues.length || r.overflow > 1);
       if (bad.length || !c.after.done || !c.after.submitEnabled || !c.saved || c.problems?.length) report.problems.push(`Consent window: ${JSON.stringify({ bad: bad.slice(0, 2), after: c.after, saved: c.saved, problems: (c.problems || []).slice(0, 2) })}`);
+    }
+    report.answerAll = await answerAllFromHub(extId, ctl, shots);
+    {
+      const a = report.answerAll;
+      const bad = a.results.filter((r) => r.heading !== "3 questions across 2 jobs" || r.questions !== 3 || r.relocTimes !== 1 || !r.sharedFor || r.drafts !== 1 || !r.consentNote || r.issues.length || r.overflow > 1);
+      if (bad.length || a.after.saved !== 1 || a.after.statuses.some((s) => s !== "Needs You") || !a.closed || a.problems?.length) report.problems.push(`Answer all: ${JSON.stringify({ bad: bad.slice(0, 2), after: a.after, closed: a.closed, problems: (a.problems || []).slice(0, 2) })}`);
     }
     // Settings → Start fresh: clears activity, keeps the profile, and still blocks jobs already sent.
     report.startFresh = await ctl.eval(`(async () => {

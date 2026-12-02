@@ -194,9 +194,29 @@
   let confirmedConsentKeys = new Set();
   let lastKnownPersonal = null;
 
-  function consentKey(label = "", host = location.hostname) {
+  // Where a consent applies. Greenhouse, Ashby, Lever and SmartRecruiters host every company on one
+  // site, so a consent is kept to the company's own board there: agreeing to Waymo's statement never
+  // ticks the same wording for another company.
+  function consentScope(href = location.href) {
+    let url;
+    try {
+      url = new URL(href);
+    } catch (_) {
+      return String(href || "").toLowerCase();
+    }
+    const host = url.hostname.toLowerCase();
+    const first = (url.pathname.split("/").filter(Boolean)[0] || "").toLowerCase();
+    if (/(^|\.)greenhouse\.io$/.test(host)) {
+      const board = (url.searchParams.get("for") || (first === "embed" ? "" : first)).toLowerCase();
+      return board ? `${host}/${board}` : host;
+    }
+    if (/^(jobs\.ashbyhq\.com|jobs\.lever\.co|jobs\.eu\.lever\.co|jobs\.smartrecruiters\.com)$/.test(host) && first) return `${host}/${first}`;
+    return host;
+  }
+
+  function consentKey(label = "", scope = consentScope()) {
     const clean = String(label).replace(/[*\s]+/g, " ").trim().toLowerCase().slice(0, 220);
-    return `${String(host).toLowerCase()}|${clean}`;
+    return `${String(scope).toLowerCase()}|${clean}`;
   }
 
   function setConsentConfirmations(keys = []) {
@@ -247,7 +267,7 @@
         if (!isConsentText(text) || isMarketingOptIn(text)) continue;
         const key = consentKey(label);
         if (!confirmedConsentKeys.has(key) && !items.some((item) => item.key === key)) {
-          items.push({ key, host: location.hostname, label: label.slice(0, 220) });
+          items.push({ key, host: consentScope(), label: label.slice(0, 220) });
         }
       }
     }
@@ -1819,14 +1839,79 @@
     return { matched: true, action: "hold", holdReason: "ambiguous_work_authorization_question", answer: null, candidates: null };
   }
 
+  // Saved answers are reused when a new question asks the same thing in other words.
+  // Words that change the meaning must all agree: company and place names, numbers, and
+  // "not / never / without". So "Are you authorized to work in the US?" reuses the answer to
+  // "Are you legally authorized to work in the United States?", while "Have you worked at
+  // Roblox?" never reuses an answer about Anthropic, and "now" never matches "in the future".
+  const QUESTION_STOPWORDS = new Set(
+    "a an the of to in on at for with and or if is are am be been being was were do does did you your yours yourself have has had will would can could should shall may might please this that these those any our we us me my i it its as by from about which what who whom whose there here currently presently kindly select choose one following below above question answer applicable apply per".split(" ")
+  );
+  const QUESTION_SYNONYMS = {
+    authorised: "authorized", eligible: "authorized", allowed: "authorized", permitted: "authorized", legally: "", lawfully: "",
+    sponsorship: "sponsor", sponsored: "sponsor", sponsoring: "sponsor",
+    require: "need", requires: "need", required: "need", needed: "need", needs: "need",
+    worked: "work", working: "work", works: "work", employed: "employ", employment: "employ", employer: "employ",
+    organisation: "organization", organization: "company", firm: "company"
+  };
+  const MEANING_WORDS = /^(not|no|never|without|none|neither|nor|non|unable|cannot|cant|dont|doesnt|didnt|wont|isnt|arent)$/;
+
+  function questionTokens(text) {
+    const norm = String(text || "")
+      .toLowerCase()
+      .replace(/\(required\)|\*/g, " ")
+      .replace(/\bu\.\s?s\.?\s?a?\.?(?=\s|$|[?,;:])/g, " usa ")
+      .replace(/\bunited states(?: of america)?\b/g, " usa ")
+      .replace(/\b(?:in|within|for) the us\b/g, " usa ")
+      .replace(/\bon[\s-]site\b/g, "onsite")
+      .replace(/n['’]t\b/g, "nt")
+      .replace(/can not/g, "cannot")
+      .replace(/[^a-z0-9+#]+/g, " ");
+    const out = new Set();
+    for (const raw of norm.split(" ")) {
+      if (!raw) continue;
+      const word = Object.prototype.hasOwnProperty.call(QUESTION_SYNONYMS, raw) ? QUESTION_SYNONYMS[raw] : raw;
+      if (word && !QUESTION_STOPWORDS.has(word)) out.add(word);
+    }
+    return out;
+  }
+
+  function sameQuestion(a, b) {
+    const ta = questionTokens(a);
+    const tb = questionTokens(b);
+    if (ta.size < 2 || tb.size < 2) return false;
+    const strict = (set) => [...set].filter((w) => MEANING_WORDS.test(w) || /\d/.test(w)).sort().join(" ");
+    if (strict(ta) !== strict(tb)) return false;
+    let shared = 0;
+    for (const w of ta) if (tb.has(w)) shared++;
+    const union = ta.size + tb.size - shared;
+    // Short questions must match word for word; longer ones may differ by about one word in five.
+    return Math.min(ta.size, tb.size) <= 3 ? shared === union : shared / union >= 0.8;
+  }
+
+  // True when this saved answer is for the question with this label.
+  function savedAnswerMatches(sa, label) {
+    if (!sa || !sa.answer) return false;
+    const text = String(label || "");
+    if (sa.questionPattern) {
+      try {
+        if (new RegExp(sa.questionPattern, "i").test(text.toLowerCase())) return true;
+      } catch (_) {
+        // An unreadable saved pattern falls through to the wording check.
+      }
+    }
+    // Rewording is only trusted for answers the user gave or confirmed.
+    return sa.userConfirmed === true && Boolean(sa.questionLabel) && sameQuestion(sa.questionLabel, text);
+  }
+
   function findUserConfirmedSavedAnswer(labelRaw, savedAnswers = []) {
     const label = String(labelRaw || "").replace(/\s+/g, " ").trim().toLowerCase();
     if (!label || !Array.isArray(savedAnswers)) return null;
     for (const sa of savedAnswers) {
-      if (!sa?.questionPattern || !sa?.answer) continue;
+      if (!sa?.answer) continue;
       if (!(sa.userConfirmed === true || !String(sa.id || "").startsWith("sa_"))) continue;
       try {
-        if (new RegExp(sa.questionPattern, "i").test(label)) {
+        if (savedAnswerMatches(sa, label)) {
           return String(sa.answer).trim();
         }
       } catch (err) {
@@ -6871,9 +6956,9 @@
       let matchedAnswer = null;
       for (const sa of savedAnswers) {
         if (usedSavedIds.has(sa.id)) continue;
-        if (sa.questionPattern) {
+        if (sa.questionPattern || sa.questionLabel) {
           try {
-            if (new RegExp(sa.questionPattern, "i").test(q.fullLabel)) {
+            if (savedAnswerMatches(sa, q.fullLabel)) {
               matchedAnswer = sa.answer;
               usedSavedIds.add(sa.id);
               break;
@@ -7575,9 +7660,9 @@
         let matchedSavedVal = "";
         const lblLow = String(ctx.fullLabel || "").toLowerCase();
         for (const sa of savedAnswers) {
-          if (!sa?.questionPattern || !sa?.answer) continue;
+          if (!sa?.answer) continue;
           try {
-            if (new RegExp(sa.questionPattern, "i").test(lblLow)) {
+            if (savedAnswerMatches(sa, lblLow)) {
               matchedSavedVal = sa.answer;
               break;
             }
@@ -8721,6 +8806,9 @@
     collectLiveFormDiagnostics,
     attachBase64PdfToInput,
     detectResumeAttachmentState,
+    savedAnswerMatches,
+    consentScope,
+    consentKey,
     selectResumeFileInputs,
     autofillPortalAuth,
     performAutonomousAuth,
