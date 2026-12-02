@@ -237,8 +237,8 @@ const RUNTIME_MAP = {
   MARK_INBOX_READ: (payload) => chrome.runtime.sendMessage({ type: "MARK_INBOX_READ", payload }),
   CLEAR_APPLICATIONS: () => chrome.runtime.sendMessage({ type: "CLEAR_APPLICATIONS" }),
   RESET_ACTIVITY: () => chrome.runtime.sendMessage({ type: "RESET_ACTIVITY" }),
-  GET_NEEDS_YOU_FIELDS: (payload) => chrome.runtime.sendMessage({ type: "GET_NEEDS_YOU_FIELDS", payload }),
-  ANSWER_NEEDS_YOU: (payload) => chrome.runtime.sendMessage({ type: "ANSWER_NEEDS_YOU", payload }),
+  JOBIFY_WEB_GET_NEEDS_YOU_FIELDS: (payload) => chrome.runtime.sendMessage({ type: "GET_NEEDS_YOU_FIELDS", payload }),
+  JOBIFY_WEB_ANSWER_NEEDS_YOU: (payload) => chrome.runtime.sendMessage({ type: "ANSWER_NEEDS_YOU", payload }),
   GET_PORTAL_ACCOUNTS: () => chrome.runtime.sendMessage({ type: "GET_PORTAL_ACCOUNTS" }),
   FORGET_PORTAL_ACCOUNT: (payload) => chrome.runtime.sendMessage({ type: "FORGET_PORTAL_ACCOUNT", payload })
 };

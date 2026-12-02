@@ -1288,9 +1288,9 @@ async function main() {
       }
     }
 
-    // Wait ~2.1s for the panel & HUD to collapse cleanly and dock the right-edge pill ("✓ Applied")
-    await sleep(2150);
-    const postDonePopupState = await aiHealCdp.eval(`(() => {
+    // The panel & HUD collapse about 1.6s after the worker reports "completed", which itself comes
+    // after the page submits; poll (up to 6s) for the docked "✓ Applied" pill instead of guessing.
+    const readPostDone = () => aiHealCdp.eval(`(() => {
       const sr = document.getElementById("jobify-copilot-host")?.shadowRoot;
       const drawer = sr?.getElementById("jb-drawer");
       const hud = sr?.getElementById("jb-hud");
@@ -1305,6 +1305,12 @@ async function main() {
         pillScore
       };
     })()`);
+    let postDonePopupState = null;
+    for (let i = 0; i < 24; i++) {
+      await sleep(250);
+      postDonePopupState = await readPostDone();
+      if (postDonePopupState.hudDisplay === "none" && postDonePopupState.drawerDisplay === "none" && postDonePopupState.pillScore === "✓ Applied") break;
+    }
 
     console.log("6e. ✅ Autonomous AI Error Doctor + Simplify-Style Edge-Pill Lifecycle Verified:", JSON.stringify({
       initialPopupState,
@@ -1883,16 +1889,19 @@ async function main() {
         await wait(300);
         const passHidCard = Boolean(passedId) && !Array.from(document.querySelectorAll(".jcard[data-job]")).some((el) => el.dataset.job === passedId);
         const afterPass = cards();
+        const totalAfterPass = totalJobs();
         await pick("degreeLevel", "Master's");
         const hubMastersCards = cards();
         await reset();
         await pick("maxHoursAgo", "24");
         const hub2hJobCards = cards();
+        // The grid shows at most one page of cards, so compare the header totals: a day with 120+
+        // new postings fills the page either way.
+        const hub24hTotal = totalJobs();
         const hubActivePillsWhenFiltered = activeChips();
         await reset();
         const hubResetJobCards = cards();
         const hubActivePillsAfterReset = activeChips();
-        const totalAfterPass = totalJobs();
         const hasBatchMultiSelect = passHidCard && totalAfterPass === totalBeforePass - 1 && afterPass === Math.min(hubLiveJobCards, totalAfterPass);
 
         // Tracker: status tabs side by side, search, board view with one column per status, back to list.
@@ -2025,6 +2034,10 @@ async function main() {
             detailsDrawerOpened,
             hubMastersCards,
             hub2hJobCards,
+            hub24hTotal,
+            hubTotalBeforePass: totalBeforePass,
+            hubPassHidCard: passHidCard,
+            hubTotalAfterPass: totalAfterPass,
             hubActivePillsWhenFiltered,
             hubResetJobCards,
             hubAfterPassCards: afterPass,
@@ -2080,7 +2093,7 @@ async function main() {
       !dashAudit.hubJobsAudit?.hasBatchMultiSelect ||
       !dashAudit.hubJobsAudit?.detailsDrawerOpened ||
       !(dashAudit.hubJobsAudit?.hubMastersCards >= 4) ||
-      !(dashAudit.hubJobsAudit?.hub2hJobCards >= 4 && dashAudit.hubJobsAudit.hub2hJobCards < afterPassCards) ||
+      !(dashAudit.hubJobsAudit?.hub2hJobCards >= 4 && dashAudit.hubJobsAudit.hub2hJobCards <= afterPassCards && dashAudit.hubJobsAudit.hub24hTotal < dashAudit.hubJobsAudit.hubTotalAfterPass) ||
       dashAudit.hubJobsAudit?.hubActivePillsWhenFiltered !== 1 ||
       dashAudit.hubJobsAudit?.hubResetJobCards !== afterPassCards ||
       dashAudit.hubJobsAudit?.hubActivePillsAfterReset !== 0 ||
@@ -2722,6 +2735,35 @@ async function main() {
     }));
     if (foreignAns.answered || !trustedAns.answered || leakedSecret || /"portalPassword"|"gmailAppPassword"|"domainPasswords"/.test(trustedAns.json)) {
       throw new Error("Web-app bridge security assertion failed!");
+    }
+
+    // Needs You from the web Hub: the Hub page reads a held job's missing fields (with their
+    // options) through the bridge; a career-site page gets no answer.
+    const heldId = "needs-you-bridge-check";
+    await swCdp.eval(`(async () => {
+      const r = await chrome.storage.local.get("jobify_applications");
+      const apps = (r.jobify_applications || []).filter((a) => a.id !== "${heldId}");
+      apps.push({ id: "${heldId}", company: "BridgeCheckCo", role: "AI Engineer", url: "http://127.0.0.1:18765/sandbox/lever?needs_you_bridge=1", status: "Needs You", pipelineStage: "needs_you", holdReason: "unanswered_questions", errorFields: [{ key: "q_sponsor", label: "Will you need visa sponsorship?", options: ["Yes", "No"], required: true }], updatedAt: new Date().toISOString() });
+      await chrome.storage.local.set({ jobify_applications: apps });
+    })()`);
+    const askFields = askBridge.replace('type: "JOBIFY_WEB_GET_STATE", reqId', `type: "JOBIFY_WEB_GET_NEEDS_YOU_FIELDS", reqId, payload: { applicationId: "${heldId}" }`);
+    const hubFieldsCdp = await openTabAndConnect("http://127.0.0.1:18765/#/tracker");
+    await sleep(1200);
+    const hubFields = await hubFieldsCdp.eval(askFields, 8000);
+    hubFieldsCdp.close();
+    const siteFieldsCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/lever?needs_you_foreign=1");
+    await siteFieldsCdp.eval(`document.documentElement.setAttribute("data-jobify-webapp", "true")`);
+    const siteFields = await siteFieldsCdp.eval(askFields, 8000);
+    siteFieldsCdp.close();
+    await swCdp.eval(`(async () => {
+      const r = await chrome.storage.local.get("jobify_applications");
+      await chrome.storage.local.set({ jobify_applications: (r.jobify_applications || []).filter((a) => a.id !== "${heldId}") });
+    })()`);
+    const hubFieldsPayload = hubFields.answered ? JSON.parse(hubFields.json) : null;
+    const options = hubFieldsPayload?.fields?.[0]?.options || [];
+    console.log("7h. Needs You over the bridge:", JSON.stringify({ hubAnswered: hubFields.answered, ok: hubFieldsPayload?.ok, options, siteAnswered: siteFields.answered }));
+    if (!hubFieldsPayload?.ok || options.join("|") !== "Yes|No" || siteFields.answered) {
+      throw new Error("Needs You bridge assertion failed!");
     }
     });
 

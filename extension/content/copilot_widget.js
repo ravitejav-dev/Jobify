@@ -1753,13 +1753,17 @@
       window.addEventListener("pointerup", onUp);
     });
 
-    pillEl.addEventListener("click", async (ev) => {
+    pillEl.addEventListener("click", (ev) => {
       if (ev.target?.id === "jb-pill-hide" || didDrag) return;
       clearTimeout(collapseTimer);
-      await refreshStateAndAnalyze();
+      // Open at once with what the panel already knows, then refresh it: waiting on the
+      // background worker first made the pill feel dead for a moment on a busy machine.
       userMinimized = false;
       drawerOpen = true;
       renderDrawer();
+      refreshStateAndAnalyze()
+        .then(() => { if (drawerOpen) renderDrawer(); })
+        .catch((err) => noteIgnoredError("widget:pillRefresh", err));
     });
 
     shadowRoot.getElementById("jb-pill-hide").addEventListener("click", (ev) => {
@@ -2111,6 +2115,15 @@
             payload: data.payload || {}
           });
           reply(res);
+          return;
+        }
+        // Needs You: read a held job's missing fields (with their options) and send the answers.
+        if (data.type === "JOBIFY_WEB_GET_NEEDS_YOU_FIELDS") {
+          reply(await safeSendMessage({ type: "GET_NEEDS_YOU_FIELDS", payload: data.payload || {} }));
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_ANSWER_NEEDS_YOU") {
+          reply(await safeSendMessage({ type: "ANSWER_NEEDS_YOU", payload: data.payload || {} }));
           return;
         }
         if (data.type === "JOBIFY_WEB_STOP_AUTO_APPLY") {
