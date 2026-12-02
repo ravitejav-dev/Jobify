@@ -50,10 +50,42 @@ export function sameQuestion(a, b) {
   return Math.min(ta.size, tb.size) <= 3 ? shared === union : shared / union >= 0.8;
 }
 
-// True when this saved answer is for the question with this label.
-export function savedAnswerMatches(sa, label) {
+// Legal agreements, consents and acknowledgements (arbitration, privacy notices, AI policies,
+// interview recording) bind the user to one employer's terms. An answer given for one company is
+// only reused at that same company, never at another, even when the wording is identical.
+export const LEGAL_QUESTION_RE = /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(?:ood|and)|certify\s+that.*?(?:true|accurate|complete)|acknowledg|\bconsent\b|agree\s+to\s+(?:the|our|these|this|its)\b|privacy\s+(?:notice|policy|statement)|\bai\s+policy\b|\brecord(?:ed|ing|ings)?\b[^?.]{0,80}\binterview|\binterview\w*\b[^?.]{0,80}\brecord|note-?\s?tak|\bmetaview\b|\bbrighthire\b|\btranscri(?:be|bed|bes|ption)\b/i;
+
+export function isLegalQuestion(text) {
+  return LEGAL_QUESTION_RE.test(String(text || ""));
+}
+
+// The company a form belongs to: the board on shared ATS hosts, otherwise the site.
+export function answerScope(href = "") {
+  let url;
+  try {
+    url = new URL(href);
+  } catch (_) {
+    return "";
+  }
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  const first = (url.pathname.split("/").filter(Boolean)[0] || "").toLowerCase();
+  if (/(^|\.)greenhouse\.io$/.test(host)) {
+    const board = (url.searchParams.get("for") || (first === "embed" ? "" : first)).toLowerCase();
+    return board ? `greenhouse.io/${board}` : "";
+  }
+  if (/^(jobs\.ashbyhq\.com|jobs\.lever\.co|jobs\.eu\.lever\.co|jobs\.smartrecruiters\.com)$/.test(host)) return first ? `${host}/${first}` : "";
+  return host;
+}
+
+// True when this saved answer is for the question with this label. scopes are the companies
+// (answerScope) the form belongs to; legal answers match only when one of them is the answer's.
+export function savedAnswerMatches(sa, label, { scopes = [] } = {}) {
   if (!sa || !sa.answer) return false;
   const text = String(label || "");
+  if (isLegalQuestion(text) || isLegalQuestion(sa.questionLabel || sa.questionPattern || "")) {
+    const own = new Set((Array.isArray(sa.scopes) ? sa.scopes : []).filter(Boolean));
+    if (!(Array.isArray(scopes) ? scopes : []).some((scope) => scope && own.has(scope))) return false;
+  }
   if (sa.questionPattern) {
     try {
       if (new RegExp(sa.questionPattern, "i").test(text.toLowerCase())) return true;

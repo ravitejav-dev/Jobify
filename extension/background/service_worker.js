@@ -59,9 +59,10 @@ import {
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
 import { labelFromJobUrl } from "../shared/job_links.js";
 import { createRunLedger, jobKeyFromUrl, RUN_LEDGER_KEY } from "../shared/run_ledger.js";
-import { RECOVERY_HOLD_TEXT, findStalledRuns, planRestartRecovery } from "../shared/run_recovery.js";
+import { RECOVERY_HOLD_TEXT, STALLED_RUN_MS, findStalledRuns, planRestartRecovery } from "../shared/run_recovery.js";
 import { isNonJobPageUrl } from "../shared/page_kind.js";
 import { needsYouCount } from "../shared/app_stats.js";
+import { answerScope, isLegalQuestion } from "../shared/answer_match.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
 import { feedSummary, hydrateJob } from "../shared/jobs/pipeline.js";
@@ -328,6 +329,13 @@ chrome.storage.onChanged?.addListener((changes, area) => {
   if (area === "local" && changes[STORAGE_KEYS.APPLICATIONS]) showNeedsYouBadge(changes[STORAGE_KEYS.APPLICATIONS].newValue || []);
 });
 getAllState().then((all) => showNeedsYouBadge(all.applications || [])).catch((err) => noteIgnoredError("worker:needsYouBadge", err));
+
+// Seconds Jobify worked on a run. A run that spanned longer than a run may take (it sat waiting
+// for the user, or the browser slept) has no meaningful work time, so none is recorded.
+function activeRunSeconds(startedAtMs) {
+  const ms = Date.now() - (startedAtMs || Date.now());
+  return ms > STALLED_RUN_MS ? null : Math.max(1, Math.round(ms / 1000));
+}
 
 const NOT_A_JOB_PAGE = "This page isn't a job posting. Open the job's application page, then start Jobify there.";
 
@@ -1255,7 +1263,7 @@ function buildSubmissionReceipt(
     if (w.requireSponsorship) pushField("Requires visa sponsorship", w.requireSponsorship);
   }
 
-  const elapsedSeconds = Math.max(1, Math.round((Date.now() - (startedAtMs || Date.now())) / 1000));
+  const elapsedSeconds = activeRunSeconds(startedAtMs);
   return {
     fields,
     totalFields: Math.max(fields.length, Number(totalFilledFields || 0)),
@@ -2366,7 +2374,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       coverLetterId: tailoredCoverLetter?.id || null,
       resumeDiff: resumeDiffItems,
       filledCount: totalFilledFields,
-      elapsedSeconds: Math.max(1, Math.round((Date.now() - startedAtMs) / 1000)),
+      elapsedSeconds: activeRunSeconds(startedAtMs),
       ...appPatch
     });
     if (savedApp?.id && !options.applicationId) {
@@ -2946,7 +2954,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             resumeDiff: resumeDiffItems,
             filledCount: receipt.totalFields,
             elapsedSeconds: receipt.elapsedSeconds,
-            notes: `Full Auto-Apply submitted (${receipt.totalFields} fields filled cleanly in ${receipt.elapsedSeconds}s).`
+            notes: `Full Auto-Apply submitted (${receipt.totalFields} fields filled cleanly${receipt.elapsedSeconds ? ` in ${receipt.elapsedSeconds}s` : ""}).`
           },
           {
             running: false,
@@ -3665,7 +3673,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
               resumeDiff: resumeDiffItems,
               filledCount: receipt.totalFields,
               elapsedSeconds: receipt.elapsedSeconds,
-              notes: `Full Auto-Apply submitted (${receipt.totalFields} fields filled cleanly in ${receipt.elapsedSeconds}s).`
+              notes: `Full Auto-Apply submitted (${receipt.totalFields} fields filled cleanly${receipt.elapsedSeconds ? ` in ${receipt.elapsedSeconds}s` : ""}).`
             },
             {
               running: false,
@@ -5258,11 +5266,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         // Single answers are saved so the same question is filled next time without asking.
         if (payload.remember !== false || saveOnly) {
+          // Legal answers (agreements, consents) belong to this company only: one entry per company.
+          const scopes = [...new Set([app.url, app.currentTabUrl, app.applyUrl].map(answerScope).filter(Boolean))];
           for (const a of answers) {
             const answer = a.text.trim() || (a.values.length === 1 ? a.values[0] : "");
             if (!a.label || !answer || a.label.length < 8) continue;
+            const legal = isLegalQuestion(a.label);
+            if (legal && !scopes.length) continue;
             await upsertSavedAnswer({
-              id: `ua_${labelHash(a.label.toLowerCase())}`,
+              id: `ua_${labelHash(`${legal ? `${scopes.join(",")}|` : ""}${a.label.toLowerCase()}`)}`,
+              scopes,
               questionPattern: a.label.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
               questionLabel: a.label,
               answer,

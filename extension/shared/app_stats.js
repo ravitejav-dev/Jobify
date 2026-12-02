@@ -55,7 +55,8 @@ export function applicationStats(applications = [], { now = Date.now(), holdText
         finishedWeek++;
         const secs = Number(app.elapsedSeconds);
         // Runs Jobify carried out itself; rows marked as applied by hand have no run time.
-        if (Number.isFinite(secs) && secs > 0) minutes.push(secs / 60);
+        // Longer than a run may take means it sat waiting, not working; old rows recorded that.
+        if (Number.isFinite(secs) && secs > 0 && secs <= 30 * 60) minutes.push(secs / 60);
       }
     }
     if (k === "needs_you") {

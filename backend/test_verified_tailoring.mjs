@@ -3794,3 +3794,49 @@ test("51. Answer bank reuses an answer only for the same question; consents stay
   // A company's own site keeps one key for the whole site, as before.
   assert.equal(adapters.consentKey(text, adapters.consentScope("https://careers.example.com/jobs/1")), `careers.example.com|${text.toLowerCase()}`);
 });
+
+test("53. Legal answers stay with one company; interview recording and 18+ are recognized", async () => {
+  const shared = await import("../extension/shared/answer_match.js");
+  const legal = (questionLabel, scopes) => ({ id: "ua_l", questionPattern: questionLabel.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), questionLabel, answer: "Yes", userConfirmed: true, ...(scopes ? { scopes } : {}) });
+  const arbitration = "Agreement to Arbitrate";
+  const recording = "We use Metaview, an AI notetaking tool, to streamline interviews by recording and summarizing them. Do you agree?";
+  for (const label of [arbitration, "AI Policy for Application", "Please review and acknowledge the Job Applicant Privacy Notice", recording, "I consent to the processing of my personal data"]) {
+    assert.equal(shared.isLegalQuestion(label), true, label);
+  }
+  for (const label of ["Are you legally authorized to work in the United States?", "Are you willing to relocate?", "Do you agree to relocate?"]) {
+    assert.equal(shared.isLegalQuestion(label), false, label);
+  }
+
+  // Word for word the same agreement at another company is not reused, and old answers without a company never are.
+  const waymo = createDomEnvironment("https://job-boards.greenhouse.io/embed/job_app?for=waymo&token=1").loadAdapters();
+  const stripe = createDomEnvironment("https://job-boards.greenhouse.io/stripe/jobs/2").loadAdapters();
+  for (const label of [arbitration, recording]) {
+    const sa = legal(label, ["greenhouse.io/waymo"]);
+    assert.equal(waymo.savedAnswerMatches(sa, label), true, `same company: ${label}`);
+    assert.equal(stripe.savedAnswerMatches(sa, label), false, `other company: ${label}`);
+    assert.equal(waymo.savedAnswerMatches(legal(label), label), false, `no company: ${label}`);
+    assert.equal(shared.savedAnswerMatches(sa, label), false, `no page: ${label}`);
+    assert.equal(shared.savedAnswerMatches(sa, label, { scopes: ["greenhouse.io/waymo"] }), true);
+    // The form filler holds the question at the other company instead of answering it.
+    assert.equal(stripe.resolveBinaryYesNoFallback(label, DEFAULT_PROFILE, null, [sa]), null, `filler at other company: ${label}`);
+  }
+  assert.deepEqual(Array.from(waymo.resolveBinaryYesNoFallback(arbitration, DEFAULT_PROFILE, null, [legal(arbitration, ["greenhouse.io/waymo"])]) || []), ["Yes"], "filler at same company");
+  // Ordinary questions are still reused at any company.
+  const relocate = { ...legal("Are you willing to relocate to San Francisco?"), id: "ua_r" };
+  assert.equal(stripe.savedAnswerMatches(relocate, "Are you willing to relocate to San Francisco?"), true);
+  assert.equal(shared.answerScope("https://boards.greenhouse.io/embed/job_app?for=Waymo&token=1"), "greenhouse.io/waymo");
+  assert.equal(shared.answerScope("https://jobs.ashbyhq.com/Sierra/f33/application"), "jobs.ashbyhq.com/sierra");
+  assert.equal(shared.answerScope("https://www.stripe.com/jobs/listing/x"), "stripe.com");
+  assert.equal(waymo.answerScope("https://boards.greenhouse.io/embed/job_app?for=Waymo&token=1"), shared.answerScope("https://boards.greenhouse.io/embed/job_app?for=Waymo&token=1"));
+
+  // "18+" is an age question: answered from the profile, held when the profile has no answer.
+  const adult = { ...DEFAULT_PROFILE, workAuthAndEEO: { ...DEFAULT_PROFILE.workAuthAndEEO, over18: "Yes" } };
+  const age = "At the time of application, are you 18+ years of age?";
+  assert.deepEqual(Array.from(stripe.resolveBinaryYesNoFallback(age, adult, null, []) || []), ["Yes"], "18+ from profile");
+  assert.equal(stripe.resolveBinaryYesNoFallback(age, { ...DEFAULT_PROFILE, workAuthAndEEO: { ...DEFAULT_PROFILE.workAuthAndEEO, over18: "" } }, null, []), null);
+  // The Ashby wording that was held before: answered from confirmed work authorization, held without it.
+  const allowed = "Are you legally allowed to work in the United States?";
+  const confirmed = { ...DEFAULT_PROFILE, workAuthAndEEO: { ...DEFAULT_PROFILE.workAuthAndEEO, workAuthConfirmed: true, authorizedUS: "Yes" } };
+  assert.deepEqual(Array.from(stripe.resolveBinaryYesNoFallback(allowed, confirmed, null, []) || []).slice(0, 1), ["Yes"], "work authorization from profile");
+  assert.equal(stripe.resolveBinaryYesNoFallback(allowed, { ...DEFAULT_PROFILE, workAuthAndEEO: { ...DEFAULT_PROFILE.workAuthAndEEO, workAuthConfirmed: false } }, null, []), null);
+});
