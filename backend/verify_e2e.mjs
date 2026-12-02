@@ -246,7 +246,7 @@ async function main() {
   const PART_A_IDS = [
     "1b", "2", "3", "3b", "3c", "4", "5", "6", "6b", "lever",
     "6c", "6e", "6d", "6f", "6g", "6h", "7", "7b", "7c", "7d",
-    "7e", "7f", "7g", "7g-i", "7g-ii", "7h", "7i", "7j"
+    "7e", "7f", "7g", "7g-i", "7g-ii", "7h", "7i", "7j", "13"
   ];
   const NEED_PART_A = shouldRunSection(PART_A_IDS);
 
@@ -2805,6 +2805,44 @@ async function main() {
     ) {
       throw new Error("Password host scoping assertion failed!");
     }
+    });
+
+    // 13. An open Hub tab reconnects by itself after the extension reloads. Runs last in the Chrome part:
+    // the reload restarts the service worker, so earlier connections to it end here.
+    await runSection("13", "Hub Reconnects After Extension Reload", async () => {
+      const askState = `
+        new Promise((resolve) => {
+          const reqId = "reload_" + Math.random().toString(36).slice(2);
+          const onMsg = (ev) => {
+            const d = ev.data;
+            if (d?.source === "jobify-extension" && d.type === "JOBIFY_EXT_RESPONSE" && d.reqId === reqId) {
+              window.removeEventListener("message", onMsg);
+              resolve({ answered: true, ok: Boolean(d.payload?.ok && d.payload?.state), invalidated: Boolean(d.payload?.contextInvalidated) });
+            }
+          };
+          window.addEventListener("message", onMsg);
+          window.postMessage({ source: "jobify-webapp", type: "JOBIFY_WEB_GET_STATE", reqId }, "*");
+          setTimeout(() => resolve({ answered: false, ok: false, invalidated: false }), 2000);
+        })
+      `;
+      const hubCdp = await openTabAndConnect("http://127.0.0.1:18765/#/today");
+      await sleep(2000);
+      const before = await hubCdp.eval(askState, 6000);
+      // Load the same folder again: what Reload on chrome://extensions does (same id, fresh worker).
+      await browserCdp.send("Extensions.loadUnpacked", { path: OFFLINE_EXT_DIR });
+      let after = null;
+      for (let i = 0; i < 30; i++) {
+        await sleep(500);
+        after = await hubCdp.eval(askState, 6000).catch(() => null);
+        if (after?.ok) break;
+      }
+      const shownConnected = await hubCdp.eval(`!/Extension not connected/.test(document.body.innerText)`).catch(() => null);
+      hubCdp.close();
+      console.log("13. Reload reconnect:", JSON.stringify({ before, after, shownConnected }));
+      if (!before?.ok || !after?.ok || after.invalidated) {
+        throw new Error(`Hub did not reconnect after the extension reloaded: ${JSON.stringify({ before, after })}`);
+      }
+      console.log("13. ✅ Open Hub tab reconnected to the reloaded extension without a page refresh");
     });
 
     if (dashCdp) dashCdp.close();

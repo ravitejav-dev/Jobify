@@ -1,7 +1,25 @@
 // Jobify in-page panel: edge pill, compact tabs Panel & Autonomous Take-Control HUD
 (function initJobifyCopilotWidget() {
-  if (window.__JOBIFY_WIDGET_LOADED__) return;
+  // After the extension reloads, Chrome re-injects this script into open tabs, but the copy from
+  // before the reload is still on the page with its "loaded" flag set and a dead connection. Skip
+  // loading only when an earlier copy is still connected; otherwise retire it and take over, so an
+  // open Hub tab reconnects without a manual refresh.
+  if (window.__JOBIFY_WIDGET_LOADED__) {
+    let alive = false;
+    const onAlive = () => { alive = true; };
+    window.addEventListener("jobify-widget-alive", onAlive);
+    window.dispatchEvent(new CustomEvent("jobify-widget-probe"));
+    window.removeEventListener("jobify-widget-alive", onAlive);
+    if (alive) return;
+    window.dispatchEvent(new CustomEvent("jobify-widget-retire"));
+  }
   window.__JOBIFY_WIDGET_LOADED__ = true;
+  let retired = false;
+  const extensionAlive = () => typeof chrome !== "undefined" && Boolean(chrome.runtime?.id);
+  window.addEventListener("jobify-widget-probe", () => {
+    if (!retired && extensionAlive()) window.dispatchEvent(new CustomEvent("jobify-widget-alive"));
+  });
+  window.addEventListener("jobify-widget-retire", () => { if (!extensionAlive()) retired = true; });
 
   const ignoredErrors = [];
   function noteIgnoredError(scope, error) {
@@ -1993,6 +2011,9 @@
       if (event.source !== window) return;
       const data = event.data;
       if (!data || data.source !== "jobify-webapp" || !data.type) return;
+      // A copy left over from before an extension reload must not answer: its replies would say
+      // "connected" with no working connection behind them. The re-injected copy answers instead.
+      if (retired || !extensionAlive()) return;
       const reqId = data.reqId || null;
 
       const reply = (respPayload) => {
