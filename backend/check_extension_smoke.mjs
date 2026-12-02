@@ -157,6 +157,47 @@ async function answerFromHub(extId, ctl, { dryRun, shots = null }) {
   return { ...out, modal, page, app, problems: hub.problems };
 }
 
+// The answer window for a job held only on a consent statement: the statement shows once and in
+// full, nothing spills out at phone or desktop width, and "I consent" saves the exact key.
+async function consentFromHub(extId, ctl, shots = null) {
+  const statement = "By submitting my application, I certify that the information provided (including in my resume/CV) is true and correct. I understand that any misrepresentations or false statements made in connection with the recruitment process may be grounds for disqualification from further consideration for employment or, if employed, separation of employment.";
+  const key = "careers.example.com|" + statement.toLowerCase().slice(0, 220);
+  await ctl.eval(`(async () => {
+    const now = new Date().toISOString();
+    await chrome.storage.local.set({ jobify_consent_confirmations: [], jobify_applications: [{ id: "cs1", company: "Example Consent Co", role: "Machine Learning Engineer", status: "Needs You", pipelineStage: "needs_you", holdReason: "consent_required", url: "https://careers.example.com/jobs/1", consentItems: [{ key: ${JSON.stringify(key)}, label: ${JSON.stringify(statement.slice(0, 220))} }], errorFields: [{ key: "c1", label: ${JSON.stringify(statement + " (required)")}, input: "consent", required: true }], createdAt: now, updatedAt: now }] });
+  })()`);
+  const hub = await openTab(`chrome-extension://${extId}/hub/index.html#/tracker`);
+  await sleep(1800);
+  const results = [];
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    for (const theme of ["light", "dark"]) {
+      await hub.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+      await hub.eval(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}; document.querySelector("#modal")?.open && document.querySelector("#modal").close()`);
+      await sleep(300);
+      await hub.eval(`document.querySelector("[data-answer-app=cs1]")?.click()`);
+      for (let i = 0; i < 20 && !(await hub.eval(`Boolean(document.querySelector("form[data-answer-needs-you] [data-consent-inline]"))`)); i++) await sleep(200);
+      await sleep(300);
+      const audit = await hub.eval(AUDIT);
+      const view = await hub.eval(`(() => {
+        const form = document.querySelector("form[data-answer-needs-you]");
+        const text = form?.innerText || "";
+        return { heading: document.querySelector(".answer-card h2")?.innerText || "", times: text.split("separation of employment").length - 1, rows: form?.querySelectorAll("[data-consent-row]").length || 0, submitDisabled: form?.querySelector("button[type=submit]")?.disabled ?? null };
+      })()`);
+      results.push({ width, theme, ...view, issues: audit.issues.filter((i) => i.rule === "clipped" || i.rule === "contrast"), overflow: audit.overflow });
+      if (shots && theme === "light") fs.writeFileSync(path.join(shots, `hub-consent-${width}.png`), Buffer.from((await hub.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    }
+  }
+  await hub.eval(`document.querySelector("[data-consent-inline]")?.click()`);
+  await sleep(800);
+  const after = await hub.eval(`({ done: Boolean(document.querySelector(".consent-done")), submitEnabled: document.querySelector("form[data-answer-needs-you] button[type=submit]")?.disabled === false })`);
+  if (shots) fs.writeFileSync(path.join(shots, "hub-consent-done-390.png"), Buffer.from((await hub.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  const saved = await ctl.eval(`chrome.storage.local.get("jobify_consent_confirmations").then((r) => (r.jobify_consent_confirmations || []).includes(${JSON.stringify(key)}))`);
+  await hub.eval(`document.querySelector("#modal")?.close()`);
+  await ctl.eval(`chrome.storage.local.set({ jobify_applications: [], jobify_consent_confirmations: [] })`);
+  await closeTab(hub);
+  return { results, after, saved, problems: hub.problems };
+}
+
 async function main() {
   if (!CHROME) throw new Error("Chrome not found. Set CHROME_PATH.");
   fs.rmSync(PROFILE, { recursive: true, force: true });
@@ -377,6 +418,12 @@ async function main() {
       if (!asked(d) || d.page?.submitted || d.page?.reloc !== "no" || d.page?.office?.length !== 2) report.problems.push(`Needs You answers (dry run): ${JSON.stringify(d)}`);
       if (!asked(n) || n.page?.submitted !== JSON.stringify({ office: ["sf", "nyc"], reloc: "no" }) || n.app !== "Applied") report.problems.push(`Needs You answers (submit): ${JSON.stringify(n)}`);
       if (d.problems?.length || n.problems?.length) report.problems.push(`Needs You panel: ${(d.problems || []).concat(n.problems || [])[0]}`);
+    }
+    report.consent = await consentFromHub(extId, ctl, shots);
+    {
+      const c = report.consent;
+      const bad = c.results.filter((r) => r.heading !== "1 consent needed" || r.times !== 1 || r.rows !== 1 || r.submitDisabled !== true || r.issues.length || r.overflow > 1);
+      if (bad.length || !c.after.done || !c.after.submitEnabled || !c.saved || c.problems?.length) report.problems.push(`Consent window: ${JSON.stringify({ bad: bad.slice(0, 2), after: c.after, saved: c.saved, problems: (c.problems || []).slice(0, 2) })}`);
     }
     // Settings → Start fresh: clears activity, keeps the profile, and still blocks jobs already sent.
     report.startFresh = await ctl.eval(`(async () => {

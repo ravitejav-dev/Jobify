@@ -1047,3 +1047,11 @@ dialog.modal[open] { animation: jf-pop 200ms cubic-bezier(.2, .7, .2, 1); }
 .reason.needs-link { padding: 0; border: 0; background: none; color: var(--jf-warn-ink, var(--jf-ink)); font-weight: 600; text-align: left; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .needs-fields { margin: 0 0 10px; padding-left: 18px; display: grid; gap: 4px; }
 .needs-fields small { color: var(--jf-muted); }
+
+/* Consent statements in the answer window: full text, then a button that never shrinks. */
+.consent-q .consent-text { margin: 0; line-height: 1.5; font-size: .92rem; color: var(--jf-ink-2); overflow-wrap: anywhere; }
+.consent-q .consent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.consent-q .consent-actions .btn { flex: none; white-space: nowrap; }
+.consent-q .consent-done { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--jf-ok, #15803d); }
+.consent-q.done { border-left-color: color-mix(in srgb, var(--jf-ok, #15803d) 60%, transparent); }
+.kv > .btn { flex: none; white-space: nowrap; }
