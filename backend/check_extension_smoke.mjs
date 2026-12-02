@@ -102,7 +102,7 @@ const NEEDS_YOU_FORM = `<!doctype html><title>Engineer - Sandbox Co</title><h1>A
 <button type="submit">Submit application</button></form>`;
 
 // Holds the local form as Needs You, answers it from the Hub panel and reports what happened.
-async function answerFromHub(extId, ctl, { dryRun }) {
+async function answerFromHub(extId, ctl, { dryRun, shots = null }) {
   const form = await openTab(`http://127.0.0.1:${PAGE_PORT}/needs-you?dry=${dryRun ? 1 : 0}`);
   await sleep(2500);
   const out = await ctl.eval(`(async () => {
@@ -115,6 +115,18 @@ async function answerFromHub(extId, ctl, { dryRun }) {
   })()`);
   const hub = await openTab(`chrome-extension://${extId}/hub/index.html#/tracker`);
   await sleep(2000);
+  // With a screenshot folder, keep pictures of the Needs you panel and the answer window.
+  if (shots && dryRun) {
+    await hub.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await sleep(400);
+    fs.writeFileSync(path.join(shots, "hub-needs-you-tracker-1440.png"), Buffer.from((await hub.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    await hub.eval(`document.querySelector("[data-answer-app=ny1]")?.click()`);
+    for (let i = 0; i < 20 && !(await hub.eval(`Boolean(document.querySelector("form[data-answer-needs-you]"))`)); i++) await sleep(200);
+    await sleep(400);
+    fs.writeFileSync(path.join(shots, "hub-needs-you-answer-1440.png"), Buffer.from((await hub.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    await hub.eval(`document.querySelector("#modal")?.close()`);
+    await sleep(300);
+  }
   const modal = await hub.eval(`(async () => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     document.querySelector("[data-answer-app=ny1]")?.click();
@@ -358,7 +370,7 @@ async function main() {
       return { saved: Boolean(first?.ok), edited: Boolean(edit?.ok), answer: item?.answer, confirmed: item?.userConfirmed === true, emptyRejected: empty?.ok === false };
     })()`);
     if (!report.savedAnswer.saved || !report.savedAnswer.edited || report.savedAnswer.answer !== "second" || !report.savedAnswer.confirmed || !report.savedAnswer.emptyRejected) report.problems.push(`Saved answers: ${JSON.stringify(report.savedAnswer)}`);
-    report.needsYou = { dryRun: await answerFromHub(extId, ctl, { dryRun: true }), submit: await answerFromHub(extId, ctl, { dryRun: false }) };
+    report.needsYou = { dryRun: await answerFromHub(extId, ctl, { dryRun: true, shots }), submit: await answerFromHub(extId, ctl, { dryRun: false }) };
     {
       const { dryRun: d, submit: n } = report.needsYou;
       const asked = (r) => r.modal?.opened && r.modal.closed && r.modal.questions === 2 && r.fields?.some(([kind, count, multi]) => kind === "checkbox_group" && count === 2 && multi);

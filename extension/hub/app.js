@@ -515,6 +515,24 @@ function profileFilters() {
   return Object.keys(patch).length ? patch : null;
 }
 
+// A held job Jobify can ask about here: it lists the missing fields, or a live tab can be read.
+function canAnswerApp(app) {
+  return statusOf(app) === "Needs You" && canUse("JOBIFY_WEB_ANSWER_NEEDS_YOU") && (answerableFields(app.errorFields).length > 0 || Boolean(app.workerTabId));
+}
+
+// Top of the Tracker: which jobs are waiting on you and what each needs, one click to answer.
+function needsYouBanner() {
+  const waiting = apps().filter(canAnswerApp).sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+  if (!waiting.length) return "";
+  const rows = waiting.slice(0, 4).map((app) => {
+    const fields = answerableFields(app.errorFields);
+    const names = fields.slice(0, 3).map((f) => String(f.label || "").replace(/\s*\*+\s*$/, "").replace(/\s+/g, " ").trim()).filter(Boolean);
+    const what = names.length ? `${names.map((n) => (n.length > 48 ? `${n.slice(0, 45)}…` : n)).join(" · ")}${fields.length > names.length ? ` +${fields.length - names.length} more` : ""}` : holdLabel(app) || "Open the form to see what it needs";
+    return `<li class="needs-row">${avatar(app.company, "sm")}<span class="needs-text"><strong>${esc(app.company || "Company")} · ${esc(app.role || "Application")}</strong><small>${esc(what)}</small></span><button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${fields.length ? `Answer ${fields.length}` : "Answer"}</button></li>`;
+  }).join("");
+  return `<section class="panel needs-you-panel" aria-label="Applications that need you"><div class="needs-head">${icon("alert", 16)}<strong>${plural(waiting.length, "application")} ${waiting.length === 1 ? "needs" : "need"} you</strong><span class="caption">Jobify filled everything else. Answer these and it finishes the application.</span></div><ul class="needs-list">${rows}</ul>${waiting.length > 4 ? `<p class="caption">${waiting.length - 4} more below, marked Needs you.</p>` : ""}</section>`;
+}
+
 function holdLabel(app) {
   return questionsLabel(app) || HOLD_TEXT[app.holdReason] || (app.holdReason ? String(app.holdReason).replace(/_/g, " ") : "");
 }
@@ -934,7 +952,7 @@ const views = {
           ? `<button class="btn primary small" data-prepare="${esc(job.id)}" ${state.connected && !job.match.blockers.length ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare in dry run"}</button>`
           : `<button class="btn primary small" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Auto-apply" : "Re-run"}</button>`)
       : "";
-    const head = `<div class="app-head">${avatar(job?.company || app?.company, "lg")}<div class="app-head-title"><h1>${esc(job?.title || app?.role || "Application")}</h1><p>${esc(job?.company || app?.company || "")}</p></div><div class="head-actions">${pager}${targetUrl ? `<a class="btn small" href="${esc(targetUrl)}" target="_blank" rel="noreferrer">${icon("external", 13)}View job posting</a>` : ""}${status === "Needs You" && canUse("ANSWER_NEEDS_YOU") && (answerCount || app.workerTabId) ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "Answer"}</button>` : ""}${runBtn}${app ? pill(status) : ""}</div></div>`;
+    const head = `<div class="app-head">${avatar(job?.company || app?.company, "lg")}<div class="app-head-title"><h1>${esc(job?.title || app?.role || "Application")}</h1><p>${esc(job?.company || app?.company || "")}</p></div><div class="head-actions">${pager}${targetUrl ? `<a class="btn small" href="${esc(targetUrl)}" target="_blank" rel="noreferrer">${icon("external", 13)}View job posting</a>` : ""}${app && canAnswerApp(app) ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "Answer"}</button>` : ""}${runBtn}${app ? pill(status) : ""}</div></div>`;
     const gateNote = state.connected && app && status !== "Submitted" && (dryRun || !autoNow || !workAuthConfirmed)
       ? `<div class="notice">${icon("shield")}<div>${dryRun ? `<strong>Dry run is on.</strong> Applications are prepared and held before submit. <a href="#/settings">Turn it off in Settings</a> when you want Jobify to submit.` : !autoNow ? `<strong>Auto-submit is paused.</strong> <a href="#/settings">Turn it on in Settings</a> to submit.` : `<strong>Work authorization isn't confirmed.</strong> <a href="#/profile/identity">Confirm it in Profile</a> so sponsorship questions don't hold.`}</div></div>`
       : "";
@@ -952,7 +970,7 @@ const views = {
       const filled = fields.filter((f) => f.status !== "unresolved");
       const receipt = app?.receipt?.fields || app?.fieldsReceipt || [];
       body = `${app?.holdReason && status === "Needs You" ? `<div class="notice warn">${icon("alert")}<div><strong>${esc(holdLabel(app))}</strong>${app.detail ? ` · ${esc(app.detail)}` : ""}</div></div>` : ""}
-        ${unresolved.length ? section(`Questions that need you (${unresolved.length})`, `<div class="stack-sm">${unresolved.map((field) => `<form class="inline-resolve" data-save-field-answer><input type="hidden" name="questionLabel" value="${esc(field.label)}"><input type="hidden" name="appId" value="${esc(app?.id || "")}"><label class="stack-label"><span>${esc(field.label)} <small>(${esc(field.reason || "Needs answer")})</small></span><div class="inline-row"><input name="answer" placeholder="Your answer, saved to your answers" required><button class="btn small primary" type="submit" value="save" ${state.connected && canUse("JOBIFY_WEB_UPSERT_SAVED_ANSWER") ? "" : "disabled"}>Save</button>${app?.url && canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn small" type="submit" value="rerun" ${state.connected ? "" : "disabled"}>Save &amp; re-run</button>` : ""}</div></label></form>`).join("")}</div>`) : ""}
+        ${app && canAnswerApp(app) && (answerCount || unresolved.length) ? section(`Questions that need you (${answerCount || unresolved.length})`, `<ul class="needs-fields">${(answerCount ? answerableFields(app.errorFields) : unresolved).slice(0, 12).map((f) => `<li>${esc(String(f.label || "Question").replace(/\s*\*+\s*$/, ""))}${Array.isArray(f.options) && f.options.length ? ` <small>${plural(f.options.length, "option")}</small>` : ""}</li>`).join("")}</ul><div class="form-actions"><button class="btn dark" data-answer-app="${esc(app.id)}">${icon("review", 14)}Answer ${answerCount || unresolved.length}</button></div>`) : unresolved.length ? section(`Questions that need you (${unresolved.length})`, `<div class="stack-sm">${unresolved.map((field) => `<form class="inline-resolve" data-save-field-answer><input type="hidden" name="questionLabel" value="${esc(field.label)}"><input type="hidden" name="appId" value="${esc(app?.id || "")}"><label class="stack-label"><span>${esc(field.label)} <small>(${esc(field.reason || "Needs answer")})</small></span><div class="inline-row"><input name="answer" placeholder="Your answer, saved to your answers" required><button class="btn small primary" type="submit" value="save" ${state.connected && canUse("JOBIFY_WEB_UPSERT_SAVED_ANSWER") ? "" : "disabled"}>Save</button>${app?.url && canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn small" type="submit" value="rerun" ${state.connected ? "" : "disabled"}>Save &amp; re-run</button>` : ""}</div></label></form>`).join("")}</div>`) : ""}
         ${(app?.consentItems || []).length ? section("Consent items", app.consentItems.map((item) => `<div class="kv"><span>${esc(item.label)}</span>${state.connected && canUse("JOBIFY_WEB_CONFIRM_CONSENT") ? `<button class="btn small" data-consent="${esc(item.key)}">I consent</button>` : "<small>Confirm in the extension Hub</small>"}</div>`).join("")) : ""}
         ${section(receipt.length ? "What was sent" : `Form fields${filled.length ? ` (${filled.length})` : ""}`, receipt.length
           ? `<div class="form-receipt">${receipt.map((f) => `<div class="field-row"><span>${esc(f.label)}</span><strong>${esc(f.value)}</strong></div>`).join("")}</div>`
@@ -990,7 +1008,7 @@ const views = {
       const exportActions = headActions.replace(/<div class="segmented"[\s\S]*<\/div>$/, "");
       return `${pageHead("Tracker", "Where every submitted application stands, and the emails behind each move.", exportActions)}${trackerSubnav(sectionId)}${connectNote()}${pipelineSection()}`;
     }
-    return `${pageHead("Tracker", "Every application with its status, the reason and the next step.", headActions)}${trackerSubnav(sectionId)}${connectNote()}${submitNote}${liveRunCard()}${pipelineSummary()}${failureInsights()}${state.trackerView === "board" ? `<div class="board">${board}</div>` : applicationsTable()}`;
+    return `${pageHead("Tracker", "Every application with its status, the reason and the next step.", headActions)}${trackerSubnav(sectionId)}${connectNote()}${needsYouBanner()}${submitNote}${liveRunCard()}${pipelineSummary()}${failureInsights()}${state.trackerView === "board" ? `<div class="board">${board}</div>` : applicationsTable()}`;
   },
   resume() {
     const resumes = state.extension?.tailoredResumes || [];
@@ -1486,7 +1504,7 @@ function applicationRow(app) {
   const canOpenLive = (status === "In Flight" || status === "Needs You") && Boolean(app.workerTabId || app.url) && canUse("JOBIFY_WEB_OPEN_APP_TAB");
   const stageOptions = [...new Set([app.status, ...APP_STAGES].filter(Boolean))].map((stage) => `<option value="${esc(stage)}" ${app.status === stage ? "selected" : ""}>${esc(stage)}</option>`).join("");
   const answerCount = answerableFields(app.errorFields).length;
-  const canAnswer = status === "Needs You" && canUse("ANSWER_NEEDS_YOU") && (answerCount > 0 || app.workerTabId);
+  const canAnswer = canAnswerApp(app);
   // One main action per row, the rest in the More menu.
   const primary = canAnswer
     ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "Answer"}</button>`
@@ -1508,6 +1526,8 @@ function applicationRow(app) {
   const actions = `${primary}<details class="row-menu"><summary class="icon-btn small" aria-label="More actions for ${esc(app.role || "application")} at ${esc(app.company || "")}">⋯</summary><div class="menu">${menuItems}</div></details>`;
   const statusReasonHtml = status === "In Flight"
     ? `<small class="reason live-step-text">${esc(activity.stepLabel || "Starting application...")}</small>`
+    : app.holdReason && canAnswer
+    ? `<button type="button" class="reason link-btn needs-link" data-answer-app="${esc(app.id)}" title="Answer what this application needs">${esc(holdLabel(app))} ›</button>`
     : app.holdReason
     ? `<small class="reason">${esc(holdLabel(app))}</small>`
     : (activity.stepLabel || app.detail)
@@ -2183,7 +2203,7 @@ async function openAnswerModal(appId) {
   const app = apps().find((item) => item.id === appId);
   if (!app) return;
   openModal(`<h2>Loading questions…</h2><p class="caption">Reading the live application form for ${esc(app.company || "this job")}.</p>`);
-  const res = await extensionRequest("GET_NEEDS_YOU_FIELDS", { applicationId: appId }, 9000).catch((err) => ({ ok: false, error: err.message }));
+  const res = await extensionRequest("JOBIFY_WEB_GET_NEEDS_YOU_FIELDS", { applicationId: appId }, 9000).catch((err) => ({ ok: false, error: err.message }));
   if (!res?.ok) {
     openModal(`<h2>Couldn't read this form</h2><p class="caption">${esc(res?.error || "The extension did not respond.")}</p><div class="modal-actions"><button class="btn" type="button" data-close-modal>Close</button></div>`);
     return;
@@ -2248,7 +2268,7 @@ async function submitAnswerForm(form) {
   const button = form.querySelector("button[type=submit]");
   if (button) button.disabled = true;
   try {
-    const res = await extensionRequest("ANSWER_NEEDS_YOU", { applicationId: draft.appId, answers, remember: form.remember?.checked !== false }, 20000);
+    const res = await extensionRequest("JOBIFY_WEB_ANSWER_NEEDS_YOU", { applicationId: draft.appId, answers, remember: form.remember?.checked !== false }, 20000);
     if (!res?.ok) throw new Error(res?.error || "Your answers could not be filled in.");
     $("#modal").close();
     if (!res.live) {

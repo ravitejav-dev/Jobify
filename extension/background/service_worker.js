@@ -102,6 +102,20 @@ function isExtensionPageSender(sender) {
   return String(sender.url || "").startsWith(chrome.runtime.getURL(""));
 }
 
+// True only for the Jobify Hub web page served by the local companion server (top frame of
+// http://127.0.0.1:18765/ or localhost:18765, the same pages the page bridge serves). Chrome sets
+// sender.url, so a page can't claim it. Career sites never pass this check.
+function isHubWebAppSender(sender) {
+  if (!sender?.tab || sender.frameId !== 0) return false;
+  try {
+    const u = new URL(String(sender.url || ""));
+    const onAppPath = u.pathname === "/" || u.pathname.startsWith("/app");
+    return u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost") && u.port === "18765" && onAppPath;
+  } catch {
+    return false;
+  }
+}
+
 let autopilotRunning = false;
 let autoApplyRunning = false;
 let activeAutoApplyTabId = null;
@@ -5159,7 +5173,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "GET_NEEDS_YOU_FIELDS": {
-        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        if (!isExtensionPageSender(sender) && !isHubWebAppSender(sender)) return { ok: false, error: "Not allowed." };
         const app = (state.applications || []).find((a) => a.id === payload.applicationId);
         if (!app) return { ok: false, error: "Application not found." };
         const tab = await liveApplicationTab(app);
@@ -5177,7 +5191,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "ANSWER_NEEDS_YOU": {
-        if (!isExtensionPageSender(sender)) return { ok: false, error: "Answers can only be sent from Jobify." };
+        if (!isExtensionPageSender(sender) && !isHubWebAppSender(sender)) return { ok: false, error: "Answers can only be sent from Jobify." };
         const app = (state.applications || []).find((a) => a.id === payload.applicationId);
         if (!app) return { ok: false, error: "Application not found." };
         const answers = (Array.isArray(payload.answers) ? payload.answers : [])
