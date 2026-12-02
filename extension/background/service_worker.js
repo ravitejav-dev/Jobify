@@ -64,7 +64,7 @@ import { isNonJobPageUrl } from "../shared/page_kind.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
 import { feedSummary, hydrateJob } from "../shared/jobs/pipeline.js";
-import { JOB_SOURCES, isAggregatorJob } from "../shared/jobs/registry.js";
+import { JOB_SOURCES, isAggregatorJob, needsOwnSignIn } from "../shared/jobs/registry.js";
 import { canonicalJobUrl, isJobExcluded } from "../shared/jobs/applied_match.js";
 import { PORTAL_ACCOUNTS_KEY, applyPortalEvent, forgetPortal, listPortals } from "../shared/portal_accounts.js";
 import {
@@ -673,7 +673,7 @@ async function runAutoApplyDiscovery({ manual = false } = {}) {
   const interviewing = new Set((state.applications || []).filter((app) => /interview|screen|final round|assessment|offer/i.test(`${app.status || ""} ${app.pipelineStage || ""}`)).map((app) => companyKey(app.company)).filter(Boolean));
   const usable = (job) =>
     !interviewing.has(companyKey(job.company)) &&
-    !isAggregatorJob(job) && !job.match?.blockers?.length &&
+    !isAggregatorJob(job) && !needsOwnSignIn(job) && !job.match?.blockers?.length &&
     !isJobExcluded(job, { applications: state.applications || [], manualApplied: lists.manualApplied || [], hiddenIds: lists.hiddenIds || [], hiddenCompanies: lists.hiddenCompanies || [] }).excluded;
   const jobsByLane = [];
   let considered = 0;
@@ -4595,6 +4595,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return { ok: false, error: "This link is a LinkedIn company or search page, not a job posting. Add the job's own link." };
         }
         if (isNonJobPageUrl(jobUrl)) return { ok: false, error: NOT_A_JOB_PAGE };
+        if (needsOwnSignIn({ url: jobUrl })) return { ok: false, error: "Amazon applications need your own amazon.jobs sign-in with a code sent by email. Open the posting and apply there." };
         // Hub → Vault "Duplicate-Application Guard" (on by default) can turn this off.
         const allowReapply = Boolean(payload.allowReapply) || state.settings?.duplicateApplyGuard === false;
         if (!allowReapply) {

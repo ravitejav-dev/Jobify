@@ -14,6 +14,8 @@ const AGGREGATOR_ATS_RE = /^(remotive|remote ok|himalayas|jobicy|usajobs|hn who'
 
 export function isAggregatorJob(job) {
   if (!job) return false;
+  // Matched to the employer's own posting (see employer_link.js): applied to like any other job.
+  if (job.employerLinked) return false;
   if (AGGREGATOR_IDS.has(job.sourceId) || AGGREGATOR_TYPES.has(job.source)) return true;
   if (AGGREGATOR_ATS_RE.test(String(job.ats || "").trim())) return true;
   try {
@@ -48,6 +50,19 @@ export function usaJobsSearchUrl(query, page = 1) {
 // Hacker News "Who is hiring?" threads, read through the public HN Algolia API.
 export const HN_HIRING_SEARCH_URL = "https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=10";
 export const hnItemUrl = (id) => `https://hn.algolia.com/api/v1/items/${encodeURIComponent(String(id))}`;
+
+// Employers whose application needs the candidate's own account with a code sent by email
+// (Amazon's amazon.jobs sign-in). Jobify never signs in for you there, so the posting opens for you.
+const OWN_SIGN_IN_HOST_RE = /(^|\.)amazon\.jobs$/i;
+export function needsOwnSignIn(job) {
+  if (!job) return false;
+  if (job.source === "amazon") return true;
+  try {
+    return OWN_SIGN_IN_HOST_RE.test(new URL(job.url || job.applyUrl || "").hostname);
+  } catch {
+    return false;
+  }
+}
 
 export function sourceListUrl(source) {
   if (AGGREGATOR_URLS[source.type]) return AGGREGATOR_URLS[source.type];

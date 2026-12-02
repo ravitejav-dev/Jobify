@@ -1,6 +1,6 @@
 import { icon } from "/shared/ui/icons.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "/shared/jobs/applied_match.js";
-import { isAggregatorJob } from "/shared/jobs/registry.js";
+import { isAggregatorJob, needsOwnSignIn } from "/shared/jobs/registry.js";
 import { buildNetworkCopilotPathways } from "/shared/job_feeds.js";
 import AGENCIES, { AGENCY_CHECKED_AT } from "/shared/jobs/agency_status.js";
 import {
@@ -567,6 +567,7 @@ function applyButton(job, tracked, excl, blocker, autoNow) {
     return `<span class="btn small state-btn ok in-flight-btn" aria-label="${label} is in flight" title="${esc(stepText)}"><i class="spin-dot" aria-hidden="true"></i>In flight</span>`;
   }
   if (status === "Needs You") return `<a class="btn small state-btn warn" href="#/review/${encodeURIComponent(job.id)}" title="${esc(holdLabel(tracked) || "Waiting on you before final submit")}">${icon("alert", 14)}Needs you</a>`;
+  if (needsOwnSignIn(job)) return `<a class="btn small" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer" title="Amazon applications need your own amazon.jobs sign-in with a code sent by email, so Jobify opens the posting for you">Open on Amazon</a>`;
   if (isAggregatorJob(job)) return `<a class="btn small" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer" title="Listed on ${esc(job.ats || job.source)}: apply on the posting itself">Open posting</a>`;
   const retry = status === "Failed";
   const title = blocker || (state.connected ? (autoNow ? "Auto-apply with every check" : "Prepare in dry run") : "Connect the extension first");
@@ -686,6 +687,7 @@ function jobDetail(job) {
     <div class="detail-body">${body[state.detailTab]}</div>
     <div class="detail-links">
       <a href="${esc(job.url)}" target="_blank" rel="noreferrer">${icon("external", 13)}View original posting</a>
+      ${job.listedOn?.url ? `<a href="${esc(job.listedOn.url)}" target="_blank" rel="noreferrer">${icon("external", 13)}Found on ${esc(job.listedOn.name || "a job board")}</a>` : ""}
       ${moreAtCompany ? `<button class="link-btn" data-more-roles="${esc(job.company)}">${plural(moreAtCompany, "more role")} at ${esc(job.company)}</button>` : ""}
       <button class="link-btn" data-hide-job="${esc(job.id)}">${icon("eyeOff", 13)}Not interested</button>
       <button class="link-btn" data-hide-company="${esc(job.company)}">${icon("eyeOff", 13)}Hide ${esc(job.company)}</button>
@@ -1932,7 +1934,7 @@ function assistantAnswer(kind) {
     const seen = new Set();
     const blocks = lanes.map((lane) => {
       const picks = rankWithStats({ ...(lane.filters || {}), hideApplied: true, hideBlocked: true, excludeInProgress: true, sortBy: "match" }, 400).jobs
-        .filter((job) => Number.isFinite(job.matchScore) && job.matchScore >= Number(lane.minScore ?? 70) && !isAggregatorJob(job) && !interviewing.has(String(job.company || "").toLowerCase()) && !seen.has(job.id))
+        .filter((job) => Number.isFinite(job.matchScore) && job.matchScore >= Number(lane.minScore ?? 70) && !isAggregatorJob(job) && !needsOwnSignIn(job) && !interviewing.has(String(job.company || "").toLowerCase()) && !seen.has(job.id))
         .slice(0, 5);
       picks.forEach((job) => seen.add(job.id));
       return `<div class="as-lane"><strong>${esc(lane.name)}</strong> <small>match ${Number(lane.minScore ?? 70)}%+ · ${esc(filterSummary(lane.filters))}</small>${picks.length ? `<ol>${picks.map((job) => `<li><button class="link-btn" data-open="${esc(job.id)}">${esc(job.title)}</button> <small>${esc(job.company)} · ${job.matchScore}%</small></li>`).join("")}</ol>` : `<p class="caption">No unapplied jobs in the feed meet this lane right now.</p>`}</div>`;
@@ -2086,7 +2088,7 @@ async function prepareJobs(ids) {
   const jobsToRun = [];
   for (const id of ids) {
     const job = scoredJob(findJob(id));
-    if (!job || job.match.blockers.length || isAggregatorJob(job)) continue;
+    if (!job || job.match.blockers.length || isAggregatorJob(job) || needsOwnSignIn(job)) continue;
     state.launching.set(id, Date.now());
     state.sessionAppliedIds.add(id);
     jobsToRun.push(job);

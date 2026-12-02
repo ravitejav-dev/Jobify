@@ -417,13 +417,18 @@ test("a 429 waits for the board's Retry-After before trying again", async () => 
 test("Remotive is read at most every six hours, and USAJobs stays off without a key", async () => {
   const remotive = JOB_SOURCES.find((item) => item.type === "remotive");
   const usajobs = JOB_SOURCES.find((item) => item.type === "usajobs");
+  // Reads are counted per site: the employer-board lookup for Remotive listings is a separate request.
   let reads = 0;
-  const fetchImpl = async () => {
-    reads += 1;
+  let usajobsReads = 0;
+  const fetchImpl = async (url) => {
+    const host = new URL(String(url)).hostname;
+    if (host.endsWith("remotive.com")) reads += 1;
+    if (host.endsWith("usajobs.gov")) usajobsReads += 1;
     return Response.json({ jobs: [{ id: 9, title: "Backend Engineer", company_name: "Acme Remote", url: "https://remotive.com/remote-jobs/software-development/backend-engineer-9", candidate_required_location: "USA", publication_date: "2026-11-17T10:00:00", description: DESCRIPTION }] });
   };
   const first = await refreshJobFeed({ sources: [remotive, usajobs], fetchImpl, wait: noWait, now: () => NOW });
-  assert.equal(reads, 1, "USAJobs made no request without a key");
+  assert.equal(usajobsReads, 0, "USAJobs made no request without a key");
+  assert.equal(reads, 1, "Remotive was read once");
   assert.equal(first.health.find((h) => h.sourceId === usajobs.id).status, "disabled");
   const second = await refreshJobFeed({ sources: [remotive], previous: first, fetchImpl, wait: noWait, now: () => new Date(NOW.getTime() + 60 * 60000) });
   assert.equal(reads, 1, "an hour later the last Remotive read is reused");
@@ -501,6 +506,24 @@ test("a bot-protection challenge is reported as such and never retried", async (
   assert.equal(result.health.status, "failed");
   assert.equal(result.health.lastError.type, "bot_check");
   assert.match(result.health.lastError.message, /bot protection/);
+});
+
+test("a challenged board rests for an hour and keeps its last jobs, then is read again", async () => {
+  let calls = 0;
+  const challenged = async () => { calls++; return new Response("<html>challenge</html>", { status: 429, headers: { "cf-mitigated": "challenge", "content-type": "text/html" } }); };
+  const listed = { id: "workday:acme:R1", sourceId: workday.id, source: "workday", company: "Acme", title: "Software Engineer", url: "https://acme.wd1.myworkdayjobs.com/Careers/job/R1", location: "Remote", postedAt: { ageHours: 1, label: "1h ago" }, sponsorship: { status: "unknown", label: "" }, minimumYears: null };
+  const before = { jobs: [listed], health: [{ sourceId: workday.id, status: "ok", lastSuccessAt: "2026-11-18T09:00:00Z", checkedAt: "2026-11-18T09:00:00Z" }] };
+  const first = await refreshJobFeed({ sources: [workday], previous: before, fetchImpl: challenged, wait: noWait, now: () => NOW, linkEmployers: false });
+  assert.equal(calls, 1);
+  assert.equal(first.health[0].lastError.type, "bot_check");
+  // 20 minutes later: no request, and the last jobs are still listed, marked stale.
+  const second = await refreshJobFeed({ sources: [workday], previous: first, fetchImpl: challenged, wait: noWait, now: () => new Date(NOW.getTime() + 20 * 60000), linkEmployers: false });
+  assert.equal(calls, 1, "no read while cooling off");
+  assert.equal(second.jobs.length, 1);
+  assert.ok(second.jobs[0].staleSince);
+  // An hour after the challenge the board is tried again.
+  await refreshJobFeed({ sources: [workday], previous: second, fetchImpl: challenged, wait: noWait, now: () => new Date(NOW.getTime() + 61 * 60000), linkEmployers: false });
+  assert.equal(calls, 2);
 });
 
 test("a board's first read fetches 8 descriptions, and the next refresh fills in the rest", async () => {
@@ -746,4 +769,69 @@ test("A board that 404s twice in a row is parked as moved or closed, rechecked d
   assert.equal(back.health[0].status, "ok", "the daily recheck brings a revived board straight back");
   assert.equal(back.health[0].notFoundStreak, 0);
   assert.equal(back.jobs.length, 1);
+});
+
+test("job-board listings are matched to the employer's own posting only by company and exact title", async () => {
+  const { companyKey, linkAggregatorJobs, sameJobTitle, slugCandidates } = await import("../extension/shared/jobs/employer_link.js");
+  const { isAggregatorJob, needsOwnSignIn } = await import("../extension/shared/jobs/registry.js");
+  const listing = (id, company, title) => ({ id, source: "himalayas", sourceId: "himalayas", ats: "Himalayas", company, title, url: `https://himalayas.app/companies/x/jobs/${id}` });
+  const feed = {
+    jobs: [
+      { id: "gh:1", source: "greenhouse", sourceId: "greenhouse:acme", ats: "Greenhouse", company: "Acme", title: "Backend Engineer", url: "https://job-boards.greenhouse.io/acme/jobs/1" },
+      listing("h1", "Acme", "Backend Engineer (Remote, US)"),
+      listing("h2", "Leland", "Software Engineering Coach"),
+      listing("h3", "Leland", "Senior Software Engineering Coach"),
+      listing("h4", "Other Co", "Platform Engineer"),
+      listing("h5", "Offline Co", "Data Engineer")
+    ]
+  };
+  const requests = [];
+  const http = async (url) => {
+    requests.push(url);
+    if (url.includes("boards-api.greenhouse.io/v1/boards/otherco/")) return { jobs: [{ id: 5, title: "Platform Engineer", absolute_url: "https://job-boards.greenhouse.io/otherco/jobs/5", company_name: "A Different Company" }] };
+    if (url.includes("api.ashbyhq.com/posting-api/job-board/leland")) return { jobs: [{ id: "c0ach", title: "Software Engineering Coach", jobUrl: "https://jobs.ashbyhq.com/leland/c0ach", applyUrl: "https://jobs.ashbyhq.com/leland/c0ach/application", isListed: true, location: "Remote" }] };
+    if (url.includes("offline")) throw Object.assign(new Error("offline"), { type: "network" });
+    throw Object.assign(new Error("HTTP 404"), { type: "not_found", httpStatus: 404 });
+  };
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const out = await linkAggregatorJobs(feed, { http, isAggregator: isAggregatorJob, now });
+  const byId = Object.fromEntries(out.jobs.map((job) => [job.id, job]));
+
+  // Already read from the employer directly: the copy is dropped and the board credited.
+  assert.equal(byId.h1, undefined);
+  assert.deepEqual(byId["gh:1"].listedOn, { name: "Himalayas", url: "https://himalayas.app/companies/x/jobs/h1" });
+  // Found on the employer's Ashby board: applied to there, like any other job.
+  assert.equal(byId.h2.employerLinked, true);
+  assert.equal(byId.h2.ats, "Ashby");
+  assert.match(byId.h2.url, /^https:\/\/jobs\.ashbyhq\.com\/leland\//);
+  assert.equal(isAggregatorJob(byId.h2), false);
+  // A different level is a different job.
+  assert.equal(byId.h3.employerLinked, undefined);
+  assert.equal(isAggregatorJob(byId.h3), true);
+  // A board with that slug that belongs to another company is never used.
+  assert.equal(byId.h4.employerLinked, undefined);
+  // A network error is not remembered, so the next refresh tries again; a miss is remembered.
+  assert.equal(out.employerLinks[companyKey("Offline Co")], undefined);
+  assert.equal(out.employerLinks[companyKey("Other Co")].board, null);
+  assert.equal(out.employerLinks[companyKey("Leland")].board.type, "ashby");
+
+  // The next refresh reuses what it learned and makes no new requests for those companies.
+  const before = requests.length;
+  const again = await linkAggregatorJobs({ jobs: feed.jobs.filter((job) => job.id !== "h5") }, { http, isAggregator: isAggregatorJob, cache: out.employerLinks, now: now + 60 * 60000 });
+  assert.equal(requests.length, before);
+  assert.equal(again.jobs.find((job) => job.id === "h2").employerLinked, true);
+  // New lookups are capped per refresh.
+  const many = { jobs: Array.from({ length: 30 }, (_, i) => listing(`m${i}`, `Company ${i}`, "Platform Engineer")) };
+  const capped = [];
+  await linkAggregatorJobs(many, { http: async (url) => { capped.push(url); throw Object.assign(new Error("404"), { type: "not_found" }); }, isAggregator: isAggregatorJob, now, maxLookups: 5 });
+  // Each company may be tried under two slugs (company0, company-0); only five companies are looked up.
+  assert.equal(new Set(capped.map((u) => u.match(/(?:boards|job-board|postings)\/([^/?]+)/)[1].replace(/-/g, ""))).size, 5);
+
+  assert.equal(sameJobTitle("Senior Backend Engineer - Remote", "Sr. Backend Engineer"), true);
+  assert.equal(sameJobTitle("Backend Engineer II", "Backend Engineer III"), false);
+  assert.deepEqual(slugCandidates("Red Canyon Engineering & Software"), ["redcanyonengineeringsoftware", "red-canyon-engineering-software"]);
+  // Amazon applications need the user's own amazon.jobs sign-in: opened, never auto-applied.
+  assert.equal(needsOwnSignIn({ url: "https://www.amazon.jobs/en/jobs/10611925/software-dev-engineer-ii" }), true);
+  assert.equal(needsOwnSignIn({ source: "amazon", url: "" }), true);
+  assert.equal(needsOwnSignIn({ url: "https://job-boards.greenhouse.io/acme/jobs/1" }), false);
 });
