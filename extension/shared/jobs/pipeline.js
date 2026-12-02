@@ -1,6 +1,7 @@
 // Fetch, validate, merge and query live jobs. Network access is injected so the same code
 // runs in the extension, the local web app, the live checker and offline tests.
-import { HN_HIRING_SEARCH_URL, JOB_SOURCES, amazonSearchUrl, himalayasSearchUrl, hnItemUrl, sourceListUrl, usaJobsSearchUrl } from "./registry.js";
+import { HN_HIRING_SEARCH_URL, JOB_SOURCES, amazonSearchUrl, himalayasSearchUrl, hnItemUrl, isAggregatorJob, sourceListUrl, usaJobsSearchUrl } from "./registry.js";
+import { linkAggregatorJobs } from "./employer_link.js";
 import { buildJob, withCompatibilityFields } from "./normalize.js";
 import {
   FeedError,
@@ -397,6 +398,16 @@ function parkGoneBoard(source, previous, now) {
   if (new Date(now()).getTime() - checked >= GONE_RECHECK_MS) return null;
   return { jobs: [], health: { ...health, status: "disabled", jobCount: 0, reusedFromLastRead: true } };
 }
+// A board whose bot protection challenged the last read is left alone for an hour: reading it
+// again every few minutes keeps the challenge going. Its last jobs stay listed, marked stale.
+const CHALLENGE_COOL_OFF_MS = 60 * 60 * 1000;
+function coolOffChallengedBoard(source, previous, now) {
+  const health = (previous?.health || []).find((h) => h.sourceId === source.id);
+  if (health?.status !== "failed" || health.lastError?.type !== "bot_check") return null;
+  const checked = new Date(health.checkedAt || 0).getTime();
+  if (!checked || new Date(now()).getTime() - checked >= CHALLENGE_COOL_OFF_MS) return null;
+  return { jobs: [], health: { ...health, coolingOff: true } };
+}
 function goneBoardHealth(result, source, previous, now) {
   const before = (previous?.health || []).find((h) => h.sourceId === source.id);
   const health = { ...result.health, checkedAt: new Date(now()).toISOString() };
@@ -426,7 +437,7 @@ function reuseRecent(source, previous, now) {
 // many different hosts are read at once.
 // onPartial, when given, receives a merged feed of the sources finished so far (marked
 // partial: true) first after partialEveryMs and then at doubling gaps, so a first load can show jobs early.
-export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES, previous = null, now = () => new Date(), concurrency = 12, timeoutMs = 10000, wait = sleep, onProgress = null, onPartial = null, partialEveryMs = 2500, credentials = {} } = {}) {
+export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES, previous = null, now = () => new Date(), concurrency = 12, timeoutMs = 10000, wait = sleep, onProgress = null, onPartial = null, partialEveryMs = 2500, credentials = {}, linkEmployers = true } = {}) {
   let completed = 0;
   let lastPartialAt = Date.now();
   // Each partial is a full copy of the feed so far, so the gap doubles (2.5s, 5s, 10s, ...):
@@ -454,6 +465,7 @@ export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES,
     const result =
       reuseRecent(source, previous, now) ||
       parkGoneBoard(source, previous, now) ||
+      coolOffChallengedBoard(source, previous, now) ||
       goneBoardHealth(await fetchSource(source, { fetchImpl, now, timeoutMs, wait, credentials, previousJobs: previousBySource.get(source.id) || [] }), source, previous, now);
     completed += 1;
     done[index] = result;
@@ -485,7 +497,20 @@ export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES,
       done[index] = { ...retry, health: { ...retry.health, retriedAfterOutage: true } };
     });
   }
-  return mergeJobs(done, previous, now());
+  const merged = mergeJobs(done, previous, now());
+  if (!linkEmployers) return merged;
+  // Point job-board listings at the employer's own Greenhouse, Ashby or Lever posting where one exists.
+  try {
+    return await linkAggregatorJobs(merged, {
+      http: (url) => fetchJson(url, { fetchImpl, timeoutMs: Math.min(timeoutMs, 5000), wait, retries: 0 }),
+      isAggregator: isAggregatorJob,
+      cache: previous?.employerLinks || {},
+      now: new Date(now()).getTime()
+    });
+  } catch (err) {
+    console.warn("[Jobify] Employer links skipped:", err?.message || err);
+    return { ...merged, employerLinks: previous?.employerLinks || {} };
+  }
 }
 const TRANSIENT_ERRORS = new Set(["network", "timeout", "rate_limited"]);
 const RETRY_PASS_DELAY_MS = 4000;
