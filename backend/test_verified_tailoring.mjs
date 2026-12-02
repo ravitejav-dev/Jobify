@@ -3618,3 +3618,29 @@ test("48. Resume templates change the look only: same text, built-in fonts, one 
   }
   assert.equal(resumeStyleFrom({ resumeTemplate: "fancy", resumeTextSize: "huge" }).template, "classic", "unknown values fall back to the default");
 });
+
+test("49. Self-identification lists: answers come only from the profile, negations never flip, unknown options hold", () => {
+  const dom = createDomEnvironment("https://boards.greenhouse.io/identityco/jobs/4901");
+  const adapters = dom.loadAdapters();
+  const same = (actual, expected) => assert.equal(JSON.stringify(actual), JSON.stringify(expected));
+  const noToAll = { workAuthAndEEO: { veteranStatus: "I am not a protected veteran", disabilityStatus: "No, I do not have a disability", lgbtq: "No", transgender: "No", hispanicOrLatino: "No" } };
+  const list = ["Veteran", "Person with a disability", "LGBTQ+", "None of the above"];
+  const q = "Which of the following do you belong to? Select all that apply.";
+  // The reported bug: "not a protected veteran" must pick None of the above, never Veteran.
+  same(adapters.resolveIdentityChoice(q, list, noToAll, { multi: true }), { indexes: [3] });
+  const opts = list.map((t) => ({ innerText: t }));
+  assert.notEqual(adapters.findMatchingOptionElement(opts, ["I am not a protected veteran"])?.innerText, "Veteran");
+  assert.equal(adapters.findMatchingOptionElement([{ innerText: "I am not a protected veteran" }, { innerText: "I identify as a protected veteran" }], ["Protected veteran"])?.innerText, "I identify as a protected veteran");
+  // True categories are chosen, and None is not.
+  const vet = { workAuthAndEEO: { ...noToAll.workAuthAndEEO, veteranStatus: "I identify as one or more of the classifications of protected veteran" } };
+  same(adapters.resolveIdentityChoice(q, list, vet, { multi: true }), { indexes: [0] });
+  // A category the profile has no answer for, or an option Jobify can't judge, goes to the user.
+  same(adapters.resolveIdentityChoice(q, list, { workAuthAndEEO: { veteranStatus: "No" } }, { multi: true }), { hold: true });
+  same(adapters.resolveIdentityChoice(q, [...list.slice(0, 3), "First-generation college student", "None of the above"], noToAll, { multi: true }), { hold: true });
+  // "Prefer not to say" in the profile picks the decline option, or holds when there is none.
+  const declined = { workAuthAndEEO: { ...noToAll.workAuthAndEEO, disabilityStatus: "I prefer not to answer" } };
+  same(adapters.resolveIdentityChoice(q, [...list, "Prefer not to say"], declined, { multi: true }), { indexes: [4] });
+  same(adapters.resolveIdentityChoice(q, list, declined, { multi: true }), { hold: true });
+  // Ordinary option lists are left to the usual logic.
+  assert.equal(adapters.resolveIdentityChoice("Preferred office", ["San Francisco", "New York"], noToAll), null);
+});

@@ -1401,6 +1401,62 @@
   }
 
   // Word-safe option text matcher (prevents "male" matching "female" or "no" matching "none" prematurely)
+  // "No", "not", "none of the above", "prefer not to say", "don't", "decline": the answer denies or withholds.
+  function isNegatedChoiceText(text = "") {
+    return /\b(no|not|none|never|neither|without|decline|don'?t|do not|does not|doesn'?t|am not|n\/a)\b/i.test(String(text));
+  }
+
+  // "Which of the following apply to you?" lists of identity categories (veteran, disability,
+  // LGBTQ+, ...). Each option is checked against the user's own saved answers: options that are
+  // true are chosen, "None of the above" only when every listed category is answered "no".
+  // Returns null when the list isn't one of these, { hold: true } when the profile can't answer
+  // every option (the user decides), else { indexes } of the options to choose.
+  const IDENTITY_CATEGORIES = [
+    ["veteranStatus", /veteran|military|armed forces|service member|national guard|reservist/i],
+    ["disabilityStatus", /disab|impairment/i],
+    ["transgender", /transgender|\btrans\b/i],
+    ["lgbtq", /lgbt|queer|\bgay\b|lesbian|bisexual|pansexual|asexual|sexual minority/i],
+    ["hispanicOrLatino", /hispanic|latin[oax]\b|latine/i]
+  ];
+  const NONE_OPTION_RE = /none of (the above|these)|^none$|^not applicable$|^n\/?a$|do not (identify|belong) (with|to) any/i;
+  const DECLINE_OPTION_RE = /prefer not|decline|(do not|don'?t) wish|choose not|rather not/i;
+  function identityStatus(value) {
+    const v = String(value ?? "").trim();
+    if (!v) return "unknown";
+    if (DECLINE_OPTION_RE.test(v)) return "decline";
+    return isNegatedChoiceText(v) ? "no" : "yes";
+  }
+  function resolveIdentityChoice(question, optionTexts = [], profile = {}, { multi = true } = {}) {
+    const eeo = profile?.workAuthAndEEO || {};
+    const options = optionTexts.map((t) => String(t || "").replace(/\s+/g, " ").trim());
+    const kinds = options.map((t) => {
+      if (!t) return "blank";
+      if (NONE_OPTION_RE.test(t)) return "none";
+      if (DECLINE_OPTION_RE.test(t)) return "decline";
+      const hit = IDENTITY_CATEGORIES.find(([, re]) => re.test(t));
+      return hit ? hit[0] : "other";
+    });
+    const categoryCount = kinds.filter((k) => IDENTITY_CATEGORIES.some(([key]) => key === k)).length;
+    const hasNone = kinds.includes("none");
+    if (categoryCount < 2 && !(categoryCount >= 1 && hasNone)) return null;
+    // An option Jobify has no saved answer for ("First-generation student", "Woman") would be
+    // asserted false by leaving it unticked or choosing "None", so the user answers this one.
+    if (kinds.includes("other")) return { hold: true };
+    const statuses = kinds.map((k) => (IDENTITY_CATEGORIES.some(([key]) => key === k) ? identityStatus(eeo[k]) : k));
+    if (statuses.includes("unknown")) return { hold: true };
+    const declineIndex = kinds.indexOf("decline");
+    if (statuses.includes("decline")) return declineIndex >= 0 ? { indexes: [declineIndex] } : { hold: true };
+    const yes = statuses.map((st, i) => (st === "yes" ? i : -1)).filter((i) => i >= 0);
+    if (yes.length) return multi || yes.length === 1 ? { indexes: yes } : { hold: true };
+    const noneIndex = kinds.indexOf("none");
+    if (noneIndex >= 0) return { indexes: [noneIndex] };
+    return multi ? { indexes: [] } : { hold: true };
+  }
+  function isIdentityQuestion(label = "", optionTexts = []) {
+    if (resolveIdentityChoice(label, optionTexts, {}) !== null) return true;
+    return /veteran|disab|transgender|sexual orientation|lgbt|gender identity|\bgender\b|\brace\b|ethnicity|hispanic|latin[oax]/i.test(String(label));
+  }
+
   function findMatchingOptionElement(optionEls, desiredCandidates) {
     const candidates = (Array.isArray(desiredCandidates) ? desiredCandidates : [desiredCandidates])
       .filter(Boolean)
@@ -1422,16 +1478,24 @@
       if (!cLow) continue;
       const escaped = cLow.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const wordRe = new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`, "i");
-      const wbMatch = optionEls.find((o) => wordRe.test(norm(o.innerText || o.textContent || o.text)));
+      // A phrase never matches inside an option that negates it ("protected veteran" vs "I am not a protected veteran").
+      const wbMatch = optionEls.find((o) => {
+        const txt = norm(o.innerText || o.textContent || o.text);
+        if (cLow.length >= 5 && isNegatedChoiceText(txt) !== isNegatedChoiceText(cLow)) return false;
+        return wordRe.test(txt);
+      });
       if (wbMatch) return wbMatch;
     }
 
-    // Pass 3: Safe substring match for longer phrases (> 4 chars, never for "male" / "no" / "us")
+    // Pass 3: Safe substring match for longer phrases (> 4 chars, never for "male" / "no" / "us").
+    // Both sides must agree on negation: "I am not a protected veteran" contains "veteran" but must
+    // never pick the option "Veteran" (or "Protected veteran" pick "I am not a protected veteran").
     for (const cand of candidates) {
       const cLow = norm(cand);
       if (cLow.length < 5) continue;
       const sub = optionEls.find((o) => {
         const txt = norm(o.innerText || o.textContent || o.text);
+        if (isNegatedChoiceText(txt) !== isNegatedChoiceText(cLow)) return false;
         return txt.includes(cLow) || (txt.length >= 5 && cLow.includes(txt));
       });
       if (sub) return sub;
@@ -4751,6 +4815,8 @@
   async function askAiToPickOption(label, optionLabels, jobMeta, profile = null) {
     const cleanOptions = (optionLabels || []).map((o) => String(o || "").trim()).filter(Boolean).slice(0, 24);
     if (!label || cleanOptions.length === 0) return null;
+    // Identity and self-identification answers come only from the user's own profile, never a model.
+    if (isIdentityQuestion(label, cleanOptions)) return null;
     try {
       if (typeof chrome !== "undefined" && chrome.runtime?.id) {
         const resp = await Promise.race([
@@ -6589,12 +6655,28 @@
             handledRadioGroups.add(groupKey);
             continue;
           }
-          let desired = resolveDesiredValueForField(ctx, profile, el, meta, savedAnswers);
           const radioWrappers = radios.map((r) => ({
             radio: r,
             innerText: getChoiceOptionLabel(r) || `${r.value || ""}`
           }));
           const radioOptTexts = radioWrappers.map((w) => w.innerText);
+          const identityPick = resolveIdentityChoice(ctx.primaryLabel, radioOptTexts, profile, { multi: false });
+          if (identityPick) {
+            handledRadioGroups.add(groupKey);
+            if (identityPick.hold) {
+              if (req) noteUnresolvedYesNo(String(ctx.primaryLabel || "").split("|")[0].trim(), el);
+              continue;
+            }
+            const pickRadio = radioWrappers[identityPick.indexes[0]]?.radio;
+            if (pickRadio && clickCheckboxOrRadioReliably(pickRadio)) {
+              highlightFilledElement(pickRadio);
+              filledCount++;
+              filledInPass++;
+              await reportStep(ctx.primaryLabel.split("|")[0].trim() || "Choice");
+            }
+            continue;
+          }
+          let desired = resolveDesiredValueForField(ctx, profile, el, meta, savedAnswers);
           const isBinYesNo = isBinaryYesNoOptionList(radioOptTexts);
           if (!desired && (req || isBinYesNo || !onlyNeededCleanMode) && fillOpenEndedWithAI) {
             desired = await askAiToPickOption(ctx.primaryLabel, radioOptTexts, meta, profile);
@@ -6625,12 +6707,30 @@
               continue;
             }
             const groupReq = isFieldRequired(el, cbGroup.groupCtx);
-            let desired = resolveDesiredValueForField(cbGroup.groupCtx, profile, el, meta, savedAnswers);
             const wrappers = cbGroup.checkboxes.map((cb) => ({
               cb,
               innerText: getChoiceOptionLabel(cb)
             }));
             const cbOptTexts = wrappers.map((w) => w.innerText);
+            const identity = resolveIdentityChoice(cbGroup.groupCtx.primaryLabel, cbOptTexts, profile, { multi: true });
+            if (identity) {
+              handledCheckboxGroups.add(cbGroup.groupKey);
+              if (identity.hold) {
+                if (groupReq) noteUnresolvedYesNo(String(cbGroup.groupCtx.primaryLabel || "").split("|")[0].trim(), el);
+                continue;
+              }
+              for (const index of identity.indexes) {
+                const box = wrappers[index]?.cb;
+                if (box && !box.checked && clickCheckboxOrRadioReliably(box)) highlightFilledElement(box);
+              }
+              if (identity.indexes.length) {
+                filledCount++;
+                filledInPass++;
+                await reportStep(cbGroup.groupCtx.primaryLabel.split("|")[0].trim() || "Checkbox Group");
+              }
+              continue;
+            }
+            let desired = resolveDesiredValueForField(cbGroup.groupCtx, profile, el, meta, savedAnswers);
             const isBinYesNo = isBinaryYesNoOptionList(cbOptTexts);
             if (!desired && (groupReq || isBinYesNo) && fillOpenEndedWithAI) {
               desired = await askAiToPickOption(cbGroup.groupCtx.primaryLabel, cbOptTexts, meta, profile);
@@ -8602,6 +8702,8 @@
     detectGdprConsentRequirement,
     detectUnconfirmedConsentItems,
     setConsentConfirmations,
+    resolveIdentityChoice,
+    findMatchingOptionElement,
     getIgnoredErrors: () => [...ignoredErrors],
     collectAccessibleSameOriginDocs,
     isValidExtractedCompany,
