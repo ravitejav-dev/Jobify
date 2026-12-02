@@ -239,6 +239,7 @@ const RUNTIME_MAP = {
   RESET_ACTIVITY: () => chrome.runtime.sendMessage({ type: "RESET_ACTIVITY" }),
   JOBIFY_WEB_GET_NEEDS_YOU_FIELDS: (payload) => chrome.runtime.sendMessage({ type: "GET_NEEDS_YOU_FIELDS", payload }),
   JOBIFY_WEB_ANSWER_NEEDS_YOU: (payload) => chrome.runtime.sendMessage({ type: "ANSWER_NEEDS_YOU", payload }),
+  JOBIFY_WEB_ANSWER_QUESTION: (payload) => chrome.runtime.sendMessage({ type: "ANSWER_APPLICATION_QUESTION", payload }),
   GET_PORTAL_ACCOUNTS: () => chrome.runtime.sendMessage({ type: "GET_PORTAL_ACCOUNTS" }),
   FORGET_PORTAL_ACCOUNT: (payload) => chrome.runtime.sendMessage({ type: "FORGET_PORTAL_ACCOUNT", payload })
 };
