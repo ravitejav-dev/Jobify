@@ -1865,6 +1865,198 @@ export default [
     "company": "Customer.io"
   },
   {
+    "id": "greenhouse:flyzipline",
+    "type": "greenhouse",
+    "slug": "flyzipline",
+    "company": "Zipline"
+  },
+  {
+    "id": "greenhouse:rocketlab",
+    "type": "greenhouse",
+    "slug": "rocketlab",
+    "company": "Rocket Lab"
+  },
+  {
+    "id": "greenhouse:lilasciences",
+    "type": "greenhouse",
+    "slug": "lilasciences",
+    "company": "Lila Sciences"
+  },
+  {
+    "id": "greenhouse:machindustries",
+    "type": "greenhouse",
+    "slug": "machindustries",
+    "company": "Mach Industries"
+  },
+  {
+    "id": "greenhouse:roku",
+    "type": "greenhouse",
+    "slug": "roku",
+    "company": "Roku"
+  },
+  {
+    "id": "greenhouse:astranis",
+    "type": "greenhouse",
+    "slug": "astranis",
+    "company": "Astranis"
+  },
+  {
+    "id": "greenhouse:nebius",
+    "type": "greenhouse",
+    "slug": "nebius",
+    "company": "Nebius"
+  },
+  {
+    "id": "greenhouse:air",
+    "type": "greenhouse",
+    "slug": "air",
+    "company": "Air"
+  },
+  {
+    "id": "greenhouse:adyen",
+    "type": "greenhouse",
+    "slug": "adyen",
+    "company": "Adyen"
+  },
+  {
+    "id": "greenhouse:billcom",
+    "type": "greenhouse",
+    "slug": "billcom",
+    "company": "BILL"
+  },
+  {
+    "id": "greenhouse:agilityrobotics",
+    "type": "greenhouse",
+    "slug": "agilityrobotics",
+    "company": "Agility Robotics"
+  },
+  {
+    "id": "greenhouse:apptronik",
+    "type": "greenhouse",
+    "slug": "apptronik",
+    "company": "Apptronik"
+  },
+  {
+    "id": "greenhouse:moloco",
+    "type": "greenhouse",
+    "slug": "moloco",
+    "company": "Moloco"
+  },
+  {
+    "id": "greenhouse:sambanovasystems",
+    "type": "greenhouse",
+    "slug": "sambanovasystems",
+    "company": "SambaNova"
+  },
+  {
+    "id": "greenhouse:turing",
+    "type": "greenhouse",
+    "slug": "turing",
+    "company": "Turing"
+  },
+  {
+    "id": "greenhouse:towerresearchcapital",
+    "type": "greenhouse",
+    "slug": "towerresearchcapital",
+    "company": "Tower Research Capital"
+  },
+  {
+    "id": "greenhouse:taskrabbit",
+    "type": "greenhouse",
+    "slug": "taskrabbit",
+    "company": "Taskrabbit"
+  },
+  {
+    "id": "greenhouse:samsungsemiconductor",
+    "type": "greenhouse",
+    "slug": "samsungsemiconductor",
+    "company": "Samsung Semiconductor"
+  },
+  {
+    "id": "greenhouse:biohub",
+    "type": "greenhouse",
+    "slug": "biohub",
+    "company": "Biohub"
+  },
+  {
+    "id": "greenhouse:okx",
+    "type": "greenhouse",
+    "slug": "okx",
+    "company": "OKX"
+  },
+  {
+    "id": "greenhouse:uberfreight",
+    "type": "greenhouse",
+    "slug": "uberfreight",
+    "company": "Uber Freight"
+  },
+  {
+    "id": "greenhouse:via",
+    "type": "greenhouse",
+    "slug": "via",
+    "company": "Via"
+  },
+  {
+    "id": "greenhouse:invisibletech",
+    "type": "greenhouse",
+    "slug": "invisibletech",
+    "company": "Invisible"
+  },
+  {
+    "id": "greenhouse:labelbox",
+    "type": "greenhouse",
+    "slug": "labelbox",
+    "company": "Labelbox"
+  },
+  {
+    "id": "greenhouse:omadahealth",
+    "type": "greenhouse",
+    "slug": "omadahealth",
+    "company": "Omada Health"
+  },
+  {
+    "id": "greenhouse:censys",
+    "type": "greenhouse",
+    "slug": "censys",
+    "company": "Censys"
+  },
+  {
+    "id": "greenhouse:epirus",
+    "type": "greenhouse",
+    "slug": "epirus",
+    "company": "Epirus"
+  },
+  {
+    "id": "greenhouse:stitchfix",
+    "type": "greenhouse",
+    "slug": "stitchfix",
+    "company": "Stitch Fix"
+  },
+  {
+    "id": "greenhouse:humeai",
+    "type": "greenhouse",
+    "slug": "humeai",
+    "company": "Hume AI"
+  },
+  {
+    "id": "greenhouse:lightmatter",
+    "type": "greenhouse",
+    "slug": "lightmatter",
+    "company": "Lightmatter"
+  },
+  {
+    "id": "greenhouse:thenewyorktimes",
+    "type": "greenhouse",
+    "slug": "thenewyorktimes",
+    "company": "The New York Times"
+  },
+  {
+    "id": "greenhouse:vannevarlabs",
+    "type": "greenhouse",
+    "slug": "vannevarlabs",
+    "company": "Vannevar Labs"
+  },
+  {
     "id": "ashby:handshake",
     "type": "ashby",
     "slug": "handshake",
@@ -1913,6 +2105,234 @@ export default [
     "company": "Apollo.io"
   },
   {
+    "id": "ashby:socure",
+    "type": "ashby",
+    "slug": "socure",
+    "company": "Socure"
+  },
+  {
+    "id": "ashby:thinkingmachines",
+    "type": "ashby",
+    "slug": "thinkingmachines",
+    "company": "Thinking Machines Lab"
+  },
+  {
+    "id": "ashby:commure",
+    "type": "ashby",
+    "slug": "commure",
+    "company": "Commure"
+  },
+  {
+    "id": "ashby:rogo",
+    "type": "ashby",
+    "slug": "rogo",
+    "company": "Rogo"
+  },
+  {
+    "id": "ashby:radai",
+    "type": "ashby",
+    "slug": "radai",
+    "company": "Rad AI"
+  },
+  {
+    "id": "ashby:chalk",
+    "type": "ashby",
+    "slug": "chalk",
+    "company": "Chalk"
+  },
+  {
+    "id": "ashby:owner",
+    "type": "ashby",
+    "slug": "owner",
+    "company": "Owner.com"
+  },
+  {
+    "id": "ashby:mirage",
+    "type": "ashby",
+    "slug": "mirage",
+    "company": "Mirage"
+  },
+  {
+    "id": "ashby:1x",
+    "type": "ashby",
+    "slug": "1x",
+    "company": "1X"
+  },
+  {
+    "id": "ashby:rilla",
+    "type": "ashby",
+    "slug": "rilla",
+    "company": "Rilla"
+  },
+  {
+    "id": "ashby:nubank",
+    "type": "ashby",
+    "slug": "nubank",
+    "company": "Nubank"
+  },
+  {
+    "id": "ashby:quora",
+    "type": "ashby",
+    "slug": "quora",
+    "company": "Quora"
+  },
+  {
+    "id": "ashby:speak",
+    "type": "ashby",
+    "slug": "speak",
+    "company": "Speak"
+  },
+  {
+    "id": "ashby:distyl",
+    "type": "ashby",
+    "slug": "distyl",
+    "company": "Distyl AI"
+  },
+  {
+    "id": "ashby:braintrust",
+    "type": "ashby",
+    "slug": "braintrust",
+    "company": "Braintrust"
+  },
+  {
+    "id": "ashby:nousresearch",
+    "type": "ashby",
+    "slug": "nousresearch",
+    "company": "Nous Research"
+  },
+  {
+    "id": "ashby:patreon",
+    "type": "ashby",
+    "slug": "patreon",
+    "company": "Patreon"
+  },
+  {
+    "id": "ashby:build-ai",
+    "type": "ashby",
+    "slug": "build-ai",
+    "company": "Build AI"
+  },
+  {
+    "id": "ashby:substack",
+    "type": "ashby",
+    "slug": "substack",
+    "company": "Substack"
+  },
+  {
+    "id": "ashby:vastai",
+    "type": "ashby",
+    "slug": "vastai",
+    "company": "Vast.ai"
+  },
+  {
+    "id": "ashby:matx",
+    "type": "ashby",
+    "slug": "matx",
+    "company": "MatX"
+  },
+  {
+    "id": "ashby:higharc",
+    "type": "ashby",
+    "slug": "higharc",
+    "company": "Higharc"
+  },
+  {
+    "id": "ashby:nooks",
+    "type": "ashby",
+    "slug": "nooks",
+    "company": "Nooks"
+  },
+  {
+    "id": "ashby:poshmark",
+    "type": "ashby",
+    "slug": "poshmark",
+    "company": "Poshmark"
+  },
+  {
+    "id": "ashby:virtahealth",
+    "type": "ashby",
+    "slug": "virtahealth",
+    "company": "Virta Health"
+  },
+  {
+    "id": "ashby:worldlabs",
+    "type": "ashby",
+    "slug": "worldlabs",
+    "company": "World Labs"
+  },
+  {
+    "id": "ashby:letta",
+    "type": "ashby",
+    "slug": "letta",
+    "company": "Letta"
+  },
+  {
+    "id": "ashby:convex-dev",
+    "type": "ashby",
+    "slug": "convex-dev",
+    "company": "Convex"
+  },
+  {
+    "id": "ashby:railway",
+    "type": "ashby",
+    "slug": "railway",
+    "company": "Railway"
+  },
+  {
+    "id": "ashby:sardine",
+    "type": "ashby",
+    "slug": "sardine",
+    "company": "Sardine"
+  },
+  {
+    "id": "ashby:kayak",
+    "type": "ashby",
+    "slug": "kayak",
+    "company": "Kayak"
+  },
+  {
+    "id": "ashby:payward",
+    "type": "ashby",
+    "slug": "payward",
+    "company": "Kraken"
+  },
+  {
+    "id": "ashby:lightning",
+    "type": "ashby",
+    "slug": "lightning",
+    "company": "Lightning Labs"
+  },
+  {
+    "id": "ashby:materialize",
+    "type": "ashby",
+    "slug": "materialize",
+    "company": "Materialize"
+  },
+  {
+    "id": "ashby:paxos",
+    "type": "ashby",
+    "slug": "paxos",
+    "company": "Paxos"
+  },
+  {
+    "id": "ashby:lumaai",
+    "type": "ashby",
+    "slug": "lumaai",
+    "company": "Luma AI"
+  },
+  {
+    "id": "ashby:ashby",
+    "type": "ashby",
+    "slug": "ashby",
+    "company": "Ashby"
+  },
+  {
+    "id": "ashby:reflectionai",
+    "type": "ashby",
+    "slug": "reflectionai",
+    "company": "Reflection AI"
+  },
+  {
     "id": "lever:sysdig",
     "type": "lever",
     "slug": "sysdig",
@@ -1935,5 +2355,23 @@ export default [
     "type": "lever",
     "slug": "waabi",
     "company": "Waabi"
+  },
+  {
+    "id": "lever:lyrahealth",
+    "type": "lever",
+    "slug": "lyrahealth",
+    "company": "Lyra Health"
+  },
+  {
+    "id": "lever:15five",
+    "type": "lever",
+    "slug": "15five",
+    "company": "15Five"
+  },
+  {
+    "id": "lever:logrocket",
+    "type": "lever",
+    "slug": "logrocket",
+    "company": "LogRocket"
   }
 ];
