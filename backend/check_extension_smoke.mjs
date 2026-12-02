@@ -101,6 +101,40 @@ const NEEDS_YOU_FORM = `<!doctype html><title>Engineer - Sandbox Co</title><h1>A
 <label><input type="radio" name="reloc" value="yes" required> Yes</label><label><input type="radio" name="reloc" value="no" required> No</label></fieldset>
 <button type="submit">Submit application</button></form>`;
 
+// A required field that shows a value the form's own state never took (it was typed before the
+// page was ready, or the page redrew), as seen on Greenhouse forms that rejected First Name and
+// Email although both showed values. Only an input event updates the state here.
+const STALE_VALUE_FORM = `<!doctype html><title>Engineer - Stale Co</title><h1>Apply: Engineer</h1>
+<form id="f" onsubmit="event.preventDefault()"><label for="first_name">First Name<span>*</span></label>
+<input id="first_name" type="text" aria-required="true" required aria-errormessage="first_name-error" aria-describedby="first_name-error">
+<p id="first_name-error" class="error">First Name is required</p><button type="submit">Submit application</button></form>
+<script>
+  window.formState = { first_name: "" };
+  const field = document.getElementById("first_name");
+  field.addEventListener("input", () => { window.formState.first_name = field.value; });
+  field.value = "Example";
+  field.setAttribute("aria-invalid", "true");
+</script>`;
+
+// Repairs a field the page says is empty although it shows a value, without touching what it shows.
+async function staleValueHeal(ctl) {
+  const page = await openTab(`http://127.0.0.1:${PAGE_PORT}/stale-value`);
+  await sleep(2500);
+  const out = await ctl.eval(`(async () => {
+    const tab = (await chrome.tabs.query({})).find((t) => (t.url || "").includes("/stale-value"));
+    const read = async () => (await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", func: () => ({ shown: document.getElementById("first_name").value, state: window.formState.first_name }) }))[0].result;
+    const before = await read();
+    const [healed] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: async () => {
+      const r = await window.__JOBIFY_ADAPTERS__.healFormValidationErrors({});
+      return { healedCount: r.healedCount };
+    } });
+    const after = await read();
+    return { before, healed: healed.result, after };
+  })()`);
+  await closeTab(page);
+  return out;
+}
+
 // Holds the local form as Needs You, answers it from the Hub panel and reports what happened.
 async function answerFromHub(extId, ctl, { dryRun, shots = null }) {
   const form = await openTab(`http://127.0.0.1:${PAGE_PORT}/needs-you?dry=${dryRun ? 1 : 0}`);
@@ -283,6 +317,7 @@ async function main() {
   const plain = http.createServer((req, res) => {
     res.setHeader("Content-Type", "text/html");
     if (req.url.startsWith("/needs-you")) return res.end(NEEDS_YOU_FORM);
+    if (req.url.startsWith("/stale-value")) return res.end(STALE_VALUE_FORM);
     res.end("<!doctype html><title>Plain page</title><h1>Not a job site</h1><p>Plain page.</p>");
   }).listen(PAGE_PORT, "127.0.0.1");
   const server = spawn("python3", [path.join(ROOT, "backend/server.py")], { stdio: "ignore", env: { ...process.env, JOBIFY_PORT: String(SERVER_PORT) } });
@@ -507,6 +542,11 @@ async function main() {
       const a = report.answerAll;
       const bad = a.results.filter((r) => r.heading !== "3 questions across 2 jobs" || r.questions !== 3 || r.relocTimes !== 1 || !r.sharedFor || r.drafts !== 1 || !r.consentNote || r.issues.length || r.overflow > 1);
       if (bad.length || a.after.saved !== 1 || a.after.statuses.some((s) => s !== "Needs You") || !a.closed || a.problems?.length) report.problems.push(`Answer all: ${JSON.stringify({ bad: bad.slice(0, 2), after: a.after, closed: a.closed, problems: (a.problems || []).slice(0, 2) })}`);
+    }
+    report.staleValue = await staleValueHeal(ctl);
+    {
+      const v = report.staleValue;
+      if (v.before?.state !== "" || v.after?.shown !== "Example" || v.after?.state !== "Example" || !(v.healed?.healedCount >= 1)) report.problems.push(`Stale value repair: ${JSON.stringify(v)}`);
     }
     report.today = await todayNumbers(extId, ctl, shots);
     {

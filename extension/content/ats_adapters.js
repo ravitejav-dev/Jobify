@@ -1701,7 +1701,7 @@
     { keys: ["nonCompeteRestriction"], re: /non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|post-?employment\s*(restriction|obligation|agreement)|bound\s+by\s+any\s+(agreements?|contracts?|obligations?)|restrict\s+your\s+ability\s+to\s+work|prevent(\s+or\s+restrict)?\s+you\s+from\s+working|contractual\s+(obligation|restriction)/i },
     { keys: ["securityClearance", "governmentOrClearance"], re: /security\s*clearanc|active\s*clearanc|hold.*clearance/i },
     { keys: ["governmentOrClearance"], re: /government\s*(employee|official|agency|employment|service|entity)|public\s*official|worked\s*for\s*(the\s*)?(u\.?s\.?\s*|federal\s*|state\s*|foreign\s*)?government|revolving\s*door|current\s*or\s*former.*?(auditor|deloitte|pwc|pricewaterhouse|ernst\s*(&|and)\s*young|\bey\b|kpmg)|employed\s+by.*?(deloitte|pwc|ernst|kpmg)/i },
-    { keys: ["over18"], re: /18\s*years|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i },
+    { keys: ["over18"], re: /18\s*\+?\s*(?:years|yrs)|\b18\s*\+|eighteen|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i },
     { keys: ["previouslyEmployedAtCompany"], re: /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i }
   ];
 
@@ -1889,10 +1889,54 @@
     return Math.min(ta.size, tb.size) <= 3 ? shared === union : shared / union >= 0.8;
   }
 
-  // True when this saved answer is for the question with this label.
-  function savedAnswerMatches(sa, label) {
+  // Legal agreements, consents and acknowledgements (arbitration, privacy notices, AI policies,
+  // interview recording) bind the user to one employer's terms. An answer given for one company is
+  // only reused at that same company, never at another, even when the wording is identical.
+  const LEGAL_QUESTION_RE = /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(?:ood|and)|certify\s+that.*?(?:true|accurate|complete)|acknowledg|\bconsent\b|agree\s+to\s+(?:the|our|these|this|its)\b|privacy\s+(?:notice|policy|statement)|\bai\s+policy\b|\brecord(?:ed|ing|ings)?\b[^?.]{0,80}\binterview|\binterview\w*\b[^?.]{0,80}\brecord|note-?\s?tak|\bmetaview\b|\bbrighthire\b|\btranscri(?:be|bed|bes|ption)\b/i;
+
+  function isLegalQuestion(text) {
+    return LEGAL_QUESTION_RE.test(String(text || ""));
+  }
+
+  // The company a form belongs to: the board on shared ATS hosts, otherwise the site.
+  function answerScope(href = "") {
+    let url;
+    try {
+      url = new URL(href);
+    } catch (_) {
+      return "";
+    }
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+    const first = (url.pathname.split("/").filter(Boolean)[0] || "").toLowerCase();
+    if (/(^|\.)greenhouse\.io$/.test(host)) {
+      const board = (url.searchParams.get("for") || (first === "embed" ? "" : first)).toLowerCase();
+      return board ? `greenhouse.io/${board}` : "";
+    }
+    if (/^(jobs\.ashbyhq\.com|jobs\.lever\.co|jobs\.eu\.lever\.co|jobs\.smartrecruiters\.com)$/.test(host)) return first ? `${host}/${first}` : "";
+    return host;
+  }
+
+  // The companies this form belongs to: the page itself and, for a form embedded in an
+  // employer's careers page, that page.
+  function pageAnswerScopes() {
+    let referrer = "";
+    try {
+      referrer = window.top === window ? "" : document.referrer;
+    } catch (_) {
+      referrer = document.referrer;
+    }
+    return [...new Set([answerScope(location.href), answerScope(referrer)].filter(Boolean))];
+  }
+
+  // True when this saved answer is for the question with this label. scopes are the companies
+  // (answerScope) the form belongs to; legal answers match only when one of them is the answer's.
+  function savedAnswerMatches(sa, label, { scopes = pageAnswerScopes() } = {}) {
     if (!sa || !sa.answer) return false;
     const text = String(label || "");
+    if (isLegalQuestion(text) || isLegalQuestion(sa.questionLabel || sa.questionPattern || "")) {
+      const own = new Set((Array.isArray(sa.scopes) ? sa.scopes : []).filter(Boolean));
+      if (!(Array.isArray(scopes) ? scopes : []).some((scope) => scope && own.has(scope))) return false;
+    }
     if (sa.questionPattern) {
       try {
         if (new RegExp(sa.questionPattern, "i").test(text.toLowerCase())) return true;
@@ -1951,7 +1995,7 @@
     }
 
     if (
-      /\b(background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen|essential\s*functions|perform\s+the\s+(?:duties|responsibilities|essential)|able\s+to\s+perform.*?(?:with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation|arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(?:ood|and)|certify\s+that.*?(?:true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(?:notice|policy|statement)|consent\s+to\s+(?:electronic|receive|processing|data)|\bai\s+policy\b)\b/i.test(
+      /\b(background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen|essential\s*functions|perform\s+the\s+(?:duties|responsibilities|essential)|able\s+to\s+perform.*?(?:with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation|arbitrat\w*|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(?:ood|and)|certify\s+that.*?(?:true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(?:notice|policy|statement)|consent\s+to\s+(?:electronic|receive|processing|data)|\bai\s+policy\b|\brecord(?:ed|ing|ings)?\b[^?.]{0,80}\binterview|\binterview\w*\b[^?.]{0,80}\brecord|note-?\s?tak|\bmetaview\b|\bbrighthire\b|\btranscri(?:be|bed|bes|ption)\b)\b/i.test(
         q
       )
     ) {
@@ -2113,7 +2157,7 @@
 
     // 1. Legal / Arbitration / Consent / AI Policy / Background Check (require user-confirmed saved answer)
     if (
-      /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(ood|and)|certify\s+that.*?(true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(notice|policy|statement)|consent\s+to\s+(electronic|receive|processing|data)|\bai\s+policy\b/i.test(
+      /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(ood|and)|certify\s+that.*?(true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(notice|policy|statement)|consent\s+to\s+(electronic|receive|processing|data)|\bai\s+policy\b|\brecord(?:ed|ing|ings)?\b[^?.]{0,80}\binterview|\binterview\w*\b[^?.]{0,80}\brecord|note-?\s?tak|\bmetaview\b|\bbrighthire\b|\btranscri(?:be|bed|bes|ption)\b/i.test(
         pLow
       )
     ) {
@@ -2191,7 +2235,7 @@
     ) {
       return ["No"];
     }
-    if (/18\s*years|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i.test(pLow)) {
+    if (/18\s*\+?\s*(?:years|yrs)|\b18\s*\+|eighteen|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i.test(pLow)) {
       {
         const sc = screeningQuestionAnswer(pLow, eeo, "over18");
         if (sc.answer) return sc.answer;
@@ -7655,6 +7699,15 @@
           if (cleanDigits !== curVal && setNativeValue(el, cleanDigits)) healedCount++;
         } else if ((el.type === "url" || /url|http/i.test(errLow)) && !/^https?:\/\//i.test(curVal)) {
           if (setNativeValue(el, `https://${curVal}`)) healedCount++;
+        } else if (
+          /required|can.?t\s+be\s+blank|cannot\s+be\s+(?:blank|empty)|is\s+empty|please\s+(?:enter|fill|provide)|missing/i.test(errLow) &&
+          el.dataset?.jobifyReentered !== "1"
+        ) {
+          // The page says this field is empty although it shows a value: the form's own state never
+          // took the typed value (it was typed before the page finished loading, or the page redrew).
+          // Entering the same value again, once, as a real edit lets the form register it.
+          if (el.dataset) el.dataset.jobifyReentered = "1";
+          if (setNativeValue(el, curVal)) healedCount++;
         }
       } else if (!curVal && flagged && el.tagName !== "SELECT" && el.type !== "radio") {
         let matchedSavedVal = "";
@@ -8807,6 +8860,8 @@
     attachBase64PdfToInput,
     detectResumeAttachmentState,
     savedAnswerMatches,
+    isLegalQuestion,
+    answerScope,
     consentScope,
     consentKey,
     selectResumeFileInputs,

@@ -610,7 +610,9 @@ export async function upsertSavedAnswer(entry) {
   const idx = list.findIndex(
     (x) =>
       (entry.id && x.id === entry.id) ||
-      x.questionLabel.toLowerCase().trim() === (entry.questionLabel || "").toLowerCase().trim()
+      // A legal answer for one company never replaces another company's (answerScope scopes).
+      (x.questionLabel.toLowerCase().trim() === (entry.questionLabel || "").toLowerCase().trim() &&
+        (x.scopes || []).join(",") === (entry.scopes || []).join(","))
   );
   const item = {
     id: entry.id || `sa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -626,6 +628,7 @@ export async function upsertSavedAnswer(entry) {
     questionLabel: entry.questionLabel || "Custom Question",
     answer: entry.answer || "",
     tags: entry.tags || ["custom"],
+    ...(Array.isArray(entry.scopes) && entry.scopes.length ? { scopes: entry.scopes.slice(0, 6).map(String) } : {}),
     updatedAt: new Date().toISOString()
   };
   // Only answers the user typed or confirmed are reused on forms, so keep that mark across edits.

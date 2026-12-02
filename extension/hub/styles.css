@@ -1074,3 +1074,7 @@ dialog.modal[open] { animation: jf-pop 200ms cubic-bezier(.2, .7, .2, 1); }
   .today-kpis .kpi { padding: 12px 12px 12px 14px; min-height: 0; }
   .today-kpis .kpi strong { font-size: 1.35rem; }
 }
+/* Header dot while the Hub is still reaching the extension. */
+.connection.connecting i { background: var(--jf-info); animation: jf-connect-pulse 1.2s ease-in-out infinite; }
+@keyframes jf-connect-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .connection.connecting i { animation: none; } }

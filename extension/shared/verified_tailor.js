@@ -1718,7 +1718,7 @@ CANDIDATE_EVIDENCE: ${JSON.stringify(confirmedEvidence.slice(0, 18).map((e) => (
 }
 
 function isConsentOrProtectedScreeningQuestion(label = "") {
-  return /\b(background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen|essential\s*functions|perform\s+the\s+(?:duties|responsibilities|essential)|able\s+to\s+perform.*?(?:with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation|arbitrat|read\s+and\s+underst(?:ood|and)|privacy\s*(?:notice|policy|statement)|consent\s+to\s+(?:electronic|receive|processing|data)|terms\s+of\s+the\s+agreement|\bai\s+policy\b|acknowledge\s+and\s+agree)\b/i.test(
+  return /\b(background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen|essential\s*functions|perform\s+the\s+(?:duties|responsibilities|essential)|able\s+to\s+perform.*?(?:with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation|arbitrat\w*|read\s+and\s+underst(?:ood|and)|privacy\s*(?:notice|policy|statement)|consent\s+to\s+(?:electronic|receive|processing|data)|terms\s+of\s+the\s+agreement|\bai\s+policy\b|acknowledge\s+and\s+agree|\brecord(?:ed|ing|ings)?\b[^?.]{0,80}\binterview|\binterview\w*\b[^?.]{0,80}\brecord|note-?\s?tak|\bmetaview\b|\bbrighthire\b|\btranscri(?:be|bed|bes|ption)\b)\b/i.test(
     label
   );
 }

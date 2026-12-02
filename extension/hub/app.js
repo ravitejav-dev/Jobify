@@ -2,6 +2,7 @@ import { icon } from "/shared/ui/icons.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "/shared/jobs/applied_match.js";
 import { isAggregatorJob, needsOwnSignIn } from "/shared/jobs/registry.js";
 import { applicationStats, needsYouNotice, newlyWaiting } from "/shared/app_stats.js";
+import { isLegalQuestion } from "/shared/answer_match.js";
 import { buildNetworkCopilotPathways } from "/shared/job_feeds.js";
 import AGENCIES, { AGENCY_CHECKED_AT } from "/shared/jobs/agency_status.js";
 import {
@@ -1573,7 +1574,7 @@ function renderChrome() {
   $("#sidebar").innerHTML = "";
   $("#topbar").innerHTML = `<a class="brand" href="#/today"><span class="brand-mark">${icon("logo", 16)}</span><span>Jobify</span></a>
     <nav class="topnav" aria-label="Main">${NAV.map(([id, label]) => `<a href="#/${id}" ${state.route === id || (id === "tracker" && state.route === "inbox") ? 'aria-current="page"' : ""}>${label}${id === "tracker" && needs ? `<b class="count">${needs}</b>` : ""}</a>`).join("")}</nav>
-    <span class="top-right">${state.run?.running ? `<span class="badge ok"><i class="spin-dot"></i>In flight</span>` : ""}${dry}<button class="icon-btn" data-action="palette" aria-label="Search, shortcut Command K">${icon("search", 16)}</button>${UTIL.map(([id, label, name]) => `<a class="icon-btn" href="#/${id}" aria-label="${label}" ${state.route === id ? 'aria-current="page"' : ""}>${icon(name, 16)}</a>`).join("")}<span class="connection ${state.connected ? "on" : ""}" title="${state.connected ? "Extension connected" : "Extension offline"}"><i></i><span class="sr-only">${state.connected ? "Extension connected" : "Extension offline"}</span></span><button class="icon-btn" data-action="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon", 16)}</button></span>`;
+    <span class="top-right">${state.run?.running ? `<span class="badge ok"><i class="spin-dot"></i>In flight</span>` : ""}${dry}<button class="icon-btn" data-action="palette" aria-label="Search, shortcut Command K">${icon("search", 16)}</button>${UTIL.map(([id, label, name]) => `<a class="icon-btn" href="#/${id}" aria-label="${label}" ${state.route === id ? 'aria-current="page"' : ""}>${icon(name, 16)}</a>`).join("")}${(() => { const label = state.connected ? "Extension connected" : state.connecting ? "Connecting to the extension" : "Extension offline"; return `<span class="connection ${state.connected ? "on" : state.connecting ? "connecting" : ""}" title="${label}"><i></i><span class="sr-only">${label}</span></span>`; })()}<button class="icon-btn" data-action="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon", 16)}</button></span>`;
 }
 
 let autoMoreObserver = null;
@@ -1668,6 +1669,22 @@ async function fetchScoresFromExtension() {
 
 // queueIfBusy: a change that needs a fresh read (a newly saved source key) runs another refresh
 // once the current one ends, instead of being dropped.
+// The extension reads the job boards itself, inside each board's rate limit and with a rest for
+// boards that showed a bot check. When it is connected, the web Hub asks it for the feed instead
+// of reading all the boards a second time from the same connection. Without it, the Hub reads them.
+async function feedFromExtension() {
+  if (IN_EXTENSION) return null;
+  for (let waited = 0; state.connecting && waited < 4000; waited += 200) await new Promise((r) => setTimeout(r, 200));
+  if (!state.connected || !canUse("JOBIFY_WEB_GET_FEED")) return null;
+  const caption = $(".progress-caption");
+  if (caption) caption.textContent = "Refreshing in the Jobify extension…";
+  const resp = await extensionRequest("JOBIFY_WEB_GET_FEED", { force: true }, 180000).catch((err) => {
+    console.warn("[Jobify] Extension feed refresh failed, reading boards directly", err);
+    return null;
+  });
+  return resp?.ok && Array.isArray(resp.feed?.jobs) && resp.feed.jobs.length ? resp.feed : null;
+}
+
 async function refreshFeed({ queueIfBusy = false, silent = false } = {}) {
   if (state.loading) {
     if (queueIfBusy) state.refreshAgain = true;
@@ -1680,7 +1697,7 @@ async function refreshFeed({ queueIfBusy = false, silent = false } = {}) {
   const prevIds = new Set(state.feed?.partial ? [] : (state.feed?.jobs || []).map((j) => j.id));
   render({ preserveFocus: true });
   try {
-    const freshFeed = await loadLiveFeed(state.feed, (progress) => {
+    const freshFeed = (await feedFromExtension()) || await loadLiveFeed(state.feed, (progress) => {
       state.progress = progress;
       const bar = $(".progress span");
       if (bar) bar.style.width = `${Math.round((progress.completed / Math.max(1, progress.total)) * 100)}%`;
@@ -2306,7 +2323,9 @@ function answerAllGroups() {
     for (const field of answerableFields(app.errorFields)) {
       if (!field?.key || !norm(field.label)) continue;
       const options = Array.isArray(field.options) ? field.options : [];
-      const key = `${norm(field.label)}|${options.map(norm).join("/")}|${isWrittenQuestion(field) && !options.length ? norm(app.company) : ""}`;
+      // Written answers and legal agreements (each company has its own terms) are never shared across companies.
+      const perCompany = (isWrittenQuestion(field) && !options.length) || isLegalQuestion(field.label);
+      const key = `${norm(field.label)}|${options.map(norm).join("/")}|${perCompany ? norm(app.company) : ""}`;
       if (!groups.has(key)) groups.set(key, { field, appIds: [], perApp: new Map() });
       const group = groups.get(key);
       if (!group.perApp.has(app.id)) {
