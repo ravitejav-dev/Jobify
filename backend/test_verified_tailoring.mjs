@@ -3644,3 +3644,116 @@ test("49. Self-identification lists: answers come only from the profile, negatio
   // Ordinary option lists are left to the usual logic.
   assert.equal(adapters.resolveIdentityChoice("Preferred office", ["San Francisco", "New York"], noToAll), null);
 });
+
+test("50. Reliability: work-authorization wordings, uploads shown by name, stalled runs, one row per job, no non-job pages", async () => {
+  const dom = createDomEnvironment("https://job-boards.greenhouse.io/stripe/jobs/7618977");
+  const adapters = dom.loadAdapters();
+
+  // Every common way of asking "can you work in the US" is answered from the profile, by both classifiers.
+  const wa = { status: "confirmed", workAuthConfirmed: true, authorizedUS: "Yes", requireSponsorship: "No" };
+  for (const q of [
+    "Are you legally allowed to work in the United States?",
+    "Are you allowed to work in the US?",
+    "Can you legally work in the United States?",
+    "Are you lawfully able to work in the US?",
+    "Do you have authorization to work in the United States?",
+    "Are you legally authorized to work in the United States?"
+  ]) {
+    const shared = classifyWorkAuthorizationQuestion(q, wa, { hasOptions: true });
+    assert.equal(shared.answer, "Yes", q);
+    assert.equal(JSON.stringify(adapters.classifyWorkAuthorizationQuestion(q, wa, { hasOptions: true })), JSON.stringify(shared), q);
+    // Still never answered without a confirmed work status.
+    assert.equal(classifyWorkAuthorizationQuestion(q, {}).action, "hold", q);
+  }
+
+  // Greenhouse's new form removes the file input after upload and shows the file name instead.
+  const fileName = "Jordan_Taylor_Stripe_Resume.pdf";
+  const shown = (text) => {
+    const d = createDomEnvironment("https://job-boards.greenhouse.io/stripe/jobs/7618977");
+    const group = d.el("div", { className: "file-upload", attrs: { role: "group" } });
+    group.appendChild(d.el("div", { className: "upload-label", text: "Resume/CV" }));
+    const chip = d.el("div", { className: "file-upload__filename" });
+    chip.appendChild(d.el("span", { text }));
+    group.appendChild(chip);
+    d.doc.body.appendChild(group);
+    return d.loadAdapters().detectResumeAttachmentState(d.doc, fileName);
+  };
+  assert.equal(shown(fileName).resumeUploaded, true);
+  // Another file's name is not proof that ours was attached.
+  assert.equal(shown("Old_Resume.pdf").resumeUploaded, false);
+
+  // The upload is confirmed when the page clears the input and then shows the name.
+  const up = createDomEnvironment("https://job-boards.greenhouse.io/stripe/jobs/7618977");
+  const field = up.el("div", { className: "file-upload", attrs: { role: "group" } });
+  const input = up.el("input", { id: "resume", name: "resume", type: "file" });
+  let stored = [];
+  Object.defineProperty(input, "files", { configurable: true, get: () => stored, set: (v) => { stored = v; } });
+  input.addEventListener("change", () => {
+    stored = [];
+    setTimeout(() => field.appendChild(up.el("div", { className: "file-upload__filename", text: fileName })), 700);
+  });
+  field.appendChild(input);
+  up.doc.body.appendChild(field);
+  const upAdapters = up.loadAdapters();
+  const pdf = Buffer.from("%PDF-1.4 test").toString("base64");
+  assert.equal(await upAdapters.attachBase64PdfToInput(input, pdf, fileName), true);
+
+  // Rows stuck "applying" with no live run move to Needs You; nothing is run again.
+  const { findStalledRuns } = await import("../extension/shared/run_recovery.js");
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const old = "2026-12-01T10:00:00Z";
+  const rows = [
+    { id: "a", status: "Filled", stepLabel: "Filled 0 of 26 fields", url: "https://job-boards.greenhouse.io/intercom/jobs/8405770", updatedAt: old },
+    { id: "b", status: "Filled", stepLabel: "Submitting application ('Submit')...", url: "https://job-boards.greenhouse.io/x/jobs/1001", updatedAt: old },
+    { id: "c", status: "In Flight", stepLabel: "Queued", url: "https://job-boards.greenhouse.io/x/jobs/1002", updatedAt: old },
+    { id: "d", status: "In Flight", stepLabel: "Reading", url: "https://job-boards.greenhouse.io/x/jobs/1003", updatedAt: "2026-12-02T11:50:00Z" },
+    { id: "e", status: "Filled", stepLabel: "Filled 12 fields", url: "https://job-boards.greenhouse.io/x/jobs/1004", updatedAt: old },
+    { id: "f", status: "In Flight", stepLabel: "Filling", url: "https://job-boards.greenhouse.io/x/jobs/1005", updatedAt: old }
+  ];
+  const stalled = findStalledRuns({
+    applications: rows,
+    activeRun: { url: "https://job-boards.greenhouse.io/x/jobs/1005" },
+    queue: [{ id: "c" }],
+    now
+  });
+  assert.deepEqual(stalled.map(({ app, reason }) => `${app.id}:${reason}`), ["a:run_timed_out", "b:submission_unconfirmed"]);
+
+  // One row per job, however the Greenhouse job was reached; sign-in links never keep an email.
+  const kinds = await import("../extension/shared/page_kind.js");
+  const keys = [
+    "https://careers.withwaymo.com/jobs/machine-learning-engineer?gh_jid=7012345",
+    "https://careers.withwaymo.com/jobs?gh_jid=7012345",
+    "https://job-boards.greenhouse.io/embed/job_app?for=waymo&token=7012345",
+    "https://job-boards.greenhouse.io/waymo/jobs/7012345"
+  ].map(kinds.trackerJobKey);
+  assert.equal(new Set(keys).size, 1);
+  assert.notEqual(kinds.trackerJobKey("https://job-boards.greenhouse.io/waymo/jobs/7012346"), keys[0]);
+  assert.equal(kinds.scrubStoredUrl("https://passport.amazon.jobs/idprism/migrate?email=someone%40example.com&step=2"), "https://passport.amazon.jobs/idprism/migrate?step=2");
+  assert.equal(kinds.scrubStoredUrl("https://job-boards.greenhouse.io/embed/job_app?for=waymo&token=7012345"), "https://job-boards.greenhouse.io/embed/job_app?for=waymo&token=7012345");
+  assert.equal(kinds.isSignInPageUrl("https://passport.amazon.jobs/idprism/migrate"), true);
+  assert.equal(kinds.isSignInPageUrl("https://www.amazon.jobs/en/jobs/10611925/software-dev-engineer-ii"), false);
+
+  const { applications, removed } = kinds.mergeDuplicateApplications([
+    { id: "w1", status: "Needs You", url: "https://careers.withwaymo.com/jobs/ml?gh_jid=7012345", updatedAt: "2026-12-02T10:00:00Z", createdAt: "2026-12-02T09:00:00Z", timeline: [{ date: "2026-12-02T09:00:00Z", event: "Added" }] },
+    { id: "x", status: "Applied", url: "https://job-boards.greenhouse.io/verkada/jobs/5298961007", updatedAt: "2026-12-01T10:00:00Z" },
+    { id: "w2", status: "Needs You", url: "https://careers.withwaymo.com/jobs?gh_jid=7012345", updatedAt: "2026-12-02T11:00:00Z", createdAt: "2026-12-02T10:30:00Z", timeline: [{ date: "2026-12-02T11:00:00Z", event: "Consent" }] }
+  ]);
+  assert.equal(removed, 1);
+  assert.deepEqual(applications.map((app) => app.id), ["w2", "x"]);
+  assert.equal(applications[0].createdAt, "2026-12-02T09:00:00Z");
+  assert.equal(applications[0].timeline.length, 2);
+  // An application that reached the employer is never replaced by a later draft row.
+  const keepApplied = kinds.mergeDuplicateApplications([
+    { id: "s", status: "Applied", url: "https://job-boards.greenhouse.io/a/jobs/9000001", updatedAt: "2026-12-01T00:00:00Z" },
+    { id: "t", status: "In Flight", url: "https://job-boards.greenhouse.io/embed/job_app?for=a&token=9000001", updatedAt: "2026-12-02T00:00:00Z" }
+  ]);
+  assert.deepEqual(keepApplied.applications.map((app) => app.id), ["s"]);
+
+  // Chat assistants, mail and the Hub are never a job; real career sites and unloaded tabs are not judged.
+  for (const u of ["https://gemini.google.com/app/c3c85525", "https://chatgpt.com/c/1", "https://mail.google.com/mail/u/0", "http://127.0.0.1:18765/"]) {
+    assert.equal(kinds.isNonJobPageUrl(u), true, u);
+  }
+  for (const u of ["https://www.google.com/about/careers/applications/jobs/results/123", "https://careers.withwaymo.com/jobs?gh_jid=7012345", "http://127.0.0.1:18765/sandbox/greenhouse", "about:blank", ""]) {
+    assert.equal(kinds.isNonJobPageUrl(u), false, u);
+  }
+});

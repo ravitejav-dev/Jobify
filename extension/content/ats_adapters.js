@@ -1712,7 +1712,7 @@
     if (!label) return { matched: false };
 
     const isQuestion =
-      /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\s+(?:visa|authori[sz]ation))\w*|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+      /\b(work\s*authori[sz]\w*|(?:legally|lawfully)\s*(?:authori[sz]\w*|permitted|eligible|allowed|able)|(?:authorized|eligible|able|permitted)\s+to\s+work|allowed\s+to\s+work\s+in\b|authori[sz]ation\s+to\s+work|(?:can|could|may)\s+you\s+(?:legally|lawfully)\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\s+(?:visa|authori[sz]ation))\w*|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
         label
       );
     if (!isQuestion) return { matched: false };
@@ -1808,7 +1808,7 @@
     }
 
     if (
-      /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|right\s+to\s+work)\b/i.test(
+      /\b(work\s*authori[sz]\w*|(?:legally|lawfully)\s*(?:authori[sz]\w*|permitted|eligible|allowed|able)|(?:authorized|eligible|able|permitted)\s+to\s+work|allowed\s+to\s+work\s+in\b|authori[sz]ation\s+to\s+work|(?:can|could|may)\s+you\s+(?:legally|lawfully)\s+work|right\s+to\s+work)\b/i.test(
         label
       )
     ) {
@@ -2834,17 +2834,38 @@
       fileInput.dispatchEvent(new Event("blur", { bubbles: true }));
 
       const attachedFile = fileInput.files?.[0];
-      const verified = Boolean(
+      let verified = Boolean(
         attachedFile &&
           attachedFile.name === fileName &&
           Number(attachedFile.size) === bytes.byteLength &&
           bytes.byteLength > 0
       );
-      if (verified) highlightFilledElement(fileInput.parentElement || fileInput);
+      // Newer Greenhouse and Ashby forms upload the file at once, then remove or clear the input
+      // and show the file name instead. Wait for that name rather than calling the upload failed.
+      for (let waited = 0; !verified && waited < 6000; waited += 500) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        verified = Boolean(findShownUploadedFileName(collectAccessibleSameOriginDocs(document), fileName));
+      }
+      if (verified) highlightFilledElement(fileInput.isConnected ? fileInput.parentElement || fileInput : findShownUploadedFileName(collectAccessibleSameOriginDocs(document), fileName));
       return verified;
     } catch (_) {
       return false;
     }
+  }
+
+  // The element showing exactly this file name, as upload widgets do once a file is attached.
+  // Matching the full generated name (e.g. Name_Company_Resume.pdf) keeps unrelated text out.
+  function findShownUploadedFileName(docs, fileName) {
+    const name = String(fileName || "").trim();
+    if (name.length < 5) return null;
+    for (const d of docs) {
+      for (const el of d.querySelectorAll?.("div, span, p, a, li, strong, b, em, small") || []) {
+        if (el.childElementCount > 3 || el.closest("script, style, template, [hidden], [aria-hidden='true']")) continue;
+        const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (text === name || (text.includes(name) && text.length <= name.length + 30)) return el;
+      }
+    }
+    return null;
   }
 
   function detectResumeAttachmentState(doc = document, expectedFileName = "") {
@@ -2873,12 +2894,16 @@
       for (const badge of uploadedBadges) {
         const badgeText = (badge.innerText || badge.textContent || "").trim();
         if (badgeText.length <= 2 || looksLikeNonResumeUpload(badgeText)) continue;
+        if (expectedFileName && !badgeText.includes(expectedFileName)) continue;
         const fieldText = (
           badge.closest?.("[data-automation-id*='formField' i], .field, .form-group, fieldset")?.innerText || ""
         ).slice(0, 300);
         if (looksLikeNonResumeUpload(fieldText)) continue;
         return { hasResumeInput, resumeUploaded: true, fileName: badgeText, size: null };
       }
+    }
+    if (expectedFileName && findShownUploadedFileName(docs, expectedFileName)) {
+      return { hasResumeInput, resumeUploaded: true, fileName: expectedFileName, size: null };
     }
     return { hasResumeInput, resumeUploaded: false, fileName: "", size: 0 };
   }
@@ -6910,6 +6935,11 @@
 
     const postInventory = extractFormFieldsInventory(profile, meta);
     const resumeState = detectResumeAttachmentState(document, expectedResumeName);
+    // The site finished the upload after our first check: the page now shows the exact file we attached.
+    if (resumeAttachFailed && expectedResumeName && resumeState.resumeUploaded && resumeState.fileName.includes(expectedResumeName)) {
+      resumeAttachFailed = false;
+      attachedResume = true;
+    }
     const unconfirmedConsent = detectUnconfirmedConsentItems(document);
     const fieldResults = (postInventory.fields || []).map((field) => {
       const isFile = /_file$/.test(field.kind || "");
