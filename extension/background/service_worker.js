@@ -59,7 +59,7 @@ import {
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
 import { labelFromJobUrl } from "../shared/job_links.js";
 import { createRunLedger, jobKeyFromUrl, RUN_LEDGER_KEY } from "../shared/run_ledger.js";
-import { ORPHAN_RUN_MS, RECOVERY_HOLD_TEXT, STALLED_RUN_MS, findStalledRuns, planRestartRecovery } from "../shared/run_recovery.js";
+import { DEFAULT_PARALLEL_RUNS, ORPHAN_RUN_MS, RECOVERY_HOLD_TEXT, STALLED_RUN_MS, findStalledRuns, parallelRunsFrom, planRestartRecovery } from "../shared/run_recovery.js";
 import { isNonJobPageUrl } from "../shared/page_kind.js";
 import { needsYouCount } from "../shared/app_stats.js";
 import { answerScope, isLegalQuestion } from "../shared/answer_match.js";
@@ -121,10 +121,15 @@ function isHubWebAppSender(sender) {
 }
 
 let autopilotRunning = false;
-let autoApplyRunning = false;
-let activeAutoApplyTabId = null;
-let autoApplyAbortFlag = false;
-let autoApplyExecutionChain = Promise.resolve();
+// Runs in progress, by run id: { runId, tabId, abort, released }. Up to the "parallel
+// applications" setting run at once, each in its own tab of Jobify's background window.
+const activeRuns = new Map();
+const isAutoApplyRunning = () => activeRuns.size > 0;
+const runOnTab = (tabId) => (tabId ? [...activeRuns.values()].find((run) => run.tabId === tabId) || null : null);
+const abortAllRuns = () => activeRuns.forEach((run) => { run.abort = true; });
+// Tabs Jobify opened itself for a job. A run looking for the tab its Apply click opened must
+// never take one of these (another run's job tab).
+const jobifyOpenedTabIds = new Set();
 let pendingAutoApplyCount = 0;
 let autoApplyQueueGeneration = 0;
 // Tabs where RESUME_AUTO_APPLY_AFTER_HUMAN_FIX is clicking Submit right now. A new
@@ -187,6 +192,7 @@ async function openJobTab(url, { focus = false } = {}) {
   if (focus) tab = await chrome.tabs.create({ url, active: true });
   // Without a window API (or if Chrome refuses the window), fall back to a background tab.
   else tab = (await openWorkerWindowTab(url).catch((err) => noteIgnoredError("worker:openJobTab", err))) || (await chrome.tabs.create({ url, active: false }));
+  if (tab?.id) jobifyOpenedTabIds.add(tab.id);
   await rememberJobTab(tab?.id);
   return tab;
 }
@@ -258,7 +264,7 @@ function runQueuedJob(item) {
     await waitForTabComplete(tab.id, 18000);
     await ensureTabScripts(tab.id);
     return runFullAutoApplyWorkflow(tab.id, { ...item.options, _fromQueue: true, applicationId: item.id, jobMeta: item.jobMeta });
-  });
+  }, { key: item.url ? `job:${jobKeyFromUrl(item.url)}` : `app:${item.id}` });
 }
 
 async function recoverInterruptedAutoApply() {
@@ -289,26 +295,28 @@ async function recoverInterruptedAutoApply() {
       await runLedger.enqueue(item);
       runQueuedJob(item).catch((err) => noteIgnoredError("worker:autoResume", err));
     }
-    const run = recovery.interruptedRun;
-    const runKey = run?.url ? jobKeyFromUrl(run.url) : "";
-    const planned = [...plan.resume, ...plan.hold].some(({ app }) => app.url && jobKeyFromUrl(app.url) === runKey);
-    if (run && !planned) {
-      const unconfirmed = recovery.unresolvedSubmissions.some((item) => item.runId === run.runId);
-      const detail = unconfirmed
-        ? RECOVERY_HOLD_TEXT.submission_unconfirmed
-        : "The browser stopped Jobify before this run finished. Review the page, then start it again.";
-      if (run.url) await upsertApplication({
-        url: run.url,
-        company: run.company,
-        role: run.title,
-        status: "Needs You",
-        pipelineStage: "needs_you",
-        stepLabel: unconfirmed ? "Held: submission_unconfirmed" : "Held: interrupted_by_restart",
-        holdReason: unconfirmed ? "submission_unconfirmed" : "interrupted_by_restart",
-        detail
-      });
-      currentAutoApplyStatus = { ...currentAutoApplyStatus, running: false, stage: "needs_review", stepLabel: "Run interrupted", detail, updatedAt: Date.now() };
-      await chrome.storage.local.set({ [STORAGE_KEYS.AUTO_APPLY_SESSION]: currentAutoApplyStatus });
+    const interrupted = recovery.interruptedRuns?.length ? recovery.interruptedRuns : recovery.interruptedRun ? [recovery.interruptedRun] : [];
+    for (const run of interrupted) {
+      const runKey = run?.url ? jobKeyFromUrl(run.url) : "";
+      const planned = [...plan.resume, ...plan.hold].some(({ app }) => app.url && jobKeyFromUrl(app.url) === runKey);
+      if (run && !planned) {
+        const unconfirmed = recovery.unresolvedSubmissions.some((item) => item.runId === run.runId);
+        const detail = unconfirmed
+          ? RECOVERY_HOLD_TEXT.submission_unconfirmed
+          : "The browser stopped Jobify before this run finished. Review the page, then start it again.";
+        if (run.url) await upsertApplication({
+          url: run.url,
+          company: run.company,
+          role: run.title,
+          status: "Needs You",
+          pipelineStage: "needs_you",
+          stepLabel: unconfirmed ? "Held: submission_unconfirmed" : "Held: interrupted_by_restart",
+          holdReason: unconfirmed ? "submission_unconfirmed" : "interrupted_by_restart",
+          detail
+        });
+        currentAutoApplyStatus = { ...currentAutoApplyStatus, running: false, stage: "needs_review", stepLabel: "Run interrupted", detail, updatedAt: Date.now() };
+        await chrome.storage.local.set({ [STORAGE_KEYS.AUTO_APPLY_SESSION]: currentAutoApplyStatus });
+      }
     }
     return recovery;
   } catch (err) {
@@ -345,7 +353,7 @@ async function releaseStalledRuns() {
     await recoveryReady;
     const ledger = await runLedger.read();
     const applications = (await getAllState()).applications || [];
-    const workerIdle = !autoApplyRunning && !autopilotRunning && pendingAutoApplyCount === 0 && queuedTaskCount === 0 && humanFixResumeTabs.size === 0;
+    const workerIdle = !isAutoApplyRunning() && runPool.running === 0 && !autopilotRunning && pendingAutoApplyCount === 0 && queuedTaskCount === 0 && humanFixResumeTabs.size === 0;
     const maxIdleMs = workerIdle ? ORPHAN_RUN_MS : STALLED_RUN_MS;
     for (const { app, reason } of findStalledRuns({ applications, ...ledger, maxIdleMs })) {
       await upsertApplication({
@@ -382,26 +390,68 @@ function holdWorkerAwake(delta) {
   }
 }
 
-function enqueueAutoApplyTask(taskFn) {
+// The run pool: up to parallelRunLimit applications run at once, the rest wait in order. Two
+// tasks with the same key (the same job, or the same tab) never run at the same time.
+const runPool = { running: 0, keys: new Set(), waiting: [] };
+let parallelRunLimit = DEFAULT_PARALLEL_RUNS;
+const runPoolFull = () => runPool.running >= parallelRunLimit;
+
+function pumpRunPool() {
+  for (let i = 0; i < runPool.waiting.length && runPool.running < parallelRunLimit; ) {
+    const item = runPool.waiting[i];
+    if (item.key && runPool.keys.has(item.key)) {
+      i++;
+      continue;
+    }
+    runPool.waiting.splice(i, 1);
+    runPool.running++;
+    if (item.key) runPool.keys.add(item.key);
+    Promise.resolve()
+      .then(item.run)
+      .then(item.resolve, item.reject)
+      .finally(() => {
+        runPool.running = Math.max(0, runPool.running - 1);
+        if (item.key) runPool.keys.delete(item.key);
+        pumpRunPool();
+      })
+      .finally(() => holdWorkerAwake(-1));
+  }
+  pendingAutoApplyCount = runPool.waiting.length;
+}
+
+function enqueueAutoApplyTask(taskFn, { key = "" } = {}) {
   holdWorkerAwake(1);
   const scheduledGen = autoApplyQueueGeneration;
-  const wasBusy = Boolean(autoApplyRunning || pendingAutoApplyCount > 0);
-  if (wasBusy) pendingAutoApplyCount++;
-
-  const runNext = async () => {
-    if (wasBusy) {
-      pendingAutoApplyCount = Math.max(0, pendingAutoApplyCount - 1);
-    }
-    if (scheduledGen !== autoApplyQueueGeneration) {
-      return { ok: false, aborted: true, error: "Queued Auto-Apply cancelled." };
-    }
-    return await taskFn();
-  };
-
-  const nextPromise = autoApplyExecutionChain.then(runNext, runNext).finally(() => holdWorkerAwake(-1));
-  autoApplyExecutionChain = nextPromise.catch((err) => noteIgnoredError("worker:runNext", err));
-  return nextPromise;
+  return new Promise((resolve, reject) => {
+    runPool.waiting.push({
+      key,
+      resolve,
+      reject,
+      run: async () => (scheduledGen !== autoApplyQueueGeneration ? { ok: false, aborted: true, error: "Queued Auto-Apply cancelled." } : taskFn())
+    });
+    pumpRunPool();
+  });
 }
+
+// Stop: every waiting job is dropped at once instead of starting and cancelling one by one.
+function cancelWaitingRuns() {
+  autoApplyQueueGeneration++;
+  const dropped = runPool.waiting.splice(0);
+  for (const item of dropped) {
+    item.resolve({ ok: false, aborted: true, error: "Queued Auto-Apply cancelled." });
+    holdWorkerAwake(-1);
+  }
+  pendingAutoApplyCount = 0;
+}
+
+function applyParallelRunSetting(settings) {
+  parallelRunLimit = parallelRunsFrom(settings);
+  pumpRunPool();
+}
+getAllState().then((all) => applyParallelRunSetting(all.settings)).catch((err) => noteIgnoredError("worker:parallelRuns", err));
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && changes[STORAGE_KEYS.SETTINGS]) applyParallelRunSetting(changes[STORAGE_KEYS.SETTINGS].newValue);
+});
 
 const recentSpawnedTabs = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -454,7 +504,7 @@ function resolveSafeLaunchJobUrl(rawUrl = "") {
 
 chrome.tabs.onCreated.addListener((tab) => {
   const createdUrl = tab.pendingUrl || tab.url || "";
-  if (autoApplyRunning && tab.openerTabId === activeAutoApplyTabId && isLinkedInCompanyOrNonJobUrl(createdUrl)) {
+  if (runOnTab(tab.openerTabId) && isLinkedInCompanyOrNonJobUrl(createdUrl)) {
     chrome.tabs.remove(tab.id).catch((err) => noteIgnoredError("worker:merged", err));
     return;
   }
@@ -468,6 +518,7 @@ chrome.tabs.onCreated.addListener((tab) => {
 });
 
 chrome.tabs.onRemoved.addListener((closedTabId) => {
+  jobifyOpenedTabIds.delete(closedTabId);
   const idx = recentSpawnedTabs.findIndex((t) => t.id === closedTabId);
   if (idx >= 0) recentSpawnedTabs.splice(idx, 1);
   clearWorkerTabReferences(closedTabId).catch((err) => noteIgnoredError("worker:merged", err));
@@ -683,7 +734,7 @@ function launchJobInBackground(job, appId, resumeFocus = "") {
       chrome.tabs.remove(tab.id).catch((closeErr) => noteIgnoredError("worker:launchJobInBackground", closeErr));
       return { ok: false, error: err?.message };
     }
-  });
+  }, { key: `job:${jobKeyFromUrl(job.url)}` });
 }
 
 async function runAutoApplyDiscovery({ manual = false } = {}) {
@@ -748,6 +799,9 @@ async function broadcastAutoApplyProgress(tabId, patch) {
   currentAutoApplyStatus = {
     ...currentAutoApplyStatus,
     ...patch,
+    // One run finishing doesn't mean Jobify stopped while others are still going.
+    ...(patch?.running === false && activeRuns.size > 1 ? { running: true } : {}),
+    activeRunCount: activeRuns.size,
     queuedCount: pendingAutoApplyCount,
     tabId: tabId || currentAutoApplyStatus.tabId || null,
     updatedAt: Date.now()
@@ -2059,6 +2113,8 @@ function findSpawnedChildTab(openerTabId, sinceMs) {
   for (let i = recentSpawnedTabs.length - 1; i >= 0; i--) {
     const item = recentSpawnedTabs[i];
     if (isLinkedInCompanyOrNonJobUrl(item.url || "")) continue;
+    // With several runs going, a tab with no opener may be another run's job tab: never take it.
+    if (jobifyOpenedTabIds.has(item.id) || runOnTab(item.id)) continue;
     if (item.createdAt >= sinceMs - 300 && item.id !== openerTabId) {
       if (!item.openerTabId || item.openerTabId === openerTabId) {
         matched.push(item);
@@ -2106,7 +2162,7 @@ async function notifyOpenerTabHandoff(prevTabId, newTabId, silentBackground = fa
 }
 
 // Reliable Step 2 Executor: Clicks Apply / Modal Apply Manually, handles child tabs, popup-blocked target="_blank" / window.open URLs, and waits for Auth Wall or Form!
-async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackground = false) {
+async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackground = false, stopRequested = () => false) {
   let tabId = initialTabId;
   const clickTs = Date.now();
   const preTab = await chrome.tabs.get(tabId).catch(() => null);
@@ -2129,7 +2185,7 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
   let lastScreen = null;
 
   for (let iter = 0; iter < 16; iter++) {
-    if (autoApplyAbortFlag) break;
+    if (stopRequested()) break;
 
     const childTab = findSpawnedChildTab(initialTabId, clickTs);
     if (childTab?.id && childTab.id !== tabId) {
@@ -2245,8 +2301,6 @@ const RUN_TIMEOUT_MS = 8 * 60 * 1000;
 const RUN_STOP_GRACE_MS = 15000;
 const APPLICATION_FORM_NOT_REACHED_TEXT =
   "Jobify couldn't reach this job's application form (the page showed no form to fill). Nothing was sent. Open the job, click Apply, then choose Retry.";
-// Bumped by every run start and by a take-over, so a run that was taken over stops at its next check.
-let runEpoch = 0;
 // A row is mid-run only while In Flight; Needs You, Filled for review and Applied are endings.
 const isRowMidRun = (app) => app?.status === "In Flight";
 
@@ -2267,29 +2321,33 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   // slot while a queued job started anyway; that job then gave up as "already running" and its
   // row stayed In Flight with nothing behind it. A re-trigger on the running tab restarts it.
   if (!options._fromQueue) {
-    if (autoApplyRunning && activeAutoApplyTabId === initialTabId) autoApplyAbortFlag = true;
-    return enqueueAutoApplyTask(() => runFullAutoApplyWorkflow(initialTabId, { ...options, _fromQueue: true }));
+    const running = runOnTab(initialTabId);
+    if (running) running.abort = true;
+    return enqueueAutoApplyTask(() => runFullAutoApplyWorkflow(initialTabId, { ...options, _fromQueue: true }), { key: `tab:${initialTabId}` });
   }
+  // This run's own state: other runs going at the same time never see or stop it.
+  const ctx = { runId: "", tabId: initialTabId, abort: false, released: false };
   let timer = null;
   const timedOut = new Promise((resolve) => {
     timer = setTimeout(() => {
-      autoApplyAbortFlag = true;
+      ctx.abort = true;
       resolve({ ok: false, timedOut: true });
     }, RUN_TIMEOUT_MS);
   });
-  const inner = runFullAutoApplyWorkflowInner(initialTabId, options);
+  const inner = runFullAutoApplyWorkflowInner(initialTabId, options, ctx);
   const result = await Promise.race([inner, timedOut]).finally(() => clearTimeout(timer));
   if (result?.timedOut) {
-    // A run waiting on a tab that never answers would keep the run slot forever. Give it a short
-    // grace to stop on its own, then take the slot back; its stop checks see the newer run epoch.
+    // A run waiting on a tab that never answers would keep its run slot forever. Give it a short
+    // grace to stop on its own, then take the slot back; its stop checks see it was released.
     const settled = await Promise.race([inner.then(() => true, () => true), sleep(RUN_STOP_GRACE_MS).then(() => false)]);
     const ledger = await runLedger.read();
     if (!settled) {
       noteIgnoredError("worker:runTimedOut", new Error("A timed-out run did not stop; releasing the run slot"));
-      runEpoch++;
-      autoApplyRunning = false;
-      activeAutoApplyTabId = null;
-      if (ledger.activeRun?.runId) await runLedger.finishRun(ledger.activeRun.runId);
+      ctx.released = true;
+      if (ctx.runId) {
+        if (activeRuns.get(ctx.runId) === ctx) activeRuns.delete(ctx.runId);
+        await runLedger.finishRun(ctx.runId);
+      }
     }
     const url = options.jobMeta?.url || "";
     const key = url ? jobKeyFromUrl(url) : "";
@@ -2310,7 +2368,7 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
     }
     return { ok: false, held: true, holdReason: reason, submitted: false };
   }
-  if (result?.submitted) await runLedger.confirmLastRun();
+  if (result?.submitted) await runLedger.confirmRun(ctx.runId);
   else await holdRowLeftInFlight(options, result);
   return result;
 }
@@ -2335,30 +2393,34 @@ async function holdRowLeftInFlight(options = {}, result = null) {
   }
 }
 
-async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
+async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = { runId: "", tabId: initialTabId, abort: false, released: false }) {
   if (!initialTabId) {
     return { ok: false, error: "No active job tab provided." };
   }
   // A chat assistant, mail or the Hub is never a job: don't start a run or add a tracker row for it.
   const startTab = await chrome.tabs.get(initialTabId).catch(() => null);
   if (isNonJobPageUrl(options.jobMeta?.url || startTab?.url || "")) return { ok: false, error: NOT_A_JOB_PAGE };
-  if (autoApplyRunning) {
-    // Every run is queued, so a run still holding the slot here is one being restarted on the
-    // same tab, or a timed-out run that never stopped. Ask it to stop; if it doesn't, take over
-    // (its stop checks see the newer epoch) instead of giving up and leaving this job In Flight.
-    autoApplyAbortFlag = true;
-    for (let w = 0; w < RUN_STOP_GRACE_MS / 100 && autoApplyRunning; w++) {
+  const earlier = runOnTab(initialTabId);
+  if (earlier && earlier !== ctx) {
+    // A run still working on this same tab is one being restarted, or a timed-out run that never
+    // stopped. Ask it to stop; if it doesn't, release it (its stop checks see that) instead of
+    // giving up and leaving this job In Flight. Runs on other tabs carry on untouched.
+    earlier.abort = true;
+    for (let w = 0; w < RUN_STOP_GRACE_MS / 100 && activeRuns.has(earlier.runId); w++) {
       await sleep(100);
     }
-    if (autoApplyRunning) noteIgnoredError("worker:takeOverRunSlot", new Error("An earlier run did not stop; starting this one anyway"));
+    if (activeRuns.has(earlier.runId)) {
+      noteIgnoredError("worker:takeOverRunSlot", new Error("An earlier run on this tab did not stop; starting this one anyway"));
+      earlier.released = true;
+      activeRuns.delete(earlier.runId);
+    }
   }
 
-  autoApplyRunning = true;
-  activeAutoApplyTabId = initialTabId;
-  autoApplyAbortFlag = false;
-  const myEpoch = ++runEpoch;
-  const stopRequested = () => autoApplyAbortFlag || myEpoch !== runEpoch;
   const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  ctx.runId = runId;
+  ctx.tabId = initialTabId;
+  if (!ctx.released) activeRuns.set(runId, ctx);
+  const stopRequested = () => ctx.abort || ctx.released;
   await runLedger.beginRun({
     runId,
     tabId: initialTabId,
@@ -2820,8 +2882,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         }
       );
       authOrSubmitTriggerMs = Date.now();
-      const step2Out = await executeStep2ApplyAndTransition(tabId, jobMeta, silentBackground);
+      const step2Out = await executeStep2ApplyAndTransition(tabId, jobMeta, silentBackground, stopRequested);
       tabId = step2Out.tabId;
+      ctx.tabId = tabId;
     }
 
     // Step 3..6: Autonomous Modal/Apply Gate + Multi-Stage Auth + Email OTP/Link + Clean 1-by-1 Fill + Next + Self-Healing Auto-Submit Loop
@@ -2933,6 +2996,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         const initCheck = await chrome.tabs.get(initialTabId).catch(() => null);
         if (initCheck) {
           tabId = initialTabId;
+          ctx.tabId = tabId;
         }
       }
 
@@ -3052,8 +3116,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           detail: "Advancing past portal entry gate..."
         });
         authOrSubmitTriggerMs = Date.now();
-        const gateOut = await executeStep2ApplyAndTransition(tabId, jobMeta, silentBackground);
+        const gateOut = await executeStep2ApplyAndTransition(tabId, jobMeta, silentBackground, stopRequested);
         tabId = gateOut.tabId;
+        ctx.tabId = tabId;
         continue;
       }
 
@@ -3369,6 +3434,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           const prevTabId = tabId;
           const childOut = await driveChildOAuthOrPortalTab(childTabAfterAuth.id, prevTabId, state);
           tabId = childOut.targetTabId || prevTabId;
+          ctx.tabId = tabId;
           if (childOut.needsIdentityProviderSignIn) {
             const childTab = await chrome.tabs.get(tabId).catch(() => null);
             return await holdForIdentityProviderSignIn(childTab?.url || "");
@@ -4025,11 +4091,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
   } finally {
     clearInterval(swKeepAliveTimer);
     await runLedger.finishRun(runId);
-    // A run that was taken over must not clear the newer run's slot when it finally ends.
-    if (myEpoch === runEpoch) {
-      autoApplyRunning = false;
-      activeAutoApplyTabId = null;
-    }
+    // A run that was released must not remove a newer run's entry when it finally ends.
+    if (activeRuns.get(runId) === ctx) activeRuns.delete(runId);
   }
 }
 
@@ -4653,9 +4716,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case "STOP_AUTOPILOT": {
         autopilotRunning = false;
-        autoApplyAbortFlag = true;
-        autoApplyQueueGeneration++;
-        pendingAutoApplyCount = 0;
+        abortAllRuns();
+        cancelWaitingRuns();
         await chrome.alarms.clear("jobify_autopilot_schedule");
         await appendAutopilotLog("Autopilot stopped by user.", "warn");
         return { ok: true };
@@ -4684,7 +4746,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return {
           ok: true,
           started: true,
-          queued: Boolean(autoApplyRunning && activeAutoApplyTabId && activeAutoApplyTabId !== targetTabId),
+          queued: pendingAutoApplyCount > 0,
           queueLength: pendingAutoApplyCount,
           tabId: targetTabId
         };
@@ -4722,7 +4784,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             };
           }
         }
-        const isCurrentlyBusy = Boolean(autoApplyRunning || pendingAutoApplyCount > 0);
+        // Waits only when every parallel slot is taken (or jobs are already waiting).
+        const isCurrentlyBusy = Boolean(runPoolFull() || pendingAutoApplyCount > 0);
 
         const queuedApp = await upsertApplication({
           ...(payload.applicationId ? { id: payload.applicationId } : {}),
@@ -4739,7 +4802,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             ? `Application Started · Queued (#${pendingAutoApplyCount + 1})`
             : "Application Started",
           detail: isCurrentlyBusy
-            ? "Application started — queued in sequential FIFO worker pipeline."
+            ? "Application started — waiting for a free run slot."
             : "Application started in Jobify's background window, reading the job description.",
           matchScore: jbMeta.matchScore ?? null,
           resumeStatus: "Queued",
@@ -4809,11 +4872,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
         };
 
+        const launchKey = { key: `job:${jobKeyFromUrl(jobUrl)}` };
         if (payload.awaitCompletion) {
-          const out = await enqueueAutoApplyTask(runTask);
+          const out = await enqueueAutoApplyTask(runTask, launchKey);
           return { ...out, tabId: out?.tabId || preCreatedTab?.id || null, application: out?.application || queuedApp };
         }
-        enqueueAutoApplyTask(runTask).catch((err) => noteIgnoredError("worker:runTask", err));
+        enqueueAutoApplyTask(runTask, launchKey).catch((err) => noteIgnoredError("worker:runTask", err));
         return {
           ok: true,
           started: true,
@@ -4974,7 +5038,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const targetTabId = fromExtensionPage ? payload.tabId || sender?.tab?.id : sender?.tab?.id;
         if (!targetTabId) return { ok: false, error: "No target tab found to submit." };
         // A full auto-apply run (or another resume) already owns this tab and will submit it.
-        if ((autoApplyRunning && activeAutoApplyTabId === targetTabId) || humanFixResumeTabs.has(targetTabId)) {
+        if (runOnTab(targetTabId) || humanFixResumeTabs.has(targetTabId)) {
           return { ok: false, submitted: false, busy: true, error: "Auto-apply is already working on this tab." };
         }
 
@@ -5158,9 +5222,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "STOP_FULL_AUTO_APPLY": {
-        autoApplyAbortFlag = true;
-        autoApplyQueueGeneration++;
-        pendingAutoApplyCount = 0;
+        abortAllRuns();
+        cancelWaitingRuns();
         await runLedger.clearQueue();
         return { ok: true, stopping: true };
       }
