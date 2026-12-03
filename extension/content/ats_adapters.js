@@ -3061,7 +3061,9 @@
       try {
         const allNodes = node.querySelectorAll?.("*") || [];
         for (const el of allNodes) {
-          if (el.shadowRoot) visit(el.shadowRoot);
+          // Jobify's own widget lives in a shadow root, where el.closest("#jobify-copilot-host")
+          // can't see it, so its controls (e.g. the résumé picker) were read as the employer's form.
+          if (el.shadowRoot && el.id !== "jobify-copilot-host") visit(el.shadowRoot);
         }
       } catch (err) {
   noteIgnoredError("adapters:visit", err);

@@ -10,11 +10,15 @@ export const RECOVERY_HOLD_TEXT = {
   interrupted_by_restart: "This run stopped when the browser restarted Jobify and was already retried. Start it again when ready.",
   submission_unconfirmed: "The browser stopped Jobify after a submit attempt. Check the site before trying again.",
   aggregator_listing: "This link is a job-board listing, not the employer's application. Open it and use the employer's apply link.",
-  run_timed_out: "This run stopped making progress and nothing was sent. Start it again when ready."
+  run_timed_out: "This run stopped making progress and nothing was sent. Start it again when ready.",
+  run_stopped: "This run ended before it could finish, and nothing was sent. Start it again when ready."
 };
 
 // A row still marked as applying with no update for this long has no live run behind it.
 export const STALLED_RUN_MS = 30 * 60 * 1000;
+// While no run is active and nothing is queued, an In Flight row has nothing behind it, so it is
+// released much sooner (a short wait covers a run that is just starting).
+export const ORPHAN_RUN_MS = 3 * 60 * 1000;
 const MID_RUN_FILLED = /^(Filled \d+ of \d+ fields|Submitting\b)/;
 
 // Rows left "In Flight" (or "Filled" mid-run) after their run died without a restart to catch it.

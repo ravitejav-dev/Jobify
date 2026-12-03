@@ -92,6 +92,8 @@ const HOLD_TEXT = {
   run_timed_out: "Run timed out",
   submission_unconfirmed: "Check if it was sent",
   resume_upload_failed: "Resume upload failed",
+  application_form_not_reached: "Couldn't reach the application form",
+  run_stopped: "Run stopped early",
   captcha_blocked: "CAPTCHA on page",
   work_authorization_unconfirmed: "Confirm work authorization"
 };
@@ -2215,7 +2217,7 @@ async function prepareJobs(ids) {
 
 function interruptedApps() {
   // Runs that stopped before sending anything: a browser restart or a run that stalled.
-  return failingApps().filter((app) => ["interrupted_by_restart", "run_timed_out"].includes(app.holdReason) && app.url);
+  return failingApps().filter((app) => ["interrupted_by_restart", "run_timed_out", "run_stopped"].includes(app.holdReason) && app.url);
 }
 
 // Re-queue every run that a browser or extension restart cut short. Each one goes
