@@ -7077,7 +7077,9 @@
       const needsConsent = unconfirmedConsent.some((item) => item.label && field.label && item.label.startsWith(field.label.slice(0, 40)));
       let reason = null;
       if (!field.currentlyFilled && needsConsent) reason = "Needs your explicit consent";
-      else if (!field.currentlyFilled && isFile && !field.isCoverLetter) reason = resumeAttachFailed ? "Resume attachment could not be verified" : "No resume was attached";
+      // An optional upload box (such as Ashby's "Autofill from resume") is not missing anything
+      // once the real resume field holds the file.
+      else if (!field.currentlyFilled && isFile && !field.isCoverLetter && (field.required || !resumeState.resumeUploaded)) reason = resumeAttachFailed ? "Resume attachment could not be verified" : "No resume was attached";
       else if (!field.currentlyFilled && field.required) reason = "No verified answer is saved";
       return {
         label: field.label,

@@ -3718,6 +3718,12 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           Boolean(submitAct.hadHtml5Invalid)
         );
         const postSubmit = postRes.screen || (await inspectTabFrames(tabId, jobMeta));
+        // The site turned the Submit down: the form is still there with its Submit button and shows
+        // what is missing (or the browser refused it as invalid). Nothing was sent, so this click
+        // must not lock the job as "may have been submitted" for later runs.
+        if (submitJobKey && postRes.outcome === "validation_blocked" && (postSubmit?.hasValidationErrors || submitAct.hadHtml5Invalid) && !postSubmit?.hardBlocker?.blocked) {
+          await runLedger.clearSubmitIntent(submitJobKey);
+        }
 
         if (postRes.outcome === "otp" || postSubmit.otpChallenge?.detected) {
           // Loop continues so Check B reads & enters Greenhouse/ATS post-submit security code!
@@ -5303,9 +5309,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "RESOLVE_SUBMISSION_UNCERTAINTY": {
-        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
-        await runLedger.clearSubmitIntent(String(payload.jobKey || ""));
-        return { ok: true };
+        // The user checked the site and says whether the job was sent. Only Jobify's own pages,
+        // from the user's click there, may answer this.
+        if (!isExtensionPageSender(sender) && !isHubWebAppSender(sender)) return { ok: false, error: "Not allowed." };
+        if (!payload.applicationId) {
+          await runLedger.clearSubmitIntent(String(payload.jobKey || ""));
+          return { ok: true };
+        }
+        const app = (state.applications || []).find((a) => a.id === payload.applicationId);
+        if (!app) return { ok: false, error: "Application not found." };
+        const outcome = payload.outcome === "submitted" ? "submitted" : payload.outcome === "not_submitted" ? "not_submitted" : "";
+        if (!outcome) return { ok: false, error: "Say whether it was submitted." };
+        const keys = [...new Set([app.url, app.currentTabUrl, app.applyUrl].filter(Boolean).map((u) => jobKeyFromUrl(u)))];
+        for (const key of keys) await runLedger.clearSubmitIntent(key);
+        if (outcome === "submitted") {
+          await upsertApplication({ id: app.id, status: "Applied", pipelineStage: "submitted", holdReason: null, stepLabel: "Submitted (you checked the site)", detail: "You checked the site and confirmed this application was sent." });
+        } else {
+          await upsertApplication({ id: app.id, holdReason: null, stepLabel: "Not sent (you checked the site)", detail: "You checked the site: this application was not sent. It can run again." });
+        }
+        return { ok: true, outcome, cleared: keys.length };
       }
 
       case "GET_NEEDS_YOU_FIELDS": {
