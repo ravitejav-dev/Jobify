@@ -3840,3 +3840,114 @@ test("53. Legal answers stay with one company; interview recording and 18+ are r
   assert.deepEqual(Array.from(stripe.resolveBinaryYesNoFallback(allowed, confirmed, null, []) || []).slice(0, 1), ["Yes"], "work authorization from profile");
   assert.equal(stripe.resolveBinaryYesNoFallback(allowed, { ...DEFAULT_PROFILE, workAuthAndEEO: { ...DEFAULT_PROFILE.workAuthAndEEO, workAuthConfirmed: false } }, null, []), null);
 });
+
+test("54. A run that hangs or ends early never leaves a job In Flight with nothing behind it", async () => {
+  const { findStalledRuns, ORPHAN_RUN_MS, STALLED_RUN_MS, RECOVERY_HOLD_TEXT } = await import("../extension/shared/run_recovery.js");
+  const now = Date.parse("2026-12-03T00:06:21Z");
+  // The real stall: one job frozen at "Opening application form" and one queued behind it,
+  // both last updated about four minutes before, with no run active and nothing queued.
+  const rows = [
+    { id: "e2b", status: "In Flight", stepLabel: "Verified résumé ready · Opening application form...", url: "https://jobs.ashbyhq.com/e2b/1", updatedAt: "2026-12-03T00:02:21Z" },
+    { id: "sierra", status: "In Flight", stepLabel: "Application Started · Queued (#1)", url: "https://jobs.ashbyhq.com/sierra/2", updatedAt: "2026-12-03T00:02:14Z" },
+    { id: "fresh", status: "In Flight", stepLabel: "Application Started", url: "https://jobs.ashbyhq.com/x/3", updatedAt: "2026-12-03T00:05:30Z" },
+    { id: "queued", status: "In Flight", stepLabel: "Queued by Auto Apply", url: "https://jobs.ashbyhq.com/x/4", updatedAt: "2026-12-03T00:00:00Z" },
+    { id: "held", status: "Needs You", stepLabel: "Held: consent", url: "https://jobs.ashbyhq.com/x/5", updatedAt: "2026-12-02T00:00:00Z" }
+  ];
+  const idle = findStalledRuns({ applications: rows, queue: [{ id: "queued" }], now, maxIdleMs: ORPHAN_RUN_MS });
+  assert.deepEqual(idle.map(({ app, reason }) => `${app.id}:${reason}`), ["e2b:run_timed_out", "sierra:run_timed_out"], "an idle worker releases orphaned rows after a few minutes, never a queued or just-started one");
+  const busy = findStalledRuns({ applications: rows, queue: [{ id: "queued" }], now, maxIdleMs: STALLED_RUN_MS });
+  assert.equal(busy.length, 0, "while a run is active the long limit still applies");
+  assert.ok(ORPHAN_RUN_MS >= 2 * 60 * 1000 && ORPHAN_RUN_MS < STALLED_RUN_MS);
+  assert.match(RECOVERY_HOLD_TEXT.run_stopped, /nothing was sent/);
+
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  const outer = sw.slice(sw.indexOf("async function runFullAutoApplyWorkflow("), sw.indexOf("async function runFullAutoApplyWorkflowInner("));
+  const inner = sw.slice(sw.indexOf("async function runFullAutoApplyWorkflowInner("), sw.indexOf("async function runAutopilotQueue()"));
+  // Every start joins the one-at-a-time queue, so two runs never compete for the run slot.
+  assert.match(outer, /if \(!options\._fromQueue\) \{[\s\S]*?return enqueueAutoApplyTask\(\(\) => runFullAutoApplyWorkflow\(initialTabId, \{ \.\.\.options, _fromQueue: true \}\)\);/);
+  // A queued run never gives up as "already running" (that left its row In Flight forever).
+  assert.doesNotMatch(sw, /Full Auto-Apply is already running/);
+  assert.doesNotMatch(inner, /if \(autoApplyAbortFlag\)/, "stop checks also see a take-over");
+  assert.match(inner, /const stopRequested = \(\) => autoApplyAbortFlag \|\| myEpoch !== runEpoch;/);
+  assert.match(inner, /if \(myEpoch === runEpoch\) \{\s*autoApplyRunning = false;\s*activeAutoApplyTabId = null;/, "a taken-over run never clears the newer run's slot");
+  // A timed-out run that won't stop gives the slot back, and a submit it reached is held unconfirmed.
+  assert.match(outer, /if \(!settled\) \{[\s\S]*?runEpoch\+\+;\s*autoApplyRunning = false;/);
+  assert.match(outer, /ledger\.submitIntents\?\.\[key\] \? "submission_unconfirmed" : "run_timed_out"/);
+  assert.match(outer, /else await holdRowLeftInFlight\(options, result\);/);
+  assert.match(sw, /const isRowMidRun = \(app\) => app\?\.status === "In Flight";/);
+  // The 5-minute sweep releases orphans quickly once nothing is running.
+  assert.match(sw, /const maxIdleMs = workerIdle \? ORPHAN_RUN_MS : STALLED_RUN_MS;/);
+});
+
+test("55. A page with no application form is held as 'form not reached', and Jobify's own widget is never read as the form", async () => {
+  // Jobify's widget sits in a shadow root; its résumé picker must not count as the employer's form.
+  const page = createDomEnvironment("https://salesforce.wd12.myworkdayjobs.com/en-US/External_Career_Site/job/SF/Engineer_JR1");
+  const host = page.el("div", { id: "jobify-copilot-host" });
+  const shadow = page.el("div");
+  shadow.appendChild(page.el("select", { id: "jb-resume-select", name: "jb-resume-select" }));
+  host.shadowRoot = shadow;
+  page.doc.body.appendChild(host);
+  const other = page.el("div", { id: "employer-widget" });
+  const otherShadow = page.el("div");
+  otherShadow.appendChild(page.el("input", { id: "employer_email", name: "email", type: "email" }));
+  other.shadowRoot = otherShadow;
+  page.doc.body.appendChild(other);
+  const pageAdapters = page.loadAdapters();
+  const inv = pageAdapters.extractFormFieldsInventory();
+  const ids = JSON.stringify(inv);
+  assert.doesNotMatch(ids, /jb-resume-select/, "Jobify's own résumé picker is not part of the form");
+  assert.deepEqual(Array.from(inv.fields, (x) => x.label), ["email"], "an employer's own shadow-DOM fields are still read");
+
+  // A run on a posting with no form to fill holds with the real reason, after one more look.
+  const bank = makeSyntheticEvidenceBank();
+  const mk = (slug, id) => {
+    const d = createDomEnvironment(`https://job-boards.greenhouse.io/${slug}/jobs/${id}`);
+    d.doc.body.appendChild(d.el("h1", { attrs: { "data-jobify-title": "" }, text: "AI Evaluation Engineer" }));
+    d.doc.body.appendChild(d.el("div", { attrs: { "data-company-name": "" }, text: slug }));
+    d.doc.body.appendChild(d.el("div", {
+      attrs: { "data-jobify-jd": "" },
+      text: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation harnesses and autonomous browser agent testing sandboxes."
+    }));
+    return d;
+  };
+  const a = mk("formlessa", 3101);
+  const b = mk("formlessb", 3102);
+  const adaptersA = a.loadAdapters();
+  const adaptersB = b.loadAdapters();
+  const sw = await loadServiceWorkerRuntime({
+    syntheticBank: bank,
+    initialStorage: { [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tailoringDryRun: false, autoSubmitEnabled: true } },
+    onGetAdaptersForTab: (tabId) => (tabId === 3101 ? adaptersA : adaptersB)
+  });
+  try {
+    // The real collision: a run started directly is still working when a queued launch arrives.
+    // The queued job used to give up as "already running" and stay In Flight forever.
+    const first = sw.sendMessage({
+      type: "START_FULL_AUTO_APPLY",
+      payload: { tabId: 3101, awaitCompletion: true, options: { tailorResume: true, autoSubmit: true, jobMeta: { company: "FormlessA", title: "AI Evaluation Engineer", url: "https://job-boards.greenhouse.io/formlessa/jobs/3101" } } }
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    const second = await sw.sendMessage({
+      type: "LAUNCH_TAB_AND_AUTO_APPLY",
+      payload: { url: "https://job-boards.greenhouse.io/formlessb/jobs/3102", awaitCompletion: true, jobMeta: { company: "FormlessB", title: "AI Evaluation Engineer" } }
+    });
+    const firstRes = await first;
+    // Before the fix: second = "Full Auto-Apply is already running.", first = "Stopped by user.",
+    // and both rows stayed In Flight (the same labels as the stalled E2B and Sierra jobs).
+    for (const res of [second, firstRes]) {
+      assert.doesNotMatch(String(res?.error || ""), /already running|Stopped by user/i);
+      assert.equal(res?.submitted, false);
+    }
+    const apps = sw.store[STORAGE_KEYS.APPLICATIONS] || [];
+    const rowA = apps.find((x) => /formlessa/.test(x.url || ""));
+    const rowB = apps.find((x) => /formlessb/.test(x.url || ""));
+    assert.ok(rowA && rowB, "both jobs have a tracker row");
+    for (const row of [rowA, rowB]) {
+      assert.notEqual(row.status, "In Flight", `${row.company} is not left In Flight`);
+      assert.notEqual(row.holdReason, "resume_upload_failed", "no misleading resume-upload reason");
+    }
+    assert.equal(rowA.holdReason, "application_form_not_reached", JSON.stringify({ status: rowA.status, holdReason: rowA.holdReason, stepLabel: rowA.stepLabel }));
+  } finally {
+    sw.restore();
+  }
+});

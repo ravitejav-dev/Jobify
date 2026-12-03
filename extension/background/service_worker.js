@@ -59,7 +59,7 @@ import {
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
 import { labelFromJobUrl } from "../shared/job_links.js";
 import { createRunLedger, jobKeyFromUrl, RUN_LEDGER_KEY } from "../shared/run_ledger.js";
-import { RECOVERY_HOLD_TEXT, STALLED_RUN_MS, findStalledRuns, planRestartRecovery } from "../shared/run_recovery.js";
+import { ORPHAN_RUN_MS, RECOVERY_HOLD_TEXT, STALLED_RUN_MS, findStalledRuns, planRestartRecovery } from "../shared/run_recovery.js";
 import { isNonJobPageUrl } from "../shared/page_kind.js";
 import { needsYouCount } from "../shared/app_stats.js";
 import { answerScope, isLegalQuestion } from "../shared/answer_match.js";
@@ -345,7 +345,9 @@ async function releaseStalledRuns() {
     await recoveryReady;
     const ledger = await runLedger.read();
     const applications = (await getAllState()).applications || [];
-    for (const { app, reason } of findStalledRuns({ applications, ...ledger })) {
+    const workerIdle = !autoApplyRunning && !autopilotRunning && pendingAutoApplyCount === 0 && queuedTaskCount === 0 && humanFixResumeTabs.size === 0;
+    const maxIdleMs = workerIdle ? ORPHAN_RUN_MS : STALLED_RUN_MS;
+    for (const { app, reason } of findStalledRuns({ applications, ...ledger, maxIdleMs })) {
       await upsertApplication({
         id: app.id,
         status: "Needs You",
@@ -2239,6 +2241,14 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
 // End-to-End Autonomous Full Auto-Apply Workflow:
 // Pull Job Details -> Tailor Resume (+ Cover Letter if needed) -> Click Apply / Modal Apply Manually -> SSO Email Gate -> Create Account / Login (+ Verify Password + Email Link/OTP) -> Extract & Cleanly Fill 1-by-1 -> Next -> Auto-Submit
 const RUN_TIMEOUT_MS = 8 * 60 * 1000;
+// How long a run asked to stop may take before the next run takes the slot over.
+const RUN_STOP_GRACE_MS = 15000;
+const APPLICATION_FORM_NOT_REACHED_TEXT =
+  "Jobify couldn't reach this job's application form (the page showed no form to fill). Nothing was sent. Open the job, click Apply, then choose Retry.";
+// Bumped by every run start and by a take-over, so a run that was taken over stops at its next check.
+let runEpoch = 0;
+// A row is mid-run only while In Flight; Needs You, Filled for review and Applied are endings.
+const isRowMidRun = (app) => app?.status === "In Flight";
 
 // Remember how signing in went on this company's career site (status only, no secrets).
 async function recordPortalEvent(url, event, company = "") {
@@ -2253,6 +2263,13 @@ async function recordPortalEvent(url, event, company = "") {
 
 async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   await recoveryReady;
+  // Every run goes through the one-at-a-time queue. A run started outside it could hold the run
+  // slot while a queued job started anyway; that job then gave up as "already running" and its
+  // row stayed In Flight with nothing behind it. A re-trigger on the running tab restarts it.
+  if (!options._fromQueue) {
+    if (autoApplyRunning && activeAutoApplyTabId === initialTabId) autoApplyAbortFlag = true;
+    return enqueueAutoApplyTask(() => runFullAutoApplyWorkflow(initialTabId, { ...options, _fromQueue: true }));
+  }
   let timer = null;
   const timedOut = new Promise((resolve) => {
     timer = setTimeout(() => {
@@ -2260,24 +2277,62 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
       resolve({ ok: false, timedOut: true });
     }, RUN_TIMEOUT_MS);
   });
-  const result = await Promise.race([runFullAutoApplyWorkflowInner(initialTabId, options), timedOut]).finally(() => clearTimeout(timer));
+  const inner = runFullAutoApplyWorkflowInner(initialTabId, options);
+  const result = await Promise.race([inner, timedOut]).finally(() => clearTimeout(timer));
   if (result?.timedOut) {
+    // A run waiting on a tab that never answers would keep the run slot forever. Give it a short
+    // grace to stop on its own, then take the slot back; its stop checks see the newer run epoch.
+    const settled = await Promise.race([inner.then(() => true, () => true), sleep(RUN_STOP_GRACE_MS).then(() => false)]);
+    const ledger = await runLedger.read();
+    if (!settled) {
+      noteIgnoredError("worker:runTimedOut", new Error("A timed-out run did not stop; releasing the run slot"));
+      runEpoch++;
+      autoApplyRunning = false;
+      activeAutoApplyTabId = null;
+      if (ledger.activeRun?.runId) await runLedger.finishRun(ledger.activeRun.runId);
+    }
     const url = options.jobMeta?.url || "";
+    const key = url ? jobKeyFromUrl(url) : "";
+    const reason = key && ledger.submitIntents?.[key] ? "submission_unconfirmed" : "run_timed_out";
     if (url || options.applicationId) {
       await upsertApplication({
         ...(options.applicationId ? { id: options.applicationId } : {}),
         url,
         status: "Needs You",
         pipelineStage: "needs_you",
-        stepLabel: "Held: run_timed_out",
-        holdReason: "run_timed_out",
-        detail: "This run took longer than 8 minutes and was stopped. Open the page to check its state."
+        stepLabel: `Held: ${reason}`,
+        holdReason: reason,
+        detail:
+          reason === "submission_unconfirmed"
+            ? RECOVERY_HOLD_TEXT.submission_unconfirmed
+            : "This run took longer than 8 minutes and was stopped. Nothing was sent. Open the page to check its state."
       });
     }
-    return { ok: false, held: true, holdReason: "run_timed_out", submitted: false };
+    return { ok: false, held: true, holdReason: reason, submitted: false };
   }
   if (result?.submitted) await runLedger.confirmLastRun();
+  else await holdRowLeftInFlight(options, result);
   return result;
+}
+
+// A run can end without submitting and without holding (an error, a page that isn't a job, a
+// stop). Its row must not stay In Flight with no run behind it: show why and what to do.
+async function holdRowLeftInFlight(options = {}, result = null) {
+  if (!options.applicationId || result?.held) return;
+  try {
+    const app = ((await getAllState()).applications || []).find((a) => a.id === options.applicationId);
+    if (!app || !isRowMidRun(app)) return;
+    await upsertApplication({
+      id: app.id,
+      status: "Needs You",
+      pipelineStage: "needs_you",
+      stepLabel: "Held: run_stopped",
+      holdReason: "run_stopped",
+      detail: result?.error ? `${RECOVERY_HOLD_TEXT.run_stopped} (${String(result.error).slice(0, 160)})` : RECOVERY_HOLD_TEXT.run_stopped
+    });
+  } catch (err) {
+    noteIgnoredError("worker:holdRowLeftInFlight", err);
+  }
 }
 
 async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
@@ -2287,25 +2342,22 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
   // A chat assistant, mail or the Hub is never a job: don't start a run or add a tracker row for it.
   const startTab = await chrome.tabs.get(initialTabId).catch(() => null);
   if (isNonJobPageUrl(options.jobMeta?.url || startTab?.url || "")) return { ok: false, error: NOT_A_JOB_PAGE };
-  if (!options._fromQueue && autoApplyRunning && activeAutoApplyTabId && activeAutoApplyTabId !== initialTabId) {
-    return await enqueueAutoApplyTask(() =>
-      runFullAutoApplyWorkflow(initialTabId, { ...options, _fromQueue: true })
-    );
-  }
   if (autoApplyRunning) {
-    // Same tab re-trigger: cleanly abort earlier pass on this tab and restart
+    // Every run is queued, so a run still holding the slot here is one being restarted on the
+    // same tab, or a timed-out run that never stopped. Ask it to stop; if it doesn't, take over
+    // (its stop checks see the newer epoch) instead of giving up and leaving this job In Flight.
     autoApplyAbortFlag = true;
-    for (let w = 0; w < 12 && autoApplyRunning; w++) {
+    for (let w = 0; w < RUN_STOP_GRACE_MS / 100 && autoApplyRunning; w++) {
       await sleep(100);
     }
-    if (autoApplyRunning) {
-      return { ok: false, error: "Full Auto-Apply is already running." };
-    }
+    if (autoApplyRunning) noteIgnoredError("worker:takeOverRunSlot", new Error("An earlier run did not stop; starting this one anyway"));
   }
 
   autoApplyRunning = true;
   activeAutoApplyTabId = initialTabId;
   autoApplyAbortFlag = false;
+  const myEpoch = ++runEpoch;
+  const stopRequested = () => autoApplyAbortFlag || myEpoch !== runEpoch;
   const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   await runLedger.beginRun({
     runId,
@@ -2408,7 +2460,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 
   const pollAndActivateVerificationLink = async (currentState, screenUrl) => {
     for (let poll = 1; poll <= 10; poll++) {
-      if (autoApplyAbortFlag) throw new Error("Stopped by user.");
+      if (stopRequested()) throw new Error("Stopped by user.");
       await emitWorkflowProgress({
         stage: "verifying_email_link",
         stepLabel: `Checking Email for Verification Link (${poll}/10)`,
@@ -2737,7 +2789,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       resumeDiff: resumeDiffItems
     });
 
-    if (autoApplyAbortFlag) throw new Error("Stopped by user.");
+    if (stopRequested()) throw new Error("Stopped by user.");
 
     // Step 2: Click "Apply Now" / Workday "Apply" -> "Apply Manually" modal if on the job posting gate
     const preApplyCheck = await waitForActionableJobScreen(tabId, jobMeta, 4000);
@@ -2779,6 +2831,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
     let nextHealAttempts = 0;
     let submitHealAttempts = 0;
     let skipNextCleanFillOnce = false;
+    let formReachRetried = false;
 
     const buildHealOptions = (currentState) => ({
       resumeChoice: tailoredResume?.id || currentState.settings?.defaultResumeVariant || "one_page",
@@ -2810,7 +2863,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       await waitForTabComplete(childTabId, 10000);
 
       for (let oauthStep = 1; oauthStep <= 6; oauthStep++) {
-        if (autoApplyAbortFlag) break;
+        if (stopRequested()) break;
         const childInfo = await chrome.tabs.get(childTabId).catch(() => null);
         if (!childInfo) {
           // OAuth popup completed and closed itself via window.close() — return control to opener job tab!
@@ -2872,7 +2925,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
     };
 
     for (let stepIdx = 1; stepIdx <= 20; stepIdx++) {
-      if (autoApplyAbortFlag) throw new Error("Stopped by user.");
+      if (stopRequested()) throw new Error("Stopped by user.");
 
       // If current tabId was an OAuth popup that closed itself, recover back to initialTabId
       const activeTabCheck = await chrome.tabs.get(tabId).catch(() => null);
@@ -3011,7 +3064,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         let otpCode = null;
         let otpSource = "";
         for (let poll = 1; poll <= 14; poll++) {
-          if (autoApplyAbortFlag) throw new Error("Stopped by user.");
+          if (stopRequested()) throw new Error("Stopped by user.");
           await syncInFlightApplication(
             {
               status: "In Flight",
@@ -3416,7 +3469,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       }
       skipNextCleanFillOnce = false;
 
-      if (autoApplyAbortFlag) throw new Error("Stopped by user.");
+      if (stopRequested()) throw new Error("Stopped by user.");
 
       // Advance Wizard ("Next / Continue") OR Final "Submit Application"
       const requestedAutoSubmit =
@@ -3432,6 +3485,29 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       const unresolvedQuestions = [
         ...new Set((unresolvedExec || []).flatMap((e) => (Array.isArray(e?.result) ? e.result : [])))
       ];
+
+      // Nothing filled and no form on the page: the run never reached the application (a job
+      // list, the posting itself, or a form that hadn't loaded). Wait and read the page once
+      // more, then hold with that reason instead of a misleading "resume upload failed".
+      const formNotReached =
+        totalFilledFields === 0 &&
+        !screen.hasCandidateForm &&
+        !screen.hasResumeInput &&
+        (screen.inventory?.totalFields || 0) === 0;
+      if (formNotReached) {
+        if (!formReachRetried) {
+          formReachRetried = true;
+          await waitForTabSettle(tabId, 1500, 8000);
+          continue;
+        }
+        return await holdCurrentJob({
+          holdReason: "application_form_not_reached",
+          detail: APPLICATION_FORM_NOT_REACHED_TEXT,
+          isTruthFailure: false,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
 
       // Enforce mandatory final submit gate immediately before any Submit/Next action
       state = await getAllState();
@@ -3943,8 +4019,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
   } finally {
     clearInterval(swKeepAliveTimer);
     await runLedger.finishRun(runId);
-    autoApplyRunning = false;
-    activeAutoApplyTabId = null;
+    // A run that was taken over must not clear the newer run's slot when it finally ends.
+    if (myEpoch === runEpoch) {
+      autoApplyRunning = false;
+      activeAutoApplyTabId = null;
+    }
   }
 }
 
