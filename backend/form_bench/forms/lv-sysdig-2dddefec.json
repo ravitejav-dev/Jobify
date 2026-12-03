@@ -1,0 +1,281 @@
+{
+  "id": "lv-sysdig-2dddefec",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/sysdig/2dddefec-8ade-456a-9f06-3902c3ba3408/apply",
+  "job": {
+    "company": "Sysdig",
+    "title": "Senior Customer Solutions Engineer (Bay Area)",
+    "sourceUrl": "https://jobs.lever.co/sysdig/2dddefec-8ade-456a-9f06-3902c3ba3408/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": false,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn]": {
+      "label": "LinkedIn URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Twitter]": {
+      "label": "Twitter URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[GitHub]": {
+      "label": "GitHub URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Portfolio]": {
+      "label": "Portfolio URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Website ]": {
+      "label": "Other website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[2b91c9dd-2899-4603-ab9f-b5218e738b4a][field0]": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[26dc055a-35fa-4612-b2de-7a1d8bb303be][field0]": {
+      "label": "How did you hear about this job?",
+      "type": "text",
+      "required": true,
+      "category": "other",
+      "expect": {
+        "oneOf": [
+          "company website",
+          "career"
+        ],
+        "match": "contains"
+      },
+      "labelSource": "hand"
+    },
+    "cards[ecea9e95-e0db-4e80-94eb-6a42b72ee940][field0]": {
+      "label": "Are you currently authorized to work for any employer in the country outlined for this job?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[d37ca937-824d-49b6-a333-403d436b86d8][field0]": {
+      "label": "Does your current authorization require renewal or sponsorship in the future by Sysdig?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[536252e3-740c-43c9-8ec4-fda3366f1336][field0]": {
+      "label": "Please note that you may be required to provide a proof of your right to work in the later stages of the hiring process",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Acknowledged"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[c483ef9f-e1f2-4ca4-b735-984ba381e5ad][field0]": {
+      "label": "Upon successful completion of the hiring process, Company may extend an offer of employment. Where permitted by applicable law, Company reserves the right to conduct background check investigations and/or reference checks. Company also performs a one-time visual verification to confirm that the individual accepting employment or a contractor role reasonably matches a valid government-issued photo ID (e.g., passport, national ID card, or driver’s license). Any offer is contingent upon satisfactory completion of any background investigation, reference check, and/or identity verification. Subject to applicable law, Company may rescind the offer based on the results of such checks, an applicant’s refusal to participate, or any attempts to interfere with the process.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Acknowledged"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[2d980b93-04fe-4067-a1f2-a939d60ec6e9][field0]": {
+      "label": "Sysdig‘s Global Applicant Privacy Notice is available at the link below. Please acknowledge you have reviewed the policy and the information provided therein.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Acknowledged"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "eeo[gender]": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Male",
+        "Female",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    },
+    "eeo[race]": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Hispanic or Latino",
+        "White (Not Hispanic or Latino)",
+        "Black or African American (Not Hispanic or Latino)",
+        "Native Hawaiian or Other Pacific Islander (Not Hispanic or Latino)",
+        "Asian (Not Hispanic or Latino)",
+        "American Indian or Alaska Native (Not Hispanic or Latino)",
+        "Two or More Races (Not Hispanic or Latino)",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian (Not Hispanic or Latino)"
+      },
+      "labelSource": "standard"
+    },
+    "eeo[veteran]": {
+      "label": "Veteran status",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I am a veteran",
+        "I am not a veteran",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a veteran"
+      },
+      "labelSource": "standard"
+    }
+  }
+}

@@ -1,0 +1,477 @@
+{
+  "id": "gh-duolingo-8881612002",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/duolingo/jobs/8881612002",
+  "job": {
+    "company": "Duolingo",
+    "title": "AI Research Engineer, New PhD Graduate ",
+    "sourceUrl": "https://careers.duolingo.com/jobs/8881612002?gh_jid=8881612002"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_38748858002": {
+      "label": "Preferred First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "question_38748859002": {
+      "label": "How do you pronounce your name? (e.g., 'An-na' or 'Ah-na')",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38748997002": {
+      "label": "Alternative Email",
+      "type": "text",
+      "required": false,
+      "category": "contact",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38748998002": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_38748999002": {
+      "label": "Website/Portfolio Link",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38748860002": {
+      "label": "What is your expected graduation timeline?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Anything before Fall/Winter 2026",
+        "Fall/Winter 2026",
+        "Spring/Summer 2027",
+        "Fall/Winter 2027",
+        "Spring/Summer 2028",
+        "Fall/Winter 2028",
+        "Spring/Summer 2029",
+        "Anything AFTER Spring/Summer 2029"
+      ],
+      "category": "experience",
+      "expect": {
+        "allowHold": true,
+        "value": "Anything before Fall/Winter 2026"
+      },
+      "labelSource": "hand"
+    },
+    "question_38762745002": {
+      "label": "Do you plan to have a PhD by August 2027?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_38752052002": {
+      "label": "This role requires working from a Duolingo office four days per week. Are you willing to work from the office location of the job?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "value": "Yes",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38752053002[][]": {
+      "label": "Please select all office locations where you would be willing to work. (Note: some roles may be limited to specific offices)",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Detroit, MI",
+        "New York, NY",
+        "Pittsburgh, PA",
+        "Seattle, WA",
+        "None of the above"
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38748862002": {
+      "label": "Undergraduate GPA",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38748863002": {
+      "label": "Do you use Duolingo?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38748864002": {
+      "label": "Why are you interested in Duolingo?",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "question_38748865002": {
+      "label": "How will your personal experience make an impact at Duolingo?",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "question_38749000002": {
+      "label": "Do you have a Duolingo account? If yes, what is your username?",
+      "type": "text",
+      "required": true,
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38749001002[][]": {
+      "label": "What Duolingo sponsored conferences have you attended and/or organizations are you a part of?",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Rewriting the Code",
+        "ColorStack"
+      ],
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38748869002": {
+      "label": "How has AI changed the way you approach your work?",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "question_38748870002": {
+      "label": "How would you describe your current level of experience using AI tools or technologies in your work? Select the option that best fits.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I haven't used AI tools in my work yet.",
+        "I'm starting to explore AI and how it might fit into my workflow.",
+        "I use AI occasionally to support or enhance parts of my work.",
+        "I regularly use AI tools as part of my core responsibilities.",
+        "I design, build, or lead AI-driven solutions as a key part of my role."
+      ],
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38748866002": {
+      "label": "Will you now, or in the future, require sponsorship (i.e. H-1B visa, etc.) to legally work in the U.S.?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_38748867002": {
+      "label": "If so, are you eligible or currently in a period of Optional Practical Training (OPT)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No",
+        "NA"
+      ],
+      "category": "workauth",
+      "expect": {
+        "oneOf": [
+          "No",
+          "NA"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38748868002": {
+      "label": "After the OPT, are you eligible for a 24-month OPT extension or are currently in a 24-month OPT extension based upon a degree from a qualifying U.S. institution in Science, Technology, Engineering, or Mathematics after the Optional Practical Training (OPT)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No",
+        "NA"
+      ],
+      "category": "workauth",
+      "expect": {
+        "oneOf": [
+          "No",
+          "NA"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_4028533002[]": {
+      "label": "How would you describe your gender identity? (mark all that apply)",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Man",
+        "Non-binary",
+        "Woman",
+        "I don't wish to answer",
+        "I prefer to self-describe"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "Man"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4028534002[]": {
+      "label": "How would you describe your racial/ethnic background? (mark all that apply)",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Black or of African descent",
+        "East Asian",
+        "Hispanic, Latinx or of Spanish Origin",
+        "Indigenous, American Indian or Alaska Native",
+        "Middle Eastern or North African Native",
+        "Hawaiian or Pacific Islander",
+        "South Asian",
+        "Southeast Asian",
+        "White or European",
+        "I don't wish to answer",
+        "I prefer to self-describe"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "I don't wish to answer"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4028535002[]": {
+      "label": "How would you describe your sexual orientation? (mark all that apply)",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Asexual",
+        "Bisexual and/or pansexual",
+        "Gay",
+        "Heterosexual",
+        "Lesbian",
+        "Queer",
+        "I don't wish to answer",
+        "I prefer to self-describe"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "I don't wish to answer"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4028536002": {
+      "label": "Do you identify as transgender?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Yes",
+        "No",
+        "I don't wish to answer",
+        "I prefer to self-describe"
+      ],
+      "category": "eeo",
+      "expect": {
+        "allowHold": true,
+        "value": "I don't wish to answer"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4028537002": {
+      "label": "Do you have a disability or chronic condition (physical, visual, auditory, cognitive, mental, emotional, other) that substantially limits one or more of your major life activities, including mobility, communication (seeing, hearing, speaking), & learning",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Yes",
+        "No",
+        "I don't wish to answer",
+        "I prefer to self-describe"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4028538002": {
+      "label": "Are you a veteran or active member of the United States Armed Forces?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I am a veteran or active member",
+        "No, I am not a veteran or active member",
+        "I don't wish to answer",
+        "I prefer to self-describe"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No, I am not a veteran or active member"
+      },
+      "labelSource": "hand"
+    }
+  }
+}

@@ -1,0 +1,305 @@
+{
+  "id": "gh-discord-8942144002",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/discord/jobs/8942144002",
+  "job": {
+    "company": "Discord",
+    "title": "Data Engineer",
+    "sourceUrl": "https://job-boards.greenhouse.io/discord/jobs/8942144002"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_39233357002": {
+      "label": "Why do you want to work at Discord?",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "question_39233358002": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_39233359002": {
+      "label": "Website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_39233360002": {
+      "label": "How did you hear about this job?",
+      "type": "text",
+      "required": false,
+      "category": "other",
+      "expect": {
+        "oneOf": [
+          "company website",
+          "career"
+        ],
+        "match": "contains",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_39233361002": {
+      "label": "Are you legally authorized to work in the United States for our Company?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_39233362002": {
+      "label": "Are you currently located in the US?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_39233363002": {
+      "label": "Are you currently based in or willing to relocate to the Bay Area for this position?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_4033064002": {
+      "label": "Gender",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Male",
+        "Female",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_4033065002": {
+      "label": "Race and Ethnicity",
+      "type": "select",
+      "required": true,
+      "options": [
+        "American Indian or Alaska Native",
+        "I don't wish to answer",
+        "Asian",
+        "Black or African American",
+        "Hispanic or Latino",
+        "Native Hawaiian or Other Pacific Islander",
+        "Two or More Races",
+        "White"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4033066002": {
+      "label": "Veteran Status",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I am not a protected veteran",
+        "I identify as one or more of the classifications of a protected veteran",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a protected veteran"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_4033067002": {
+      "label": "Disability Status",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, I have a disability, or have had one in the past",
+        "No, I do not have a disability and have not had one in the past",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No, I do not have a disability and have not had one in the past"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_4033068002": {
+      "label": "Gender Identity (optional)",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Man",
+        "Woman",
+        "Non-binary or third gender",
+        "Genderqueer",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Man",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4033069002[]": {
+      "label": "Race or Ethnicity (optional)",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Black or of African descent",
+        "East Asian",
+        "Hispanic, Latine or of Spanish Origin",
+        "Indigenous, American Indian or Alaska Native",
+        "Middle Eastern or North African Native",
+        "Hawaiian or Pacific Islander",
+        "South Asian",
+        "Southeast Asian",
+        "White or European",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "I don't wish to answer"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4033070002": {
+      "label": "I consider myself a member of the LGBTQ+ community. (optional)",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Yes",
+        "No",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "allowHold": true,
+        "value": "I don't wish to answer"
+      },
+      "labelSource": "hand"
+    }
+  }
+}

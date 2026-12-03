@@ -1,0 +1,329 @@
+{
+  "id": "gh-reddit-8282760",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/reddit/jobs/8282760",
+  "job": {
+    "company": "Reddit",
+    "title": "Analytics Engineer",
+    "sourceUrl": "https://job-boards.greenhouse.io/reddit/jobs/8282760"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "preferred_name": {
+      "label": "Preferred First Name",
+      "type": "text",
+      "required": false,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_69882529": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_69882530": {
+      "label": "How did you hear about this job?",
+      "type": "text",
+      "required": true,
+      "category": "other",
+      "expect": {
+        "oneOf": [
+          "company website",
+          "career"
+        ],
+        "match": "contains"
+      },
+      "labelSource": "hand"
+    },
+    "question_69882531": {
+      "label": "Please provide the name of your current (or most recent) company",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "hand"
+    },
+    "question_69882532": {
+      "label": "Are you currently authorized to work in the U.S.?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_69882533": {
+      "label": "Do you now, or will you in the future, require immigration sponsorship to work at Reddit?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_69882534": {
+      "label": "By selecting \"I agree,\" I understand that the information I have provided as part of this job application will be processed in accordance with Reddit's Candidate Privacy Policy.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I agree"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_69882837": {
+      "label": "3+ years of experience working with large-scale ETL systems (implementation, strategy, and maintenance), building clean, maintainable code and systems (Python preferred) in a production environment.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_69882838": {
+      "label": "Do you have a Bachelor's degree in computer science or a quant educational field?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_430[]": {
+      "label": "What gender identity do you most closely identify with?",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Agender",
+        "Genderfluid",
+        "Gender non-conforming",
+        "Genderqueer",
+        "Female",
+        "Male",
+        "Non-binary",
+        "Not listed",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "Male"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "demographic_431": {
+      "label": "Are you a person of transgender experience?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "allowHold": true,
+        "value": "I don't wish to answer"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_432[]": {
+      "label": "What sexual orientation do you most closely identify with?",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Asexual",
+        "Bisexual",
+        "Gay",
+        "Heterosexual",
+        "Lesbian",
+        "Pansexual",
+        "Queer",
+        "Not listed",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "I don't wish to answer"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "demographic_433": {
+      "label": "Do you live with a disability (as outlined by the ADA)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, I have a disability, or have a history/record of having a disability",
+        "No, I do not have a disability, or have a history/record of having a disability",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No, I do not have a disability, or have a history/record of having a disability"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_434": {
+      "label": "Are you a veteran/have you served in the military?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Active Reserve",
+        "Inactive Reserve",
+        "Other Protected Veteran",
+        "Retired",
+        "Unspecified Veteran",
+        "Vietnam Era Veteran",
+        "Vietnam Veteran and Other Protected Veteran",
+        "No military service",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No military service"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_436[]": {
+      "label": "Please select up to 2 ethnicities that you most closely identify with.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "American Indian or Alaska Native",
+        "Black or African American",
+        "East Asian",
+        "South Asian",
+        "Hispanic or Latinx",
+        "Middle Eastern or North African",
+        "Native Hawaiian or Other Pacific Islander",
+        "White",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "I don't wish to answer"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

@@ -1,0 +1,163 @@
+{
+  "id": "lv-waabi-df57aa7f",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/waabi/df57aa7f-9ce4-46f7-93a5-f8e06c3ae0f3/apply",
+  "job": {
+    "company": "Waabi",
+    "title": "Applied Scientist",
+    "sourceUrl": "https://jobs.lever.co/waabi/df57aa7f-9ce4-46f7-93a5-f8e06c3ae0f3/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "opportunityLocationId": {
+      "label": "Which location are you applying for?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Toronto, ON",
+        "San Francisco, CA",
+        "Pittsburgh, PA",
+        "Remote US & Canada"
+      ],
+      "category": "logistics",
+      "expect": {
+        "oneOf": [
+          "Toronto, ON",
+          "San Francisco, CA",
+          "Pittsburgh, PA",
+          "Remote US & Canada"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": false,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn or Personal Website ]": {
+      "label": "LinkedIn or Personal Website URL",
+      "type": "text",
+      "required": true,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://www.linkedin.com/in/example",
+          "https://example.com"
+        ],
+        "match": "url"
+      },
+      "labelSource": "hand"
+    },
+    "urls[GitHub]": {
+      "label": "GitHub URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Portfolio ]": {
+      "label": "Portfolio URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Transcripts (if applying for Co-op/Internship)]": {
+      "label": "Transcripts (if applying for Co-op/Internship) URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "urls[Other]": {
+      "label": "Other URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

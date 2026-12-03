@@ -1,0 +1,157 @@
+{
+  "id": "lv-angellist-9870a63b",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/angellist/9870a63b-ac75-436b-b1a6-a2fb006afd1c/apply",
+  "job": {
+    "company": "AngelList",
+    "title": "Senior Software Engineer, Accounting",
+    "sourceUrl": "https://jobs.lever.co/angellist/9870a63b-ac75-436b-b1a6-a2fb006afd1c/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "opportunityLocationId": {
+      "label": "Which location are you applying for?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "San Francisco, CA",
+        "New York City, NY"
+      ],
+      "category": "logistics",
+      "expect": {
+        "oneOf": [
+          "San Francisco, CA",
+          "New York City, NY"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": false,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn]": {
+      "label": "LinkedIn URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Other]": {
+      "label": "Other website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[3fb97697-cf62-4c71-a0d9-12f4f6b9a0be][field0]": {
+      "label": "What is your work authorization status in the United States?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "United States Citizen or Permanent Resident",
+        "US Work Visa Holder",
+        "No Visa; Seeking work authorization",
+        "Not applicable; working remotely outside of United States"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "US Work Visa Holder"
+      },
+      "labelSource": "hand"
+    },
+    "cards[f1dca0d7-9680-41c4-acbd-f0af530124bd][field0]": {
+      "label": "Which location are you applying for and intend to work from, 2 days/week?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "San Francisco, CA",
+        "New York City, NY"
+      ],
+      "category": "logistics",
+      "expect": {
+        "oneOf": [
+          "San Francisco, CA",
+          "New York City, NY"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "question_67774965": {
+    "category": "identity",
+    "expect": {
+      "value": "Example"
+    }
+  },
+  "question_67774967": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_67774968": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_67774969": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_67774970": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_67774971": {
+    "category": "location",
+    "expect": {
+      "value": "62701"
+    }
+  },
+  "question_67774972": {
+    "category": "experience",
+    "expect": {
+      "value": "Example Software Co."
+    }
+  },
+  "question_67774973": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_67774974": {
+    "category": "other",
+    "expect": {
+      "pick": "Samsara Careers Site"
+    }
+  },
+  "question_67774975[][]": {
+    "category": "other",
+    "expect": {
+      "value": [
+        "Samsara blog or website"
+      ],
+      "allowHold": true
+    }
+  },
+  "question_67774976": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_67774978": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "demographic_498": {
+    "category": "eeo",
+    "expect": {
+      "value": "Man"
+    }
+  },
+  "demographic_500": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  },
+  "demographic_501": {
+    "category": "eeo",
+    "expect": {
+      "value": "I am not a protected veteran"
+    }
+  },
+  "demographic_502": {
+    "category": "eeo",
+    "expect": {
+      "pick": "^No"
+    }
+  }
+}

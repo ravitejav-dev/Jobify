@@ -1,0 +1,84 @@
+{
+  "question_70974297": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_70974298": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains"
+    }
+  },
+  "question_70974300": {
+    "category": "workauth",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "question_70974301": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_70974302": {
+    "category": "location",
+    "expect": {
+      "pick": "^\\(US\\) Illinois$"
+    }
+  },
+  "question_70974303": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_70975660": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "demographic_1214": {
+    "category": "eeo",
+    "expect": {
+      "value": "Man"
+    }
+  },
+  "demographic_1215": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  },
+  "demographic_1216[]": {
+    "category": "eeo",
+    "expect": {
+      "pickAll": [
+        "^Asian"
+      ],
+      "allowHold": true
+    }
+  },
+  "demographic_1217": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  },
+  "demographic_1219": {
+    "category": "eeo",
+    "expect": {
+      "pick": "^No"
+    }
+  }
+}

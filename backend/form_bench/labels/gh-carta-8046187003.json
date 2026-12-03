@@ -1,0 +1,34 @@
+{
+  "question_33276335003": {
+    "category": "workauth",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "question_33276340003": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_33276341003": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_33276342003": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_33276343003": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  }
+}

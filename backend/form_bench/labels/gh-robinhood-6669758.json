@@ -1,0 +1,108 @@
+{
+  "question_54527570": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains",
+      "allowHold": true
+    }
+  },
+  "question_54527571": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_54527572": {
+    "category": "experience",
+    "expect": {
+      "pick": "(never|not) (worked|been)"
+    }
+  },
+  "question_54527574": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_54527575": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_54527576": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_54527577": {
+    "category": "logistics",
+    "expect": {
+      "value": "New York, NY",
+      "allowHold": true
+    }
+  },
+  "question_54527578": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_54527579": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_54527580": {
+    "category": "legal",
+    "expect": {
+      "pick": "^No",
+      "allowHold": true
+    }
+  },
+  "question_54527581": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68238781": {
+    "category": "workauth",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "demographic_1258": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  },
+  "demographic_1259": {
+    "category": "eeo",
+    "expect": {
+      "pick": "never served"
+    }
+  },
+  "demographic_1261": {
+    "category": "eeo",
+    "expect": {
+      "pick": "^No"
+    }
+  },
+  "demographic_1465": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  }
+}

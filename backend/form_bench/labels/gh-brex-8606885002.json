@@ -1,0 +1,93 @@
+{
+  "question_37096508002": {
+    "category": "links",
+    "expect": {
+      "oneOf": [
+        "https://example.com",
+        "https://github.com/example"
+      ],
+      "match": "url",
+      "allowHold": true
+    }
+  },
+  "question_37096509002": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_37096510002": {
+    "category": "other",
+    "expect": {
+      "pick": "^Career Page$"
+    }
+  },
+  "question_37096511002": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_37096512002": {
+    "category": "location",
+    "expect": {
+      "value": "USA"
+    }
+  },
+  "question_37096513002": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_37096514002": {
+    "category": "workauth",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_37096515002": {
+    "category": "logistics",
+    "expect": {
+      "pick": "plan to relocate",
+      "allowHold": true
+    }
+  },
+  "question_37096516002": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_37096517002": {
+    "category": "logistics",
+    "expect": {
+      "pick": "relocate prior",
+      "allowHold": true
+    }
+  },
+  "question_37096518002": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_37096519002": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_37878687002": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_39409930002": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  }
+}

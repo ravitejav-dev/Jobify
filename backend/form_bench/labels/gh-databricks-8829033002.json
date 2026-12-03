@@ -1,0 +1,44 @@
+{
+  "question_38447267002": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains"
+    }
+  },
+  "question_38447268002": {
+    "category": "workauth",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "question_38447269002": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_38447270002": {
+    "category": "experience",
+    "expect": {
+      "pick": "^No$"
+    }
+  },
+  "question_38447271002[][]": {
+    "category": "legal",
+    "expect": {
+      "pick": "none of the above"
+    }
+  },
+  "question_38447272002[][]": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  }
+}

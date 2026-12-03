@@ -1,0 +1,8 @@
+{
+  "cards[d4e0af25-70d5-48ef-a00a-e5d44ed0558f][field0]": {
+    "category": "workauth",
+    "expect": {
+      "pick": "^Yes"
+    }
+  }
+}

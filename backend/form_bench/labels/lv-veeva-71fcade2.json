@@ -1,0 +1,27 @@
+{
+  "cards[7bcbd9e4-89d6-4cbf-b71e-5479909ad2ed][field0]": {
+    "category": "location",
+    "expect": {
+      "value": "Other"
+    }
+  },
+  "cards[0fe2d341-334b-4dae-a38b-4259801ad7ac][field0]": {
+    "category": "workauth",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "cards[f7ecb5fe-3e81-46f9-9b63-f1a6b71d53c3][field0]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "consent[marketing]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

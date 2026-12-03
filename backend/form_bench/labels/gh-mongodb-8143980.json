@@ -1,0 +1,48 @@
+{
+  "question_68709172": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68709173": {
+    "category": "other",
+    "expect": {
+      "pickOneOf": [
+        "^MongoDB Careers Page$"
+      ],
+      "allowHold": true
+    }
+  },
+  "question_68709174": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68709175": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68709176": {
+    "category": "workauth",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "question_68709177": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "demographic_32288": {
+    "category": "eeo",
+    "expect": {
+      "value": "Male"
+    }
+  }
+}

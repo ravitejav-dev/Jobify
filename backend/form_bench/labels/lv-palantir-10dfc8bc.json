@@ -1,0 +1,105 @@
+{
+  "cards[a69a985a-eae9-4c14-90fb-b5a4b891523e][field0]": {
+    "category": "experience",
+    "expect": {
+      "pickAll": [
+        "^English"
+      ],
+      "allowHold": true
+    }
+  },
+  "cards[a69a985a-eae9-4c14-90fb-b5a4b891523e][field1]": {
+    "category": "identity",
+    "expect": {
+      "value": "Jordan",
+      "allowHold": true
+    }
+  },
+  "cards[a69a985a-eae9-4c14-90fb-b5a4b891523e][field2]": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[1c719ca9-5069-4afe-9e82-39ca420e0edb][field0]": {
+    "category": "workauth",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "cards[1c719ca9-5069-4afe-9e82-39ca420e0edb][field1]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "cards[3da58b41-acf5-40a1-945e-c7f047ef8050][field0]": {
+    "category": "experience",
+    "expect": {
+      "pick": "^Other",
+      "allowHold": true
+    }
+  },
+  "cards[a6197d84-549e-4a91-8bb0-6af972510013][field0]": {
+    "category": "other",
+    "expect": {
+      "pickOneOf": [
+        "palantir.*(website|career)"
+      ],
+      "allowHold": true
+    }
+  },
+  "cards[7802a03a-e27e-49ab-9ae0-a5fde95c7959][field0]": {
+    "category": "legal",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "cards[7802a03a-e27e-49ab-9ae0-a5fde95c7959][field1]": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[3b373c5b-b2f7-4d2c-b330-c70733ef9f20][field0]": {
+    "category": "experience",
+    "expect": {
+      "value": "3"
+    }
+  },
+  "cards[eae64cf3-4389-4b68-9d89-0157c377e174][field0]": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "cards[1dd0c1f9-601c-48db-8a75-8034e0676ebf][field0]": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "cards[1dd0c1f9-601c-48db-8a75-8034e0676ebf][field1]": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "cards[73796cde-fc01-4758-9002-c85155f3503d][field0]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "consent[marketing]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

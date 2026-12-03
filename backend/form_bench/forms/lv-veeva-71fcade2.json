@@ -1,0 +1,144 @@
+{
+  "id": "lv-veeva-71fcade2",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/veeva/71fcade2-d6c8-446b-beb7-ffd6875598b6/apply",
+  "job": {
+    "company": "Veeva Systems",
+    "title": "Analytics Engineer - OpenData EMEA (Remote)",
+    "sourceUrl": "https://jobs.lever.co/veeva/71fcade2-d6c8-446b-beb7-ffd6875598b6/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": false,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": false,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn]": {
+      "label": "LinkedIn URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[7bcbd9e4-89d6-4cbf-b71e-5479909ad2ed][field0]": {
+      "label": "Which country do you currently reside in?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Germany",
+        "Portugal",
+        "Spain",
+        "UK",
+        "Other"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "Other"
+      },
+      "labelSource": "hand"
+    },
+    "cards[0fe2d341-334b-4dae-a38b-4259801ad7ac][field0]": {
+      "label": "Please describe your current legal right to work in the country where this role is based. If you would require sponsorship or additional work authorization, please include details:",
+      "type": "textarea",
+      "required": true,
+      "category": "workauth",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "cards[f7ecb5fe-3e81-46f9-9b63-f1a6b71d53c3][field0]": {
+      "label": "Stay Connected | To ensure you receive status updates and interview invitations, please add [email protected] and the @veeva.com domain to your safe sender list and check your spam/junk folders regularly.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "I understand that next steps will be sent via email and I have marked the sender addresses above as safe."
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "consent[marketing]": {
+      "label": "consent[marketing]",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Yes, Veeva Systems can contact me about future job opportunities for up to 2 yearsPrivacy policy"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

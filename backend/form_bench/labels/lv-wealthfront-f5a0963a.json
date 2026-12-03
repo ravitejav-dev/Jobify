@@ -1,0 +1,87 @@
+{
+  "opportunityLocationId": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        "Palo Alto, CA",
+        "New York City, NY",
+        "Seattle, WA",
+        "San Francisco, CA"
+      ],
+      "allowHold": true
+    }
+  },
+  "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field0]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field1]": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field2]": {
+    "category": "other",
+    "expect": {
+      "pickOneOf": [
+        "^Other$"
+      ],
+      "allowHold": true
+    }
+  },
+  "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field3]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field4]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field5]": {
+    "category": "experience",
+    "expect": {
+      "value": "Bachelor's Degree"
+    }
+  },
+  "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field6]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field7]": {
+    "category": "experience",
+    "expect": {
+      "value": "Computer Science"
+    }
+  },
+  "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field8]": {
+    "category": "experience",
+    "expect": {
+      "pick": "^Other",
+      "allowHold": true
+    }
+  },
+  "cards[e58800b0-134a-48c6-8fe6-092e52224c04][field0]": {
+    "category": "experience",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "cards[8e6f33b0-f769-4346-83ba-5a3a0de31cab][field0]": {
+    "category": "logistics",
+    "expect": {
+      "ignore": true,
+      "reason": "any set of offices is a fair answer for a candidate open to relocation"
+    }
+  }
+}
