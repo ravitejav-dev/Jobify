@@ -4125,3 +4125,78 @@ test("57. Parallel runs: up to the setting run at once, one job never runs twice
   assert.match(sw, /const stopRequested = \(\) => ctx\.abort \|\| ctx\.released;/);
   assert.match(sw, /case "STOP_FULL_AUTO_APPLY": \{\s*abortAllRuns\(\);\s*cancelWaitingRuns\(\);/);
 });
+
+test("58. Ashby: the resume counts only once Ashby has stored it; the run waits for an upload still in progress", async () => {
+  const url = "https://jobs.ashbyhq.com/acme/3f6c2a10-0000-4000-8000-000000000058/application";
+  const fileName = "Jordan_Taylor_Acme_Resume.pdf";
+  const pdf = Buffer.from("%PDF-1.4 test").toString("base64");
+  // A fake Ashby file field: choosing a file shows its name and a spinner with Replace disabled;
+  // the delete button appears only once the upload is stored.
+  const ashbyForm = ({ ignoreFirstChange = false, uploadMs = 600, never = false } = {}) => {
+    const d = createDomEnvironment(url);
+    const box = d.el("div", { className: "ashby-application-form-input-file" });
+    box.appendChild(d.el("label", { text: "Resume", attrs: { for: "_systemfield_resume" } }));
+    const input = d.el("input", { id: "_systemfield_resume", name: "_systemfield_resume", type: "file" });
+    box.appendChild(input);
+    const replace = d.el("button", { className: "ashby-application-form-input-file-dropzone-upload", text: "Upload File" });
+    box.appendChild(replace);
+    let changes = 0;
+    input.addEventListener("change", () => {
+      changes += 1;
+      if (ignoreFirstChange && changes === 1) return;
+      if (changes > (ignoreFirstChange ? 2 : 1)) return;
+      const item = d.el("div", { className: "ashby-application-form-input-file-item" });
+      item.appendChild(d.el("span", { className: "ashby-application-form-input-file-item-name", text: fileName }));
+      const spinner = d.el("span", { className: "_loadingIcon_abc12" });
+      item.appendChild(spinner);
+      box.appendChild(item);
+      replace.disabled = true;
+      replace.textContent = "Replace";
+      if (never) return;
+      setTimeout(() => {
+        spinner.className = "_doneIcon_abc12";
+        replace.disabled = false;
+        item.appendChild(d.el("button", { className: "ashby-application-form-input-file-item-delete", text: "Delete" }));
+      }, uploadMs);
+    });
+    d.doc.body.appendChild(box);
+    return { d, input, adapters: d.loadAdapters(), changes: () => changes };
+  };
+
+  // While Ashby is still uploading, the file in the input is not counted as uploaded.
+  const mid = ashbyForm({ never: true });
+  mid.input.dispatchEvent(new mid.d.win.Event("change", { bubbles: true }));
+  const midState = mid.adapters.detectResumeAttachmentState(mid.d.doc, fileName);
+  assert.equal(midState.resumeUploaded, false, "not uploaded while the spinner shows");
+  assert.equal(midState.uploading, true);
+  assert.equal(midState.onAshby, true);
+
+  // Attaching waits for Ashby to store the file; afterwards it counts.
+  const ok = ashbyForm({ uploadMs: 600 });
+  assert.equal(await ok.adapters.attachBase64PdfToInput(ok.input, pdf, fileName), true);
+  const done = ok.adapters.detectResumeAttachmentState(ok.d.doc, fileName);
+  assert.equal(done.resumeUploaded, true, "uploaded once Ashby shows the delete button");
+  assert.equal(done.uploading, undefined);
+
+  // A form that ignores the first change gets the file chosen once more.
+  const late = ashbyForm({ ignoreFirstChange: true, uploadMs: 300 });
+  assert.equal(await late.adapters.attachBase64PdfToInput(late.input, pdf, fileName), true);
+  assert.equal(late.changes(), 2);
+  assert.equal(late.adapters.detectResumeAttachmentState(late.d.doc, fileName).resumeUploaded, true);
+
+  // On Ashby a file sitting in the input with nothing stored is not an upload.
+  const bare = ashbyForm({ ignoreFirstChange: true });
+  Object.defineProperty(bare.input, "files", { configurable: true, get: () => [{ name: fileName, size: 2048 }] });
+  const bareState = bare.adapters.detectResumeAttachmentState(bare.d.doc, fileName);
+  assert.equal(bareState.resumeUploaded, false);
+  assert.equal(bareState.onAshby, true);
+
+  // The run waits for an upload in progress before the final check, and on Ashby only a stored
+  // upload satisfies it (the "uploaded earlier in this run" flag is not enough).
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  assert.match(sw, /const ASHBY_UPLOAD_WAIT_MS = \d+;/);
+  assert.match(sw, /screen\.resumeUploading && waited < ASHBY_UPLOAD_WAIT_MS && !stopRequested\(\)/);
+  assert.ok(sw.indexOf("screen.resumeUploading && waited < ASHBY_UPLOAD_WAIT_MS") < sw.indexOf("Enforce mandatory final submit gate"));
+  assert.match(sw, /!screen\.resumeUploading &&\s*\(screen\.resumeOnAshby \? screen\.resumeUploaded : /);
+  assert.match(sw, /resumeOnAshby: valid\.some\(/);
+});

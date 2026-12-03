@@ -2063,6 +2063,8 @@ async function inspectTabFrames(tabId, topJobMeta = null) {
     hasDisabledSubmit: valid.some((v) => v.hasDisabledSubmit),
     hasResumeInput: valid.some((v) => Boolean(v.hasResumeInput)),
     resumeUploaded: valid.some((v) => Boolean(v.resumeUploaded)),
+    resumeUploading: valid.some((v) => Boolean(v.resumeUploading)),
+    resumeOnAshby: valid.some((v) => Boolean(v.resumeOnAshby)),
     jobMeta: richestMetaFrame?.jobMeta || topFrame.jobMeta || topJobMeta || {}
   };
 }
@@ -2299,6 +2301,8 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
 const RUN_TIMEOUT_MS = 8 * 60 * 1000;
 // How long a run asked to stop may take before the next run takes the slot over.
 const RUN_STOP_GRACE_MS = 15000;
+// Longest Jobify waits before Submit for a resume upload the site is still working on.
+const ASHBY_UPLOAD_WAIT_MS = 30000;
 const APPLICATION_FORM_NOT_REACHED_TEXT =
   "Jobify couldn't reach this job's application form (the page showed no form to fill). Nothing was sent. Open the job, click Apply, then choose Retry.";
 // A row is mid-run only while In Flight; Needs You, Filled for review and Applied are endings.
@@ -3575,6 +3579,13 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
         });
       }
 
+      // Ashby may still be uploading the resume: wait for it, so Submit never goes out before the
+      // site has the file ("Missing entry for required field: Resume").
+      for (let waited = 0; screen.resumeUploading && waited < ASHBY_UPLOAD_WAIT_MS && !stopRequested(); waited += 1000) {
+        await sleep(1000);
+        screen = await inspectTabFrames(tabId, jobMeta);
+      }
+
       // Enforce mandatory final submit gate immediately before any Submit/Next action
       state = await getAllState();
       const realAtsSupported = Boolean(
@@ -3584,8 +3595,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
           screen.hasSubmitButton
       );
       const needResumeHere = Boolean(screen.hasResumeInput || screen.hasSubmitButton || !screen.hasNextButton);
+      // On Ashby only the site's own "file stored" state counts (the input keeps a file whose upload failed).
       const realResumeUploaded = Boolean(
-        !resumeUploadFailedInSession && (resumeUploadedInSession || screen.resumeUploaded || !needResumeHere)
+        !resumeUploadFailedInSession &&
+          !screen.resumeUploading &&
+          (screen.resumeOnAshby ? screen.resumeUploaded : resumeUploadedInSession || screen.resumeUploaded || !needResumeHere)
       );
       const submitGateInput = {
         jobMeta,
