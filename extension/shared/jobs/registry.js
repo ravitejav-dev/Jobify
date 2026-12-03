@@ -74,6 +74,7 @@ export function sourceListUrl(source) {
   if (source.type === "ashby") return `https://api.ashbyhq.com/posting-api/job-board/${source.slug}?includeCompensation=true`;
   if (source.type === "lever") return `https://api.lever.co/v0/postings/${source.slug}?mode=json`;
   if (source.type === "smartrecruiters") return `https://api.smartrecruiters.com/v1/companies/${source.slug}/postings?limit=100&country=us`;
+  if (source.type === "workable") return `https://apply.workable.com/api/v1/widget/accounts/${source.slug}?details=true`;
   if (source.type === "workday") return `${source.host}/wday/cxs/${source.tenant}/${source.site}/jobs`;
   throw new Error(`Unknown source type: ${source.type}`);
 }
@@ -99,6 +100,7 @@ export function isAllowedSourceUrl(rawUrl) {
     if (source.type === "ashby") return url.hostname === "api.ashbyhq.com" && url.pathname === `/posting-api/job-board/${source.slug}`;
     if (source.type === "lever") return url.hostname === "api.lever.co" && url.pathname === `/v0/postings/${source.slug}`;
     if (source.type === "smartrecruiters") return url.hostname === "api.smartrecruiters.com" && url.pathname.startsWith(`/v1/companies/${source.slug}/postings`);
+    if (source.type === "workable") return url.hostname === "apply.workable.com" && (url.pathname === `/api/v1/widget/accounts/${source.slug}` || url.pathname.startsWith(`/api/v2/accounts/${source.slug}/jobs/`));
     if (source.type === "workday") return url.origin === source.host && url.pathname.startsWith(`/wday/cxs/${source.tenant}/${source.site}/`);
     return false;
   });

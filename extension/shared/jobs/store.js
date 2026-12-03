@@ -8,7 +8,7 @@ import { JOB_SOURCES } from "./registry.js";
 const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
 export function customSourcesFrom(list) {
   return (Array.isArray(list) ? list : [])
-    .filter((s) => ["greenhouse", "ashby", "lever", "smartrecruiters"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
+    .filter((s) => ["greenhouse", "ashby", "lever", "smartrecruiters", "workable"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
     .map((s) => ({ id: `${s.type}:${s.slug}`, type: s.type, slug: String(s.slug), company: String(s.company || s.slug).slice(0, 60) }));
 }
 
@@ -24,6 +24,7 @@ async function defaultSources() {
 }
 
 export const JOB_FEED_STORAGE_KEY = "jobify_job_feed_v2";
+export const PARTIAL_STORE_EVERY_MS = 20000;
 let memoryFeed = null;
 let refreshPromise = null;
 let activeRefreshSourceKey = "";
@@ -122,15 +123,27 @@ function startRefresh(options) {
     // jobs as boards answer instead of waiting for all of them.
     const prevCount = previous?.jobs?.length || 0;
     const firstFill = !prevCount || previous.partial === true || (previous.health?.length || 0) < sources.length;
+    // A full feed runs to tens of MB, and every write is copied to each open tab's storage
+    // listener, so partial feeds are stored at most once per PARTIAL_STORE_EVERY_MS, never two
+    // at once, and the final write waits for the last partial one.
+    let lastPartialStoredAt = 0;
+    let partialWrite = null;
     const onPartial = firstFill
       ? (partial) => {
           options.onPartial?.(partial);
-          if (!prevCount || previous?.partial === true || (partial?.jobs?.length || 0) > prevCount) {
-            storeFeed(partial).catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err));
-          }
+          if (prevCount && previous?.partial !== true && (partial?.jobs?.length || 0) <= prevCount) return;
+          const nowMs = Date.now();
+          if (partialWrite || (lastPartialStoredAt && nowMs - lastPartialStoredAt < PARTIAL_STORE_EVERY_MS)) return;
+          lastPartialStoredAt = nowMs;
+          partialWrite = storeFeed(partial)
+            .catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err))
+            .finally(() => {
+              partialWrite = null;
+            });
         }
       : options.onPartial || null;
     const feed = await refreshJobFeed({ ...options, sources, previous, credentials, onPartial });
+    if (partialWrite) await partialWrite;
     await storeFeed(feed);
     return feed;
   })().finally(() => {

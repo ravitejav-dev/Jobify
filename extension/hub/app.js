@@ -836,7 +836,7 @@ function filtersDrawer() {
   const MODES = [["ALL", "Any"], ["Remote", "Remote"], ["Hybrid", "Hybrid"], ["On-site", "On-site"]];
   const DEGREES = [["ALL", "Any"], ["Bachelor's", "Bachelor's"], ["Master's", "Master's"], ["PhD", "PhD"]];
   const EXPERIENCE = [["ALL", "Any"], ["0-1", "Up to 1 year"], ["2-3", "Up to 3 years"], ["4-6", "Up to 6 years"]];
-  const SOURCES = [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workday", "Workday"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"], ["hn", "HN Who's Hiring"]];
+  const SOURCES = [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workable", "Workable"], ["workday", "Workday"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"], ["hn", "HN Who's Hiring"]];
   const list = (values) => (values.length ? values.slice(0, 2).join(", ") + (values.length > 2 ? ` +${values.length - 2}` : "") : "Any");
   const group = (key, label, value, body) => `<details class="fd-group" data-fd-group="${key}" ${state.filterGroupsOpen.has(key) ? "open" : ""}><summary><span>${esc(label)}</span><small>${esc(value)}</small></summary><div class="fd-body">${body}</div></details>`;
   const quick = (attr, on, label) => `<button class="fd-quick ${on ? "on" : ""}" ${attr} aria-pressed="${on}">${on ? icon("check", 12) : ""}${esc(label)}</button>`;
@@ -1267,7 +1267,7 @@ const views = {
     return `${pageHead("Source Health", `${feedSummary(state.feed).healthy} of ${totalSources} sources are healthy. Last checked ${when(state.feed?.fetchedAt)}.`, `<button class="btn primary" data-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh", 15)}Check again</button>`)}${progressBar()}
       ${IN_EXTENSION ? `<form class="quick-url" data-add-source>
         <label class="sr-only" for="custom-source-type">Board type</label>
-        <select id="custom-source-type" name="type"><option value="greenhouse">Greenhouse</option><option value="ashby">Ashby</option><option value="lever">Lever</option><option value="smartrecruiters">SmartRecruiters</option></select>
+        <select id="custom-source-type" name="type"><option value="greenhouse">Greenhouse</option><option value="ashby">Ashby</option><option value="lever">Lever</option><option value="smartrecruiters">SmartRecruiters</option><option value="workable">Workable</option></select>
         <label class="sr-only" for="custom-source-slug">Board slug or career board URL</label>
         <input id="custom-source-slug" name="slug" placeholder="Board slug or URL (e.g. linear, figma, https://jobs.ashbyhq.com/clerk)" required>
         <button class="btn small primary" type="submit">${icon("plus", 14)}Add company board</button>
@@ -3133,10 +3133,12 @@ document.addEventListener("submit", async (event) => {
       const ashbyMatch = rawSlug.match(/ashbyhq\.com\/(?:posting-api\/job-board\/)?([a-zA-Z0-9._-]+)/i);
       const leverMatch = rawSlug.match(/lever\.co\/(?:v0\/postings\/)?([a-zA-Z0-9._-]+)/i);
       const srMatch = rawSlug.match(/smartrecruiters\.com\/(?:v1\/companies\/)?([a-zA-Z0-9._-]+)/i);
+      const workableMatch = rawSlug.match(/apply\.workable\.com\/(?:api\/v1\/widget\/accounts\/)?([a-zA-Z0-9._-]+)/i);
       if (ghMatch) { type = "greenhouse"; rawSlug = ghMatch[1]; }
       else if (ashbyMatch) { type = "ashby"; rawSlug = ashbyMatch[1]; }
       else if (leverMatch) { type = "lever"; rawSlug = leverMatch[1]; }
       else if (srMatch) { type = "smartrecruiters"; rawSlug = srMatch[1]; }
+      else if (workableMatch && workableMatch[1].toLowerCase() !== "j") { type = "workable"; rawSlug = workableMatch[1]; }
       const slug = rawSlug.replace(/^https?:\/\/[^/]+\//, "").replace(/[/?#].*$/, "");
       if (!slug) return;
       const id = `${type}:${slug}`;

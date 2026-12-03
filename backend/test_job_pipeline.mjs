@@ -4,10 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { classifySponsorship, hasExactPostingUrl, htmlToText, locationScope, makePostedAt } from "../extension/shared/jobs/normalize.js";
-import { parseAmazonList, parseHnHiringThread, parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseHimalayasList, parseJobicyList, parseLeverList, parseRemoteOkList, parseRemotiveList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseUsaJobsList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
+import { parseAmazonList, parseHnHiringThread, parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseHimalayasList, parseJobicyList, parseLeverList, parseRemoteOkList, parseRemotiveList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseUsaJobsList, parseWorkableDetail, parseWorkableList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
 import { explainEmptyQuery, feedSummary, fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
-import { isAllowedSourceUrl, JOB_SOURCES } from "../extension/shared/jobs/registry.js";
+import { isAllowedSourceUrl, JOB_SOURCES, sourceListUrl } from "../extension/shared/jobs/registry.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "../extension/shared/jobs/applied_match.js";
 import { applicationStats, needsYouCount, needsYouNotice, newlyWaiting, waitingReason } from "../extension/shared/app_stats.js";
 
@@ -881,4 +881,80 @@ test("Today numbers come only from the tracker, and a notice fires only for jobs
   assert.equal(many.title, "5 applications need you");
   assert.match(many.message, /^Delta, Echo, Fox and 2 more\./);
   assert.equal(needsYouNotice([]), null);
+});
+
+test("Workable boards are read from the public careers widget with descriptions, US scope and exact links", async () => {
+  const acme = { id: "workable:acme", type: "workable", slug: "acme", company: "Acme" };
+  const payload = {
+    name: "Acme",
+    jobs: [
+      { title: "Backend Engineer", shortcode: "AB12CD34EF", published_on: "2026-11-17", telecommuting: false, employment_type: "Full-time", description: `<p>${DESCRIPTION}</p>`, locations: [{ city: "Austin", region: "Texas", country: "United States", countryCode: "US", hidden: false }] },
+      { title: "Platform Engineer", shortcode: "ZZ99", published_on: "2026-11-16", telecommuting: true, description: "<p>Role</p>", locations: [{ city: "London", region: "England", country: "United Kingdom", countryCode: "GB", hidden: false }] },
+      { title: "", shortcode: "NOPE" },
+      { title: "No code" }
+    ]
+  };
+  const [us, uk, ...rest] = parseWorkableList(payload, acme);
+  assert.equal(rest.length, 0);
+  assert.equal(us.url, "https://apply.workable.com/acme/j/AB12CD34EF/");
+  assert.equal(us.locationScope, "us");
+  assert.equal(us.location, "Austin, Texas, United States");
+  assert.match(us.descriptionText, /Python and TypeScript/);
+  assert.equal(uk.locationScope, "non_us");
+  assert.equal(uk.workMode, "Remote");
+  assert.throws(() => parseWorkableList({ name: "Acme" }, acme), /not a list/);
+  assert.equal(parseWorkableDetail({ state: "closed", description: "<p>x</p>" }).closed, true);
+  assert.match(parseWorkableDetail({ state: "published", description: "<p>Role</p>", requirements: "<p>Python</p>" }).descriptionText, /Role[\s\S]*Python/);
+
+  assert.equal(sourceListUrl(acme), "https://apply.workable.com/api/v1/widget/accounts/acme?details=true");
+  const listed = JOB_SOURCES.find((s) => s.type === "workable");
+  assert.ok(listed, "at least one Workable board is registered");
+  assert.equal(isAllowedSourceUrl(`https://apply.workable.com/api/v1/widget/accounts/${listed.slug}?details=true`), true);
+  assert.equal(isAllowedSourceUrl(`https://apply.workable.com/api/v2/accounts/${listed.slug}/jobs/ABC`), true);
+  assert.equal(isAllowedSourceUrl("https://apply.workable.com/api/v1/widget/accounts/not-a-listed-board"), false);
+  assert.equal(isAllowedSourceUrl(`http://apply.workable.com/api/v1/widget/accounts/${listed.slug}`), false);
+
+  const result = await fetchSource(acme, { wait: noWait, now: () => NOW, fetchImpl: respond({ "/widget/accounts/acme": payload }) });
+  assert.equal(result.health.status, "ok");
+  assert.ok(result.jobs.some((j) => j.url === "https://apply.workable.com/acme/j/AB12CD34EF/" && j.descriptionStatus === "full" && j.ats === "Workable"));
+});
+
+test("a first fill stores at most one partial feed per interval, then the finished feed last", async () => {
+  const boards = Array.from({ length: 6 }, (_, i) => ({ id: `greenhouse:b${i}`, type: "greenhouse", slug: `b${i}`, company: `B${i}` }));
+  const fetchImpl = async (url) => {
+    const m = String(url).match(/boards\/(b\d)\/jobs\?content=false/);
+    if (m) return Response.json({ jobs: [{ ...greenhousePayload.jobs[0], id: 100 + Number(m[1][1]), absolute_url: `https://job-boards.greenhouse.io/${m[1]}/jobs/${100 + Number(m[1][1])}` }] });
+    return Response.json({ content: DESCRIPTION });
+  };
+  const writes = [];
+  let stored = null;
+  const hadChrome = "chrome" in globalThis;
+  const before = globalThis.chrome;
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async (key) => (typeof key === "string" && key === "jobify_job_feed_v2" && stored ? { [key]: stored } : {}),
+        set: async (obj) => {
+          if (obj.jobify_job_feed_v2) {
+            writes.push(obj.jobify_job_feed_v2.partial === true ? "partial" : "full");
+            await new Promise((r) => setTimeout(r, 5));
+            stored = obj.jobify_job_feed_v2;
+          }
+        }
+      }
+    }
+  };
+  try {
+    resetJobFeedForTests();
+    const partials = [];
+    const result = await getJobFeed({ forceRefresh: true, sources: boards, concurrency: 1, partialEveryMs: 0, wait: noWait, credentials: {}, fetchImpl, onPartial: (feed) => partials.push(feed) });
+    assert.ok(partials.length >= 4, "the page still hears every partial feed");
+    assert.deepEqual(writes, ["partial", "full"], "one partial write inside the interval, and the finished feed is written last");
+    assert.equal(stored.partial, undefined);
+    assert.equal(result.feed.jobs.length, 6);
+  } finally {
+    resetJobFeedForTests();
+    if (hadChrome) globalThis.chrome = before;
+    else delete globalThis.chrome;
+  }
 });
