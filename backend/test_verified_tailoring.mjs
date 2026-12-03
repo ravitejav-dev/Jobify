@@ -3863,15 +3863,15 @@ test("54. A run that hangs or ends early never leaves a job In Flight with nothi
   const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
   const outer = sw.slice(sw.indexOf("async function runFullAutoApplyWorkflow("), sw.indexOf("async function runFullAutoApplyWorkflowInner("));
   const inner = sw.slice(sw.indexOf("async function runFullAutoApplyWorkflowInner("), sw.indexOf("async function runAutopilotQueue()"));
-  // Every start joins the one-at-a-time queue, so two runs never compete for the run slot.
-  assert.match(outer, /if \(!options\._fromQueue\) \{[\s\S]*?return enqueueAutoApplyTask\(\(\) => runFullAutoApplyWorkflow\(initialTabId, \{ \.\.\.options, _fromQueue: true \}\)\);/);
+  // Every start joins the run pool, so two runs never compete for the same tab's slot.
+  assert.match(outer, /if \(!options\._fromQueue\) \{[\s\S]*?return enqueueAutoApplyTask\(\(\) => runFullAutoApplyWorkflow\(initialTabId, \{ \.\.\.options, _fromQueue: true \}\), \{ key: `tab:\$\{initialTabId\}` \}\);/);
   // A queued run never gives up as "already running" (that left its row In Flight forever).
   assert.doesNotMatch(sw, /Full Auto-Apply is already running/);
   assert.doesNotMatch(inner, /if \(autoApplyAbortFlag\)/, "stop checks also see a take-over");
-  assert.match(inner, /const stopRequested = \(\) => autoApplyAbortFlag \|\| myEpoch !== runEpoch;/);
-  assert.match(inner, /if \(myEpoch === runEpoch\) \{\s*autoApplyRunning = false;\s*activeAutoApplyTabId = null;/, "a taken-over run never clears the newer run's slot");
+  assert.match(inner, /const stopRequested = \(\) => ctx\.abort \|\| ctx\.released;/);
+  assert.match(inner, /if \(activeRuns\.get\(runId\) === ctx\) activeRuns\.delete\(runId\);/, "a taken-over run never clears the newer run's slot");
   // A timed-out run that won't stop gives the slot back, and a submit it reached is held unconfirmed.
-  assert.match(outer, /if \(!settled\) \{[\s\S]*?runEpoch\+\+;\s*autoApplyRunning = false;/);
+  assert.match(outer, /if \(!settled\) \{[\s\S]*?ctx\.released = true;\s*if \(ctx\.runId\) \{\s*if \(activeRuns\.get\(ctx\.runId\) === ctx\) activeRuns\.delete\(ctx\.runId\);\s*await runLedger\.finishRun\(ctx\.runId\);/);
   assert.match(outer, /ledger\.submitIntents\?\.\[key\] \? "submission_unconfirmed" : "run_timed_out"/);
   assert.match(outer, /else await holdRowLeftInFlight\(options, result\);/);
   assert.match(sw, /const isRowMidRun = \(app\) => app\?\.status === "In Flight";/);
@@ -4025,4 +4025,103 @@ test("56. A Submit the site turned down never locks the job; every Needs You job
   // Ashby's optional "Autofill from resume" box is not reported as a missing resume once the real field has it.
   const adaptersSrc = fs.readFileSync(path.join(ROOT, "extension/content/ats_adapters.js"), "utf8");
   assert.match(adaptersSrc, /isFile && !field\.isCoverLetter && \(field\.required \|\| !resumeState\.resumeUploaded\)\) reason =/);
+});
+
+test("57. Parallel runs: up to the setting run at once, one job never runs twice, Stop drops waiting jobs, recovery sees every run", async () => {
+  const { parallelRunsFrom, DEFAULT_PARALLEL_RUNS, MAX_PARALLEL_RUNS, planRestartRecovery, findStalledRuns } = await import("../extension/shared/run_recovery.js");
+  assert.equal(parallelRunsFrom({}), DEFAULT_PARALLEL_RUNS);
+  assert.equal(parallelRunsFrom({ parallelRuns: 1 }), 1);
+  assert.equal(parallelRunsFrom({ parallelRuns: "3" }), 3);
+  assert.equal(parallelRunsFrom({ parallelRuns: 9 }), MAX_PARALLEL_RUNS, "never more than three at once");
+  assert.equal(parallelRunsFrom({ parallelRuns: 0 }), DEFAULT_PARALLEL_RUNS);
+
+  // The durable ledger keeps every run, and a confirmed submit clears only that run's lock.
+  const ledger = createRunLedger();
+  await ledger.beginRun({ runId: "r1", url: "https://jobs.ashbyhq.com/a/1" });
+  await ledger.beginRun({ runId: "r2", url: "https://jobs.ashbyhq.com/b/2" });
+  await ledger.markSubmitIntent("r1", "k1");
+  await ledger.markSubmitIntent("r2", "k2");
+  await ledger.markSubmitClicked("r2", "k2");
+  await ledger.finishRun("r2");
+  await ledger.confirmRun("r1");
+  let read = await ledger.read();
+  assert.deepEqual(Object.keys(read.activeRuns), ["r1"]);
+  assert.equal(read.activeRun.runId, "r1");
+  assert.equal(read.submitIntents.k1, undefined, "r1's confirmed submit is cleared");
+  assert.equal(read.submitIntents.k2?.runId, "r2", "r2's lock is not cleared by r1 finishing (it finished last)");
+  await ledger.beginRun({ runId: "r3", url: "https://jobs.ashbyhq.com/c/3" });
+  const recovery = await ledger.recoverAfterRestart();
+  assert.deepEqual(recovery.interruptedRuns.map((r) => r.runId).sort(), ["r1", "r3"]);
+  read = await ledger.read();
+  assert.deepEqual(read.activeRuns, {});
+  const apps = [
+    { id: "a", status: "In Flight", url: "https://jobs.ashbyhq.com/a/1" },
+    { id: "c", status: "In Flight", url: "https://jobs.ashbyhq.com/c/3" }
+  ];
+  const plan = planRestartRecovery({ applications: apps, ...recovery });
+  assert.deepEqual([...plan.resume, ...plan.hold].map(({ app }) => app.id).sort(), ["a", "c"], "both interrupted runs are resumed or held");
+  const stalled = findStalledRuns({ applications: apps.map((a) => ({ ...a, updatedAt: "2026-01-01T00:00:00Z" })), activeRuns: { r1: { runId: "r1", url: "https://jobs.ashbyhq.com/a/1" } }, now: Date.parse("2026-01-02T00:00:00Z") });
+  assert.deepEqual(stalled.map(({ app }) => app.id), ["c"], "a row with a live run behind it is never released");
+
+  // Real service worker: launches run side by side, up to the setting.
+  const bank = makeSyntheticEvidenceBank();
+  const pages = new Map();
+  const page = (slug, id) => {
+    const url = `https://job-boards.greenhouse.io/${slug}/jobs/${id}`;
+    const d = createDomEnvironment(url);
+    d.doc.body.appendChild(d.el("h1", { attrs: { "data-jobify-title": "" }, text: "AI Evaluation Engineer" }));
+    d.doc.body.appendChild(d.el("div", { attrs: { "data-company-name": "" }, text: slug }));
+    d.doc.body.appendChild(d.el("div", { attrs: { "data-jobify-jd": "" }, text: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation harnesses and autonomous browser agent testing sandboxes." }));
+    pages.set(url, d.loadAdapters());
+    return url;
+  };
+  const urls = [page("para", 5701), page("parb", 5702), page("parc", 5703)];
+  const runWith = async (parallelRuns, launchUrls, { stopAfterMs = 0 } = {}) => {
+    let sw = null;
+    sw = await loadServiceWorkerRuntime({
+      syntheticBank: bank,
+      initialStorage: { [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tailoringDryRun: false, autoSubmitEnabled: true, parallelRuns } },
+      onGetAdaptersForTab: (tabId) => pages.get(String(sw?.openTabs.get(tabId)?.url || "").split("?")[0])
+    });
+    let peak = 0;
+    const poll = setInterval(() => {
+      peak = Math.max(peak, Object.keys(sw.store[RUN_LEDGER_KEY]?.activeRuns || {}).length);
+    }, 2);
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      const runs = launchUrls.map((url) => sw.sendMessage({ type: "LAUNCH_TAB_AND_AUTO_APPLY", payload: { url, awaitCompletion: true, allowReapply: true, jobMeta: { company: "Par", title: "AI Evaluation Engineer" } } }));
+      if (stopAfterMs) {
+        await new Promise((r) => setTimeout(r, stopAfterMs));
+        await sw.sendMessage({ type: "STOP_FULL_AUTO_APPLY" });
+      }
+      const results = await Promise.all(runs);
+      return { results, peak, apps: sw.store[STORAGE_KEYS.APPLICATIONS] || [] };
+    } finally {
+      clearInterval(poll);
+      sw.restore();
+    }
+  };
+
+  const two = await runWith(2, urls);
+  assert.equal(two.peak, 2, `two runs at the same time with the setting at 2 (peak ${two.peak})`);
+  for (const app of two.apps) assert.notEqual(app.status, "In Flight", `${app.url} is not left In Flight`);
+  for (const res of two.results) assert.equal(res?.submitted, false);
+
+  const one = await runWith(1, urls.slice(0, 2));
+  assert.equal(one.peak, 1, "the setting at 1 keeps one run at a time");
+
+  const same = await runWith(3, [urls[0], urls[0]]);
+  assert.equal(same.peak, 1, "the same job never runs in two tabs at once");
+
+  const stopped = await runWith(1, urls, { stopAfterMs: 30 });
+  assert.ok(stopped.results.filter((r) => r?.aborted).length >= 1, `Stop drops jobs still waiting: ${JSON.stringify(stopped.results.map((r) => r?.error || r?.holdReason))}`);
+
+  // A tab Jobify opened for another run is never taken as "the tab this Apply click opened".
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  const finder = sw.slice(sw.indexOf("function findSpawnedChildTab("), sw.indexOf("async function notifyOpenerTabHandoff("));
+  assert.match(finder, /if \(jobifyOpenedTabIds\.has\(item\.id\) \|\| runOnTab\(item\.id\)\) continue;/);
+  // Each run has its own stop flag; Stop reaches every run.
+  assert.doesNotMatch(sw, /autoApplyAbortFlag|runEpoch|activeAutoApplyTabId/);
+  assert.match(sw, /const stopRequested = \(\) => ctx\.abort \|\| ctx\.released;/);
+  assert.match(sw, /case "STOP_FULL_AUTO_APPLY": \{\s*abortAllRuns\(\);\s*cancelWaitingRuns\(\);/);
 });

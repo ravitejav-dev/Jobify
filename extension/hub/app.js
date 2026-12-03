@@ -2,6 +2,7 @@ import { icon } from "/shared/ui/icons.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "/shared/jobs/applied_match.js";
 import { isAggregatorJob, needsOwnSignIn } from "/shared/jobs/registry.js";
 import { bestMatchOrder } from "/shared/jobs/rank.js";
+import { parallelRunsFrom } from "/shared/run_recovery.js";
 import { applicationStats, needsYouNotice, newlyWaiting } from "/shared/app_stats.js";
 import { isLegalQuestion } from "/shared/answer_match.js";
 import { buildNetworkCopilotPathways } from "/shared/job_feeds.js";
@@ -522,6 +523,12 @@ function profileFilters() {
   if (Number.isFinite(years) && years >= 0) patch.experienceRange = years <= 1 ? "0-1" : years <= 3 ? "2-3" : years <= 6 ? "4-6" : "ALL";
   if (/^(yes|true)$/i.test(String(p.workAuthAndEEO?.requireSponsorship ?? "").trim())) patch.sponsorship = "not_blocked";
   return Object.keys(patch).length ? patch : null;
+}
+
+// "one at a time" or "2 at a time", from Settings → Applications at once.
+function runsAtOnceText() {
+  const n = parallelRunsFrom(state.extension?.settings || {});
+  return n === 1 ? "one at a time" : `${n} at a time`;
 }
 
 // Every held job opens a window here: its questions when it has some, otherwise what happened
@@ -1360,6 +1367,7 @@ const views = {
           <label class="toggle-row"><input type="checkbox" name="notifyNeedsYou" ${settings.notifyNeedsYou !== false ? "checked" : ""}><span><strong>Notify me when a job needs me</strong><small>A browser notification while the Hub is open when an application stops for your answer or consent (your browser asks once). It names the company and what is needed, never your answers. The Jobify icon always shows how many are waiting.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="duplicateApplyGuard" ${settings.duplicateApplyGuard !== false ? "checked" : ""}><span><strong>Duplicate-application guard</strong><small>Skip jobs you already applied to (same posting, or same company and title within 90 days). Turn off only to re-apply on purpose.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="handsFreePortalAutoApply" ${settings.handsFreePortalAutoApply === true ? "checked" : ""}><span><strong>Hands-free on application forms</strong><small>When you open a job application form in Chrome, Jobify starts filling it right away instead of waiting for you to click. Dry run, Needs You holds and every submit check still apply.</small></span></label>
+          <label class="stack-label"><span>Applications at once</span><select name="parallelRuns" aria-describedby="parallel-runs-help">${[1, 2, 3].map((n) => `<option value="${n}" ${parallelRunsFrom(settings) === n ? "selected" : ""}>${n === 1 ? "1 (one after another)" : `${n} at the same time`}</option>`).join("")}</select><small id="parallel-runs-help" class="caption">Each application runs in its own tab of Jobify's background window and passes every check on its own. More at once finishes a batch sooner but uses more of your computer.</small></label>
           <label class="stack-label"><span>Gemini API key (stored locally in Chrome)</span><input name="geminiApiKey" type="password" placeholder="${settings.geminiApiKey ? "Saved — enter new key to replace" : "AIza..."}" autocomplete="off"></label>
           <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save safety settings</button></div>
         </form>
@@ -1944,7 +1952,7 @@ function openModal(html) {
 
 function openUrlModal() {
   const autoNow = canAutoSubmitNow();
-  openModal(`<h2>${autoNow ? "Auto-apply job links" : "Prepare job links"}</h2><p class="caption">Paste one link or up to ${MAX_PASTED_LINKS}, one per line: Greenhouse, Ashby, Lever, Workday, iCIMS or any company career page. They run one at a time. ${autoNow ? "Each one submits only if every truth, work auth, sponsorship and consent check passes." : "Dry run is on, so each one is prepared and held before submit."} Jobs you already applied to are skipped.</p><form data-url-prepare><label class="stack-label"><span>Job links</span><textarea id="modal-job-url" rows="6" placeholder="https://job-boards.greenhouse.io/company/jobs/123\nhttps://jobs.lever.co/company/abc" spellcheck="false" required></textarea></label><p class="caption" id="modal-link-count" aria-live="polite"></p><div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button><button class="btn primary" type="submit">${icon("play", 14)}${autoNow ? "Auto-apply" : "Prepare in dry run"}</button></div></form>`);
+  openModal(`<h2>${autoNow ? "Auto-apply job links" : "Prepare job links"}</h2><p class="caption">Paste one link or up to ${MAX_PASTED_LINKS}, one per line: Greenhouse, Ashby, Lever, Workday, iCIMS or any company career page. They run ${runsAtOnceText()}. ${autoNow ? "Each one submits only if every truth, work auth, sponsorship and consent check passes." : "Dry run is on, so each one is prepared and held before submit."} Jobs you already applied to are skipped.</p><form data-url-prepare><label class="stack-label"><span>Job links</span><textarea id="modal-job-url" rows="6" placeholder="https://job-boards.greenhouse.io/company/jobs/123\nhttps://jobs.lever.co/company/abc" spellcheck="false" required></textarea></label><p class="caption" id="modal-link-count" aria-live="polite"></p><div class="modal-actions"><button class="btn" type="button" data-close-modal>Cancel</button><button class="btn primary" type="submit">${icon("play", 14)}${autoNow ? "Auto-apply" : "Prepare in dry run"}</button></div></form>`);
   $("#modal-job-url")?.focus();
 }
 
@@ -1982,7 +1990,7 @@ async function launchPastedLinks(text) {
     toast(`${plural(queued.length, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}. They run in Jobify's background window; track them in Tracker.`);
     return;
   }
-  openModal(`<h2>${plural(queued.length, "job")} queued</h2><p class="caption">${queued.length ? `They run one at a time ${autoSubmit ? "and submit only when every check passes" : "in dry run"}. Track progress in Tracker. ` : ""}${skipped.length ? `${plural(skipped.length, "link")} not added:` : ""}${overLimit ? ` ${overLimit} more over the limit of ${MAX_PASTED_LINKS} were not added; paste them next.` : ""}</p>
+  openModal(`<h2>${plural(queued.length, "job")} queued</h2><p class="caption">${queued.length ? `They run ${runsAtOnceText()} ${autoSubmit ? "and submit only when every check passes" : "in dry run"}. Track progress in Tracker. ` : ""}${skipped.length ? `${plural(skipped.length, "link")} not added:` : ""}${overLimit ? ` ${overLimit} more over the limit of ${MAX_PASTED_LINKS} were not added; paste them next.` : ""}</p>
     ${skipped.length ? `<ul class="link-results">${skipped.map((x) => `<li><span class="link-url">${esc(x.url)}</span><small>${esc(x.reason)}</small></li>`).join("")}</ul>` : ""}
     <div class="modal-actions">${queued.length ? `<a class="btn" href="#/tracker" data-close-modal>Open Tracker</a>` : ""}<button class="btn primary" type="button" data-close-modal>Done</button></div>`);
 }
@@ -2116,7 +2124,7 @@ function autoApplyPanel() {
     </div>`).join("");
   const timeSelects = Array.from({ length: MAX_RUN_TIMES }, (_, i) => `<select name="runHour_${i}" aria-label="Run time ${i + 1}"><option value="">—</option>${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${runHours[i] === h ? "selected" : ""}>${hourLabel(h)}</option>`).join("")}</select>`).join("");
   return `<form class="panel auto-form" data-auto-config><div class="panel-head"><h2>Auto Apply</h2>${badge(c.enabled ? "On" : "Off", c.enabled ? "ok" : "neutral")}</div>
-    <p class="caption">When on, Jobify picks unapplied jobs from your live feed that pass every check and meet each lane's match score, best matches first, then prepares them one at a time. ${state.extension?.settings?.tailoringDryRun === false ? "Dry run is off, so jobs that pass the final checks are submitted." : "Dry run is on, so each job is held for your review before submit."}</p>
+    <p class="caption">When on, Jobify picks unapplied jobs from your live feed that pass every check and meet each lane's match score, best matches first, then prepares them ${runsAtOnceText()}. ${state.extension?.settings?.tailoringDryRun === false ? "Dry run is off, so jobs that pass the final checks are submitted." : "Dry run is on, so each job is held for your review before submit."}</p>
     <div class="form-grid">
       <label class="toggle-row span-2"><input type="checkbox" name="enabled" ${c.enabled ? "checked" : ""}><span><strong>Run Auto Apply on a schedule</strong><small>Skips blocked roles, jobs you already applied to, jobs below a lane's match score, and companies where you're already interviewing.</small></span></label>
       <label class="toggle-row span-2"><input type="checkbox" name="applyOnNewMatches" ${c.applyOnNewMatches ? "checked" : ""}><span><strong>Apply to new matches as they appear</strong><small>Jobify checks active boards every 5 minutes. When a new posting meets a lane, it's queued right away instead of at the next run time. The daily limit still applies.</small></span></label>
@@ -2196,7 +2204,7 @@ function bulkPreview(ids = [...state.checked]) {
   const eligible = jobs.filter((job) => !job.match.blockers.length);
   const held = jobs.filter((job) => job.match.blockers.length);
   const autoNow = canAutoSubmitNow();
-  openModal(`<h2>Review ${plural(jobs.length, "job")}</h2><p>Eligible jobs run one at a time with the same verification, work auth, sponsorship, and consent checks.${autoNow ? " Dry run is OFF: verified jobs will submit." : " Dry run is ON: jobs will hold before final submit."}</p><h3>Ready</h3>${listItems(eligible.map((job) => `${job.title} · ${job.company}`), "No jobs can be queued.")}${held.length ? `<h3>Left out</h3>${listItems(held.map((job) => `${job.title}: ${job.match.blockers[0]}`), "", "bad")}` : ""}<div class="modal-actions"><button class="btn" data-close-modal>Cancel</button><button class="btn primary" data-queue="${eligible.map((job) => encodeURIComponent(job.id)).join(",")}" ${eligible.length && state.connected ? "" : "disabled"}>${autoNow ? `Auto-apply ${eligible.length}` : `Prepare ${eligible.length}`}</button></div>`);
+  openModal(`<h2>Review ${plural(jobs.length, "job")}</h2><p>Eligible jobs run ${runsAtOnceText()}, each with the same verification, work auth, sponsorship, and consent checks.${autoNow ? " Dry run is OFF: verified jobs will submit." : " Dry run is ON: jobs will hold before final submit."}</p><h3>Ready</h3>${listItems(eligible.map((job) => `${job.title} · ${job.company}`), "No jobs can be queued.")}${held.length ? `<h3>Left out</h3>${listItems(held.map((job) => `${job.title}: ${job.match.blockers[0]}`), "", "bad")}` : ""}<div class="modal-actions"><button class="btn" data-close-modal>Cancel</button><button class="btn primary" data-queue="${eligible.map((job) => encodeURIComponent(job.id)).join(",")}" ${eligible.length && state.connected ? "" : "disabled"}>${autoNow ? `Auto-apply ${eligible.length}` : `Prepare ${eligible.length}`}</button></div>`);
 }
 
 async function prepareJobs(ids) {
@@ -3431,7 +3439,8 @@ document.addEventListener("submit", async (event) => {
         allowSeniorTitles: fd.get("allowSeniorTitles") === "on",
         duplicateApplyGuard: fd.get("duplicateApplyGuard") === "on",
         notifyNeedsYou: fd.get("notifyNeedsYou") === "on",
-        handsFreePortalAutoApply: fd.get("handsFreePortalAutoApply") === "on"
+        handsFreePortalAutoApply: fd.get("handsFreePortalAutoApply") === "on",
+        parallelRuns: parallelRunsFrom({ parallelRuns: fd.get("parallelRuns") })
       };
       const key = String(fd.get("geminiApiKey") || "").trim();
       if (key) next.geminiApiKey = key;
