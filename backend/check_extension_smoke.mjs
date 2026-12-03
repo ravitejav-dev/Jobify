@@ -406,10 +406,13 @@ async function main() {
     const stopped = !(await targets()).some((t) => t.type === "service_worker" && t.url === swUrl);
     const wake = await ctl.eval(`chrome.runtime.sendMessage({ type: "GET_AUTO_APPLY_STATUS" }).then((r) => ({ ok: true, hasStatus: Boolean(r?.status) }), (e) => ({ ok: false, error: e.message }))`);
     report.serviceWorkerRestart = { stopped, wake };
+    // A forced fill from a fresh profile reads every board. Greenhouse caps its request rate,
+    // so ~260 Greenhouse boards alone take about two minutes; 180s leaves room without
+    // relaxing what the result must contain.
     const jobs = await ctl.eval(`chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { forceRefresh: true, limit: 1000 } }).then((r) => {
       const list = r?.jobs || [];
       return { total: list.length, h1bTrue: list.filter((j) => j.h1bSponsor === true).length, seeded: list.filter((j) => j.seeded).length, error: r?.error || null };
-    })`, 60000);
+    })`, 180000);
     report.jobs = jobs;
     // The common visa filter set on the Hub's Browse jobs: either matching jobs or an explanation
     // with one-click ways to widen the search.

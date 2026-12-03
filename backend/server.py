@@ -2745,6 +2745,10 @@ def is_allowed_source_url(raw_url: str) -> bool:
             return True
         if kind == "smartrecruiters" and parsed.netloc == "api.smartrecruiters.com" and parsed.path.startswith(f"/v1/companies/{slug}/postings"):
             return True
+        if kind == "workable" and parsed.netloc == "apply.workable.com" and (
+            parsed.path == f"/api/v1/widget/accounts/{slug}" or parsed.path.startswith(f"/api/v2/accounts/{slug}/jobs/")
+        ):
+            return True
         if kind == "workday" and f"https://{parsed.netloc}" == source["host"] and parsed.path.startswith(f"/wday/cxs/{source['tenant']}/{source['site']}/"):
             return True
     return False

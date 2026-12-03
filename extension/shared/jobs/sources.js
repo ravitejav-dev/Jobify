@@ -888,6 +888,78 @@ export default [
     "company": "Blend360"
   },
   {
+    "id": "workable:tiger-analytics",
+    "type": "workable",
+    "slug": "tiger-analytics",
+    "company": "Tiger Analytics"
+  },
+  {
+    "id": "workable:innovaccer-analytics",
+    "type": "workable",
+    "slug": "innovaccer-analytics",
+    "company": "Innovaccer"
+  },
+  {
+    "id": "workable:matternet",
+    "type": "workable",
+    "slug": "matternet",
+    "company": "Matternet"
+  },
+  {
+    "id": "workable:twgai",
+    "type": "workable",
+    "slug": "twgai",
+    "company": "TWG Global AI"
+  },
+  {
+    "id": "workable:cwill-us",
+    "type": "workable",
+    "slug": "cwill-us",
+    "company": "CWILL"
+  },
+  {
+    "id": "workable:ajaia",
+    "type": "workable",
+    "slug": "ajaia",
+    "company": "AJAIA"
+  },
+  {
+    "id": "workable:gomining",
+    "type": "workable",
+    "slug": "gomining",
+    "company": "GoMining"
+  },
+  {
+    "id": "workable:valsoft-corp",
+    "type": "workable",
+    "slug": "valsoft-corp",
+    "company": "Valsoft"
+  },
+  {
+    "id": "workable:riverside-insights",
+    "type": "workable",
+    "slug": "riverside-insights",
+    "company": "Riverside Insights"
+  },
+  {
+    "id": "workable:varsity-technologies",
+    "type": "workable",
+    "slug": "varsity-technologies",
+    "company": "Varsity Technologies"
+  },
+  {
+    "id": "workable:botrista",
+    "type": "workable",
+    "slug": "botrista",
+    "company": "Botrista"
+  },
+  {
+    "id": "workable:accellor",
+    "type": "workable",
+    "slug": "accellor",
+    "company": "Accellor"
+  },
+  {
     "id": "workday:adobe",
     "type": "workday",
     "host": "https://adobe.wd5.myworkdayjobs.com",

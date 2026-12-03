@@ -172,6 +172,7 @@ const ATS_LABELS = {
   ashby: "Ashby",
   lever: "Lever",
   smartrecruiters: "SmartRecruiters",
+  workable: "Workable",
   workday: "Workday",
   amazon: "Amazon Jobs",
   remotive: "Remotive",

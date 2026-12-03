@@ -18,6 +18,8 @@ import {
   parseUsaJobsList,
   parseSmartRecruitersDetail,
   parseSmartRecruitersList,
+  parseWorkableDetail,
+  parseWorkableList,
   parseWorkdayDetail,
   parseWorkdayList
 } from "./parsers.js";
@@ -184,6 +186,7 @@ async function listRaw(source, http, credentials = {}) {
   if (source.type === "ashby") return parseAshbyList(await http(url));
   if (source.type === "lever") return parseLeverList(await http(url));
   if (source.type === "smartrecruiters") return parseSmartRecruitersList(await http(url), source);
+  if (source.type === "workable") return parseWorkableList(await http(url), source);
   const seen = new Map();
   for (const offset of [0, 20]) {
     const payload = await http(url, {
@@ -219,6 +222,7 @@ async function addDetails(raw, source, http) {
     let detail = null;
     if (source.type === "greenhouse") detail = parseGreenhouseDetail(await http(`https://boards-api.greenhouse.io/v1/boards/${source.slug}/jobs/${raw.sourceJobId}`));
     if (source.type === "smartrecruiters") detail = parseSmartRecruitersDetail(await http(raw.detailUrl));
+    if (source.type === "workable") detail = parseWorkableDetail(await http(`https://apply.workable.com/api/v2/accounts/${source.slug}/jobs/${raw.sourceJobId}`));
     if (source.type === "workday") detail = parseWorkdayDetail(await http(raw.detailUrl, { headers: { Accept: "application/json" } }));
     if (!detail) return raw;
     const merged = { ...raw, ...Object.fromEntries(Object.entries(detail).filter(([, value]) => value !== "" && value !== undefined)) };
