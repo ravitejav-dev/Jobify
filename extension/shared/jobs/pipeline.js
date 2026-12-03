@@ -649,8 +649,29 @@ function sponsorshipBlockers(job, evidenceBank = null) {
   return blockers;
 }
 
+const SPOKEN_LANGUAGES = "Spanish|Brazilian Portuguese|Portuguese|French|German|Italian|Dutch|Japanese|Korean|Mandarin|Cantonese|Chinese|Arabic|Hindi|Russian|Polish|Turkish|Vietnamese|Thai|Hebrew|Swedish|Norwegian|Danish|Finnish|Indonesian|Tagalog|Ukrainian|Czech|Greek|Romanian|Hungarian";
+const LANGUAGE_IN_TITLE = new RegExp(`\\b(${SPOKEN_LANGUAGES})[\\s-]+speak(?:ing|er)\\b|\\b(?:fluent|bilingual)[\\s(:-]+(?:in\\s+)?(${SPOKEN_LANGUAGES})\\b|\\b(${SPOKEN_LANGUAGES})[\\s-]+(?:fluent|bilingual)\\b`, "i");
+
+// Spoken languages the user listed in their profile (not programming languages).
+function profileSpokenLanguages(profile = {}) {
+  const raw = [profile?.personal?.spokenLanguages, profile?.preferences?.spokenLanguages, profile?.spokenLanguages].flat().filter(Boolean);
+  return raw.flatMap((item) => String(item).split(/[,;/]/)).map((item) => item.trim().toLowerCase()).filter(Boolean);
+}
+
+// A title such as "Software Engineer (Spanish speaking)" asks for a language. It is a blocker
+// unless the profile lists that language.
+export function languageBlocker(job, profile = {}) {
+  const m = String(job?.title || "").match(LANGUAGE_IN_TITLE);
+  if (!m) return "";
+  const language = (m[1] || m[2] || m[3] || "").replace(/\s+/g, " ");
+  const known = profileSpokenLanguages(profile);
+  const base = language.toLowerCase().replace(/^brazilian\s+/, "");
+  if (known.some((k) => k === language.toLowerCase() || k === base || k.includes(base))) return "";
+  return `Title asks for a ${language} speaker, and your profile doesn't list ${language}.`;
+}
+
 export function scoreJob(job, profile = {}, evidenceBank = null) {
-  const baseBlockers = sponsorshipBlockers(job, evidenceBank);
+  const baseBlockers = [...sponsorshipBlockers(job, evidenceBank), languageBlocker(job, profile)].filter(Boolean);
   if (job.descriptionStatus !== "full") {
     return { score: null, matched: [], gaps: [], blockers: baseBlockers, note: "Full job description is not loaded yet." };
   }
@@ -693,7 +714,7 @@ export function queryJobs(feed, filters = {}, profile = {}, evidenceBank = null)
   const filtered = (feed?.jobs || []).filter((job) => matchesFilters(job, filters)).sort(newestFirst);
   const scored = filtered.map((job, index) => {
     const match = filters.skipScoring
-      ? { score: null, matched: [], gaps: [], blockers: sponsorshipBlockers(job, evidenceBank), note: "Connect the extension to score this job against your verified profile." }
+      ? { score: null, matched: [], gaps: [], blockers: [...sponsorshipBlockers(job, evidenceBank), languageBlocker(job, profile)].filter(Boolean), note: "Connect the extension to score this job against your verified profile." }
       : index < MAX_SCORED_PER_QUERY
       ? cachedScore(job, profile, evidenceBank)
       : { score: null, matched: [], gaps: [], blockers: [], note: "Open this job to score it." };

@@ -2126,6 +2126,11 @@
           reply(await safeSendMessage({ type: "ANSWER_NEEDS_YOU", payload: data.payload || {} }));
           return;
         }
+        // "Check if it was sent": the user says whether the site received the application.
+        if (data.type === "JOBIFY_WEB_RESOLVE_SUBMISSION") {
+          reply(await safeSendMessage({ type: "RESOLVE_SUBMISSION_UNCERTAINTY", payload: data.payload || {} }));
+          return;
+        }
         if (data.type === "JOBIFY_WEB_STOP_AUTO_APPLY") {
           const res = await safeSendMessage({ type: "STOP_FULL_AUTO_APPLY" });
           reply(res);

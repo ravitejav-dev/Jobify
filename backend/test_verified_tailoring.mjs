@@ -3951,3 +3951,78 @@ test("55. A page with no application form is held as 'form not reached', and Job
     sw.restore();
   }
 });
+
+test("56. A Submit the site turned down never locks the job; every Needs You job offers real choices", async () => {
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  // The real lock: Sierra's Submit came back "Missing entry for required field: Resume", yet every
+  // later run was held as "may already have been submitted". A rejected Submit now clears it.
+  assert.match(sw, /if \(submitJobKey && postRes\.outcome === "validation_blocked" && \(postSubmit\?\.hasValidationErrors \|\| submitAct\.hadHtml5Invalid\) && !postSubmit\?\.hardBlocker\?\.blocked\) \{\s*await runLedger\.clearSubmitIntent\(submitJobKey\);/);
+  // A submit with no visible rejection (or a CAPTCHA) still keeps the lock.
+  assert.match(sw, /const intent = await runLedger\.markSubmitIntent\(runId, submitJobKey/);
+
+  // Rows already locked: the user checks the site and answers from the Hub.
+  const bank = makeSyntheticEvidenceBank();
+  const url = "https://job-boards.greenhouse.io/lockedco/jobs/5601";
+  const dom = createDomEnvironment(url);
+  dom.doc.body.appendChild(dom.el("div", { attrs: { "data-company-name": "LockedCo" }, text: "LockedCo" }));
+  dom.doc.body.appendChild(dom.el("h1", { attrs: { "data-jobify-title": "" }, text: "AI Engineer" }));
+  const jd = dom.el("div", { attrs: { "data-jobify-jd": "" }, text: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines." });
+  dom.doc.body.appendChild(jd);
+  const form = dom.el("form", { id: "application_form" });
+  form.appendChild(dom.el("input", { id: "first_name", name: "first_name", type: "text" }));
+  form.appendChild(dom.el("input", { id: "resume_file", name: "resume", type: "file" }));
+  form.appendChild(dom.el("button", { type: "submit", text: "Submit Application" }));
+  dom.doc.body.appendChild(form);
+  const adapters = dom.loadAdapters();
+  const key = jobKeyFromUrl(url);
+  const row = (id) => ({ id, company: "LockedCo", role: "AI Engineer", url, status: "Needs You", holdReason: "submission_unconfirmed", stepLabel: "Held: submission_unconfirmed", createdAt: "2026-12-03T05:24:00Z", updatedAt: "2026-12-03T05:24:13Z" });
+  const runtime = await loadServiceWorkerRuntime({
+    syntheticBank: bank,
+    initialStorage: {
+      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tailoringDryRun: false, autoSubmitEnabled: true },
+      [STORAGE_KEYS.APPLICATIONS]: [row("app_locked"), { ...row("app_sent"), url: "https://job-boards.greenhouse.io/lockedco/jobs/5602" }],
+      [RUN_LEDGER_KEY]: { activeRun: null, lastRunId: "old", queue: [], submitIntents: { [key]: { runId: "old", status: "clicked", url }, [jobKeyFromUrl("https://job-boards.greenhouse.io/lockedco/jobs/5602")]: { runId: "old", status: "clicked", url } } }
+    },
+    onGetAdaptersForTab: () => adapters
+  });
+  const hub = { tab: { id: 77 }, frameId: 0, url: "http://127.0.0.1:18765/#/tracker" };
+  const jobPage = { tab: { id: 78 }, frameId: 0, url: "https://evil.example.com/jobs/1" };
+  try {
+    const refused = await runtime.sendMessage({ type: "RESOLVE_SUBMISSION_UNCERTAINTY", payload: { applicationId: "app_locked", outcome: "not_submitted" } }, jobPage);
+    assert.equal(refused.ok, false, "a job page can't clear the lock");
+    assert.ok(runtime.store[RUN_LEDGER_KEY].submitIntents[key], "the lock stays after a refused request");
+    const vague = await runtime.sendMessage({ type: "RESOLVE_SUBMISSION_UNCERTAINTY", payload: { applicationId: "app_locked" } }, hub);
+    assert.equal(vague.ok, false, "the user has to say which it was");
+
+    const sent = await runtime.sendMessage({ type: "RESOLVE_SUBMISSION_UNCERTAINTY", payload: { applicationId: "app_sent", outcome: "submitted" } }, hub);
+    assert.equal(sent.ok, true, JSON.stringify(sent));
+    const sentRow = runtime.store[STORAGE_KEYS.APPLICATIONS].find((a) => a.id === "app_sent");
+    assert.equal(sentRow.status, "Applied");
+    assert.equal(sentRow.holdReason, null);
+
+    const notSent = await runtime.sendMessage({ type: "RESOLVE_SUBMISSION_UNCERTAINTY", payload: { applicationId: "app_locked", outcome: "not_submitted" } }, hub);
+    assert.equal(notSent.ok, true, JSON.stringify(notSent));
+    assert.equal(runtime.store[RUN_LEDGER_KEY].submitIntents[key], undefined, "the lock is gone once the user says it wasn't sent");
+
+    // The next run is no longer held as "may already have been submitted".
+    const rerun = await runtime.sendMessage({ type: "START_FULL_AUTO_APPLY", payload: { tabId: 5601, awaitCompletion: true, options: { applicationId: "app_locked", tailorResume: true, autoSubmit: true, jobMeta: { company: "LockedCo", title: "AI Engineer", url, description: jd.innerText } } } });
+    assert.notEqual(rerun.holdReason, "submission_unconfirmed", JSON.stringify({ holdReason: rerun.holdReason, error: rerun.error }));
+  } finally {
+    runtime.restore();
+  }
+
+  // The Hub bridge forwards the answer, and every Needs You job opens a window with choices.
+  const widget = fs.readFileSync(path.join(ROOT, "extension/content/copilot_widget.js"), "utf8");
+  assert.match(widget, /data\.type === "JOBIFY_WEB_RESOLVE_SUBMISSION"[\s\S]{0,120}type: "RESOLVE_SUBMISSION_UNCERTAINTY"/);
+  const app = fs.readFileSync(path.join(ROOT, "extension/hub/app.js"), "utf8");
+  assert.match(app, /function canAnswerApp\(app\) \{\s*return statusOf\(app\) === "Needs You" && canUse\("JOBIFY_WEB_ANSWER_NEEDS_YOU"\);\s*\}/);
+  assert.doesNotMatch(app, /Nothing left to answer here/, "no dead end that only offers a link");
+  const options = app.slice(app.indexOf("function holdOptionsHtml("), app.indexOf("async function resolveSubmission("));
+  for (const part of [/data-outcome="submitted"/, /data-outcome="not_submitted"/, /data-finished-app=/, /data-skip-app=/, /data-retry-app=/, /data-open-app-tab=/]) assert.match(options, part);
+  assert.match(app, /if \(app\.holdReason === "submission_unconfirmed"\) \{\s*openModal\(holdOptionsHtml\(app\)\);/, "a maybe-sent job is never filled again from the Hub before the user answers");
+  assert.match(app, /if \(!answerable\.length && !needsConsent\) \{\s*openModal\(holdOptionsHtml\(app\)\);/);
+
+  // Ashby's optional "Autofill from resume" box is not reported as a missing resume once the real field has it.
+  const adaptersSrc = fs.readFileSync(path.join(ROOT, "extension/content/ats_adapters.js"), "utf8");
+  assert.match(adaptersSrc, /isFile && !field\.isCoverLetter && \(field\.required \|\| !resumeState\.resumeUploaded\)\) reason =/);
+});

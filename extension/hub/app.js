@@ -1,6 +1,7 @@
 import { icon } from "/shared/ui/icons.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "/shared/jobs/applied_match.js";
 import { isAggregatorJob, needsOwnSignIn } from "/shared/jobs/registry.js";
+import { bestMatchOrder } from "/shared/jobs/rank.js";
 import { applicationStats, needsYouNotice, newlyWaiting } from "/shared/app_stats.js";
 import { isLegalQuestion } from "/shared/answer_match.js";
 import { buildNetworkCopilotPathways } from "/shared/job_feeds.js";
@@ -278,12 +279,8 @@ function rankWithStats(filters = {}, limit = 25000) {
       return dir * (ya - yb) || (b.matchScore ?? -1) - (a.matchScore ?? -1);
     });
   } else if (sortBy === "match") {
-    filtered.sort(
-      (a, b) =>
-        Number(a.match.blockers.length > 0) - Number(b.match.blockers.length > 0) ||
-        (b.matchScore ?? -1) - (a.matchScore ?? -1) ||
-        (a.postedAt.ageHours ?? 1e9) - (b.postedAt.ageHours ?? 1e9)
-    );
+    // Fresh postings first among equal matches, and no single company fills the page.
+    return { jobs: bestMatchOrder(filtered), hiddenAppliedCount };
   }
   return { jobs: filtered, hiddenAppliedCount };
 }
@@ -527,9 +524,56 @@ function profileFilters() {
   return Object.keys(patch).length ? patch : null;
 }
 
-// A held job Jobify can ask about here: it lists the missing fields, or a live tab can be read.
+// Every held job opens a window here: its questions when it has some, otherwise what happened
+// and the choices for it (run again, it was sent, finish it yourself, skip), never just a link.
 function canAnswerApp(app) {
-  return statusOf(app) === "Needs You" && canUse("JOBIFY_WEB_ANSWER_NEEDS_YOU") && (answerableFields(app.errorFields).length > 0 || (app.consentItems || []).length > 0 || Boolean(app.workerTabId));
+  return statusOf(app) === "Needs You" && canUse("JOBIFY_WEB_ANSWER_NEEDS_YOU");
+}
+
+// What each kind of hold means, in plain words, for the options window.
+const HOLD_HELP = {
+  submission_unconfirmed: "Jobify clicked Submit but never saw the site confirm it. Check the site or your email, then say what happened. Jobify won't submit this job again until you do, so it can't apply twice.",
+  resume_upload_failed: "The site didn't take the resume file, so Jobify stopped before submitting. Run it again, or open the tab, attach the resume yourself and submit.",
+  application_form_not_reached: "Jobify couldn't get to the application form, so nothing was sent. Open the job, click Apply there, then run it again.",
+  consent_required: "The page asks you to accept an agreement or privacy notice. Jobify never accepts these for you. Open the tab to read and accept it, then run the job again.",
+  sign_in_required: "The site wants you to sign in. Sign in yourself in the tab, then run the job again.",
+  unsupported_ats_form: "Jobify can't fill this site's form yet. Open it and apply yourself, then mark it as applied.",
+  aggregator_listing: "This is a job-board listing, not the employer's own form. Open it, follow the employer's apply link and apply there.",
+  captcha_blocked: "The page shows a CAPTCHA. Jobify never solves these. Solve it and submit in the tab yourself.",
+  run_timed_out: "This run stopped making progress, and nothing was sent.",
+  run_stopped: "This run ended early, and nothing was sent.",
+  interrupted_by_restart: "The browser restarted Jobify during this run, and nothing was sent."
+};
+
+function holdOptionsHtml(app) {
+  const id = esc(app.id);
+  const help = HOLD_HELP[app.holdReason] || app.detail || "This job is waiting on something Jobify can't do by itself.";
+  const extra = app.detail && HOLD_HELP[app.holdReason] && app.detail !== help ? `<p class="caption">${esc(app.detail)}</p>` : "";
+  const canRun = Boolean(app.url) && canUse("JOBIFY_WEB_AUTO_APPLY");
+  const openBtn = app.workerTabId || app.url ? `<button class="btn" type="button" data-close-modal data-open-app-tab="${id}" data-app-url="${esc(app.url || "")}">${icon("external", 14)}${app.workerTabOpen ? "Open live tab" : "Open the job"}</button>` : "";
+  const buttons = app.holdReason === "submission_unconfirmed"
+    ? [openBtn,
+      canUse("JOBIFY_WEB_RESOLVE_SUBMISSION") ? `<button class="btn" type="button" data-resolve-sent="${id}" data-outcome="submitted">${icon("check", 14)}It was submitted</button>` : "",
+      canUse("JOBIFY_WEB_RESOLVE_SUBMISSION") ? `<button class="btn primary" type="button" data-resolve-sent="${id}" data-outcome="not_submitted">${icon("play", 14)}It wasn't sent · run again</button>` : ""]
+    : [openBtn,
+      canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn" type="button" data-finished-app="${id}">${icon("check", 14)}I applied myself</button>` : "",
+      canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn ghost" type="button" data-close-modal data-skip-app="${id}">Skip job</button>` : "",
+      canRun ? `<button class="btn primary" type="button" data-close-modal data-retry-app="${id}">${icon("play", 14)}Run again</button>` : ""];
+  return `<div class="answer-head">${avatar(app.company, "sm")}<div><strong>${esc(app.role || "Application")}</strong><small>${esc(app.company || "")}</small></div></div>
+    <div class="answer-card"><h2>${icon("alert", 16)}${esc(holdLabel(app) || "Needs you")}</h2><p class="caption">${esc(help)}</p>${extra}
+    <div class="modal-actions hold-options"><button class="btn" type="button" data-close-modal>Close</button>${buttons.filter(Boolean).join("")}</div></div>`;
+}
+
+// "It was submitted" / "It wasn't sent": clears the may-have-been-sent lock with the user's answer.
+async function resolveSubmission(appId, outcome) {
+  const res = await extensionRequest("JOBIFY_WEB_RESOLVE_SUBMISSION", { applicationId: appId, outcome }, 9000);
+  if (!res?.ok) throw new Error(res?.error || "Jobify couldn't save that.");
+  $("#modal").close();
+  if (outcome === "not_submitted") await retryApplication(appId);
+  else {
+    toast("Marked as submitted.");
+    await syncExtension();
+  }
 }
 
 // Top of the Tracker: which jobs are waiting on you and what each needs, one click to answer.
@@ -540,9 +584,9 @@ function needsYouBanner() {
     const fields = answerableFields(app.errorFields);
     const names = fields.slice(0, 3).map((f) => String(f.label || "").replace(/\s*\*+\s*$/, "").replace(/\s+/g, " ").trim()).filter(Boolean);
     const what = names.length ? `${names.map((n) => (n.length > 48 ? `${n.slice(0, 45)}…` : n)).join(" · ")}${fields.length > names.length ? ` +${fields.length - names.length} more` : ""}` : holdLabel(app) || "Open the form to see what it needs";
-    return `<li class="needs-row">${avatar(app.company, "sm")}<span class="needs-text"><strong>${esc(app.company || "Company")} · ${esc(app.role || "Application")}</strong><small>${esc(what)}</small></span><button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${fields.length ? `Answer ${fields.length}` : "Answer"}</button></li>`;
+    return `<li class="needs-row">${avatar(app.company, "sm")}<span class="needs-text"><strong>${esc(app.company || "Company")} · ${esc(app.role || "Application")}</strong><small>${esc(what)}</small></span><button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${fields.length ? `Answer ${fields.length}` : "See options"}</button></li>`;
   }).join("");
-  return `<section class="panel needs-you-panel" aria-label="Applications that need you"><div class="needs-head">${icon("alert", 16)}<strong>${plural(waiting.length, "application")} ${waiting.length === 1 ? "needs" : "need"} you</strong><span class="caption">Jobify filled everything else. Answer these and it finishes the application.</span>${answerAllGroups().groups.length > 1 && waiting.length > 1 ? `<button class="btn small primary" data-action="answer-all">${icon("review", 13)}Answer all</button>` : ""}</div><ul class="needs-list">${rows}</ul>${waiting.length > 4 ? `<p class="caption">${waiting.length - 4} more below, marked Needs you.</p>` : ""}</section>`;
+  return `<section class="panel needs-you-panel" aria-label="Applications that need you"><div class="needs-head">${icon("alert", 16)}<strong>${plural(waiting.length, "application")} ${waiting.length === 1 ? "needs" : "need"} you</strong><span class="caption">Answer the questions, or open each one to choose what happens next.</span>${answerAllGroups().groups.length > 1 && waiting.length > 1 ? `<button class="btn small primary" data-action="answer-all">${icon("review", 13)}Answer all</button>` : ""}</div><ul class="needs-list">${rows}</ul>${waiting.length > 4 ? `<p class="caption">${waiting.length - 4} more below, marked Needs you.</p>` : ""}</section>`;
 }
 
 // Today at a glance: what was sent, what is waiting on you and why, and how long a run takes.
@@ -981,7 +1025,7 @@ const views = {
           ? `<button class="btn primary small" data-prepare="${esc(job.id)}" ${state.connected && !job.match.blockers.length ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare in dry run"}</button>`
           : `<button class="btn primary small" data-retry-app="${esc(app.id)}" ${state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Auto-apply" : "Re-run"}</button>`)
       : "";
-    const head = `<div class="app-head">${avatar(job?.company || app?.company, "lg")}<div class="app-head-title"><h1>${esc(job?.title || app?.role || "Application")}</h1><p>${esc(job?.company || app?.company || "")}</p></div><div class="head-actions">${pager}${targetUrl ? `<a class="btn small" href="${esc(targetUrl)}" target="_blank" rel="noreferrer">${icon("external", 13)}View job posting</a>` : ""}${app && canAnswerApp(app) ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "Answer"}</button>` : ""}${runBtn}${app ? pill(status) : ""}</div></div>`;
+    const head = `<div class="app-head">${avatar(job?.company || app?.company, "lg")}<div class="app-head-title"><h1>${esc(job?.title || app?.role || "Application")}</h1><p>${esc(job?.company || app?.company || "")}</p></div><div class="head-actions">${pager}${targetUrl ? `<a class="btn small" href="${esc(targetUrl)}" target="_blank" rel="noreferrer">${icon("external", 13)}View job posting</a>` : ""}${app && canAnswerApp(app) ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "See options"}</button>` : ""}${runBtn}${app ? pill(status) : ""}</div></div>`;
     const gateNote = state.connected && app && status !== "Submitted" && (dryRun || !autoNow || !workAuthConfirmed)
       ? `<div class="notice">${icon("shield")}<div>${dryRun ? `<strong>Dry run is on.</strong> Applications are prepared and held before submit. <a href="#/settings">Turn it off in Settings</a> when you want Jobify to submit.` : !autoNow ? `<strong>Auto-submit is paused.</strong> <a href="#/settings">Turn it on in Settings</a> to submit.` : `<strong>Work authorization isn't confirmed.</strong> <a href="#/profile/identity">Confirm it in Profile</a> so sponsorship questions don't hold.`}</div></div>`
       : "";
@@ -1537,7 +1581,7 @@ function applicationRow(app) {
   const canAnswer = canAnswerApp(app);
   // One main action per row, the rest in the More menu.
   const primary = canAnswer
-    ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "Answer"}</button>`
+    ? `<button class="btn small dark" data-answer-app="${esc(app.id)}">${icon("review", 13)}${answerCount ? `Answer ${answerCount}` : "See options"}</button>`
     : status === "In Flight" && canOpenLive
     ? `<button class="btn small" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}" title="Show this application in Jobify's background window">${icon("external", 13)}Live tab</button>`
     : canRetry && status !== "Saved"
@@ -2409,10 +2453,15 @@ async function submitAnswerAll(form, draft) {
 async function openAnswerModal(appId) {
   const app = apps().find((item) => item.id === appId);
   if (!app) return;
+  // A job that may already be sent is never filled again from here; the user says what happened first.
+  if (app.holdReason === "submission_unconfirmed") {
+    openModal(holdOptionsHtml(app));
+    return;
+  }
   openModal(`<h2>Loading questions…</h2><p class="caption">Reading the live application form for ${esc(app.company || "this job")}.</p>`);
   const res = await extensionRequest("JOBIFY_WEB_GET_NEEDS_YOU_FIELDS", { applicationId: appId }, 9000).catch((err) => ({ ok: false, error: err.message }));
   if (!res?.ok) {
-    openModal(`<h2>Couldn't read this form</h2><p class="caption">${esc(res?.error || "The extension did not respond.")}</p><div class="modal-actions"><button class="btn" type="button" data-close-modal>Close</button></div>`);
+    openModal(holdOptionsHtml(app));
     return;
   }
   const allFields = (res.fields || []).slice(0, 25);
@@ -2441,8 +2490,8 @@ async function openAnswerModal(appId) {
     : autoNow
     ? "Everything else is already filled. Jobify fills your answers in the live tab, checks the page again and submits."
     : "Dry run is on, so Jobify fills your answers in the live tab and leaves it for you to submit.";
-  if (!fields.length && !needsConsent) {
-    openModal(`<h2>Nothing left to answer here</h2><p class="caption">${esc(app.detail || "This job is waiting on something Jobify can't answer from the Hub.")}</p><div class="modal-actions"><button class="btn" type="button" data-close-modal>Close</button>${app.workerTabId || app.url ? `<button class="btn primary" type="button" data-open-app-tab="${esc(app.id)}" data-app-url="${esc(app.url || "")}">${icon("external", 14)}Open live tab</button>` : ""}</div>`);
+  if (!answerable.length && !needsConsent) {
+    openModal(holdOptionsHtml(app));
     return;
   }
   const consentHtml = consentItems.map((c) => `<fieldset class="answer-q consent-q" data-consent-row="${esc(c.key)}"><legend>Consent ${badge("Required", "warn")}</legend><p class="consent-text">${esc(c.text)}</p><div class="consent-actions"><button class="btn small" type="button" data-consent-inline="${esc(c.key)}">${icon("check", 14)}I consent</button><small class="caption">Only for this statement on this site.</small></div></fieldset>`).join("");
@@ -2698,6 +2747,11 @@ document.addEventListener("click", async (event) => {
       toast("Saved for this exact consent on this site. Start the job again to continue.");
     }
     if (d.skipApp) await updateApp(d.skipApp, { status: "Skipped", pipelineStage: "skipped", stepLabel: "Skipped by you" }, "Skipped");
+    if (d.resolveSent) await resolveSubmission(d.resolveSent, d.outcome);
+    if (d.finishedApp) {
+      $("#modal").close();
+      await updateApp(d.finishedApp, { status: "Applied", pipelineStage: "submitted", holdReason: null, stepLabel: "Applied by you" }, "Marked as applied");
+    }
     if (d.prepare) await prepareJobs([d.prepare]);
     if (d.openAppTab !== undefined) {
       const res = await extensionRequest("JOBIFY_WEB_OPEN_APP_TAB", {

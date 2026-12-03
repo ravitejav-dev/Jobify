@@ -958,3 +958,44 @@ test("a first fill stores at most one partial feed per interval, then the finish
     else delete globalThis.chrome;
   }
 });
+
+test("Best match puts fresh postings first among equal matches and spreads companies, without changing the shown score", async () => {
+  const { bestMatchOrder, agePenalty } = await import("../extension/shared/jobs/rank.js");
+  const job = (id, company, score, days, blockers = []) => ({ id, company, matchScore: score, match: { blockers }, postedAt: { ageHours: days === null ? null : days * 24 } });
+  // The real first page: ten near-identical Sierra roles, several two months old, above fresh matches.
+  const jobs = [
+    ...Array.from({ length: 6 }, (_, i) => job(`sierra${i}`, "Sierra", 80, 71)),
+    job("fresh_ai", "HeyGen", 78, 2),
+    job("fresh_eval", "Mercor", 76, 1),
+    ...["Braintrust", "LangChain", "Decagon", "Notion"].map((co, i) => job(`other${i}`, co, 70, 10)),
+    job("ancient", "Woongjin", 81, 600),
+    job("blocked", "Acme", 95, 1, ["Posting requires 5+ years of experience"]),
+    job("unscored", "Quiet", null, 1)
+  ];
+  const order = bestMatchOrder(jobs).map((j) => j.id);
+  assert.deepEqual(order.slice(0, 2), ["fresh_ai", "fresh_eval"], order.join(","));
+  assert.ok(order.indexOf("ancient") > order.indexOf("fresh_eval"), "a 600-day-old posting doesn't top fresh matches");
+  assert.ok(order.slice(0, 8).filter((id) => id.startsWith("sierra")).length <= 2, `one company doesn't fill the top: ${order.join(",")}`);
+  assert.ok(order.indexOf("sierra0") < order.indexOf("ancient"), "a two-month-old match still beats a 600-day-old one");
+  assert.equal(order.at(-1), "blocked", "jobs with blockers still come last");
+  assert.ok(order.indexOf("unscored") > order.indexOf("sierra5"), "unscored jobs come after scored ones");
+  assert.equal(jobs.find((j) => j.id === "ancient").matchScore, 81, "the shown score is unchanged");
+  assert.equal(agePenalty(24), 0);
+  assert.ok(agePenalty(60 * 24) > agePenalty(20 * 24) && agePenalty(2000 * 24) <= 30);
+  // Equal score and age: order is stable by age, nothing is dropped.
+  assert.equal(bestMatchOrder(jobs).length, jobs.length);
+});
+
+test("A title that asks for a spoken language is a blocker unless the profile lists it", async () => {
+  const { languageBlocker, scoreJob } = await import("../extension/shared/jobs/pipeline.js");
+  assert.match(languageBlocker({ title: "Software Engineer, Agent (Spanish speaking)" }, {}), /Spanish speaker/);
+  assert.match(languageBlocker({ title: "Software Engineer, Agent (Brazilian Portuguese speaking)" }, {}), /Portuguese/);
+  assert.match(languageBlocker({ title: "Bilingual (Japanese) Solutions Engineer" }, {}), /Japanese/);
+  assert.equal(languageBlocker({ title: "Software Engineer, Agent (Spanish speaking)" }, { personal: { spokenLanguages: ["Spanish"] } }), "");
+  assert.equal(languageBlocker({ title: "Brazilian Portuguese speaking Engineer" }, { personal: { spokenLanguages: "Portuguese, English" } }), "");
+  for (const title of ["Software Engineer, Agent", "Speaker Recognition ML Engineer", "Software Engineer (Japan)", "Python Engineer"]) {
+    assert.equal(languageBlocker({ title }, {}), "", title);
+  }
+  const scored = scoreJob({ title: "Software Engineer (French speaking)", descriptionStatus: "missing", description: "", sponsorship: { status: "unknown" } }, {});
+  assert.ok(scored.blockers.some((b) => /French speaker/.test(b)), JSON.stringify(scored.blockers));
+});
