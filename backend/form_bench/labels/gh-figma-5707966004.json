@@ -1,0 +1,28 @@
+{
+  "question_14618011004": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "question_14618014004": {
+    "category": "location",
+    "expect": {
+      "value": "Springfield",
+      "match": "contains"
+    }
+  },
+  "question_14618016004": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_14618017004": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  }
+}

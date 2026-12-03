@@ -1,0 +1,45 @@
+{
+  "question_68710823": {
+    "category": "location",
+    "expect": {
+      "pick": "^US$"
+    }
+  },
+  "question_69458373": {
+    "category": "location",
+    "expect": {
+      "value": "Springfield",
+      "match": "contains"
+    }
+  },
+  "question_68710826": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_68710828": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_68710829": {
+    "category": "experience",
+    "expect": {
+      "value": "Example Software Co."
+    }
+  },
+  "question_68710830": {
+    "category": "experience",
+    "expect": {
+      "value": "Software Engineer"
+    }
+  },
+  "question_68710831": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

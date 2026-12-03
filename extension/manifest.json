@@ -23,7 +23,7 @@
   "side_panel": {
     "default_path": "sidepanel/sidepanel.html"
   },
-  "options_page": "dashboard/dashboard.html",
+  "options_page": "hub/index.html",
   "background": {
     "service_worker": "background/service_worker.js",
     "type": "module"
@@ -68,10 +68,6 @@
     "https://*.applytojob.com/*",
     "https://*.pinpointhq.com/*",
     "https://*.phenompeople.com/*",
-    "https://accounts.google.com/*",
-    "https://login.live.com/*",
-    "https://login.microsoftonline.com/*",
-    "https://appleid.apple.com/*",
     "http://127.0.0.1/*",
     "http://localhost/*",
     "https://boards-api.greenhouse.io/*",
@@ -118,10 +114,6 @@
         "https://*.applytojob.com/*",
         "https://*.pinpointhq.com/*",
         "https://*.phenompeople.com/*",
-        "https://accounts.google.com/*",
-        "https://login.live.com/*",
-        "https://login.microsoftonline.com/*",
-        "https://appleid.apple.com/*",
         "http://127.0.0.1/*",
         "http://localhost/*"
       ],

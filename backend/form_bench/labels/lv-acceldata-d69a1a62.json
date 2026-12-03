@@ -1,0 +1,57 @@
+{
+  "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field0]": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field1]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field2]": {
+    "category": "experience",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field3]": {
+    "category": "experience",
+    "expect": {
+      "value": 2020,
+      "match": "number",
+      "allowHold": true
+    }
+  },
+  "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field4]": {
+    "category": "workauth",
+    "expect": {
+      "value": "yes",
+      "match": "contains",
+      "allowHold": true
+    }
+  },
+  "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field5]": {
+    "category": "experience",
+    "expect": {
+      "anyText": true,
+      "allowHold": true
+    }
+  },
+  "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field6]": {
+    "category": "links",
+    "expect": {
+      "anyText": true,
+      "allowHold": true
+    }
+  },
+  "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field7]": {
+    "category": "logistics",
+    "expect": {
+      "value": "No"
+    }
+  }
+}

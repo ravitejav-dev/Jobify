@@ -1,0 +1,48 @@
+{
+  "question_9197443005": {
+    "category": "other",
+    "expect": {
+      "pick": "Glean Career Site"
+    }
+  },
+  "question_9197445005": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_9197446005": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_9197447005": {
+    "category": "experience",
+    "expect": {
+      "value": 3,
+      "match": "number"
+    }
+  },
+  "question_9197448005": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_9197449005": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "question_9197450005": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  }
+}

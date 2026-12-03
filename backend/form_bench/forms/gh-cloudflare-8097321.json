@@ -1,0 +1,238 @@
+{
+  "id": "gh-cloudflare-8097321",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/cloudflare/jobs/8097321",
+  "job": {
+    "company": "Cloudflare",
+    "title": "AI Security Research & Red Team Engineer",
+    "sourceUrl": "https://boards.greenhouse.io/cloudflare/jobs/8097321?gh_jid=8097321"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_68338703": {
+      "label": "Legal Name (if different than above)",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "oneOf": [
+          "Jordan Example",
+          "N/A",
+          "NA",
+          "Same"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "question_68338704": {
+      "label": "Would you like to include your LinkedIn profile, personal website or blog?",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example",
+          "https://www.linkedin.com/in/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68338705": {
+      "label": "How did you hear about this job?",
+      "type": "text",
+      "required": true,
+      "category": "other",
+      "expect": {
+        "oneOf": [
+          "company website",
+          "career"
+        ],
+        "match": "contains"
+      },
+      "labelSource": "hand"
+    },
+    "question_68338706": {
+      "label": "Do you now or will you in the future require immigration sponsorship to work at Cloudflare?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_68338707[][]": {
+      "label": "Please review and acknowledge Cloudflare's Candidate Privacy Policy (cloudflare.com/candidate-privacy-notice/).",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Acknowledge/Confirm"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68338708": {
+      "label": "This role requires that you live in one of the following hubs: Austin, TX or NYC. Are you currently located in one of the hub locations or willing to relocate?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I currently live in this job's location.",
+        "I am willing to relocate to this job's location.",
+        "I do not live and not willing to relocate to this job's location."
+      ],
+      "category": "logistics",
+      "expect": {
+        "allowHold": true,
+        "value": "I am willing to relocate to this job's location."
+      },
+      "labelSource": "hand"
+    },
+    "question_68338709": {
+      "label": "Please indicate your current city, state, and country.",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "veteran_status": {
+      "label": "VeteranStatus",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I don't wish to answer",
+        "I identify as one or more of the classifications of a protected veteran",
+        "I am not a protected veteran"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a protected veteran"
+      },
+      "labelSource": "standard"
+    },
+    "race": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Two or More Races",
+        "Native Hawaiian or Other Pacific Islander",
+        "White",
+        "Hispanic or Latino",
+        "Black or African American",
+        "Asian",
+        "American Indian or Alaskan Native"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian"
+      },
+      "labelSource": "standard"
+    },
+    "gender": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Female",
+        "Male"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    }
+  }
+}

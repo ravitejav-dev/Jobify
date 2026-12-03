@@ -10,7 +10,10 @@ from __future__ import annotations  # keeps `str | None` hints working on Python
 
 import base64
 import email
+import email.header
 import email.utils
+import hashlib
+import html
 import http.client
 import imaplib
 import json
@@ -497,6 +500,153 @@ def fetch_latest_imap_otp(
         "verificationUrl": None,
         "message": "Connected to Gmail INBOX; no matching verification code or link in recent emails.",
     }
+
+
+def _decode_header(value: str) -> str:
+    try:
+        return str(email.header.make_header(email.header.decode_header(value or "")))
+    except Exception:
+        return value or ""
+
+
+def _message_parts(msg) -> tuple:
+    """The plain-text and HTML parts of a message, decoded."""
+    texts, htmls = [], []
+    parts = msg.walk() if msg.is_multipart() else [msg]
+    for part in parts:
+        if part.get_content_maintype() == "multipart":
+            continue
+        try:
+            payload = part.get_payload(decode=True)
+        except Exception:
+            payload = None
+        if not payload:
+            continue
+        decoded = payload.decode(part.get_content_charset() or "utf-8", errors="ignore")
+        if part.get_content_type() == "text/plain":
+            texts.append(decoded)
+        elif part.get_content_type() == "text/html":
+            htmls.append(re.sub(r"(?is)<(style|script)[^>]*>.*?</\1>", " ", decoded))
+    return "\n".join(texts), "\n".join(htmls)
+
+
+def _message_text(msg, limit: int = 3000) -> str:
+    """Readable body text with paragraph breaks kept, for the Hub's reading pane."""
+    text, html_body = _message_parts(msg)
+    if not text and html_body:
+        text = re.sub(r"(?i)<br\s*/?>|</(p|div|tr|li|h\d)>", "\n", html_body)
+        text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    text = re.sub(r"https?://\S{60,}", "[link]", text)
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    text = re.sub(r" ?\n ?", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()[:limit]
+
+
+def _message_snippet(msg, limit: int = 600) -> str:
+    return re.sub(r"\s+", " ", _message_text(msg, 4000)).strip()[:limit]
+
+
+LINKEDIN_ALERT_SENDER = re.compile(r"(jobalerts-noreply|jobs-listings|jobs-noreply)@linkedin\.com(?=>|\s|$)", re.I)
+LINKEDIN_JOB_ID = re.compile(r"linkedin\.com/(?:comm/)?jobs/view/(?:[^/?\s\"']*-)?(\d{6,12})", re.I)
+
+
+def linkedin_alert_jobs(msg, limit: int = 40) -> list:
+    """Jobs listed in a LinkedIn job-alert email you received: title, company, location and the
+    posting link. Only the email's own text is read; nothing is fetched from LinkedIn."""
+    text, html_body = _message_parts(msg)
+    jobs, seen = [], set()
+
+    def add(job_id, title, company="", location=""):
+        title = re.sub(r"\s+", " ", html.unescape(title or "")).strip()
+        if not job_id or job_id in seen or not title or len(title) > 160:
+            return
+        if re.search(r"(?i)^(view job|see all jobs|apply|unsubscribe|linkedin|easy apply)", title):
+            return
+        seen.add(job_id)
+        jobs.append({
+            "jobId": job_id,
+            "title": title[:160],
+            "company": re.sub(r"\s+", " ", html.unescape(company or "")).strip()[:120],
+            "location": re.sub(r"\s+", " ", html.unescape(location or "")).strip()[:120],
+            "url": f"https://www.linkedin.com/jobs/view/{job_id}/",
+        })
+
+    # Plain-text alerts list each job as title, company, location, then a "View job: <link>" line.
+    lines = [ln.strip() for ln in text.splitlines()]
+    for i, line in enumerate(lines):
+        m = LINKEDIN_JOB_ID.search(line)
+        if not m:
+            continue
+        before = [ln for ln in lines[max(0, i - 6):i] if ln and not LINKEDIN_JOB_ID.search(ln) and not re.match(r"(?i)^(-+|view job:?.*)$", ln)]
+        before = [ln for ln in before if not re.search(r"(?i)(actively recruiting|easy apply|applicants?|promoted|school alumni|connections?|^new$|ago$)", ln)]
+        if not before:
+            continue
+        tail = before[-3:]
+        if len(tail) == 3:
+            add(m.group(1), tail[0], tail[1], tail[2])
+        elif len(tail) == 2:
+            add(m.group(1), tail[0], tail[1])
+        else:
+            add(m.group(1), tail[0])
+    # HTML-only alerts: the job title is the link text.
+    if not jobs and html_body:
+        for m in re.finditer(r"(?is)<a\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", html_body):
+            idm = LINKEDIN_JOB_ID.search(m.group(1))
+            label = re.sub(r"<[^>]+>", " ", m.group(2))
+            if idm:
+                add(idm.group(1), label)
+    return jobs[:limit]
+
+
+def fetch_recent_inbox(email_addr: str, app_password: str, days: int = 45, limit: int = 150) -> dict:
+    """Read-only: recent INBOX messages as sender, subject, date and a short text snippet."""
+    clean_pw = (app_password or "").replace(" ", "")
+    mail = imaplib.IMAP4_SSL("imap.gmail.com", timeout=15)
+    try:
+        mail.login(email_addr, clean_pw)
+        mail.select("INBOX", readonly=True)
+        since = time.strftime("%d-%b-%Y", time.gmtime(time.time() - max(1, min(180, days)) * 86400))
+        _, data = mail.search(None, f'(SINCE "{since}")')
+        ids = data[0].split()[-max(1, min(400, limit)):]
+        ids.reverse()
+        out = []
+        for mid in ids:
+            # BODY.PEEK leaves messages unread; the first 24 KB is enough for headers and a snippet.
+            _, msg_data = mail.fetch(mid, "(BODY.PEEK[]<0.24000>)")
+            raw = next((part[1] for part in msg_data if isinstance(part, tuple)), b"")
+            if not raw:
+                continue
+            msg = email.message_from_bytes(raw)
+            sender = _decode_header(msg.get("From", ""))
+            if LINKEDIN_ALERT_SENDER.search(sender):
+                # Alert emails are long; read the whole message (still read-only) to list every job.
+                _, full_data = mail.fetch(mid, "(BODY.PEEK[]<0.400000>)")
+                full_raw = next((part[1] for part in full_data if isinstance(part, tuple)), b"")
+                if full_raw:
+                    msg = email.message_from_bytes(full_raw)
+            msg_id = (msg.get("Message-ID") or "").strip() or f"uid-{mid.decode()}"
+            date_iso = ""
+            try:
+                date_iso = email.utils.parsedate_to_datetime(msg.get("Date", "")).isoformat()
+            except Exception:
+                pass
+            out.append({
+                "id": hashlib.sha1(msg_id.encode("utf-8", "ignore")).hexdigest()[:16],
+                "from": sender[:200],
+                "subject": _decode_header(msg.get("Subject", ""))[:300],
+                "date": date_iso,
+                "snippet": _message_snippet(msg),
+                "body": _message_text(msg),
+                "alertJobs": linkedin_alert_jobs(msg) if LINKEDIN_ALERT_SENDER.search(sender) else [],
+            })
+        return {"messages": out}
+    finally:
+        try:
+            mail.logout()
+        except Exception:
+            pass
 
 
 GREENHOUSE_HTML = """<!DOCTYPE html>
@@ -2522,7 +2672,6 @@ def _build_seeded_multi_platform_jobs() -> list:
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WEB_ROOT = REPO_ROOT / "extension" / "hub"
-DEV_ROOT = REPO_ROOT / "backend" / "dev"
 SHARED_ROOT = REPO_ROOT / "extension" / "shared"
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -2595,6 +2744,10 @@ def is_allowed_source_url(raw_url: str) -> bool:
         if kind == "lever" and parsed.netloc == "api.lever.co" and parsed.path == f"/v0/postings/{slug}":
             return True
         if kind == "smartrecruiters" and parsed.netloc == "api.smartrecruiters.com" and parsed.path.startswith(f"/v1/companies/{slug}/postings"):
+            return True
+        if kind == "workable" and parsed.netloc == "apply.workable.com" and (
+            parsed.path == f"/api/v1/widget/accounts/{slug}" or parsed.path.startswith(f"/api/v2/accounts/{slug}/jobs/")
+        ):
             return True
         if kind == "workday" and f"https://{parsed.netloc}" == source["host"] and parsed.path.startswith(f"/wday/cxs/{source['tenant']}/{source['site']}/"):
             return True
@@ -2734,40 +2887,6 @@ def filter_jobs_list(jobs: list, query_string: str) -> list:
                 continue
         out.append(j)
     return out
-
-
-def build_backend_autonomous_receipt(job: dict) -> dict:
-    comp = (job.get("company") or "Target Company").strip()
-    role = (job.get("title") or job.get("role") or "AI / Software Engineer").strip()
-    ats = (job.get("ats") or "Career Portal").strip()
-    safe_comp = re.sub(r"[^a-zA-Z0-9]+", "_", comp).strip("_") or "Company"
-    resume_file = f"Candidate_{safe_comp}.pdf"
-    cover_file = f"Candidate_{safe_comp}_Cover_Letter.pdf"
-
-    fields_receipt = [
-        {"label": "Résumé", "value": resume_file},
-        {"label": "Cover letter", "value": cover_file},
-        {"label": f"Why {comp}?", "value": f"Development fixture answer for {comp}'s {role} team."},
-    ]
-    resume_diff = [
-        {
-            "section": "Summary",
-            "company": "Target Role Header",
-            "role": role,
-            "before": "Development fixture summary.",
-            "after": f"Development fixture summary tailored for {comp}.",
-        },
-    ]
-    return {
-        "company": comp,
-        "role": role,
-        "ats": ats,
-        "resumeUsed": resume_file,
-        "coverLetterUsed": cover_file,
-        "fieldsReceipt": fields_receipt,
-        "resumeDiff": resume_diff,
-        "filledCount": len(fields_receipt),
-    }
 
 
 UNIVERSAL_AUTH_GAUNTLET_HTML = r"""<!DOCTYPE html>
@@ -3636,10 +3755,6 @@ class JobifyHandler(BaseHTTPRequestHandler):
         query = self.path.split("?")[1] if "?" in self.path else ""
         if path in ("/", "/app"):
             return self._send_static(WEB_ROOT / "index.html")
-        if path == "/legacy":
-            if not seed_jobs_enabled():
-                return self._send_json(404, {"ok": False, "error": "Development route is disabled"})
-            return self._send_html((DEV_ROOT / "legacy_webapp.html").read_text(encoding="utf-8"))
         if path.startswith("/hub/"):
             return self._send_static(safe_child(WEB_ROOT, path[len("/hub/"):]))
         if path.startswith("/shared/"):
@@ -3811,21 +3926,6 @@ class JobifyHandler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError) as exc:
             return self._send_json(400, {"ok": False, "error": f"Invalid JSON body: {exc}"})
 
-        if route == "/api/autonomous-apply":
-            job = body.get("job") or {}
-            receipt = build_backend_autonomous_receipt(job)
-            return self._send_json(200, {"ok": True, "receipt": receipt})
-
-        if route == "/api/orion-chat":
-            q = (body.get("question") or "").strip()
-            top_job = body.get("topJob") or {}
-            comp = top_job.get("company") or "Target Company"
-            role = top_job.get("title") or "AI Engineer"
-            reply = (
-                f"Orion AI Analysis for {comp} ({role}): matches are mapped strictly from your evidence bank before any tailoring."
-            )
-            return self._send_json(200, {"ok": True, "reply": reply})
-
         if route == "/api/compile-pdf":
             try:
                 doc_type = body.get("type", "resume")
@@ -3853,6 +3953,18 @@ class JobifyHandler(BaseHTTPRequestHandler):
             SANDBOX_OTP_STORE["from"] = body.get("from", "no-reply@sandbox.local")
             SANDBOX_OTP_STORE["timestampMs"] = int(time.time() * 1000)
             return self._send_json(200, {"ok": True, **SANDBOX_OTP_STORE})
+
+        if route == "/api/imap-inbox":
+            try:
+                res = fetch_recent_inbox(
+                    body.get("email", ""),
+                    body.get("appPassword", ""),
+                    int(body.get("days") or 45),
+                    int(body.get("limit") or 150),
+                )
+                return self._send_json(200, {"ok": True, **res})
+            except Exception as exc:
+                return self._send_json(400, {"ok": False, "error": str(exc)[:200]})
 
         if route == "/api/imap-otp":
             try:

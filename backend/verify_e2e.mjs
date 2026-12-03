@@ -246,7 +246,7 @@ async function main() {
   const PART_A_IDS = [
     "1b", "2", "3", "3b", "3c", "4", "5", "6", "6b", "lever",
     "6c", "6e", "6d", "6f", "6g", "6h", "7", "7b", "7c", "7d",
-    "7e", "7f", "7g", "7g-i", "7g-ii", "7h", "7i", "7j"
+    "7e", "7f", "7g", "7g-i", "7g-ii", "7h", "7i", "7j", "13"
   ];
   const NEED_PART_A = shouldRunSection(PART_A_IDS);
 
@@ -376,7 +376,7 @@ async function main() {
 
     async function getDashCdp() {
       if (dashCdp) return dashCdp;
-      dashCdp = await openTabAndConnect(`chrome-extension://${extId}/dashboard/dashboard.html`);
+      dashCdp = await openTabAndConnect(`chrome-extension://${extId}/hub/index.html`);
       await dashCdp.send("Runtime.enable", {});
       return dashCdp;
     }
@@ -395,7 +395,7 @@ async function main() {
 
     // 1b. Verified Tailoring Default Safety, Evidence Isolation, Sponsorship Hold, Dry-Run Hold & Fail+Continue Queue Gates
     await runSection("1b", "Default Safety, Evidence Isolation & Fail+Continue Queue", async () => {
-    const gateDashCdp = await openTabAndConnect(`chrome-extension://${extId}/dashboard/dashboard.html`);
+    const gateDashCdp = await openTabAndConnect(`chrome-extension://${extId}/hub/index.html`);
     const defaultState = await gateDashCdp.eval(`chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).then(r => r.state)`);
     if (
       defaultState?.settings?.tailoringDryRun !== true ||
@@ -589,6 +589,51 @@ async function main() {
       throw new Error(`Fail-check hold + queue continuation gate failed: ${JSON.stringify(queueContOut)}`);
     }
 
+    // Jobs run in the minimized worker window, never as tabs in the user's window.
+    const workerAudit = await swCdp.eval(`
+      (async () => {
+        const stored = (await chrome.storage.session.get("jobify_worker_window_id")).jobify_worker_window_id;
+        const tabs = await chrome.tabs.query({});
+        const jobTabs = tabs.filter((t) => /queue_block=1|queue_pass=1/.test(String(t.url || t.pendingUrl || "")));
+        const win = stored ? await chrome.windows.get(stored).catch(() => null) : null;
+        return { stored: stored || null, workerState: win?.state || null, jobTabWindows: jobTabs.map((t) => t.windowId), keptHeld: jobTabs.some((t) => String(t.url || "").includes("queue_block=1")) };
+      })()
+    `);
+    if (
+      !workerAudit?.stored ||
+      workerAudit.workerState !== "minimized" ||
+      !workerAudit.keptHeld ||
+      !workerAudit.jobTabWindows.length ||
+      workerAudit.jobTabWindows.some((id) => id !== workerAudit.stored)
+    ) {
+      throw new Error(`Background worker window gate failed: ${JSON.stringify(workerAudit)}`);
+    }
+    // When a held job is later submitted (Answer in the Hub, or Submit in the Live tab), its tab in the
+    // worker window closes by itself. A tab in the user's own window, or one showing another page, stays.
+    const closeAudit = await swCdp.eval(`
+      (async () => {
+        const worker = (await chrome.storage.session.get("jobify_worker_window_id")).jobify_worker_window_id;
+        const url = "http://127.0.0.1:18765/sandbox/lever?close_test=1";
+        const jobTab = await chrome.tabs.create({ windowId: worker, url, active: false });
+        const movedTab = await chrome.tabs.create({ windowId: worker, url: url + "&moved=1", active: false });
+        const userTab = await chrome.tabs.create({ url, active: false });
+        await new Promise((r) => setTimeout(r, 1500));
+        const rows = [["close-job", jobTab.id], ["close-moved", movedTab.id], ["close-user", userTab.id]];
+        const base = (await chrome.storage.local.get("jobify_applications")).jobify_applications || [];
+        const held = rows.map(([id, tabId]) => ({ id, company: id, role: "Engineer", url, currentTabUrl: url, status: "Needs You", pipelineStage: "needs_you", workerTabId: tabId }));
+        await chrome.storage.local.set({ jobify_applications: [...base, ...held] });
+        await chrome.storage.local.set({ jobify_applications: [...base, ...held.map((a) => ({ ...a, status: "Applied", pipelineStage: "submitted", workerTabId: null }))] });
+        await new Promise((r) => setTimeout(r, 6500));
+        const open = async (id) => Boolean(await chrome.tabs.get(id).catch(() => null));
+        const out = { jobTabClosed: !(await open(jobTab.id)), movedTabKept: await open(movedTab.id), userTabKept: await open(userTab.id) };
+        for (const t of [movedTab, userTab]) await chrome.tabs.remove(t.id).catch(() => {});
+        await chrome.storage.local.set({ jobify_applications: base });
+        return out;
+      })()
+    `, 25000);
+    if (!closeAudit?.jobTabClosed || !closeAudit.movedTabKept || !closeAudit.userTabKept) {
+      throw new Error(`Submitted-tab auto-close gate failed: ${JSON.stringify(closeAudit)}`);
+    }
     await swCdp.eval(`
       (async () => {
         await chrome.storage.local.set({
@@ -607,7 +652,7 @@ async function main() {
       })()
     `);
     gateDashCdp.close();
-    console.log("1b. ✅ Default Safety (Dry-Run ON, Unconfirmed WorkAuth Hold), Evidence Isolation & Fail+Continue Queue Gates Verified!");
+    console.log("1b. ✅ Default Safety (Dry-Run ON, Unconfirmed WorkAuth Hold), Evidence Isolation, Fail+Continue Queue, Minimized Worker Window & Submitted-Tab Auto-Close Gates Verified!");
     });
 
     // 1. Real Live Production Greenhouse Remix Application (Anthropic)
@@ -1243,9 +1288,9 @@ async function main() {
       }
     }
 
-    // Wait ~2.1s for the panel & HUD to collapse cleanly and dock the right-edge pill ("✓ Applied")
-    await sleep(2150);
-    const postDonePopupState = await aiHealCdp.eval(`(() => {
+    // The panel & HUD collapse about 1.6s after the worker reports "completed", which itself comes
+    // after the page submits; poll (up to 6s) for the docked "✓ Applied" pill instead of guessing.
+    const readPostDone = () => aiHealCdp.eval(`(() => {
       const sr = document.getElementById("jobify-copilot-host")?.shadowRoot;
       const drawer = sr?.getElementById("jb-drawer");
       const hud = sr?.getElementById("jb-hud");
@@ -1260,6 +1305,12 @@ async function main() {
         pillScore
       };
     })()`);
+    let postDonePopupState = null;
+    for (let i = 0; i < 24; i++) {
+      await sleep(250);
+      postDonePopupState = await readPostDone();
+      if (postDonePopupState.hudDisplay === "none" && postDonePopupState.drawerDisplay === "none" && postDonePopupState.pillScore === "✓ Applied") break;
+    }
 
     console.log("6e. ✅ Autonomous AI Error Doctor + Simplify-Style Edge-Pill Lifecycle Verified:", JSON.stringify({
       initialPopupState,
@@ -1634,19 +1685,67 @@ async function main() {
       })`,
       65000
     );
-    const msSsoHoldAudit = await msSsoCdp.eval(`window.__MS_SSO_AUDIT__ || null`).catch(() => null);
+    const msSsoSignInAudit = await msSsoCdp.eval(`window.__MS_SSO_AUDIT__ || null`).catch(() => null);
+    // Jobify may open "Sign in with Google", but the provider popup is the user's: no account
+    // tile, password or Continue/Allow click. The run holds as Needs You (sign_in_required).
+    let popupTarget = null;
+    for (let i = 0; i < 15 && !popupTarget; i++) {
+      const list = await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`).then((r) => r.json());
+      popupTarget = list.find((x) => x.type === "page" && x.url.includes("/sandbox/google-oauth-popup")) || null;
+      if (!popupTarget) await sleep(300);
+    }
+    const popupCdp = popupTarget ? new CDPClient(popupTarget.webSocketDebuggerUrl) : null;
+    if (popupCdp) await popupCdp.connect();
+    const popupUntouched = popupCdp
+      ? await popupCdp.eval(`getComputedStyle(document.getElementById("oauth-step-chooser")).display !== "none" && getComputedStyle(document.getElementById("oauth-step-consent")).display === "none"`)
+      : false;
     if (
       !msSsoHoldRes?.ok ||
       msSsoHoldRes?.submitted !== false ||
       msSsoHoldRes?.held !== true ||
-      msSsoHoldRes?.holdReason !== "consent_required" ||
+      msSsoHoldRes?.holdReason !== "sign_in_required" ||
+      msSsoSignInAudit?.applyClicked !== true ||
+      msSsoSignInAudit?.ssoProviderClicked !== "google" ||
+      msSsoSignInAudit?.oauthCompletedEmail !== null ||
+      msSsoSignInAudit?.privacyAccepted !== false ||
+      !popupUntouched
+    ) {
+      throw new Error(`Microsoft SSO sign-in hold gate failed: ${JSON.stringify({ msSsoHoldRes, msSsoSignInAudit, popupFound: Boolean(popupCdp), popupUntouched })}`);
+    }
+    console.log("6h-i. ✅ Google sign-in popup left to the user; run held as sign_in_required");
+
+    // The user picks their account and clicks Continue themselves, then retries the run.
+    await popupCdp.eval(`(() => { document.getElementById("google-tile-ravi").click(); document.getElementById("oauth-consent-continue").click(); return true; })()`).catch(() => null);
+    popupCdp.close();
+    for (let i = 0; i < 20; i++) {
+      await sleep(300);
+      if (await msSsoCdp.eval(`Boolean(window.__MS_SSO_AUDIT__?.oauthCompletedEmail)`).catch(() => false)) break;
+    }
+    const msSsoConsentHoldRes = await dashCdp.eval(
+      `chrome.runtime.sendMessage({
+        type: "START_FULL_AUTO_APPLY",
+        payload: {
+          tabId: ${msSsoCdp.tabId},
+          awaitCompletion: true,
+          options: {
+            tailorResume: true,
+            autoSubmit: true
+          }
+        }
+      })`,
+      65000
+    );
+    const msSsoHoldAudit = await msSsoCdp.eval(`window.__MS_SSO_AUDIT__ || null`).catch(() => null);
+    if (
+      !msSsoConsentHoldRes?.ok ||
+      msSsoConsentHoldRes?.submitted !== false ||
+      msSsoConsentHoldRes?.held !== true ||
+      msSsoConsentHoldRes?.holdReason !== "consent_required" ||
       msSsoHoldAudit?.navSignInTrapClicked !== false ||
-      msSsoHoldAudit?.applyClicked !== true ||
-      msSsoHoldAudit?.ssoProviderClicked !== "google" ||
       msSsoHoldAudit?.oauthCompletedEmail !== EXPECTED_CANDIDATE_EMAIL ||
       msSsoHoldAudit?.privacyAccepted !== false
     ) {
-      throw new Error(`Microsoft SSO consent hold gate failed: ${JSON.stringify({ msSsoHoldRes, msSsoHoldAudit })}`);
+      throw new Error(`Microsoft SSO consent hold gate failed: ${JSON.stringify({ msSsoConsentHoldRes, msSsoHoldAudit })}`);
     }
 
     // Simulate explicit human consent on Stage 3 ("Agree & Continue"), then resume Stage 4 auto-apply
@@ -1675,7 +1774,8 @@ async function main() {
     );
     const msSsoAudit = await msSsoCdp.eval(`window.__MS_SSO_AUDIT__ || null`).catch(() => null);
     console.log("6h. ✅ Microsoft Careers Multi-Provider SSO ('Sign in with Google') + Google OAuth Popup + Privacy Consent Hold + Resume Verified:", JSON.stringify({
-      holdReason: msSsoHoldRes?.holdReason,
+      signInHoldReason: msSsoHoldRes?.holdReason,
+      holdReason: msSsoConsentHoldRes?.holdReason,
       holdPrivacyAccepted: msSsoHoldAudit?.privacyAccepted,
       ok: msSsoRes?.ok,
       submitted: msSsoRes?.submitted,
@@ -1728,153 +1828,122 @@ async function main() {
     await dashCdp.send("Page.bringToFront", {}).catch(() => {});
     const dashAudit = await dashCdp.eval(`
       (async () => {
-        const bodyBgWhite = getComputedStyle(document.body).backgroundColor === "rgb(255, 255, 255)";
-        const primaryNavBtns = Array.from(document.querySelectorAll("#main-nav [data-primary-tab='true']"));
-        const primaryNavOrder = primaryNavBtns.map((b) => b.getAttribute("data-view"));
-        const navRects = primaryNavBtns.map((b) => b.getBoundingClientRect());
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const until = async (fn, tries = 40) => { for (let i = 0; i < tries; i++) { const v = fn(); if (v) return v; await wait(100); } return fn(); };
+        const go = async (route) => { location.hash = "#/" + route; await wait(250); };
+        const mainText = () => (document.getElementById("main")?.innerText || "").trim().length;
+        await until(() => document.querySelector(".topnav a") && document.querySelector(".connection.on, .badge"));
+
+        // Light theme and top navigation in the Hub's order, laid out horizontally.
+        const rgb = (getComputedStyle(document.body).backgroundColor.match(/\\d+/g) || []).map(Number);
+        const bodyBgWhite = rgb.length >= 3 && rgb.slice(0, 3).every((c) => c >= 240);
+        const navLinks = Array.from(document.querySelectorAll(".topnav a"));
+        const primaryNavOrder = navLinks.map((a) => a.getAttribute("href").replace("#/", ""));
+        const navRects = navLinks.map((a) => a.getBoundingClientRect());
         const isHorizontalTopNav =
-          primaryNavOrder.join(",") === "overview,jobs,autopilot,tracker,vault" &&
-          navRects.length === 5 &&
+          primaryNavOrder.join(",") === "today,jobs,queue,tracker,network,profile,resume,interview,agencies" &&
           navRects[1].left > navRects[0].left &&
           Math.abs(navRects[1].top - navRects[0].top) < 12;
 
-        const views = ["overview", "tracker", "resume", "cover", "interview", "jobs", "autopilot", "network", "vault"];
+        // Every page renders real content.
         const rendered = {};
-        for (const v of views) {
-          const btn = document.querySelector(\`#main-nav [data-view="\${v}"]\`);
-          btn.click();
-          await new Promise(r => setTimeout(r, 60));
-          rendered[v] = document.getElementById("view-container").innerText.trim().length;
+        for (const v of ["today", "jobs", "queue", "tracker", "network", "profile", "resume", "interview", "settings", "portals", "sources"]) {
+          await go(v);
+          rendered[v] = await until(() => mainText() >= 40 && mainText());
         }
 
-        // Check Tsenta Overview: Filters + Top 5 Matches + Apply to All 5 + 6 Side-by-Side Status Tabs + Launcher & Funnel
-        document.querySelector('#main-nav [data-view="overview"]').click();
-        await new Promise(r => setTimeout(r, 60));
-        const ovTabEls = Array.from(document.querySelectorAll("#ov-tsenta-tabs .tsenta-status-tab"));
-        const ovTabNames = ovTabEls.map((el) => el.getAttribute("data-ov-status-tab"));
-        const ovTabsSideBySide =
-          ovTabNames.join("|") === "All|Submitted|In Flight|Needs You|Failed|Skipped" &&
-          ovTabEls.length === 6 &&
-          ovTabEls[1].getBoundingClientRect().left > ovTabEls[0].getBoundingClientRect().left;
-        const hasOverviewTsenta = Boolean(
-          document.getElementById("ov-top-matches-card") &&
-          document.getElementById("btn-apply-top-5") &&
-          document.querySelectorAll('[data-ov-job-row="true"]').length === 5 &&
-          ovTabsSideBySide
-        );
-        const hasOverviewLauncherAndFunnel = Boolean(
-          document.getElementById("ov-custom-url") &&
-          document.getElementById("btn-ov-launch-url") &&
-          document.querySelector(".funnel-grid")
-        );
+        // Dashboard: five top matches, apply-to-top-5 and the paste-a-link launcher.
+        await go("today");
+        const topCards = await until(() => document.querySelectorAll(".top-row .jcard[data-job]").length >= 5 && document.querySelectorAll(".top-row .jcard[data-job]").length);
+        const hasOverviewTsenta = topCards === 5 && Boolean(document.querySelector("[data-action=bulk-top]"));
+        const hasOverviewLauncherAndFunnel = Boolean(document.querySelector("[data-action=open-url-modal]") && document.querySelector(".apps-table"));
 
-        // Verify Resume & Cover Studios open clean (zero prefilled demo text)
-        document.querySelector('#main-nav [data-view="resume"]').click();
-        await new Promise(r => setTimeout(r, 40));
-        const resumeCompEmpty = (document.getElementById("rs-comp")?.value || "") === "";
-        document.querySelector('#main-nav [data-view="cover"]').click();
-        await new Promise(r => setTimeout(r, 40));
-        const coverCompEmpty = (document.getElementById("cl-comp")?.value || "") === "";
+        // Resume and cover letter forms open empty (no demo text).
+        await go("resume");
+        document.querySelector("[data-resume-tab=tailor]")?.click();
+        await wait(150);
+        const resumeCompEmpty = document.querySelector("#tailor-resume-form [name=company]")?.value === "";
+        document.querySelector("[data-resume-tab=cover]")?.click();
+        await wait(150);
+        const coverCompEmpty = document.querySelector("#cover-letter-form [name=company]")?.value === "";
 
-        // Explicitly audit Browse Jobs (#jobs): Location + Degree filters, Details drawer, Pass -> Tracker Skipped, and Apply Started state
-        document.querySelector('#main-nav [data-view="jobs"]').click();
-        let hubLiveJobCards = 0;
-        for (let i = 0; i < 30; i++) {
-          await new Promise(r => setTimeout(r, 100));
-          hubLiveJobCards = document.querySelectorAll('[data-hub-job-card="true"]').length;
-          if (hubLiveJobCards >= 30) break;
-        }
-        const hubInitialActiveFilterPills = document.querySelectorAll("#jf-active-chips .active-filter-pill").length;
-        const hubResetHiddenInitially = getComputedStyle(document.getElementById("jf-reset")).display === "none";
-        const hasBatchMultiSelect = Boolean(
-          document.getElementById("jf-select-top5") &&
-          document.getElementById("btn-jf-batch-apply") &&
-          document.getElementById("jf-location") &&
-          document.getElementById("jf-degree") &&
-          document.querySelectorAll(".jf-batch-chk").length >= 10
-        );
+        // Browse jobs: cards, no filter active at start, Details, Pass, degree + date filters, reset.
+        await go("jobs");
+        const cards = () => document.querySelectorAll(".jcard[data-job]").length;
+        const activeChips = () => document.querySelectorAll(".fchip.on:not(.all-filters)").length;
+        const pick = async (name, value) => { const el = Array.from(document.querySelectorAll("input[name='" + name + "']")).find((x) => x.value === value); el.checked = true; el.dispatchEvent(new Event("change", { bubbles: true })); await wait(300); };
+        const reset = async () => { document.querySelector("[data-action=clear-filters]")?.click(); await wait(300); };
+        const hubLiveJobCards = await until(() => cards() >= 30 && cards());
+        const hubInitialActiveFilterPills = activeChips();
+        const hubResetHiddenInitially = !document.querySelector("[data-action=clear-filters]");
+        document.querySelector(".jcard[data-job] [data-open]")?.click();
+        await wait(250);
+        const detailsDrawerOpened = Boolean(document.querySelector(".detail-head, #modal.drawer[open]"));
+        // Total matching jobs from the results header ("5,696 jobs · ..."): the grid shows one page
+        // at a time and refills, so Pass must drop the total by one, not just the visible cards.
+        const totalJobs = () => Number((document.querySelector(".result-count")?.textContent || "").match(/^[\\d,]+/)?.[0]?.replace(/,/g, "") || NaN);
+        const totalBeforePass = totalJobs();
+        const passTarget = document.querySelectorAll(".jcard[data-job] [data-hide-job]")[8];
+        const passedId = passTarget?.dataset.hideJob;
+        passTarget?.click();
+        await wait(300);
+        const passHidCard = Boolean(passedId) && !Array.from(document.querySelectorAll(".jcard[data-job]")).some((el) => el.dataset.job === passedId);
+        const afterPass = cards();
+        const totalAfterPass = totalJobs();
+        await pick("degreeLevel", "Master's");
+        const hubMastersCards = cards();
+        await reset();
+        await pick("maxHoursAgo", "24");
+        const hub2hJobCards = cards();
+        // The grid shows at most one page of cards, so compare the header totals: a day with 120+
+        // new postings fills the page either way.
+        const hub24hTotal = totalJobs();
+        const hubActivePillsWhenFiltered = activeChips();
+        await reset();
+        const hubResetJobCards = cards();
+        const hubActivePillsAfterReset = activeChips();
+        const hasBatchMultiSelect = passHidCard && totalAfterPass === totalBeforePass - 1 && afterPass === Math.min(hubLiveJobCards, totalAfterPass);
 
-        // Test Details toggle & Pass -> Skipped in Tracker
-        const firstDetailsBtn = document.querySelector(".jf-details-btn");
-        if (firstDetailsBtn) firstDetailsBtn.click();
-        await new Promise(r => setTimeout(r, 80));
-        const detailsDrawerOpened = Boolean(document.querySelector("#jf-grid-wrap .job-details-drawer"));
-
-        const passBtn = document.querySelectorAll(".jf-pass")[8] || document.querySelector(".jf-pass");
-        if (passBtn) passBtn.click();
-        await new Promise(r => setTimeout(r, 160));
-
-        // Test Location & Degree filters + Recency filter + Reset
-        const jfDeg = document.getElementById("jf-degree");
-        jfDeg.value = "Master's";
-        jfDeg.dispatchEvent(new Event("change"));
-        await new Promise(r => setTimeout(r, 200));
-        const hubMastersCards = document.querySelectorAll('[data-hub-job-card="true"]').length;
-        document.getElementById("jf-reset").click();
-        await new Promise(r => setTimeout(r, 200));
-
-        const jfRec = document.getElementById("jf-recency");
-        jfRec.value = "2";
-        jfRec.dispatchEvent(new Event("change"));
-        await new Promise(r => setTimeout(r, 250));
-        const hub2hJobCards = document.querySelectorAll('[data-hub-job-card="true"]').length;
-        const hubActivePillsWhenFiltered = document.querySelectorAll("#jf-active-chips .active-filter-pill").length;
-        document.getElementById("jf-reset").click();
-        await new Promise(r => setTimeout(r, 250));
-        const hubResetJobCards = document.querySelectorAll('[data-hub-job-card="true"]').length;
-        const hubActivePillsAfterReset = document.querySelectorAll("#jf-active-chips .active-filter-pill").length;
-
-        // Check Tracker 6 side-by-side status tabs + Skipped count >= 1 + Kanban Board toggle + Receipt Modal trigger
-        document.querySelector('#main-nav [data-view="tracker"]').click();
-        await new Promise(r => setTimeout(r, 60));
-        const trkStatusEls = Array.from(document.querySelectorAll("#trk-tsenta-tabs [data-trk-status-tab]"));
-        const trkStatusNames = trkStatusEls.map((el) => el.getAttribute("data-trk-status-tab"));
-        const skippedTabText = document.querySelector('#trk-tsenta-tabs [data-trk-status-tab="Skipped"]')?.innerText || "";
+        // Tracker: status tabs side by side, search, board view with one column per status, back to list.
+        await go("tracker");
+        const trkTabs = Array.from(document.querySelectorAll(".table-tools [data-tab]"));
+        const trkNames = trkTabs.map((el) => el.dataset.tab);
+        const submittedCount = Number(document.querySelector(".table-tools [data-tab=Submitted] span")?.textContent || 0);
         const hasTrackerTsentaTabs =
-          trkStatusNames.join("|") === "All|Submitted|In Flight|Needs You|Failed|Skipped" &&
-          trkStatusEls.length === 6 &&
-          trkStatusEls[1].getBoundingClientRect().left > trkStatusEls[0].getBoundingClientRect().left &&
-          /[1-9]/.test(skippedTabText);
-        const hasTrackerFilters = Boolean(document.getElementById("trk-filter-q") && document.getElementById("trk-filter-stage"));
-        const hasReceiptBtns = document.querySelectorAll(".trk-view-receipt").length >= 1;
-        document.getElementById("btn-trk-view-kanban")?.click();
-        await new Promise(r => setTimeout(r, 60));
-        const kanbanCols = document.querySelectorAll("#trk-kanban-board .kanban-col").length;
-        document.getElementById("btn-trk-view-table")?.click();
-        await new Promise(r => setTimeout(r, 60));
-        const tableRestored = Boolean(document.querySelector("#view-container table.table"));
+          trkNames.join("|") === "All|Needs You|In Flight|Submitted|Failed|Skipped|Saved" &&
+          trkTabs[1].getBoundingClientRect().left > trkTabs[0].getBoundingClientRect().left &&
+          submittedCount >= 6;
+        const hasTrackerFilters = Boolean(document.getElementById("tracker-search"));
+        const hasReceiptBtns = document.querySelectorAll(".apps-table [data-expand]").length >= 1;
+        document.querySelector("[data-tracker-view=board]")?.click();
+        await wait(200);
+        const kanbanCols = document.querySelectorAll(".board .board-col").length;
+        document.querySelector("[data-tracker-view=list]")?.click();
+        await wait(200);
+        const tableRestored = Boolean(document.querySelector(".apps-table"));
 
-        // Check Auto Apply default mode = full_auto + Bulk Multi-URL Enqueue
-        document.querySelector('#main-nav [data-view="autopilot"]').click();
-        await new Promise(r => setTimeout(r, 50));
-        const autopilotMode = document.getElementById("ap-mode")?.value || null;
-        const hasAutopilotBulk = Boolean(document.getElementById("ap-bulk-urls") && document.getElementById("ap-add-bulk-btn"));
+        // Auto apply: schedule form and bulk link paste.
+        await go("queue");
+        const hasAutopilotBulk = Boolean(document.querySelector("form[data-auto-config]") && [...document.querySelectorAll("[data-action=open-url-modal]")].some((b) => /Paste job links/.test(b.textContent)));
 
-        // Check Profile (#vault): My Standard Resume Card + Workday Yes/No Screening Defaults + Zero-Touch Vault Controls
-        document.querySelector('#main-nav [data-view="vault"]').click();
-        await new Promise(r => setTimeout(r, 50));
-        const hasStandardResumeAndWorkdayDefaults = Boolean(
-          document.getElementById("profile-standard-resume-card") &&
-          document.getElementById("vc-upload-pdf") &&
-          document.querySelectorAll(".pf-preview-res").length >= 1 &&
-          document.querySelectorAll(".pf-download-res").length >= 1 &&
-          document.getElementById("pf-yn-18") &&
-          document.getElementById("pf-yn-bg") &&
-          document.getElementById("pf-yn-prev-emp") &&
-          document.getElementById("pf-yn-relatives") &&
-          document.getElementById("pf-yn-noncompete")
-        );
-        const vaultAutoSubmitChecked = Boolean(document.getElementById("vc-auto-sub")?.checked);
+        // Profile: standard resume downloads and the Yes/No screening answers.
+        location.hash = "#/profile/resume"; await wait(250);
+        const hasStdResume = Boolean(document.querySelector("[data-download-pdf=one_page]") && document.querySelector("[data-action=print]") && document.querySelector(".paper-wrap article.paper"));
+        location.hash = "#/profile/identity"; await wait(250);
+        const hasStandardResumeAndWorkdayDefaults = hasStdResume && ["over18", "backgroundCheckConsent", "previouslyEmployedAtCompany", "relativesAtCompany", "nonCompeteRestriction"].every((n) => document.querySelector("#profile-edit-form select[name=" + n + "]"));
+        location.hash = "#/profile/logins"; await wait(250);
+        const loginSecretsMasked = document.querySelector("[name=portalPassword]")?.type === "password" && document.querySelector("[name=gmailAppPassword]")?.type === "password";
+
+        // Settings: auto-submit, duplicate guard on, hands-free switch, backup export/import, masked key.
+        await go("settings");
+        const vaultAutoSubmitChecked = Boolean(document.querySelector("#settings-safety-form [name=autoSubmitEnabled]")?.checked);
         const hasZeroTouchVaultControls = Boolean(
-          document.getElementById("vc-hands-free") &&
-          document.getElementById("vc-dup-guard")?.checked &&
-          document.getElementById("btn-export-backup") &&
-          document.getElementById("btn-import-backup")
+          document.querySelector("#settings-safety-form [name=handsFreePortalAutoApply]") &&
+          document.querySelector("#settings-safety-form [name=duplicateApplyGuard]")?.checked &&
+          document.querySelector("[data-action=export-backup]") &&
+          document.getElementById("import-backup-file")
         );
-        const vaultSecretsMasked =
-          document.getElementById("vc-pass")?.type === "password" &&
-          document.getElementById("vc-app-pass")?.type === "password" &&
-          document.getElementById("vc-api-key")?.type === "password";
+        const vaultSecretsMasked = loginSecretsMasked && document.querySelector("#settings-safety-form [name=geminiApiKey]")?.type === "password";
 
         // Check COMPILE_COVER_LETTER_PDF RPC
         const clPdf = await chrome.runtime.sendMessage({
@@ -1965,8 +2034,13 @@ async function main() {
             detailsDrawerOpened,
             hubMastersCards,
             hub2hJobCards,
+            hub24hTotal,
+            hubTotalBeforePass: totalBeforePass,
+            hubPassHidCard: passHidCard,
+            hubTotalAfterPass: totalAfterPass,
             hubActivePillsWhenFiltered,
             hubResetJobCards,
+            hubAfterPassCards: afterPass,
             hubActivePillsAfterReset
           },
           hasTrackerTsentaTabs,
@@ -1974,7 +2048,6 @@ async function main() {
           hasReceiptBtns,
           kanbanCols,
           tableRestored,
-          autopilotMode,
           hasAutopilotBulk,
           hasStandardResumeAndWorkdayDefaults,
           vaultAutoSubmitChecked,
@@ -2003,7 +2076,10 @@ async function main() {
           )
         };
       })()
-    `, 45000);
+    `, 90000);
+    // Cards on screen after Pass with no filters. hasBatchMultiSelect already pins this to one page of the
+    // remaining total, so clearing filters must bring back exactly this many.
+    const afterPassCards = dashAudit.hubJobsAudit?.hubAfterPassCards;
     if (
       dashCdp.exceptions.length > 0 ||
       !dashAudit.bodyBgWhite ||
@@ -2017,16 +2093,15 @@ async function main() {
       !dashAudit.hubJobsAudit?.hasBatchMultiSelect ||
       !dashAudit.hubJobsAudit?.detailsDrawerOpened ||
       !(dashAudit.hubJobsAudit?.hubMastersCards >= 4) ||
-      !(dashAudit.hubJobsAudit?.hub2hJobCards >= 4 && dashAudit.hubJobsAudit.hub2hJobCards < dashAudit.hubJobsAudit.hubLiveJobCards) ||
+      !(dashAudit.hubJobsAudit?.hub2hJobCards >= 4 && dashAudit.hubJobsAudit.hub2hJobCards <= afterPassCards && dashAudit.hubJobsAudit.hub24hTotal < dashAudit.hubJobsAudit.hubTotalAfterPass) ||
       dashAudit.hubJobsAudit?.hubActivePillsWhenFiltered !== 1 ||
-      dashAudit.hubJobsAudit?.hubResetJobCards !== dashAudit.hubJobsAudit?.hubLiveJobCards ||
+      dashAudit.hubJobsAudit?.hubResetJobCards !== afterPassCards ||
       dashAudit.hubJobsAudit?.hubActivePillsAfterReset !== 0 ||
       !dashAudit.hasTrackerTsentaTabs ||
       !dashAudit.hasTrackerFilters ||
       !dashAudit.hasReceiptBtns ||
-      dashAudit.kanbanCols !== 5 ||
+      dashAudit.kanbanCols !== 6 ||
       !dashAudit.tableRestored ||
-      dashAudit.autopilotMode !== "full_auto" ||
       !dashAudit.hasAutopilotBulk ||
       !dashAudit.hasStandardResumeAndWorkdayDefaults ||
       !dashAudit.vaultAutoSubmitChecked ||
@@ -2036,9 +2111,9 @@ async function main() {
       !dashAudit.interviewPrepOk ||
       !dashAudit.interactiveResumeRecompileOk ||
       !dashAudit.backupRestoreOk ||
-      Object.values(dashAudit.rendered).some((len) => len < 40)
+      Object.values(dashAudit.rendered).some((len) => !(len >= 40))
     ) {
-      throw new Error(`Dashboard UI sanity check failed: exceptions=${JSON.stringify(dashCdp.exceptions)} audit=${JSON.stringify(dashAudit)}`);
+      throw new Error(`Hub UI sanity check failed: exceptions=${JSON.stringify(dashCdp.exceptions)} audit=${JSON.stringify(dashAudit)}`);
     }
 
     const popupCdp = await openTabAndConnect(`chrome-extension://${extId}/popup/popup.html`);
@@ -2082,280 +2157,67 @@ async function main() {
       throw new Error(`SidePanel UI sanity check failed: exceptions=${JSON.stringify(spCdp.exceptions)} audit=${JSON.stringify(spAudit)}`);
     }
     spCdp.close();
-    console.log("7b. ✅ All Extension UI Surfaces Verified (White Career Hub 9 Views, Kanban, Live Resume Re-Compiler, Interview Prep, Popup, SidePanel — 0 JS Exceptions):", JSON.stringify({
+    console.log("7b. ✅ All Extension UI Surfaces Verified (Hub 11 Views, Kanban, Live Resume Re-Compiler, Interview Prep, Popup, SidePanel — 0 JS Exceptions):", JSON.stringify({
       dashboard: dashAudit,
       popup: popupAudit,
       sidepanel: spAudit
     }, null, 2));
     }, ["7b"]);
 
-    // 5c. Jobify Autonomous Platform (Tsenta + Jobright AI Edition at http://127.0.0.1:18765/) + White Theme + Interview Prep + Multi-Platform & 128 Staffing Agencies + Silent Background Pipeline Verification
-    await runSection("7c", "Jobify Autonomous Web Platform (127.0.0.1:18765)", async () => {
-    const webAppCdp = await openTabAndConnect("http://127.0.0.1:18765/legacy");
-    let webAppAudit = null;
-    for (let w = 0; w < 25; w++) {
+    // 7c. Web app -> extension apply path: the new web app (http://127.0.0.1:18765/) launches a real
+    // run through the page bridge, the run submits the sandbox form, and the result syncs back to the
+    // page. Replaces the old /legacy page gate, whose receipts came from a server stub.
+    await runSection("7c", "Web App Bridge Launch -> Submitted (127.0.0.1:18765)", async () => {
+    const webCdp = await openTabAndConnect("http://127.0.0.1:18765/#/tracker");
+    for (let i = 0; i < 30; i++) {
+      await sleep(250);
+      if (await webCdp.eval(`Boolean(document.querySelector(".connection.on"))`).catch(() => false)) break;
+    }
+    const bridgeCall = (type, payload, timeoutMs) => `
+      new Promise((resolve) => {
+        const reqId = "e2e_" + Math.random().toString(36).slice(2);
+        const onMsg = (event) => {
+          if (event.source !== window || event.data?.source !== "jobify-extension" || event.data?.reqId !== reqId) return;
+          window.removeEventListener("message", onMsg);
+          resolve(event.data.payload);
+        };
+        window.addEventListener("message", onMsg);
+        window.postMessage({ source: "jobify-webapp", type: ${JSON.stringify(type)}, reqId, payload: ${JSON.stringify(payload)} }, location.origin);
+        setTimeout(() => resolve({ timedOut: true }), ${timeoutMs});
+      })`;
+    const launchUrl = "http://127.0.0.1:18765/sandbox/greenhouse?webapp_bridge=1";
+    const launch = await webCdp.eval(
+      bridgeCall("JOBIFY_WEB_AUTO_APPLY", {
+        url: launchUrl,
+        active: false,
+        awaitCompletion: true,
+        options: {
+          autoSubmit: true,
+          tailorResume: false,
+          jobMeta: { company: "Bridge Greenhouse Corp", title: "AI Engineer", ats: "Greenhouse", url: launchUrl, description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines." }
+        }
+      }, 70000),
+      75000
+    );
+    let synced = null;
+    for (let i = 0; i < 20; i++) {
+      const st = await webCdp.eval(bridgeCall("JOBIFY_WEB_GET_STATE", {}, 3000), 5000).catch(() => null);
+      synced = (st?.state?.applications || []).find((a) => String(a.url || "").includes("webapp_bridge=1")) || null;
+      if (synced && /applied|submitted/i.test(`${synced.status} ${synced.pipelineStage}`)) break;
       await sleep(300);
-      webAppAudit = await webAppCdp
-        .eval(`({
-          bodyBgWhite: getComputedStyle(document.body).backgroundColor === "rgb(255, 255, 255)",
-          isWebAppAttr: document.documentElement.getAttribute("data-jobify-webapp") === "true",
-          extensionConnected: document.documentElement.getAttribute("data-jobify-extension-connected") === "true",
-          statusText: document.getElementById("ext-status-text")?.textContent || "",
-          liveJobsCount: Number(document.getElementById("stat-live-jobs")?.textContent || 0),
-          syncedAppliedCount: Number(document.getElementById("stat-applied-count")?.textContent || 0),
-          renderedJobCards: document.querySelectorAll(".job-card[data-job-id]").length,
-          hasCustomUrlLauncher: Boolean(document.getElementById("custom-job-url") && document.getElementById("btn-launch-custom-url")),
-          floatingCopilotSuppressedOnWebApp: !document.getElementById("jobify-copilot-host"),
-          hasSidebarViews: (() => {
-            const primaryFive = Array.from(document.querySelectorAll("#web-sidebar-nav .web-nav-btn:not(.studio-pill)"));
-            const order = primaryFive.map((b) => b.getAttribute("data-web-view")).join(",");
-            const r0 = primaryFive[0]?.getBoundingClientRect();
-            const r1 = primaryFive[1]?.getBoundingClientRect();
-            const pipeTabs = Array.from(document.querySelectorAll("[data-pipe-filter]")).map((b) => b.getAttribute("data-pipe-filter")).join(",");
-            return Boolean(
-              document.getElementById("web-sidebar-nav") &&
-              order === "dashboard,jobs,autopilot,tracker,profile" &&
-              r0 && r1 && r1.left > r0.left && Math.abs(r1.top - r0.top) < 12 &&
-              pipeTabs === "ALL,SUBMITTED,IN_FLIGHT,NEEDS_YOU,FAILED,SKIPPED" &&
-              document.getElementById("web-btn-apply-top5") &&
-              document.querySelectorAll("#web-top5-matches-list .top5-row").length === 5 &&
-              document.querySelector(".web-nav-btn[data-web-view='staffing']") &&
-              document.querySelector(".web-nav-btn[data-web-view='resume']") &&
-              document.querySelector(".web-nav-btn[data-web-view='interview']") &&
-              document.querySelector(".web-nav-btn[data-web-view='insider']") &&
-              document.querySelector(".web-nav-btn[data-web-view='inbox']")
-            );
-          })(),
-          hasAllNewFilters: Boolean(
-            document.getElementById("filter-location") &&
-            document.getElementById("filter-degree") &&
-            document.getElementById("filter-ats") &&
-            document.getElementById("filter-recency") &&
-            document.getElementById("filter-sponsorship") &&
-            document.getElementById("filter-role-type") &&
-            document.getElementById("filter-experience") &&
-            document.getElementById("filter-work-mode")
-          ),
-          initialActiveFilterPills: document.querySelectorAll("#active-filter-chips .active-filter-pill").length,
-          resetBtnHiddenOnLoad: getComputedStyle(document.getElementById("btn-reset-filters")).display === "none",
-          hasOrionDrawer: Boolean(document.getElementById("orion-copilot-drawer") && document.getElementById("orion-chat-input"))
-        })`)
-        .catch(() => null);
-      if (webAppAudit?.extensionConnected && webAppAudit?.renderedJobCards >= 30 && webAppAudit?.syncedAppliedCount >= 6) {
-        break;
-      }
     }
-
-    // Verify Multi-Platform Job Sources, All New Filters (Location, Degree, 2h/8h/12h/24h/48h, H-1B, Role Type, Experience), Details/Pass/Apply Started, Profile Standard Resume PDF, 128 Staffing Agencies View, Interview Studio, and Silent Tracker Auto-Apply
-    const autonomousFlowAudit = await webAppCdp.eval(`
-      (async () => {
-        const beforeApplied = Number(document.getElementById("stat-applied-count")?.textContent || 0);
-
-        // 0. Check multi-platform coverage + interactive filters + Standard Resume PDF API + 128 Staffing Agencies API & View + Profile & Auto Apply & Interview Views
-        const t0 = performance.now();
-        const jobsApi = await fetch("/api/jobs").then((r) => r.json());
-        const jobsApiLatencyMs = Math.round(performance.now() - t0);
-        const stdPdfResp = await fetch("/api/resume/standard?variant=1page");
-        const stdPdfBytes = new Uint8Array(await stdPdfResp.arrayBuffer());
-        const stdPdfHeader = new TextDecoder().decode(stdPdfBytes.slice(0, 5));
-        const standardResumeEndpointOk = stdPdfResp.status === 200 && stdPdfHeader === "%PDF-" && stdPdfBytes.length > 2000;
-
-        const platformsPresent = {
-          workday: jobsApi.jobs.some((j) => /workday/i.test(j.ats)),
-          linkedin: jobsApi.jobs.some((j) => /linkedin/i.test(j.ats)),
-          dice: jobsApi.jobs.some((j) => /dice/i.test(j.ats)),
-          staffing: jobsApi.jobs.some((j) => /staffing/i.test(j.ats) || j.isStaffingAgency),
-          microsoft: jobsApi.jobs.some((j) => /microsoft/i.test(j.ats)),
-          greenhouse: jobsApi.jobs.some((j) => /greenhouse/i.test(j.ats)),
-          ashby: jobsApi.jobs.some((j) => /ashby/i.test(j.ats))
-        };
-
-        // Test interactive Location & Degree filters + Recency & Experience
-        const locSel = document.getElementById("filter-location");
-        locSel.value = "Remote";
-        locSel.dispatchEvent(new Event("change"));
-        const countRemote = document.querySelectorAll("#jobs-feed-container .job-card[data-job-id]").length;
-        document.getElementById("btn-reset-filters").click();
-
-        const degSel = document.getElementById("filter-degree");
-        degSel.value = "Master's";
-        degSel.dispatchEvent(new Event("change"));
-        const countMasters = document.querySelectorAll("#jobs-feed-container .job-card[data-job-id]").length;
-        document.getElementById("btn-reset-filters").click();
-
-        const recSel = document.getElementById("filter-recency");
-        recSel.value = "2";
-        recSel.dispatchEvent(new Event("change"));
-        const count2h = document.querySelectorAll("#jobs-feed-container .job-card[data-job-id]").length;
-
-        recSel.value = "12";
-        recSel.dispatchEvent(new Event("change"));
-        const count12h = document.querySelectorAll("#jobs-feed-container .job-card[data-job-id]").length;
-
-        recSel.value = "48";
-        recSel.dispatchEvent(new Event("change"));
-        const count48h = document.querySelectorAll("#jobs-feed-container .job-card[data-job-id]").length;
-
-        document.getElementById("btn-reset-filters").click();
-
-        const expSel = document.getElementById("filter-experience");
-        expSel.value = "1-2";
-        expSel.dispatchEvent(new Event("change"));
-        const countExp12 = document.querySelectorAll("#jobs-feed-container .job-card[data-job-id]").length;
-        document.getElementById("btn-reset-filters").click();
-
-        // Test Details drawer & Pass -> Skipped on Browse Jobs cards
-        const webDetBtn = document.querySelector(".btn-web-details");
-        if (webDetBtn) webDetBtn.click();
-        await new Promise((r) => setTimeout(r, 60));
-        const webDetailsOpened = Boolean(document.querySelector(".web-job-details-drawer.open"));
-
-        const webPassBtn = document.querySelectorAll(".btn-web-pass")[9] || document.querySelector(".btn-web-pass");
-        if (webPassBtn) webPassBtn.click();
-        await new Promise((r) => setTimeout(r, 150));
-        const webSkippedCount = Number(document.getElementById("cnt-pipe-skipped")?.textContent || 0);
-
-        // Check Profile tab + Auto Apply tab + 128 Staffing Agencies view + AI Interview Prep Studio view
-        document.querySelector(".web-nav-btn[data-web-view='profile']").click();
-        await new Promise((r) => setTimeout(r, 150));
-        const webProfileRendered = Boolean(
-          document.getElementById("web-profile-standard-resume-card") &&
-          document.getElementById("web-profile-fields-card") &&
-          document.getElementById("wpf-yn-18") &&
-          document.getElementById("wpf-yn-nc")
-        );
-        document.querySelector(".web-nav-btn[data-web-view='autopilot']").click();
-        await new Promise((r) => setTimeout(r, 120));
-        const webAutopilotRendered = Boolean(document.getElementById("web-ap-bulk-urls") && document.getElementById("web-ap-run-bulk"));
-        document.querySelector(".web-nav-btn[data-web-view='staffing']").click();
-        await new Promise((r) => setTimeout(r, 250));
-        const staffingCardsCount = document.querySelectorAll("#staffing-cards-grid [data-staffing-card]").length;
-        document.querySelector(".web-nav-btn[data-web-view='interview']").click();
-        await new Promise((r) => setTimeout(r, 150));
-        const webInterviewRendered = Boolean(document.getElementById("web-btn-gen-prep") && document.getElementById("web-prep-comp"));
-        document.querySelector(".web-nav-btn[data-web-view='dashboard']").click();
-        await new Promise((r) => setTimeout(r, 100));
-
-        // 1. Click 🔖 Save on an unapplied deterministic sandbox job card, then click ⚡ Apply inside the Tracker
-        const saveCardBtn = Array.from(document.querySelectorAll(".btn-save-to-tracker")).find((b) => {
-          const card = b.closest(".job-card");
-          const comp = card?.getAttribute("data-job-company") || "";
-          const url = card?.querySelector(".btn-web-auto-apply")?.getAttribute("data-job-url") || "";
-          return url.includes("/sandbox/") && !url.includes("human-assist") && comp && !document.getElementById("tsenta-apps-tbody")?.innerText?.includes(comp);
-        }) || document.querySelector(".btn-save-to-tracker");
-        if (saveCardBtn) saveCardBtn.click();
-        await new Promise((r) => setTimeout(r, 350));
-
-        // Find the newly saved row in #tsenta-apps-tbody and click its .btn-tracker-auto-apply button
-        const trackerApplyBtn = document.querySelector("#tsenta-apps-tbody .btn-tracker-auto-apply");
-        const hadSavedTrackerApplyBtn = Boolean(trackerApplyBtn);
-        let sawInFlightOrFilled = false;
-        const obs = new MutationObserver(() => {
-          const stages = Array.from(document.querySelectorAll("#tsenta-apps-tbody tr")).map((tr) => tr.getAttribute("data-pipeline-stage"));
-          if (stages.includes("in_flight") || stages.includes("filled")) {
-            sawInFlightOrFilled = true;
-          }
-        });
-        const tbodyEl = document.getElementById("tsenta-apps-tbody");
-        if (tbodyEl) obs.observe(tbodyEl, { childList: true, subtree: true, attributes: true });
-
-        if (trackerApplyBtn) {
-          trackerApplyBtn.click();
-        }
-
-        // Poll until real Chrome Extension pipeline reaches submitted
-        let finalSubmittedCount = 0;
-        let finalAppliedCount = beforeApplied;
-        for (let i = 0; i < 180; i++) {
-          await new Promise((r) => setTimeout(r, 150));
-          finalSubmittedCount = Number(document.getElementById("cnt-pipe-submitted")?.textContent || 0);
-          finalAppliedCount = Number(document.getElementById("stat-applied-count")?.textContent || 0);
-          const inFlightNow = Number(document.getElementById("cnt-pipe-inflight")?.textContent || 0);
-          const filledNow = Number(document.getElementById("cnt-pipe-filled")?.textContent || 0);
-          if (inFlightNow > 0 || filledNow > 0) sawInFlightOrFilled = true;
-          if (finalAppliedCount >= beforeApplied && inFlightNow === 0 && filledNow === 0 && finalSubmittedCount >= 8 && i >= 3) {
-            break;
-          }
-        }
-        obs.disconnect();
-
-        // Click Receipt & Diff on the top row to verify Tsenta Submission Receipt & Resume Diff modal
-        const receiptBtn = document.querySelector("#tsenta-apps-tbody .btn-view-receipt");
-        if (receiptBtn) receiptBtn.click();
-        await new Promise((r) => setTimeout(r, 180));
-        const receiptModalText = document.getElementById("receipt-modal-content")?.innerText || "";
-        const hasReceiptFields = receiptModalText.includes("What Just Got Sent") && receiptModalText.includes("Tailored Résumé Diff");
-
-        // Test Orion AI Career Copilot endpoint
-        const orionRes = await fetch("/api/orion-chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question: "Why am I a strong fit and what insider referral message should I send?" })
-        }).then((r) => r.json());
-
-        return {
-          jobsApiLatencyMs,
-          standardResumeEndpointOk,
-          platformsPresent,
-          filterCounts: { countRemote, countMasters, count2h, count12h, count48h, countExp12 },
-          webDetailsOpened,
-          webSkippedCount,
-          webProfileRendered,
-          webAutopilotRendered,
-          staffingCardsCount,
-          webInterviewRendered,
-          hadSavedTrackerApplyBtn,
-          sawInFlightOrFilled,
-          beforeApplied,
-          finalAppliedCount,
-          finalSubmittedCount,
-          hasReceiptFields,
-          orionOk: Boolean(orionRes?.ok && orionRes?.reply?.length > 40),
-          webExceptions: []
-        };
-      })()
-    `, 75000);
-
-    console.log("7c. ✅ Jobify Autonomous Platform (Tsenta Horizontal Hub + Top 5 + 6-Tab Tracker + Profile Standard Resume + Multi-Platform) Verified:", JSON.stringify({
-      ...webAppAudit,
-      autonomousFlow: autonomousFlowAudit
-    }, null, 2));
+    const pageHtml = await webCdp.eval(`document.documentElement.outerHTML`);
+    webCdp.close();
+    console.log("7c. ✅ Web app bridge launch verified:", JSON.stringify({ ok: launch?.ok, submitted: launch?.submitted, status: synced?.status, stage: synced?.pipelineStage }));
     if (
-      webAppCdp.exceptions.length > 0 ||
-      !webAppAudit?.bodyBgWhite ||
-      !webAppAudit?.isWebAppAttr ||
-      !webAppAudit?.extensionConnected ||
-      webAppAudit.liveJobsCount < 30 ||
-      webAppAudit.renderedJobCards < 30 ||
-      webAppAudit.syncedAppliedCount < 6 ||
-      !webAppAudit.hasCustomUrlLauncher ||
-      !webAppAudit.floatingCopilotSuppressedOnWebApp ||
-      !webAppAudit.hasSidebarViews ||
-      !webAppAudit.hasAllNewFilters ||
-      webAppAudit.initialActiveFilterPills !== 0 ||
-      !webAppAudit.resetBtnHiddenOnLoad ||
-      !webAppAudit.hasOrionDrawer ||
-      !autonomousFlowAudit?.standardResumeEndpointOk ||
-      !Object.values(autonomousFlowAudit?.platformsPresent || {}).every(Boolean) ||
-      !(autonomousFlowAudit?.filterCounts?.countRemote >= 3) ||
-      !(autonomousFlowAudit?.filterCounts?.countMasters >= 4) ||
-      !(autonomousFlowAudit?.filterCounts?.count2h >= 4 && autonomousFlowAudit.filterCounts.count2h < autonomousFlowAudit.filterCounts.count12h) ||
-      !(autonomousFlowAudit?.filterCounts?.countExp12 >= 4) ||
-      !autonomousFlowAudit?.webDetailsOpened ||
-      !(autonomousFlowAudit?.webSkippedCount >= 1) ||
-      !autonomousFlowAudit?.webProfileRendered ||
-      !autonomousFlowAudit?.webAutopilotRendered ||
-      autonomousFlowAudit?.staffingCardsCount !== 128 ||
-      !autonomousFlowAudit?.webInterviewRendered ||
-      !autonomousFlowAudit?.hadSavedTrackerApplyBtn ||
-      !autonomousFlowAudit?.sawInFlightOrFilled ||
-      autonomousFlowAudit.finalSubmittedCount < 8 ||
-      !autonomousFlowAudit?.hasReceiptFields ||
-      !autonomousFlowAudit?.orionOk
+      !launch?.ok ||
+      launch?.submitted !== true ||
+      !synced ||
+      !/applied|submitted/i.test(`${synced.status} ${synced.pipelineStage}`) ||
+      /Development fixture|Target Company/.test(pageHtml)
     ) {
-      throw new Error(`Jobify Autonomous Platform or Silent Pipeline verification failed: exceptions=${JSON.stringify(webAppCdp.exceptions)} webAppAudit=${JSON.stringify(webAppAudit)} flow=${JSON.stringify(autonomousFlowAudit)}`);
+      throw new Error(`Web app bridge launch failed: ${JSON.stringify({ launch, synced })}`);
     }
-    webAppCdp.close();
     });
 
     await runSection("7j", "New Web App, Bridge & Static Boundaries", async () => {
@@ -2858,7 +2720,7 @@ async function main() {
     await foreignCdp.eval(`document.documentElement.setAttribute("data-jobify-webapp", "true")`);
     const foreignAns = await foreignCdp.eval(askBridge, 8000);
     foreignCdp.close();
-    const trustedCdp = await openTabAndConnect("http://127.0.0.1:18765/legacy");
+    const trustedCdp = await openTabAndConnect("http://127.0.0.1:18765/#/tracker");
     await sleep(1200);
     const trustedAns = await trustedCdp.eval(askBridge, 8000);
     trustedCdp.close();
@@ -2873,6 +2735,35 @@ async function main() {
     }));
     if (foreignAns.answered || !trustedAns.answered || leakedSecret || /"portalPassword"|"gmailAppPassword"|"domainPasswords"/.test(trustedAns.json)) {
       throw new Error("Web-app bridge security assertion failed!");
+    }
+
+    // Needs You from the web Hub: the Hub page reads a held job's missing fields (with their
+    // options) through the bridge; a career-site page gets no answer.
+    const heldId = "needs-you-bridge-check";
+    await swCdp.eval(`(async () => {
+      const r = await chrome.storage.local.get("jobify_applications");
+      const apps = (r.jobify_applications || []).filter((a) => a.id !== "${heldId}");
+      apps.push({ id: "${heldId}", company: "BridgeCheckCo", role: "AI Engineer", url: "http://127.0.0.1:18765/sandbox/lever?needs_you_bridge=1", status: "Needs You", pipelineStage: "needs_you", holdReason: "unanswered_questions", errorFields: [{ key: "q_sponsor", label: "Will you need visa sponsorship?", options: ["Yes", "No"], required: true }], updatedAt: new Date().toISOString() });
+      await chrome.storage.local.set({ jobify_applications: apps });
+    })()`);
+    const askFields = askBridge.replace('type: "JOBIFY_WEB_GET_STATE", reqId', `type: "JOBIFY_WEB_GET_NEEDS_YOU_FIELDS", reqId, payload: { applicationId: "${heldId}" }`);
+    const hubFieldsCdp = await openTabAndConnect("http://127.0.0.1:18765/#/tracker");
+    await sleep(1200);
+    const hubFields = await hubFieldsCdp.eval(askFields, 8000);
+    hubFieldsCdp.close();
+    const siteFieldsCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/lever?needs_you_foreign=1");
+    await siteFieldsCdp.eval(`document.documentElement.setAttribute("data-jobify-webapp", "true")`);
+    const siteFields = await siteFieldsCdp.eval(askFields, 8000);
+    siteFieldsCdp.close();
+    await swCdp.eval(`(async () => {
+      const r = await chrome.storage.local.get("jobify_applications");
+      await chrome.storage.local.set({ jobify_applications: (r.jobify_applications || []).filter((a) => a.id !== "${heldId}") });
+    })()`);
+    const hubFieldsPayload = hubFields.answered ? JSON.parse(hubFields.json) : null;
+    const options = hubFieldsPayload?.fields?.[0]?.options || [];
+    console.log("7h. Needs You over the bridge:", JSON.stringify({ hubAnswered: hubFields.answered, ok: hubFieldsPayload?.ok, options, siteAnswered: siteFields.answered }));
+    if (!hubFieldsPayload?.ok || options.join("|") !== "Yes|No" || siteFields.answered) {
+      throw new Error("Needs You bridge assertion failed!");
     }
     });
 
@@ -2956,6 +2847,44 @@ async function main() {
     ) {
       throw new Error("Password host scoping assertion failed!");
     }
+    });
+
+    // 13. An open Hub tab reconnects by itself after the extension reloads. Runs last in the Chrome part:
+    // the reload restarts the service worker, so earlier connections to it end here.
+    await runSection("13", "Hub Reconnects After Extension Reload", async () => {
+      const askState = `
+        new Promise((resolve) => {
+          const reqId = "reload_" + Math.random().toString(36).slice(2);
+          const onMsg = (ev) => {
+            const d = ev.data;
+            if (d?.source === "jobify-extension" && d.type === "JOBIFY_EXT_RESPONSE" && d.reqId === reqId) {
+              window.removeEventListener("message", onMsg);
+              resolve({ answered: true, ok: Boolean(d.payload?.ok && d.payload?.state), invalidated: Boolean(d.payload?.contextInvalidated) });
+            }
+          };
+          window.addEventListener("message", onMsg);
+          window.postMessage({ source: "jobify-webapp", type: "JOBIFY_WEB_GET_STATE", reqId }, "*");
+          setTimeout(() => resolve({ answered: false, ok: false, invalidated: false }), 2000);
+        })
+      `;
+      const hubCdp = await openTabAndConnect("http://127.0.0.1:18765/#/today");
+      await sleep(2000);
+      const before = await hubCdp.eval(askState, 6000);
+      // Load the same folder again: what Reload on chrome://extensions does (same id, fresh worker).
+      await browserCdp.send("Extensions.loadUnpacked", { path: OFFLINE_EXT_DIR });
+      let after = null;
+      for (let i = 0; i < 30; i++) {
+        await sleep(500);
+        after = await hubCdp.eval(askState, 6000).catch(() => null);
+        if (after?.ok) break;
+      }
+      const shownConnected = await hubCdp.eval(`!/Extension not connected/.test(document.body.innerText)`).catch(() => null);
+      hubCdp.close();
+      console.log("13. Reload reconnect:", JSON.stringify({ before, after, shownConnected }));
+      if (!before?.ok || !after?.ok || after.invalidated) {
+        throw new Error(`Hub did not reconnect after the extension reloaded: ${JSON.stringify({ before, after })}`);
+      }
+      console.log("13. ✅ Open Hub tab reconnected to the reloaded extension without a page refresh");
     });
 
     if (dashCdp) dashCdp.close();

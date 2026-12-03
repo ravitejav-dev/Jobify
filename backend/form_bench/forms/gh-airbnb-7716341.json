@@ -1,0 +1,227 @@
+{
+  "id": "gh-airbnb-7716341",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/airbnb/jobs/7716341",
+  "job": {
+    "company": "Airbnb",
+    "title": "Machine Learning Engineer, Assistance Engineering",
+    "sourceUrl": "https://careers.airbnb.com/positions/7716341?gh_jid=7716341"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_64482323": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_64482324": {
+      "label": "This role requires advanced fluency in English and Chinese, both spoken and written. Are you fluent in BOTH?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_64482325": {
+      "label": "This role needs to based in China, if you are based outside of China now, are you open to relocate?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_64482326": {
+      "label": "How did you hear about this job?",
+      "type": "text",
+      "required": true,
+      "category": "other",
+      "expect": {
+        "oneOf": [
+          "company website",
+          "career"
+        ],
+        "match": "contains"
+      },
+      "labelSource": "hand"
+    },
+    "question_64743018": {
+      "label": "Technical Question - What are some techniques for controlling the output of an LLM? With that in mind, can you describe some methods or parameters that help you control the way an LLM responds to prompts?",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "question_64482327": {
+      "label": "CONSENT TO PRIVACY NOTICE",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I have read and consent to the Privacy Notice."
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_64482328": {
+      "label": "CANDIDATE NON-DISCLOSURE AGREEMENT",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I have read and consent to the Candidate Non-disclosure Agreement"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_64482329": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Male",
+        "Female",
+        "Other",
+        "Decline to Self Identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    },
+    "question_64482330": {
+      "label": "Are you legally authorized to work in the country where the job is located?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, I am currently legally authorized to work in the country where the job is located.",
+        "No, I am not currently legally authorized to work in the country where the job is located."
+      ],
+      "category": "workauth",
+      "expect": {
+        "allowHold": true,
+        "value": "No, I am not currently legally authorized to work in the country where the job is located."
+      },
+      "labelSource": "hand"
+    },
+    "question_64482331": {
+      "label": "Will you now or in the future require company sponsorship to retain or extend your work authorization in the country where the job is located?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, I will require immigration sponsorship now to legally work in the country where the job is located.",
+        "Yes, I will require immigration sponsorship in the future to legally work in the country where the job is located.",
+        "No, I do not and will not require immigration sponsorship to legally work in the country where the job is located."
+      ],
+      "category": "workauth",
+      "expect": {
+        "allowHold": true,
+        "value": "Yes, I will require immigration sponsorship now to legally work in the country where the job is located."
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": false,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    }
+  }
+}

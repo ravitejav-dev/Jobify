@@ -21,3 +21,7 @@ extension/shared/local_profile.json
 extension/assets/*.pdf
 /*.pdf
 backend/local/
+.claude/
+
+# Form bench run output (baseline.json is tracked)
+backend/form_bench/reports/latest.json

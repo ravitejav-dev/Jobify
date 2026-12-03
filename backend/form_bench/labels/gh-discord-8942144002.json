@@ -1,0 +1,67 @@
+{
+  "question_39233357002": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "question_39233360002": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains",
+      "allowHold": true
+    }
+  },
+  "question_39233361002": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_39233362002": {
+    "category": "location",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_39233363002": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "demographic_4033065002": {
+    "category": "eeo",
+    "expect": {
+      "value": "Asian"
+    }
+  },
+  "demographic_4033068002": {
+    "category": "eeo",
+    "expect": {
+      "value": "Man",
+      "allowHold": true
+    }
+  },
+  "demographic_4033069002[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "I don't wish to answer"
+      ],
+      "allowHold": true
+    }
+  },
+  "demographic_4033070002": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  }
+}

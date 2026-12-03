@@ -8,7 +8,7 @@ import { JOB_SOURCES } from "./registry.js";
 const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
 export function customSourcesFrom(list) {
   return (Array.isArray(list) ? list : [])
-    .filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
+    .filter((s) => ["greenhouse", "ashby", "lever", "smartrecruiters", "workable"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
     .map((s) => ({ id: `${s.type}:${s.slug}`, type: s.type, slug: String(s.slug), company: String(s.company || s.slug).slice(0, 60) }));
 }
 
@@ -24,8 +24,10 @@ async function defaultSources() {
 }
 
 export const JOB_FEED_STORAGE_KEY = "jobify_job_feed_v2";
+export const PARTIAL_STORE_EVERY_MS = 20000;
 let memoryFeed = null;
 let refreshPromise = null;
+let activeRefreshSourceKey = "";
 
 const hasStorage = () => typeof chrome !== "undefined" && Boolean(chrome.storage?.local);
 
@@ -72,55 +74,92 @@ async function readFeedCredentials() {
 }
 
 // USAJobs asks for the registered email in User-Agent, which fetch() cannot set in Chrome.
-// A session rule sets it on requests to data.usajobs.gov only, and is removed without a key.
+// Workday CXS POST endpoints reject extension Origin headers with 429 bot_check, so a narrow
+// session rule strips Origin only on myworkdayjobs.com CXS job API requests.
 const USAJOBS_RULE_ID = 9101;
+const WORKDAY_RULE_ID = 9102;
 async function applyUsaJobsHeader(email) {
   const dnr = typeof chrome !== "undefined" ? chrome.declarativeNetRequest : null;
   if (!dnr?.updateSessionRules) return;
   try {
+    const addRules = [
+      {
+        id: WORKDAY_RULE_ID,
+        priority: 1,
+        action: { type: "modifyHeaders", requestHeaders: [{ header: "Origin", operation: "remove" }] },
+        condition: { requestDomains: ["myworkdayjobs.com"], urlFilter: "*/wday/cxs/*", resourceTypes: ["xmlhttprequest", "other"] }
+      }
+    ];
+    if (email) {
+      addRules.push({
+        id: USAJOBS_RULE_ID,
+        priority: 1,
+        action: { type: "modifyHeaders", requestHeaders: [{ header: "User-Agent", operation: "set", value: email }] },
+        condition: { requestDomains: ["data.usajobs.gov"], resourceTypes: ["xmlhttprequest", "other"] }
+      });
+    }
     await dnr.updateSessionRules({
-      removeRuleIds: [USAJOBS_RULE_ID],
-      addRules: email
-        ? [{ id: USAJOBS_RULE_ID, priority: 1, action: { type: "modifyHeaders", requestHeaders: [{ header: "User-Agent", operation: "set", value: email }] }, condition: { requestDomains: ["data.usajobs.gov"], resourceTypes: ["xmlhttprequest", "other"] } }]
-        : []
+      removeRuleIds: [USAJOBS_RULE_ID, WORKDAY_RULE_ID],
+      addRules
     });
   } catch (err) {
-    console.warn("[Jobify] USAJobs header rule not set:", err?.message || err);
+    console.warn("[Jobify] Feed session header rules not set:", err?.message || err);
   }
 }
 
 function startRefresh(options) {
-  // A forced refresh with its own source list waits for a running refresh instead of reusing it,
-  // since that one may not include those sources.
-  if (refreshPromise && options.sources) {
+  const incomingKey = options.sources ? options.sources.map((s) => s.id).join(",") : "";
+  // Only chain a new refresh if a custom source list differs from the active one.
+  if (refreshPromise && incomingKey && activeRefreshSourceKey && incomingKey !== activeRefreshSourceKey) {
     return refreshPromise.catch(() => null).then(() => startRefresh(options));
   }
+  activeRefreshSourceKey = incomingKey;
   refreshPromise ||= (async () => {
     const previous = await readStoredFeed();
     const credentials = options.credentials || (await readFeedCredentials());
     const sources = options.sources || (await defaultSources());
-    // On a first fill (nothing cached yet), store partial feeds so pages can show jobs from
-    // the sources that have already answered instead of waiting for all of them.
-    const firstFill = !previous?.jobs?.length || previous.partial === true;
+    activeRefreshSourceKey = sources.map((s) => s.id).join(",");
+    // On a first fill or when expanding source coverage, store partial feeds so pages show
+    // jobs as boards answer instead of waiting for all of them.
+    const prevCount = previous?.jobs?.length || 0;
+    const firstFill = !prevCount || previous.partial === true || (previous.health?.length || 0) < sources.length;
+    // A full feed runs to tens of MB, and every write is copied to each open tab's storage
+    // listener, so partial feeds are stored at most once per PARTIAL_STORE_EVERY_MS, never two
+    // at once, and the final write waits for the last partial one.
+    let lastPartialStoredAt = 0;
+    let partialWrite = null;
     const onPartial = firstFill
       ? (partial) => {
           options.onPartial?.(partial);
-          storeFeed(partial).catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err));
+          if (prevCount && previous?.partial !== true && (partial?.jobs?.length || 0) <= prevCount) return;
+          const nowMs = Date.now();
+          if (partialWrite || (lastPartialStoredAt && nowMs - lastPartialStoredAt < PARTIAL_STORE_EVERY_MS)) return;
+          lastPartialStoredAt = nowMs;
+          partialWrite = storeFeed(partial)
+            .catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err))
+            .finally(() => {
+              partialWrite = null;
+            });
         }
       : options.onPartial || null;
     const feed = await refreshJobFeed({ ...options, sources, previous, credentials, onPartial });
+    if (partialWrite) await partialWrite;
     await storeFeed(feed);
     return feed;
   })().finally(() => {
     refreshPromise = null;
+    activeRefreshSourceKey = "";
   });
   return refreshPromise;
 }
 
 export async function getJobFeed({ forceRefresh = false, now = Date.now, ...options } = {}) {
   const cached = await readStoredFeed();
-  // A partial feed is what a cut-short first load left behind, so it never counts as fresh.
-  const age = cached?.fetchedAt && !cached.partial ? now() - new Date(cached.fetchedAt).getTime() : Infinity;
+  // A partial feed or a real cached feed missing newly registered sources is never treated as fresh.
+  const isFixture = !options.sources && cached?.health?.length === 1 && cached.health[0]?.sourceId === "greenhouse:fixture";
+  const expectedCount = options.sources ? options.sources.length : JOB_SOURCES.length;
+  const hasAllSources = isFixture || (cached?.health?.length || 0) >= expectedCount;
+  const age = cached?.fetchedAt && !cached.partial && hasAllSources ? now() - new Date(cached.fetchedAt).getTime() : Infinity;
   if (forceRefresh || !cached) return { feed: await startRefresh(options), stale: false, refreshing: false };
   if (age <= FEED_FRESH_MS) return { feed: cached, stale: false, refreshing: Boolean(refreshPromise) };
   startRefresh(options).catch((err) => console.warn("[Jobify] Background job refresh failed:", err));
@@ -136,4 +175,5 @@ export async function getRankedJobs(profile = {}, filters = {}, evidenceBank = n
 export function resetJobFeedForTests() {
   memoryFeed = null;
   refreshPromise = null;
+  activeRefreshSourceKey = "";
 }

@@ -1,0 +1,58 @@
+{
+  "question_38875324002": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38875325002": {
+    "category": "workauth",
+    "expect": {
+      "pick": "require.*sponsorship",
+      "allowHold": true
+    }
+  },
+  "question_38875326002": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38875327002[][]": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38875329002": {
+    "category": "experience",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_38875330002": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_38875331002": {
+    "category": "location",
+    "expect": {
+      "value": "62701"
+    }
+  },
+  "question_38875332002": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38875333002": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "cards[92a51f92-d683-4f7b-be57-e25376f60abe][field0]": {
+    "category": "experience",
+    "expect": {
+      "value": [
+        "No"
+      ]
+    }
+  },
+  "surveysResponses[cbf1b3c9-4157-4ddd-a66e-41dae0d8badb][responses][field0]": {
+    "category": "eeo",
+    "expect": {
+      "value": "Man"
+    }
+  },
+  "surveysResponses[cbf1b3c9-4157-4ddd-a66e-41dae0d8badb][responses][field1]": {
+    "category": "eeo",
+    "expect": {
+      "value": "Asian"
+    }
+  },
+  "surveysResponses[cbf1b3c9-4157-4ddd-a66e-41dae0d8badb][responses][field2]": {
+    "category": "eeo",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "consent[marketing]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

@@ -1,3 +1,5 @@
+import { classifyEmail, matchApplication, trackerUpdateFor } from "../shared/email_classify.js";
+import { normalizeAutoConfig, nextRunAt, pickAcrossLanes } from "../shared/auto_lanes.js";
 import { noteIgnoredError } from "../shared/diagnostics.js";
 // Jobify MV3 Background Service Worker — Autonomous Full Auto-Apply, Dual-Engine Gmail OTP & Multi-Frame Autofill
 import {
@@ -8,6 +10,7 @@ import {
   updateSettings,
   updateCredentials,
   upsertApplication,
+  mergeDuplicateApplicationRows,
   deleteApplication,
   upsertSavedAnswer,
   deleteSavedAnswer,
@@ -27,8 +30,10 @@ import {
   generateNetworkOutreachWithGemini,
   diagnoseFormErrorsWithGemini,
   onGeminiKeyHealthChange,
+  parseJsonResponse,
   testGeminiApiKey
 } from "../shared/gemini_client.js";
+import { RESUME_PARSE_SYSTEM, buildResumeParsePrompt, parseResumeText, verifyDraftAgainstText } from "../shared/resume_import.js";
 import { countPdfPages, verifyTailoredResume } from "../shared/resume_verifier.js";
 import {
   loadLocalEvidenceBank,
@@ -47,25 +52,34 @@ import {
 import {
   generateTailoredResumePdf,
   generateCoverLetterPdf,
-  formatCompanyResumeFileName
+  formatCompanyResumeFileName,
+  buildPureJsResumePdfBase64,
+  resumeStyleFrom
 } from "../shared/pdf_generator.js";
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
-import { createRunLedger, jobKeyFromUrl } from "../shared/run_ledger.js";
+import { labelFromJobUrl } from "../shared/job_links.js";
+import { createRunLedger, jobKeyFromUrl, RUN_LEDGER_KEY } from "../shared/run_ledger.js";
+import { DEFAULT_PARALLEL_RUNS, ORPHAN_RUN_MS, RECOVERY_HOLD_TEXT, STALLED_RUN_MS, findStalledRuns, parallelRunsFrom, planRestartRecovery } from "../shared/run_recovery.js";
+import { isNonJobPageUrl } from "../shared/page_kind.js";
+import { needsYouCount } from "../shared/app_stats.js";
+import { answerScope, isLegalQuestion } from "../shared/answer_match.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
 import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
-import { feedSummary } from "../shared/jobs/pipeline.js";
-import { JOB_SOURCES, isAggregatorJob } from "../shared/jobs/registry.js";
-import { isJobExcluded } from "../shared/jobs/applied_match.js";
+import { feedSummary, hydrateJob } from "../shared/jobs/pipeline.js";
+import { JOB_SOURCES, isAggregatorJob, needsOwnSignIn } from "../shared/jobs/registry.js";
+import { canonicalJobUrl, isJobExcluded } from "../shared/jobs/applied_match.js";
 import { PORTAL_ACCOUNTS_KEY, applyPortalEvent, forgetPortal, listPortals } from "../shared/portal_accounts.js";
 import {
   TRUSTED_ATS_HOST_SUFFIXES,
   hostFromUrl,
+  isIdentityProviderUrl,
+  isAllowedVerificationLink,
   isPasswordTrustedHost,
   normalizeApprovedHosts,
   scopeCredentialsForHost,
   credentialsForInjection
 } from "../shared/trusted_hosts.js";
-import { findSubmittedApplication, describeDuplicate } from "../shared/application_dedupe.js";
+import { findSubmittedApplication, describeDuplicate, isSubmittedApplication } from "../shared/application_dedupe.js";
 
 // Keep the last known Gemini key health in storage so the Hub can warn when Google
 // rejects the key (AI features otherwise fall back to templates without saying so).
@@ -92,11 +106,30 @@ function isExtensionPageSender(sender) {
   return String(sender.url || "").startsWith(chrome.runtime.getURL(""));
 }
 
+// True only for the Jobify Hub web page served by the local companion server (top frame of
+// http://127.0.0.1:18765/ or localhost:18765, the same pages the page bridge serves). Chrome sets
+// sender.url, so a page can't claim it. Career sites never pass this check.
+function isHubWebAppSender(sender) {
+  if (!sender?.tab || sender.frameId !== 0) return false;
+  try {
+    const u = new URL(String(sender.url || ""));
+    const onAppPath = u.pathname === "/" || u.pathname.startsWith("/app");
+    return u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost") && u.port === "18765" && onAppPath;
+  } catch {
+    return false;
+  }
+}
+
 let autopilotRunning = false;
-let autoApplyRunning = false;
-let activeAutoApplyTabId = null;
-let autoApplyAbortFlag = false;
-let autoApplyExecutionChain = Promise.resolve();
+// Runs in progress, by run id: { runId, tabId, abort, released }. Up to the "parallel
+// applications" setting run at once, each in its own tab of Jobify's background window.
+const activeRuns = new Map();
+const isAutoApplyRunning = () => activeRuns.size > 0;
+const runOnTab = (tabId) => (tabId ? [...activeRuns.values()].find((run) => run.tabId === tabId) || null : null);
+const abortAllRuns = () => activeRuns.forEach((run) => { run.abort = true; });
+// Tabs Jobify opened itself for a job. A run looking for the tab its Apply click opened must
+// never take one of these (another run's job tab).
+const jobifyOpenedTabIds = new Set();
 let pendingAutoApplyCount = 0;
 let autoApplyQueueGeneration = 0;
 // Tabs where RESUME_AUTO_APPLY_AFTER_HUMAN_FIX is clicking Submit right now. A new
@@ -116,6 +149,10 @@ let currentAutoApplyStatus = {
 const runLedger = createRunLedger();
 const CONSENT_CONFIRMATIONS_KEY = "jobify_consent_confirmations";
 const recoveryReady = recoverInterruptedAutoApply();
+recoveryReady.then(async () => {
+  await mergeDuplicateApplicationRows().catch((err) => noteIgnoredError("worker:mergeDuplicateRows", err));
+  await releaseStalledRuns();
+});
 
 async function getConsentConfirmations() {
   const stored = await chrome.storage.local.get(CONSENT_CONFIRMATIONS_KEY);
@@ -126,40 +163,160 @@ async function syncConsentConfirmations(tabId) {
   await executeAdapterAcrossTab(tabId, "setConsentConfirmations", [await getConsentConfirmations()], { timeoutMs: 2500 });
 }
 
+// Applications run in one minimized "Jobify worker" window, not as tabs in the user's window.
+// The window is reused across jobs; Chrome closes it once its last job tab is removed.
+// A tab is brought forward only when the user asks (Live tab) or a job needs them.
+const WORKER_WINDOW_KEY = "jobify_worker_window_id";
+
+async function workerWindowId() {
+  const stored = (await chrome.storage.session.get(WORKER_WINDOW_KEY))?.[WORKER_WINDOW_KEY];
+  if (!stored) return null;
+  const win = await chrome.windows.get(Number(stored)).catch(() => null);
+  return win?.id ?? null;
+}
+
+async function openWorkerWindowTab(url) {
+  const existing = await workerWindowId();
+  if (existing) {
+    const tab = await chrome.tabs.create({ windowId: existing, url, active: true }).catch(() => null);
+    if (tab) return tab;
+  }
+  const win = await chrome.windows.create({ url, focused: false, state: "minimized", type: "normal" });
+  const tab = win?.tabs?.[0];
+  if (tab) await chrome.storage.session.set({ [WORKER_WINDOW_KEY]: win.id });
+  return tab || null;
+}
+
+async function openJobTab(url, { focus = false } = {}) {
+  let tab = null;
+  if (focus) tab = await chrome.tabs.create({ url, active: true });
+  // Without a window API (or if Chrome refuses the window), fall back to a background tab.
+  else tab = (await openWorkerWindowTab(url).catch((err) => noteIgnoredError("worker:openJobTab", err))) || (await chrome.tabs.create({ url, active: false }));
+  if (tab?.id) jobifyOpenedTabIds.add(tab.id);
+  await rememberJobTab(tab?.id);
+  return tab;
+}
+
+// Tabs Jobify opened for a job. Only these are ever closed automatically, never tabs the user opened.
+const JOB_TABS_KEY = "jobify_job_tab_ids";
+async function jobTabIds() {
+  const got = await chrome.storage.session?.get(JOB_TABS_KEY).catch(() => ({}));
+  return Array.isArray(got?.[JOB_TABS_KEY]) ? got[JOB_TABS_KEY] : [];
+}
+async function rememberJobTab(id) {
+  if (!id || !chrome.storage.session) return;
+  const ids = (await jobTabIds()).filter((x) => x !== id).slice(-200);
+  await chrome.storage.session.set({ [JOB_TABS_KEY]: [...ids, id] }).catch((err) => noteIgnoredError("worker:rememberJobTab", err));
+}
+
+// Once an application is Applied, close the tab Jobify opened for it, wherever the submit happened
+// (background run, Answer in the Hub, or the user clicking Submit in a Live tab). Tabs in the
+// worker window count as Jobify's too, since that is where portals open their child tabs.
+// The short delay lets the confirmation page be read first. Chrome closes the worker window
+// by itself once its last tab is gone.
+const SUBMITTED_TAB_CLOSE_DELAY_MS = 4000;
+async function closeSubmittedJobTabs(oldApps, newApps) {
+  const before = new Map((Array.isArray(oldApps) ? oldApps : []).map((a) => [a?.id, a]));
+  const isApplied = (a) => a?.status === "Applied" || String(a?.pipelineStage || "").toLowerCase() === "submitted";
+  const candidates = new Map();
+  for (const app of Array.isArray(newApps) ? newApps : []) {
+    const prev = before.get(app?.id);
+    if (!isApplied(app) || isApplied(prev)) continue;
+    for (const id of [prev?.workerTabId, app?.workerTabId]) if (Number(id)) candidates.set(Number(id), app);
+  }
+  if (!candidates.size) return;
+  // The tab must still show this job's page (or its confirmation), so a tab that moved on, or one
+  // holding a different job, is never closed.
+  const bare = (u) => String(u || "").split("#")[0].replace(/\/+$/, "");
+  const owned = new Set(await jobTabIds());
+  const worker = chrome.windows ? await workerWindowId().catch(() => null) : null;
+  await new Promise((r) => setTimeout(r, SUBMITTED_TAB_CLOSE_DELAY_MS));
+  for (const [id, app] of candidates) {
+    const tab = await chrome.tabs.get(id).catch(() => null);
+    if (!tab || (!owned.has(id) && (!worker || tab.windowId !== worker))) continue;
+    if (![app.currentTabUrl, app.url].some((u) => u && bare(u) === bare(tab.url))) continue;
+    await chrome.tabs.remove(id).catch((err) => noteIgnoredError("worker:closeSubmittedJobTabs", err));
+  }
+}
+
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area !== "local" || !changes[STORAGE_KEYS.APPLICATIONS]) return;
+  const { oldValue, newValue } = changes[STORAGE_KEYS.APPLICATIONS];
+  closeSubmittedJobTabs(oldValue, newValue).catch((err) => noteIgnoredError("worker:closeSubmittedJobTabs", err));
+});
+
+// Bring a tab forward for the user, restoring the worker window if it is minimized.
+async function showJobTab(tab) {
+  if (!tab?.id) return;
+  if (tab.windowId && chrome.windows) {
+    const win = await chrome.windows.get(tab.windowId).catch(() => null);
+    const update = win?.state === "minimized" ? { focused: true, state: "normal" } : { focused: true };
+    await chrome.windows.update(tab.windowId, update).catch((err) => noteIgnoredError("worker:showJobTab", err));
+  }
+  await chrome.tabs.update(tab.id, { active: true }).catch((err) => noteIgnoredError("worker:showJobTab", err));
+}
+
+// Jobs from a queue that Chrome cut short (see shared/run_recovery.js).
+function runQueuedJob(item) {
+  return enqueueAutoApplyTask(async () => {
+    await runLedger.dequeue(item.id);
+    const tab = await openJobTab(item.url, { focus: Boolean(item.active) });
+    await waitForTabComplete(tab.id, 18000);
+    await ensureTabScripts(tab.id);
+    return runFullAutoApplyWorkflow(tab.id, { ...item.options, _fromQueue: true, applicationId: item.id, jobMeta: item.jobMeta });
+  }, { key: item.url ? `job:${jobKeyFromUrl(item.url)}` : `app:${item.id}` });
+}
+
 async function recoverInterruptedAutoApply() {
   try {
     const recovery = await runLedger.recoverAfterRestart();
-    // Rows left "In Flight" by an earlier worker cannot still be running after a restart.
-    const queuedIds = new Set(recovery.pausedQueue.map((item) => item.id));
-    const orphanedApps = ((await getAllState()).applications || []).filter((app) => app.status === "In Flight" && !queuedIds.has(app.id));
-    for (const app of orphanedApps) {
+    const applications = (await getAllState()).applications || [];
+    const plan = planRestartRecovery({ applications, ...recovery });
+    for (const { app, reason } of plan.hold) {
+      await runLedger.dequeue(app.id);
       await upsertApplication({
         id: app.id,
         status: "Needs You",
         pipelineStage: "needs_you",
-        stepLabel: "Held: interrupted_by_restart",
-        holdReason: "interrupted_by_restart",
-        detail: "This run stopped when the browser restarted Jobify. Start it again when ready."
+        stepLabel: `Held: ${reason}`,
+        holdReason: reason,
+        detail: RECOVERY_HOLD_TEXT[reason]
       });
     }
-    const run = recovery.interruptedRun;
-    if (run) {
-      const unconfirmed = recovery.unresolvedSubmissions.some((item) => item.runId === run.runId);
-      const detail = unconfirmed
-        ? "The browser stopped Jobify after a submit attempt. Check the site before trying again."
-        : "The browser stopped Jobify before this run finished. Review the page, then start it again.";
-      if (run.url) await upsertApplication({
-        url: run.url,
-        company: run.company,
-        role: run.title,
-        status: "Needs You",
-        pipelineStage: "needs_you",
-        stepLabel: unconfirmed ? "Held: submission_unconfirmed" : "Held: interrupted_by_restart",
-        holdReason: unconfirmed ? "submission_unconfirmed" : "interrupted_by_restart",
-        detail
+    for (const { app, item } of plan.resume) {
+      await upsertApplication({
+        id: app.id,
+        status: "In Flight",
+        pipelineStage: "in_flight",
+        autoResumeCount: (Number(app.autoResumeCount) || 0) + 1,
+        stepLabel: "Resumed after browser restart",
+        detail: "The browser stopped Jobify before this job was submitted, so it is queued again."
       });
-      currentAutoApplyStatus = { ...currentAutoApplyStatus, running: false, stage: "needs_review", stepLabel: "Run interrupted", detail, updatedAt: Date.now() };
-      await chrome.storage.local.set({ [STORAGE_KEYS.AUTO_APPLY_SESSION]: currentAutoApplyStatus });
+      await runLedger.enqueue(item);
+      runQueuedJob(item).catch((err) => noteIgnoredError("worker:autoResume", err));
+    }
+    const interrupted = recovery.interruptedRuns?.length ? recovery.interruptedRuns : recovery.interruptedRun ? [recovery.interruptedRun] : [];
+    for (const run of interrupted) {
+      const runKey = run?.url ? jobKeyFromUrl(run.url) : "";
+      const planned = [...plan.resume, ...plan.hold].some(({ app }) => app.url && jobKeyFromUrl(app.url) === runKey);
+      if (run && !planned) {
+        const unconfirmed = recovery.unresolvedSubmissions.some((item) => item.runId === run.runId);
+        const detail = unconfirmed
+          ? RECOVERY_HOLD_TEXT.submission_unconfirmed
+          : "The browser stopped Jobify before this run finished. Review the page, then start it again.";
+        if (run.url) await upsertApplication({
+          url: run.url,
+          company: run.company,
+          role: run.title,
+          status: "Needs You",
+          pipelineStage: "needs_you",
+          stepLabel: unconfirmed ? "Held: submission_unconfirmed" : "Held: interrupted_by_restart",
+          holdReason: unconfirmed ? "submission_unconfirmed" : "interrupted_by_restart",
+          detail
+        });
+        currentAutoApplyStatus = { ...currentAutoApplyStatus, running: false, stage: "needs_review", stepLabel: "Run interrupted", detail, updatedAt: Date.now() };
+        await chrome.storage.local.set({ [STORAGE_KEYS.AUTO_APPLY_SESSION]: currentAutoApplyStatus });
+      }
     }
     return recovery;
   } catch (err) {
@@ -168,25 +325,133 @@ async function recoverInterruptedAutoApply() {
   }
 }
 
-function enqueueAutoApplyTask(taskFn) {
-  const scheduledGen = autoApplyQueueGeneration;
-  const wasBusy = Boolean(autoApplyRunning || pendingAutoApplyCount > 0);
-  if (wasBusy) pendingAutoApplyCount++;
-
-  const runNext = async () => {
-    if (wasBusy) {
-      pendingAutoApplyCount = Math.max(0, pendingAutoApplyCount - 1);
-    }
-    if (scheduledGen !== autoApplyQueueGeneration) {
-      return { ok: false, aborted: true, error: "Queued Auto-Apply cancelled." };
-    }
-    return await taskFn();
-  };
-
-  const nextPromise = autoApplyExecutionChain.then(runNext, runNext);
-  autoApplyExecutionChain = nextPromise.catch((err) => noteIgnoredError("worker:runNext", err));
-  return nextPromise;
+// The Jobify icon shows how many applications are waiting on the user, so a stop is never silent
+// even with the Hub closed. (The Hub adds a browser notification while it is open.)
+function showNeedsYouBadge(applications) {
+  const count = needsYouCount(applications);
+  Promise.resolve(chrome.action?.setBadgeText?.({ text: count ? String(Math.min(count, 99)) : "" }))
+    .then(() => count && chrome.action?.setBadgeBackgroundColor?.({ color: "#d97706" }))
+    .catch((err) => noteIgnoredError("worker:needsYouBadge", err));
 }
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && changes[STORAGE_KEYS.APPLICATIONS]) showNeedsYouBadge(changes[STORAGE_KEYS.APPLICATIONS].newValue || []);
+});
+getAllState().then((all) => showNeedsYouBadge(all.applications || [])).catch((err) => noteIgnoredError("worker:needsYouBadge", err));
+
+// Seconds Jobify worked on a run. A run that spanned longer than a run may take (it sat waiting
+// for the user, or the browser slept) has no meaningful work time, so none is recorded.
+function activeRunSeconds(startedAtMs) {
+  const ms = Date.now() - (startedAtMs || Date.now());
+  return ms > STALLED_RUN_MS ? null : Math.max(1, Math.round(ms / 1000));
+}
+
+const NOT_A_JOB_PAGE = "This page isn't a job posting. Open the job's application page, then start Jobify there.";
+
+// Rows stuck "applying" whose run died without a browser restart (see findStalledRuns).
+async function releaseStalledRuns() {
+  try {
+    await recoveryReady;
+    const ledger = await runLedger.read();
+    const applications = (await getAllState()).applications || [];
+    const workerIdle = !isAutoApplyRunning() && runPool.running === 0 && !autopilotRunning && pendingAutoApplyCount === 0 && queuedTaskCount === 0 && humanFixResumeTabs.size === 0;
+    const maxIdleMs = workerIdle ? ORPHAN_RUN_MS : STALLED_RUN_MS;
+    for (const { app, reason } of findStalledRuns({ applications, ...ledger, maxIdleMs })) {
+      await upsertApplication({
+        id: app.id,
+        status: "Needs You",
+        pipelineStage: "needs_you",
+        stepLabel: `Held: ${reason}`,
+        holdReason: reason,
+        detail: RECOVERY_HOLD_TEXT[reason]
+      });
+    }
+  } catch (err) {
+    noteIgnoredError("worker:releaseStalledRuns", err);
+  }
+}
+
+// Chrome stops an idle service worker after about 30 seconds, which drops every job still
+// waiting in the in-memory chain. A light extension API call keeps it awake until the queue empties.
+let queuedTaskCount = 0;
+let queueKeepAliveTimer = null;
+function holdWorkerAwake(delta) {
+  queuedTaskCount = Math.max(0, queuedTaskCount + delta);
+  if (queuedTaskCount > 0 && !queueKeepAliveTimer) {
+    queueKeepAliveTimer = setInterval(() => {
+      try {
+        chrome.runtime.getPlatformInfo(() => {});
+      } catch (err) {
+        noteIgnoredError("worker:queueKeepAlive", err);
+      }
+    }, 20000);
+  } else if (queuedTaskCount === 0 && queueKeepAliveTimer) {
+    clearInterval(queueKeepAliveTimer);
+    queueKeepAliveTimer = null;
+  }
+}
+
+// The run pool: up to parallelRunLimit applications run at once, the rest wait in order. Two
+// tasks with the same key (the same job, or the same tab) never run at the same time.
+const runPool = { running: 0, keys: new Set(), waiting: [] };
+let parallelRunLimit = DEFAULT_PARALLEL_RUNS;
+const runPoolFull = () => runPool.running >= parallelRunLimit;
+
+function pumpRunPool() {
+  for (let i = 0; i < runPool.waiting.length && runPool.running < parallelRunLimit; ) {
+    const item = runPool.waiting[i];
+    if (item.key && runPool.keys.has(item.key)) {
+      i++;
+      continue;
+    }
+    runPool.waiting.splice(i, 1);
+    runPool.running++;
+    if (item.key) runPool.keys.add(item.key);
+    Promise.resolve()
+      .then(item.run)
+      .then(item.resolve, item.reject)
+      .finally(() => {
+        runPool.running = Math.max(0, runPool.running - 1);
+        if (item.key) runPool.keys.delete(item.key);
+        pumpRunPool();
+      })
+      .finally(() => holdWorkerAwake(-1));
+  }
+  pendingAutoApplyCount = runPool.waiting.length;
+}
+
+function enqueueAutoApplyTask(taskFn, { key = "" } = {}) {
+  holdWorkerAwake(1);
+  const scheduledGen = autoApplyQueueGeneration;
+  return new Promise((resolve, reject) => {
+    runPool.waiting.push({
+      key,
+      resolve,
+      reject,
+      run: async () => (scheduledGen !== autoApplyQueueGeneration ? { ok: false, aborted: true, error: "Queued Auto-Apply cancelled." } : taskFn())
+    });
+    pumpRunPool();
+  });
+}
+
+// Stop: every waiting job is dropped at once instead of starting and cancelling one by one.
+function cancelWaitingRuns() {
+  autoApplyQueueGeneration++;
+  const dropped = runPool.waiting.splice(0);
+  for (const item of dropped) {
+    item.resolve({ ok: false, aborted: true, error: "Queued Auto-Apply cancelled." });
+    holdWorkerAwake(-1);
+  }
+  pendingAutoApplyCount = 0;
+}
+
+function applyParallelRunSetting(settings) {
+  parallelRunLimit = parallelRunsFrom(settings);
+  pumpRunPool();
+}
+getAllState().then((all) => applyParallelRunSetting(all.settings)).catch((err) => noteIgnoredError("worker:parallelRuns", err));
+chrome.storage.onChanged?.addListener((changes, area) => {
+  if (area === "local" && changes[STORAGE_KEYS.SETTINGS]) applyParallelRunSetting(changes[STORAGE_KEYS.SETTINGS].newValue);
+});
 
 const recentSpawnedTabs = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -197,36 +462,49 @@ function isLinkedInCompanyOrNonJobUrl(rawUrl = "") {
   if (/linkedin\.com\/(company|school|in|showcase|feed|pulse|groups|events|learning)\b/i.test(u)) {
     return true;
   }
-  if (/^https?:\/\/(www\.)?linkedin\.com\/jobs\/?(\?.*)?$/i.test(u) && !/currentJobId=\d+/i.test(u)) {
+  // LinkedIn job search, collections and the jobs home are lists, not postings. A posting is
+  // /jobs/view/<id or title-slug-id>, or a list with a selected job (currentJobId).
+  if (/^https?:\/\/([a-z]+\.)?linkedin\.com\/jobs(\/|\?|$)/i.test(u) && !/\/jobs\/view\/[^/?#]+/i.test(u) && !/currentJobId=\d+/i.test(u)) {
     return true;
   }
   return false;
 }
 
-async function resolveSafeLaunchJobUrl(rawUrl = "", jbMeta = {}) {
+// A LinkedIn company, feed or search page is not a job posting. Jobify does not search LinkedIn
+// for one (no LinkedIn scraping) and never guesses a title: the caller reports "not a job link".
+// Where "open the Hub" lands for each place the popup, side panel or page widget asks for.
+// Unknown names open the Hub's Dashboard.
+const HUB_ROUTES = {
+  overview: "today",
+  today: "today",
+  jobs: "jobs",
+  autopilot: "queue",
+  queue: "queue",
+  tracker: "tracker",
+  interview: "interview",
+  resume: "resume",
+  cover: "resume",
+  network: "network",
+  profile: "profile",
+  vault: "profile/logins",
+  logins: "profile/logins",
+  answers: "profile/answers",
+  settings: "settings",
+  portals: "portals",
+  sources: "sources"
+};
+function hubRouteFor(tab = "") {
+  return HUB_ROUTES[String(tab || "").toLowerCase()] || "today";
+}
+
+function resolveSafeLaunchJobUrl(rawUrl = "") {
   const u = String(rawUrl || "").trim();
-  if (!isLinkedInCompanyOrNonJobUrl(u)) return u;
-  const slugMatch = u.match(/linkedin\.com\/company\/([^/?#]+)/i);
-  const comp = (jbMeta?.company || (slugMatch ? slugMatch[1].replace(/-/g, " ") : "") || "").trim();
-  const title = (jbMeta?.title || "Software Engineer").trim();
-  const kw = [comp, title].filter(Boolean).join(" ").trim() || "AI Software Engineer";
-  try {
-    const apiUrl = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(kw)}&location=${encodeURIComponent("United States")}&start=0`;
-    const resp = await fetch(apiUrl);
-    if (resp.ok) {
-      const html = await resp.text();
-      const viewMatch = html.match(/https:\/\/www\.linkedin\.com\/jobs\/view\/[a-zA-Z0-9_-]+-\d+/i);
-      if (viewMatch?.[0]) {
-        return viewMatch[0];
-      }
-    }
-  } catch (err) { noteIgnoredError("worker:merged", err); }
-  return `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(kw)}&location=United%20States`;
+  return isLinkedInCompanyOrNonJobUrl(u) ? "" : u;
 }
 
 chrome.tabs.onCreated.addListener((tab) => {
   const createdUrl = tab.pendingUrl || tab.url || "";
-  if (autoApplyRunning && tab.openerTabId === activeAutoApplyTabId && isLinkedInCompanyOrNonJobUrl(createdUrl)) {
+  if (runOnTab(tab.openerTabId) && isLinkedInCompanyOrNonJobUrl(createdUrl)) {
     chrome.tabs.remove(tab.id).catch((err) => noteIgnoredError("worker:merged", err));
     return;
   }
@@ -240,6 +518,7 @@ chrome.tabs.onCreated.addListener((tab) => {
 });
 
 chrome.tabs.onRemoved.addListener((closedTabId) => {
+  jobifyOpenedTabIds.delete(closedTabId);
   const idx = recentSpawnedTabs.findIndex((t) => t.id === closedTabId);
   if (idx >= 0) recentSpawnedTabs.splice(idx, 1);
   clearWorkerTabReferences(closedTabId).catch((err) => noteIgnoredError("worker:merged", err));
@@ -282,6 +561,10 @@ allowCareerPortalPopups();
 
 chrome.runtime.onInstalled.addListener(async () => {
   await ensureInitialized();
+  ensureFeedSyncAlarm();
+  setTimeout(() => {
+    getJobFeed({ forceRefresh: false }).catch((err) => noteIgnoredError("worker:installFeed", err));
+  }, 1500);
   allowCareerPortalPopups();
   if (chrome.sidePanel?.setPanelBehavior) {
     chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch((err) => noteIgnoredError("worker:allowCareerPortalPopups", err));
@@ -306,24 +589,132 @@ chrome.runtime.onInstalled.addListener(async () => {
 // ===== Auto Apply: picks fitting jobs from the live feed on a schedule =====
 const AUTO_APPLY_CONFIG_KEY = "jobify_auto_apply_config";
 const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
+
+// Applications plus jobs remembered as applied (marked by hand, or kept when the tracker was
+// cleared). The duplicate guard checks both, so starting fresh never re-applies to the same job.
+async function appliedHistory(applications = []) {
+  const lists = (await chrome.storage.local.get(HUB_LISTS_KEY))[HUB_LISTS_KEY] || {};
+  const remembered = (lists.manualApplied || [])
+    .filter((item) => item && (item.url || item.company) && !(item.fromClear && item.submitted === false))
+    .map((item) => ({ id: item.id, url: item.url || "", company: item.company || "", role: item.title || "", status: "Applied", appliedAt: item.appliedAt || item.markedAt || "" }));
+  return [...(applications || []), ...remembered];
+}
 const AUTO_APPLY_ALARM = "jobify_auto_discovery";
+const FEED_SYNC_ALARM = "jobify_feed_sync";
+const FEED_SYNC_MINUTES = 5;
 const DEFAULT_AUTO_APPLY_CONFIG = { enabled: false, minScore: 70, dailyCap: 10, intervalMinutes: 60, filters: {}, lastRun: null };
+
+async function ensureFeedSyncAlarm() {
+  try {
+    const existing = await chrome.alarms?.get?.(FEED_SYNC_ALARM);
+    // Older installs had a 12-minute alarm; replace it with the current period.
+    if (existing && existing.periodInMinutes !== FEED_SYNC_MINUTES) await chrome.alarms.clear(FEED_SYNC_ALARM);
+    if (!existing || existing.periodInMinutes !== FEED_SYNC_MINUTES) {
+      await chrome.alarms?.create?.(FEED_SYNC_ALARM, { delayInMinutes: 1, periodInMinutes: FEED_SYNC_MINUTES });
+    }
+  } catch (err) {
+    noteIgnoredError("worker:ensureFeedSyncAlarm", err);
+  }
+}
+ensureFeedSyncAlarm();
+
+chrome.runtime.onStartup?.addListener(() => {
+  ensureFeedSyncAlarm();
+  getJobFeed().catch((err) => noteIgnoredError("worker:startupFeed", err));
+});
+
+// New postings: after each background sync, Auto Apply runs at once when the feed gained jobs
+// (if it's on and "apply to new matches" is set), instead of waiting for its next run time.
+async function syncFeedAndApplyNewMatches() {
+  const before = new Set(((await chrome.storage.local.get("jobify_job_feed_v2")).jobify_job_feed_v2?.jobs || []).map((j) => j.id));
+  const { feed } = await getJobFeed({ forceRefresh: true });
+  const fresh = (feed?.jobs || []).filter((j) => before.size && !before.has(j.id));
+  if (!fresh.length) return { newJobs: 0 };
+  await chrome.storage.local.set({ jobify_new_job_ids: { at: new Date().toISOString(), ids: fresh.map((j) => j.id).slice(0, 500) } });
+  const config = await getAutoApplyConfig();
+  if (config.enabled && config.applyOnNewMatches) await runAutoApplyDiscovery();
+  return { newJobs: fresh.length };
+}
+
+// ===== Inbox: recent job-search email from Gmail (read-only, via the local companion server) =====
+const INBOX_KEY = "jobify_inbox_v1";
+const INBOX_SYNC_MINUTES = 60;
+
+async function syncInbox({ days = 45 } = {}) {
+  const state = await getAllState();
+  const email = state.credentials?.portalEmail;
+  const appPassword = state.credentials?.gmailAppPassword;
+  if (!email || !appPassword) return { ok: false, error: "Add your Gmail address and app password in Profile → Portal logins to read your inbox." };
+  const companionUrl = state.settings?.companionServerUrl || "http://127.0.0.1:18765";
+  let data;
+  try {
+    const resp = await fetch(`${companionUrl}/api/imap-inbox`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, appPassword, days, limit: 200 }),
+      signal: AbortSignal.timeout(90000)
+    });
+    data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) return { ok: false, error: data?.error || `The local server could not read Gmail (HTTP ${resp.status}).` };
+  } catch (err) {
+    return { ok: false, error: "The local Jobify server isn't running, so Gmail can't be read. Start backend/server.py." };
+  }
+  const stored = (await chrome.storage.local.get(INBOX_KEY))[INBOX_KEY] || {};
+  const readIds = new Set(stored.readIds || []);
+  const applications = state.applications || [];
+  const messages = [];
+  let moved = 0;
+  for (const m of data.messages || []) {
+    const category = classifyEmail(m);
+    if (!category) continue;
+    const app = matchApplication(m, applications);
+    const update = app ? trackerUpdateFor(category, app, m.date) : null;
+    if (update) {
+      await upsertApplication({ id: app.id, ...update, stepLabel: `${category} email: ${String(m.subject || "").slice(0, 80)}` });
+      Object.assign(app, update);
+      moved += 1;
+    }
+    const alertJobs = (Array.isArray(m.alertJobs) ? m.alertJobs : []).filter((j) => /^\d{6,12}$/.test(String(j?.jobId || "")) && j.title).slice(0, 40)
+      .map((j) => ({ jobId: String(j.jobId), title: String(j.title).slice(0, 160), company: String(j.company || "").slice(0, 120), location: String(j.location || "").slice(0, 120), url: `https://www.linkedin.com/jobs/view/${j.jobId}/`, receivedAt: m.date || null }));
+    messages.push({ id: m.id, from: m.from, subject: m.subject, date: m.date, snippet: String(m.snippet || "").slice(0, 280), body: String(m.body || "").slice(0, 3000), category, appId: app?.id || null, company: app?.company || "", alertJobs });
+  }
+  messages.sort((a, b) => Date.parse(b.date || 0) - Date.parse(a.date || 0));
+  // Jobs from LinkedIn job-alert emails, newest first, one entry per LinkedIn job id. Earlier ones
+  // are kept so a job doesn't vanish when its email ages out of the read window.
+  const alertById = new Map();
+  for (const job of [...messages.flatMap((m) => m.alertJobs || []), ...(stored.alertJobs || [])]) {
+    if (!alertById.has(job.jobId)) alertById.set(job.jobId, job);
+  }
+  const alertJobs = [...alertById.values()].sort((a, b) => Date.parse(b.receivedAt || 0) - Date.parse(a.receivedAt || 0)).slice(0, 300);
+  const inbox = { syncedAt: new Date().toISOString(), messages: messages.slice(0, 300), readIds: [...readIds].filter((id) => messages.some((m) => m.id === id)), alertJobs };
+  await chrome.storage.local.set({ [INBOX_KEY]: inbox });
+  return { ok: true, inbox, moved };
+}
 
 async function getAutoApplyConfig() {
   const stored = (await chrome.storage.local.get(AUTO_APPLY_CONFIG_KEY))[AUTO_APPLY_CONFIG_KEY];
-  return { ...DEFAULT_AUTO_APPLY_CONFIG, ...(stored || {}) };
+  return normalizeAutoConfig({ ...DEFAULT_AUTO_APPLY_CONFIG, ...(stored || {}) });
 }
 
+// With run times set, one alarm fires at the next run time and is set again after each run.
+// Without them, Auto Apply checks on its interval.
 async function scheduleAutoApply(config) {
   await chrome.alarms.clear(AUTO_APPLY_ALARM);
-  if (config.enabled) await chrome.alarms.create(AUTO_APPLY_ALARM, { delayInMinutes: 1, periodInMinutes: Math.max(15, Number(config.intervalMinutes) || 60) });
+  if (!config.enabled) return null;
+  const next = nextRunAt(config.runHours || []);
+  if (next) {
+    await chrome.alarms.create(AUTO_APPLY_ALARM, { when: next.getTime() });
+    return next.toISOString();
+  }
+  await chrome.alarms.create(AUTO_APPLY_ALARM, { delayInMinutes: 1, periodInMinutes: Math.max(15, Number(config.intervalMinutes) || 60) });
+  return null;
 }
 
-function launchJobInBackground(job, appId) {
+function launchJobInBackground(job, appId, resumeFocus = "") {
   return enqueueAutoApplyTask(async () => {
     await runLedger.dequeue(appId);
     const latest = await getAllState();
-    const tab = await chrome.tabs.create({ url: job.url, active: false });
+    const tab = await openJobTab(job.url);
     try {
       await waitForTabComplete(tab.id, 18000);
       await ensureTabScripts(tab.id);
@@ -331,6 +722,7 @@ function launchJobInBackground(job, appId) {
         _fromQueue: true,
         silentBackground: true,
         applicationId: appId,
+        resumeFocus,
         autoSubmit: latest.settings?.tailoringDryRun === false && latest.settings?.autoSubmitEnabled !== false,
         tailorResume: true,
         jobMeta: { company: job.company, title: job.title, location: job.location, ats: job.ats, url: job.url, description: job.description, matchScore: job.matchScore ?? null }
@@ -342,7 +734,7 @@ function launchJobInBackground(job, appId) {
       chrome.tabs.remove(tab.id).catch((closeErr) => noteIgnoredError("worker:launchJobInBackground", closeErr));
       return { ok: false, error: err?.message };
     }
-  });
+  }, { key: `job:${jobKeyFromUrl(job.url)}` });
 }
 
 async function runAutoApplyDiscovery({ manual = false } = {}) {
@@ -351,25 +743,48 @@ async function runAutoApplyDiscovery({ manual = false } = {}) {
   const state = await getAllState();
   const lists = (await chrome.storage.local.get(HUB_LISTS_KEY))[HUB_LISTS_KEY] || {};
   const evidenceBank = resolveRuntimeEvidenceBank(await loadLocalEvidenceBank(), state);
-  const { jobs } = await getRankedJobs(state.profile, { ...(config.filters || {}), limit: 400 }, evidenceBank);
+  // Interview hold: no new auto applications at a company where an application is in interviews or has an offer.
+  const companyKey = (name) => String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const interviewing = new Set((state.applications || []).filter((app) => /interview|screen|final round|assessment|offer/i.test(`${app.status || ""} ${app.pipelineStage || ""}`)).map((app) => companyKey(app.company)).filter(Boolean));
+  const usable = (job) =>
+    !interviewing.has(companyKey(job.company)) &&
+    !isAggregatorJob(job) && !needsOwnSignIn(job) && !job.match?.blockers?.length &&
+    !isJobExcluded(job, { applications: state.applications || [], manualApplied: lists.manualApplied || [], hiddenIds: lists.hiddenIds || [], hiddenCompanies: lists.hiddenCompanies || [] }).excluded;
+  const jobsByLane = [];
+  let considered = 0;
+  for (const lane of config.lanes.filter((l) => l.enabled)) {
+    const { jobs } = await getRankedJobs(state.profile, { ...(lane.filters || {}), limit: 400 }, evidenceBank);
+    considered += jobs.length;
+    jobsByLane.push({ lane, jobs: jobs.filter(usable) });
+  }
   const today = new Date().toDateString();
   const usedToday = (state.applications || []).filter((app) => app.autoDiscovered && new Date(app.createdAt || 0).toDateString() === today).length;
   const room = Math.max(0, Number(config.dailyCap) - usedToday);
-  const picks = jobs
-    .filter((job) => !isAggregatorJob(job) && !job.match?.blockers?.length && Number.isFinite(job.matchScore) && job.matchScore >= Number(config.minScore))
-    .filter((job) => !isJobExcluded(job, { applications: state.applications || [], manualApplied: lists.manualApplied || [], hiddenIds: lists.hiddenIds || [] }).excluded)
-    .slice(0, room);
-  for (const job of picks) {
-    const app = await upsertApplication({ company: job.company, role: job.title, location: job.location, ats: job.ats, url: job.url, status: "In Flight", pipelineStage: "in_flight", stepLabel: "Queued by Auto Apply", detail: `Picked automatically: ${job.matchScore}% evidence match.`, matchScore: job.matchScore, autoDiscovered: true });
-    await runLedger.enqueue({ id: app.id, url: job.url, jobMeta: { company: job.company, title: job.title, url: job.url }, options: {} });
-    launchJobInBackground(job, app.id).catch((err) => noteIgnoredError("worker:runAutoApplyDiscovery", err));
+  const picked = pickAcrossLanes(jobsByLane, room);
+  const picks = picked.map((p) => p.job);
+  for (const { job, lane } of picked) {
+    const app = await upsertApplication({ company: job.company, role: job.title, location: job.location, ats: job.ats, url: job.url, status: "In Flight", pipelineStage: "in_flight", stepLabel: "Queued by Auto Apply", detail: `Picked automatically by the ${lane.name} lane: ${job.matchScore}% evidence match.`, matchScore: job.matchScore, autoDiscovered: true, autoLane: lane.name });
+    await runLedger.enqueue({ id: app.id, url: job.url, jobMeta: { company: job.company, title: job.title, url: job.url }, options: lane.resumeFocus ? { resumeFocus: lane.resumeFocus } : {} });
+    launchJobInBackground(job, app.id, lane.resumeFocus || "").catch((err) => noteIgnoredError("worker:runAutoApplyDiscovery", err));
   }
-  const lastRun = { at: new Date().toISOString(), considered: jobs.length, queued: picks.length, usedToday: usedToday + picks.length, reason: picks.length ? "" : room ? "No unapplied jobs met the match threshold." : "Daily limit reached." };
-  await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: { ...config, lastRun } });
+  const lastRun = { at: new Date().toISOString(), considered, queued: picks.length, lanes: Object.fromEntries(config.lanes.map((l) => [l.name, picked.filter((p) => p.lane.id === l.id).length])), usedToday: usedToday + picks.length, reason: picks.length ? "" : room ? "No unapplied jobs met the match threshold." : "Daily limit reached." };
+  const nextRun = !manual && config.runHours?.length ? await scheduleAutoApply(config) : config.nextRunAt || null;
+  await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: { ...config, lastRun, nextRunAt: nextRun } });
   return lastRun;
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === FEED_SYNC_ALARM) {
+    releaseStalledRuns();
+    syncFeedAndApplyNewMatches().catch((err) => noteIgnoredError("worker:feedSyncAlarm", err));
+    // The inbox follows the same alarm, at most once an hour, and only once Gmail is connected.
+    chrome.storage.local.get(INBOX_KEY).then(async (got) => {
+      const last = Date.parse(got?.[INBOX_KEY]?.syncedAt || "") || 0;
+      const creds = (await getAllState()).credentials || {};
+      if (creds.gmailAppPassword && Date.now() - last > INBOX_SYNC_MINUTES * 60000) await syncInbox();
+    }).catch((err) => noteIgnoredError("worker:inboxSync", err));
+    return;
+  }
   if (alarm.name === AUTO_APPLY_ALARM) {
     runAutoApplyDiscovery().catch((err) => noteIgnoredError("worker:autoApplyAlarm", err));
     return;
@@ -384,6 +799,9 @@ async function broadcastAutoApplyProgress(tabId, patch) {
   currentAutoApplyStatus = {
     ...currentAutoApplyStatus,
     ...patch,
+    // One run finishing doesn't mean Jobify stopped while others are still going.
+    ...(patch?.running === false && activeRuns.size > 1 ? { running: true } : {}),
+    activeRunCount: activeRuns.size,
     queuedCount: pendingAutoApplyCount,
     tabId: tabId || currentAutoApplyStatus.tabId || null,
     updatedAt: Date.now()
@@ -596,6 +1014,7 @@ async function buildAndSaveTailoredResume(jobMeta, state, preferredModel = null,
     evidenceBank,
     preferredModel,
     callGeminiFn: extraOpts.callGeminiFn || callGemini,
+    resumeFocus: extraOpts.resumeFocus || "",
     url: jobMeta.url || "",
     applicationId: extraOpts.applicationId || null
   });
@@ -900,7 +1319,7 @@ function buildSubmissionReceipt(
     if (w.requireSponsorship) pushField("Requires visa sponsorship", w.requireSponsorship);
   }
 
-  const elapsedSeconds = Math.max(1, Math.round((Date.now() - (startedAtMs || Date.now())) / 1000));
+  const elapsedSeconds = activeRunSeconds(startedAtMs);
   return {
     fields,
     totalFields: Math.max(fields.length, Number(totalFilledFields || 0)),
@@ -1100,9 +1519,7 @@ function extractVerificationLinkFromRawText(subj, bodyText) {
       /verify|activate|confirm|validation|token=|code=|key=|auth|magic|myworkdayjobs\.com|myworkdaysite\.com|wd\d+\.myworkday|icims\.com|smartrecruiters\.com|successfactors|oraclecloud|greenhouse\.io|ashbyhq\.com|lever\.co/i.test(
         u
       )
-    ) ||
-    filtered[0] ||
-    null
+    ) || null
   );
 }
 
@@ -1240,8 +1657,12 @@ async function fetchVerificationLinkDualEngine(state, { tabUrl = "", sinceEpochM
   return { ok: false, verificationUrl: null };
 }
 
-async function activateEmailVerificationLink(verificationUrl) {
+async function activateEmailVerificationLink(verificationUrl, portalUrl = "", credentials = {}) {
   if (!verificationUrl) return false;
+  if (!isAllowedVerificationLink(verificationUrl, portalUrl, credentials)) {
+    noteIgnoredError("worker:activateEmailVerificationLink", new Error(`Skipped an email link on ${hostFromUrl(verificationUrl) || "an unknown host"}: not this portal or a known ATS.`));
+    return false;
+  }
   let tempTabId = null;
   try {
     const t = await chrome.tabs.create({ url: verificationUrl, active: false });
@@ -1390,6 +1811,27 @@ async function executeMultiFrameAutofill(tabId, opts = {}) {
   }
 
   return { ok: true, ...pass };
+}
+
+// Runs one adapter method inside a page frame (passed to chrome.scripting.executeScript).
+async function runAdapterInPage(fnName, fnArgs) {
+  const fn = window.__JOBIFY_ADAPTERS__?.[fnName];
+  if (typeof fn !== "function") return null;
+  return await fn(...(fnArgs || []));
+}
+
+// Short stable id for a saved answer, so answering the same question again updates it.
+function labelHash(text) {
+  let h = 2166136261;
+  for (const ch of String(text)) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0;
+  return h.toString(36);
+}
+
+// The tab still showing this application's form, if the user hasn't closed it.
+async function liveApplicationTab(app) {
+  const tab = app?.workerTabId ? await chrome.tabs.get(Number(app.workerTabId)).catch(() => null) : null;
+  if (!tab?.id || !/^https?:/i.test(tab.url || "")) return null;
+  return tab;
 }
 
 async function executeAdapterAcrossTab(tabId, method, args = [], opts = {}) {
@@ -1621,6 +2063,8 @@ async function inspectTabFrames(tabId, topJobMeta = null) {
     hasDisabledSubmit: valid.some((v) => v.hasDisabledSubmit),
     hasResumeInput: valid.some((v) => Boolean(v.hasResumeInput)),
     resumeUploaded: valid.some((v) => Boolean(v.resumeUploaded)),
+    resumeUploading: valid.some((v) => Boolean(v.resumeUploading)),
+    resumeOnAshby: valid.some((v) => Boolean(v.resumeOnAshby)),
     jobMeta: richestMetaFrame?.jobMeta || topFrame.jobMeta || topJobMeta || {}
   };
 }
@@ -1671,6 +2115,8 @@ function findSpawnedChildTab(openerTabId, sinceMs) {
   for (let i = recentSpawnedTabs.length - 1; i >= 0; i--) {
     const item = recentSpawnedTabs[i];
     if (isLinkedInCompanyOrNonJobUrl(item.url || "")) continue;
+    // With several runs going, a tab with no opener may be another run's job tab: never take it.
+    if (jobifyOpenedTabIds.has(item.id) || runOnTab(item.id)) continue;
     if (item.createdAt >= sinceMs - 300 && item.id !== openerTabId) {
       if (!item.openerTabId || item.openerTabId === openerTabId) {
         matched.push(item);
@@ -1718,7 +2164,7 @@ async function notifyOpenerTabHandoff(prevTabId, newTabId, silentBackground = fa
 }
 
 // Reliable Step 2 Executor: Clicks Apply / Modal Apply Manually, handles child tabs, popup-blocked target="_blank" / window.open URLs, and waits for Auth Wall or Form!
-async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackground = false) {
+async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackground = false, stopRequested = () => false) {
   let tabId = initialTabId;
   const clickTs = Date.now();
   const preTab = await chrome.tabs.get(tabId).catch(() => null);
@@ -1741,7 +2187,7 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
   let lastScreen = null;
 
   for (let iter = 0; iter < 16; iter++) {
-    if (autoApplyAbortFlag) break;
+    if (stopRequested()) break;
 
     const childTab = findSpawnedChildTab(initialTabId, clickTs);
     if (childTab?.id && childTab.id !== tabId) {
@@ -1853,6 +2299,14 @@ async function executeStep2ApplyAndTransition(initialTabId, jobMeta, silentBackg
 // End-to-End Autonomous Full Auto-Apply Workflow:
 // Pull Job Details -> Tailor Resume (+ Cover Letter if needed) -> Click Apply / Modal Apply Manually -> SSO Email Gate -> Create Account / Login (+ Verify Password + Email Link/OTP) -> Extract & Cleanly Fill 1-by-1 -> Next -> Auto-Submit
 const RUN_TIMEOUT_MS = 8 * 60 * 1000;
+// How long a run asked to stop may take before the next run takes the slot over.
+const RUN_STOP_GRACE_MS = 15000;
+// Longest Jobify waits before Submit for a resume upload the site is still working on.
+const ASHBY_UPLOAD_WAIT_MS = 30000;
+const APPLICATION_FORM_NOT_REACHED_TEXT =
+  "Jobify couldn't reach this job's application form (the page showed no form to fill). Nothing was sent. Open the job, click Apply, then choose Retry.";
+// A row is mid-run only while In Flight; Needs You, Filled for review and Applied are endings.
+const isRowMidRun = (app) => app?.status === "In Flight";
 
 // Remember how signing in went on this company's career site (status only, no secrets).
 async function recordPortalEvent(url, event, company = "") {
@@ -1867,57 +2321,110 @@ async function recordPortalEvent(url, event, company = "") {
 
 async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   await recoveryReady;
+  // Every run goes through the one-at-a-time queue. A run started outside it could hold the run
+  // slot while a queued job started anyway; that job then gave up as "already running" and its
+  // row stayed In Flight with nothing behind it. A re-trigger on the running tab restarts it.
+  if (!options._fromQueue) {
+    const running = runOnTab(initialTabId);
+    if (running) running.abort = true;
+    return enqueueAutoApplyTask(() => runFullAutoApplyWorkflow(initialTabId, { ...options, _fromQueue: true }), { key: `tab:${initialTabId}` });
+  }
+  // This run's own state: other runs going at the same time never see or stop it.
+  const ctx = { runId: "", tabId: initialTabId, abort: false, released: false };
   let timer = null;
   const timedOut = new Promise((resolve) => {
     timer = setTimeout(() => {
-      autoApplyAbortFlag = true;
+      ctx.abort = true;
       resolve({ ok: false, timedOut: true });
     }, RUN_TIMEOUT_MS);
   });
-  const result = await Promise.race([runFullAutoApplyWorkflowInner(initialTabId, options), timedOut]).finally(() => clearTimeout(timer));
+  const inner = runFullAutoApplyWorkflowInner(initialTabId, options, ctx);
+  const result = await Promise.race([inner, timedOut]).finally(() => clearTimeout(timer));
   if (result?.timedOut) {
+    // A run waiting on a tab that never answers would keep its run slot forever. Give it a short
+    // grace to stop on its own, then take the slot back; its stop checks see it was released.
+    const settled = await Promise.race([inner.then(() => true, () => true), sleep(RUN_STOP_GRACE_MS).then(() => false)]);
+    const ledger = await runLedger.read();
+    if (!settled) {
+      noteIgnoredError("worker:runTimedOut", new Error("A timed-out run did not stop; releasing the run slot"));
+      ctx.released = true;
+      if (ctx.runId) {
+        if (activeRuns.get(ctx.runId) === ctx) activeRuns.delete(ctx.runId);
+        await runLedger.finishRun(ctx.runId);
+      }
+    }
     const url = options.jobMeta?.url || "";
+    const key = url ? jobKeyFromUrl(url) : "";
+    const reason = key && ledger.submitIntents?.[key] ? "submission_unconfirmed" : "run_timed_out";
     if (url || options.applicationId) {
       await upsertApplication({
         ...(options.applicationId ? { id: options.applicationId } : {}),
         url,
         status: "Needs You",
         pipelineStage: "needs_you",
-        stepLabel: "Held: run_timed_out",
-        holdReason: "run_timed_out",
-        detail: "This run took longer than 8 minutes and was stopped. Open the page to check its state."
+        stepLabel: `Held: ${reason}`,
+        holdReason: reason,
+        detail:
+          reason === "submission_unconfirmed"
+            ? RECOVERY_HOLD_TEXT.submission_unconfirmed
+            : "This run took longer than 8 minutes and was stopped. Nothing was sent. Open the page to check its state."
       });
     }
-    return { ok: false, held: true, holdReason: "run_timed_out", submitted: false };
+    return { ok: false, held: true, holdReason: reason, submitted: false };
   }
-  if (result?.submitted) await runLedger.confirmLastRun();
+  if (result?.submitted) await runLedger.confirmRun(ctx.runId);
+  else await holdRowLeftInFlight(options, result);
   return result;
 }
 
-async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
+// A run can end without submitting and without holding (an error, a page that isn't a job, a
+// stop). Its row must not stay In Flight with no run behind it: show why and what to do.
+async function holdRowLeftInFlight(options = {}, result = null) {
+  if (!options.applicationId || result?.held) return;
+  try {
+    const app = ((await getAllState()).applications || []).find((a) => a.id === options.applicationId);
+    if (!app || !isRowMidRun(app)) return;
+    await upsertApplication({
+      id: app.id,
+      status: "Needs You",
+      pipelineStage: "needs_you",
+      stepLabel: "Held: run_stopped",
+      holdReason: "run_stopped",
+      detail: result?.error ? `${RECOVERY_HOLD_TEXT.run_stopped} (${String(result.error).slice(0, 160)})` : RECOVERY_HOLD_TEXT.run_stopped
+    });
+  } catch (err) {
+    noteIgnoredError("worker:holdRowLeftInFlight", err);
+  }
+}
+
+async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = { runId: "", tabId: initialTabId, abort: false, released: false }) {
   if (!initialTabId) {
     return { ok: false, error: "No active job tab provided." };
   }
-  if (!options._fromQueue && autoApplyRunning && activeAutoApplyTabId && activeAutoApplyTabId !== initialTabId) {
-    return await enqueueAutoApplyTask(() =>
-      runFullAutoApplyWorkflow(initialTabId, { ...options, _fromQueue: true })
-    );
-  }
-  if (autoApplyRunning) {
-    // Same tab re-trigger: cleanly abort earlier pass on this tab and restart
-    autoApplyAbortFlag = true;
-    for (let w = 0; w < 12 && autoApplyRunning; w++) {
+  // A chat assistant, mail or the Hub is never a job: don't start a run or add a tracker row for it.
+  const startTab = await chrome.tabs.get(initialTabId).catch(() => null);
+  if (isNonJobPageUrl(options.jobMeta?.url || startTab?.url || "")) return { ok: false, error: NOT_A_JOB_PAGE };
+  const earlier = runOnTab(initialTabId);
+  if (earlier && earlier !== ctx) {
+    // A run still working on this same tab is one being restarted, or a timed-out run that never
+    // stopped. Ask it to stop; if it doesn't, release it (its stop checks see that) instead of
+    // giving up and leaving this job In Flight. Runs on other tabs carry on untouched.
+    earlier.abort = true;
+    for (let w = 0; w < RUN_STOP_GRACE_MS / 100 && activeRuns.has(earlier.runId); w++) {
       await sleep(100);
     }
-    if (autoApplyRunning) {
-      return { ok: false, error: "Full Auto-Apply is already running." };
+    if (activeRuns.has(earlier.runId)) {
+      noteIgnoredError("worker:takeOverRunSlot", new Error("An earlier run on this tab did not stop; starting this one anyway"));
+      earlier.released = true;
+      activeRuns.delete(earlier.runId);
     }
   }
 
-  autoApplyRunning = true;
-  activeAutoApplyTabId = initialTabId;
-  autoApplyAbortFlag = false;
   const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  ctx.runId = runId;
+  ctx.tabId = initialTabId;
+  if (!ctx.released) activeRuns.set(runId, ctx);
+  const stopRequested = () => ctx.abort || ctx.released;
   await runLedger.beginRun({
     runId,
     tabId: initialTabId,
@@ -1953,9 +2460,10 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
   }, 12000);
 
   const syncInFlightApplication = async (appPatch = {}, progressPatch = null) => {
-    const comp = appPatch.company || activeJobMeta.company || options.jobMeta?.company || "Target Company";
-    const role = appPatch.role || activeJobMeta.title || options.jobMeta?.title || "AI / Software Engineer";
-    const loc = appPatch.location || activeJobMeta.location || options.jobMeta?.location || "United States";
+    const linkUrl = appPatch.url || activeJobMeta.url || options.jobMeta?.url || "";
+    const comp = appPatch.company || activeJobMeta.company || options.jobMeta?.company || labelFromJobUrl(linkUrl) || "Job posting";
+    const role = appPatch.role || activeJobMeta.title || options.jobMeta?.title || "Job posting";
+    const loc = appPatch.location || activeJobMeta.location || options.jobMeta?.location || "";
     const ats = appPatch.ats || activeJobMeta.ats || options.jobMeta?.ats || "Career Portal";
     const url = appPatch.url || activeJobMeta.url || options.jobMeta?.url || "";
     const resumeFile =
@@ -1978,13 +2486,13 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       currentTabUrl: liveTab?.url || url,
       workerTabId: isSubmittedState && silentBackground ? null : liveTab?.id || tabId || null,
       workerWindowId: isSubmittedState && silentBackground ? null : liveTab?.windowId || null,
-      matchScore: appPatch.matchScore || activeJobMeta.matchScore || options.jobMeta?.matchScore || 94,
+      matchScore: appPatch.matchScore ?? activeJobMeta.matchScore ?? options.jobMeta?.matchScore ?? null,
       resumeUsed: resumeFile,
       tailoredResumeId: tailoredResume?.id || null,
       coverLetterId: tailoredCoverLetter?.id || null,
       resumeDiff: resumeDiffItems,
       filledCount: totalFilledFields,
-      elapsedSeconds: Math.max(1, Math.round((Date.now() - startedAtMs) / 1000)),
+      elapsedSeconds: activeRunSeconds(startedAtMs),
       ...appPatch
     });
     if (savedApp?.id && !options.applicationId) {
@@ -2006,10 +2514,20 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
     return savedApp;
   };
 
+  const emitWorkflowProgress = (patch = {}, targetTabId = tabId) =>
+    broadcastAutoApplyProgress(targetTabId, {
+      applicationId: options.applicationId || null,
+      company: activeJobMeta.company || options.jobMeta?.company || "",
+      role: activeJobMeta.title || options.jobMeta?.title || "",
+      ats: activeJobMeta.ats || options.jobMeta?.ats || "Career Portal",
+      url: activeJobMeta.url || options.jobMeta?.url || "",
+      ...patch
+    });
+
   const pollAndActivateVerificationLink = async (currentState, screenUrl) => {
     for (let poll = 1; poll <= 10; poll++) {
-      if (autoApplyAbortFlag) throw new Error("Stopped by user.");
-      await broadcastAutoApplyProgress(tabId, {
+      if (stopRequested()) throw new Error("Stopped by user.");
+      await emitWorkflowProgress({
         stage: "verifying_email_link",
         stepLabel: `Checking Email for Verification Link (${poll}/10)`,
         detail: `Looking for account activation email in ${currentState.credentials.portalEmail}...`
@@ -2019,12 +2537,13 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         sinceEpochMs: authOrSubmitTriggerMs
       });
       if (linkRes?.ok && linkRes.verificationUrl) {
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "activating_email_link",
           stepLabel: "Activating Candidate Account via Email Link",
           detail: `Verified via ${linkRes.source} — completing portal sign-in...`
         });
-        await activateEmailVerificationLink(linkRes.verificationUrl);
+        const opened = await activateEmailVerificationLink(linkRes.verificationUrl, screenUrl, currentState.credentials);
+        if (!opened) return false;
         authHistory.verifiedEmailLink = true;
         await sleep(700);
         return true;
@@ -2091,6 +2610,33 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       url: optMeta.url || screenMeta.url || ""
     };
     activeJobMeta = jobMeta;
+
+    if (String(jobMeta.description || "").trim().length < 140 && (jobMeta.url || initialScreen.url)) {
+      try {
+        const snap = await chrome.storage.local.get(["jobify_job_feed_v2"]);
+        const cachedJobs = snap?.jobify_job_feed_v2?.jobs || [];
+        const targetCanon = canonicalJobUrl(jobMeta.url || initialScreen.url || "");
+        const matchedFeedJob = targetCanon
+          ? cachedJobs.find((j) => canonicalJobUrl(j?.url) === targetCanon)
+          : null;
+        if (matchedFeedJob) {
+          let hydrated = matchedFeedJob;
+          if ((!hydrated.description || hydrated.description.trim().length < 140) && hydrated.descriptionStatus !== "full") {
+            hydrated = await withTimeout(hydrateJob(hydrated), 4500, hydrated);
+          }
+          if (hydrated?.description && hydrated.description.trim().length > String(jobMeta.description || "").trim().length) {
+            jobMeta.description = hydrated.description.trim();
+            if (!jobMeta.company && hydrated.company) jobMeta.company = hydrated.company;
+            if (!jobMeta.title && hydrated.title) jobMeta.title = hydrated.title;
+            if (!jobMeta.location && hydrated.location) jobMeta.location = hydrated.location;
+            if (!jobMeta.ats && hydrated.ats) jobMeta.ats = hydrated.ats;
+            activeJobMeta = jobMeta;
+          }
+        }
+      } catch (err) {
+        noteIgnoredError("worker:hydrateFeedJob", err);
+      }
+    }
 
     const holdCurrentJob = async ({
       decision = "hold",
@@ -2195,6 +2741,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       try {
         const trOut = await buildAndSaveTailoredResume(jobMeta, state, options.preferredModel || null, {
           applicationId: options.applicationId,
+          resumeFocus: options.resumeFocus || "",
           evidenceBank
         });
         tailoredResume = trOut.record;
@@ -2202,14 +2749,63 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         eligibility = trOut.verificationResult?.eligibility;
         resumeDiffItems = buildResumeDiffForJob(state, tailoredResume);
       } catch (tailorErr) {
-        return await holdCurrentJob({
-          decision: tailorErr?.auditRecord?.decision || "hold",
+        const softCoverageHolds = new Set(["insufficient_must_have_coverage", "requirements_unreadable", "extraction_failed"]);
+        const isHardSkipOrKnockout = tailorErr?.auditRecord?.decision === "skip" || !softCoverageHolds.has(tailorErr?.holdReason);
+        let fallbackStdBase64 = null;
+        if (!isHardSkipOrKnockout) {
+          const expectedHash = evidenceBank?.standardResume?.sha256;
+          const stdB64 = await loadVerifiedStandardResumePdfBase64(evidenceBank).catch(() => null);
+          const actualHash = stdB64 ? await sha256HexFromBase64(stdB64) : null;
+          if (stdB64 && expectedHash && actualHash === expectedHash && countPdfPages(stdB64) === 1) {
+            fallbackStdBase64 = stdB64;
+          }
+        }
+        if (isHardSkipOrKnockout || !fallbackStdBase64) {
+          return await holdCurrentJob({
+            decision: tailorErr?.auditRecord?.decision || "hold",
+            holdReason: tailorErr?.holdReason || "verification_failed",
+            detail: tailorErr?.message || "Verified resume tailoring failed.",
+            isTruthFailure: tailorErr?.isTruthFailure !== false,
+            requirementMap: tailorErr?.auditRecord?.requirementMap || null,
+            auditRecord: tailorErr?.auditRecord || null
+          });
+        }
+        const stdFileName = formatCompanyResumeFileName(jobMeta.company, "Resume", state.profile?.personal);
+        tailoredResume = await saveTailoredResume({
+          company: jobMeta.company || "Target Company",
+          role: jobMeta.title || "Software Engineer",
+          url: jobMeta.url || "",
+          fileName: stdFileName,
+          modelUsed: "verified-standard-resume",
+          fellBack: true,
+          usedStandardResumeFallback: true,
+          pdfEngine: "verified-standard-resume",
+          verification: {
+            passed: true,
+            blockers: [],
+            warnings: [],
+            verifiedStandardResumeSha256: evidenceBank.standardResume.sha256
+          },
+          auditRecordId: tailorErr?.auditRecord?.id || null,
+          tailored: evidenceBank.standardResume?.tailored || null,
+          pdfBase64: fallbackStdBase64
+        });
+        verificationRecord = tailorErr?.verificationResult || {
+          ok: false,
+          decision: "hold",
           holdReason: tailorErr?.holdReason || "verification_failed",
-          detail: tailorErr?.message || "Verified resume tailoring failed.",
+          detail: tailorErr?.message || "Held for review before final submit.",
           isTruthFailure: tailorErr?.isTruthFailure !== false,
           requirementMap: tailorErr?.auditRecord?.requirementMap || null,
           auditRecord: tailorErr?.auditRecord || null
-        });
+        };
+        eligibility = tailorErr?.auditRecord?.eligibility || {
+          eligible: false,
+          decision: "hold",
+          holdReason: tailorErr?.holdReason || "verification_failed",
+          detail: tailorErr?.message || "Held for review before final submit.",
+          isTruthFailure: tailorErr?.isTruthFailure !== false
+        };
       }
     } else {
       const stdOut = await prepareVerifiedStandardResumeRecord(jobMeta, state, evidenceBank, {
@@ -2259,7 +2855,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       resumeDiff: resumeDiffItems
     });
 
-    if (autoApplyAbortFlag) throw new Error("Stopped by user.");
+    if (stopRequested()) throw new Error("Stopped by user.");
 
     // Step 2: Click "Apply Now" / Workday "Apply" -> "Apply Manually" modal if on the job posting gate
     const preApplyCheck = await waitForActionableJobScreen(tabId, jobMeta, 4000);
@@ -2290,8 +2886,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         }
       );
       authOrSubmitTriggerMs = Date.now();
-      const step2Out = await executeStep2ApplyAndTransition(tabId, jobMeta, silentBackground);
+      const step2Out = await executeStep2ApplyAndTransition(tabId, jobMeta, silentBackground, stopRequested);
       tabId = step2Out.tabId;
+      ctx.tabId = tabId;
     }
 
     // Step 3..6: Autonomous Modal/Apply Gate + Multi-Stage Auth + Email OTP/Link + Clean 1-by-1 Fill + Next + Self-Healing Auto-Submit Loop
@@ -2301,6 +2898,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
     let nextHealAttempts = 0;
     let submitHealAttempts = 0;
     let skipNextCleanFillOnce = false;
+    let formReachRetried = false;
 
     const buildHealOptions = (currentState) => ({
       resumeChoice: tailoredResume?.id || currentState.settings?.defaultResumeVariant || "one_page",
@@ -2312,12 +2910,27 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         : null
     });
 
+    // Google / Microsoft / Apple / Okta sign-in, account choice and "Allow" screens are the user's own
+    // step. Jobify never drives them: the run holds as Needs You and resumes when the user retries.
+    const holdForIdentityProviderSignIn = async (providerUrl = "") => {
+      const host = hostFromUrl(providerUrl) || "the sign-in provider";
+      await recordPortalEvent(initialScreen?.url || jobMeta?.url || providerUrl, "needs_sign_in", jobMeta?.company);
+      return await holdCurrentJob({
+        holdReason: "sign_in_required",
+        detail: `This portal asks you to sign in with ${host}. Jobify never types your password, picks an account or clicks Allow there. Finish signing in yourself in the open tab, then choose Retry.`,
+        isTruthFailure: false,
+        requirementMap: verificationRecord?.requirementMap || null,
+        auditRecord: verificationRecord?.auditRecord || null,
+        extraReturn: { signInHost: host }
+      });
+    };
+
     const driveChildOAuthOrPortalTab = async (childTabId, openerTabId, currentState) => {
       if (!childTabId) return { targetTabId: openerTabId, closedPopup: false };
       await waitForTabComplete(childTabId, 10000);
 
       for (let oauthStep = 1; oauthStep <= 6; oauthStep++) {
-        if (autoApplyAbortFlag) break;
+        if (stopRequested()) break;
         const childInfo = await chrome.tabs.get(childTabId).catch(() => null);
         if (!childInfo) {
           // OAuth popup completed and closed itself via window.close() — return control to opener job tab!
@@ -2325,6 +2938,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           return { targetTabId: openerTabId, closedPopup: true };
         }
 
+        if (isIdentityProviderUrl(childInfo.url || childInfo.pendingUrl || "")) {
+          return { targetTabId: childTabId, closedPopup: false, needsIdentityProviderSignIn: true };
+        }
         await ensureTabScripts(childTabId);
         const childScreen = await inspectTabFrames(childTabId, jobMeta);
 
@@ -2337,12 +2953,16 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           return { targetTabId: childTabId, closedPopup: false };
         }
 
-        if (childScreen.isOAuthProviderPage || childScreen.isStandaloneAuthWall) {
-          await broadcastAutoApplyProgress(openerTabId, {
+        if (childScreen.isOAuthProviderPage) {
+          return { targetTabId: childTabId, closedPopup: false, needsIdentityProviderSignIn: true };
+        }
+
+        if (childScreen.isStandaloneAuthWall) {
+          await emitWorkflowProgress({
             stage: "portal_auth",
             stepLabel: `Completing OAuth Sign-In Window (Step ${oauthStep})`,
             detail: `Selecting ${currentState.credentials.portalEmail} & authorizing portal access...`
-          });
+          }, openerTabId);
           await executeAdapterAcrossTab(
             childTabId,
             "performAutonomousAuth",
@@ -2372,7 +2992,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
     };
 
     for (let stepIdx = 1; stepIdx <= 20; stepIdx++) {
-      if (autoApplyAbortFlag) throw new Error("Stopped by user.");
+      if (stopRequested()) throw new Error("Stopped by user.");
 
       // If current tabId was an OAuth popup that closed itself, recover back to initialTabId
       const activeTabCheck = await chrome.tabs.get(tabId).catch(() => null);
@@ -2380,12 +3000,22 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         const initCheck = await chrome.tabs.get(initialTabId).catch(() => null);
         if (initCheck) {
           tabId = initialTabId;
+          ctx.tabId = tabId;
         }
+      }
+
+      const currentTabInfo = await chrome.tabs.get(tabId).catch(() => null);
+      const currentTabUrl = currentTabInfo?.url || currentTabInfo?.pendingUrl || "";
+      if (isIdentityProviderUrl(currentTabUrl)) {
+        return await holdForIdentityProviderSignIn(currentTabUrl);
       }
 
       await ensureTabScripts(tabId);
       state = await getAllState();
       let screen = await inspectTabFrames(tabId, jobMeta);
+      if (screen.isOAuthProviderPage) {
+        return await holdForIdentityProviderSignIn(currentTabUrl);
+      }
 
       // If page just navigated/transitioned and SPA form controls haven't hydrated yet, wait & scroll for hydration
       if (
@@ -2397,7 +3027,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         !screen.isStandaloneAuthWall &&
         (screen.inventory?.totalFields || 0) === 0
       ) {
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "loading_form",
           stepLabel: "Step 3: Loading Application Form Controls...",
           detail: "Waiting for portal fields & embedded form sections to hydrate..."
@@ -2445,7 +3075,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             resumeDiff: resumeDiffItems,
             filledCount: receipt.totalFields,
             elapsedSeconds: receipt.elapsedSeconds,
-            notes: `Full Auto-Apply submitted (${receipt.totalFields} fields filled cleanly in ${receipt.elapsedSeconds}s).`
+            notes: `Full Auto-Apply submitted (${receipt.totalFields} fields filled cleanly${receipt.elapsedSeconds ? ` in ${receipt.elapsedSeconds}s` : ""}).`
           },
           {
             running: false,
@@ -2482,7 +3112,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       ) {
         applyGateClicks++;
         lastApplyGateUrl = cleanScreenUrl;
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "clicking_apply",
           stepLabel: screen.hasApplyChoiceModal
             ? "Selecting 'Apply Manually' in Modal"
@@ -2490,8 +3120,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           detail: "Advancing past portal entry gate..."
         });
         authOrSubmitTriggerMs = Date.now();
-        const gateOut = await executeStep2ApplyAndTransition(tabId, jobMeta, silentBackground);
+        const gateOut = await executeStep2ApplyAndTransition(tabId, jobMeta, silentBackground, stopRequested);
         tabId = gateOut.tabId;
+        ctx.tabId = tabId;
         continue;
       }
 
@@ -2502,7 +3133,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         let otpCode = null;
         let otpSource = "";
         for (let poll = 1; poll <= 14; poll++) {
-          if (autoApplyAbortFlag) throw new Error("Stopped by user.");
+          if (stopRequested()) throw new Error("Stopped by user.");
           await syncInFlightApplication(
             {
               status: "In Flight",
@@ -2547,7 +3178,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           return { ok: true, submitted: false, pausedForOtp: true, tabId, totalFilledFields };
         }
 
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "filling_otp",
           stepLabel: `Filling OTP Code (${otpCode})`,
           detail: `Retrieved via ${otpSource} — verifying code & continuing...`
@@ -2677,9 +3308,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         let unapprovedPasswordHost = "";
         let needsGdprConsentApproval = false;
         let captchaBlockedAuth = false;
+        let identityProviderUrl = "";
         for (const entry of authExec || []) {
           const r = entry?.result;
           if (!r) continue;
+          if (r.needsIdentityProviderSignIn && !identityProviderUrl) identityProviderUrl = `https://${r.host || ""}/`;
           if (r.captchaBlocked) captchaBlockedAuth = true;
           if (r.needsGdprConsentApproval) needsGdprConsentApproval = true;
           if (r.needsPasswordHostApproval && !unapprovedPasswordHost) unapprovedPasswordHost = r.host || "this site";
@@ -2696,6 +3329,10 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
               ssoPopupUrl = r.windowOpenUrl || r.href;
             }
           }
+        }
+
+        if (identityProviderUrl) {
+          return await holdForIdentityProviderSignIn(identityProviderUrl);
         }
 
         if (captchaBlockedAuth || needsGdprConsentApproval) {
@@ -2801,6 +3438,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           const prevTabId = tabId;
           const childOut = await driveChildOAuthOrPortalTab(childTabAfterAuth.id, prevTabId, state);
           tabId = childOut.targetTabId || prevTabId;
+          ctx.tabId = tabId;
+          if (childOut.needsIdentityProviderSignIn) {
+            const childTab = await chrome.tabs.get(tabId).catch(() => null);
+            return await holdForIdentityProviderSignIn(childTab?.url || "");
+          }
         } else {
           await waitForTabSettle(tabId, 1500, 7500);
         }
@@ -2818,7 +3460,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           await recordPortalEvent(screen.url, portalAuthKind === "account" ? "signed_in" : "guest", jobMeta?.company);
         }
         if (screen.inventory.requiresCoverLetter && !tailoredCoverLetter) {
-          await broadcastAutoApplyProgress(tabId, {
+          await emitWorkflowProgress({
             stage: "tailoring_cover_letter",
             stepLabel: "Required Cover Letter Detected",
             detail: "Tailoring verified cover letter PDF for this form..."
@@ -2897,7 +3539,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       }
       skipNextCleanFillOnce = false;
 
-      if (autoApplyAbortFlag) throw new Error("Stopped by user.");
+      if (stopRequested()) throw new Error("Stopped by user.");
 
       // Advance Wizard ("Next / Continue") OR Final "Submit Application"
       const requestedAutoSubmit =
@@ -2914,6 +3556,36 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         ...new Set((unresolvedExec || []).flatMap((e) => (Array.isArray(e?.result) ? e.result : [])))
       ];
 
+      // Nothing filled and no form on the page: the run never reached the application (a job
+      // list, the posting itself, or a form that hadn't loaded). Wait and read the page once
+      // more, then hold with that reason instead of a misleading "resume upload failed".
+      const formNotReached =
+        totalFilledFields === 0 &&
+        !screen.hasCandidateForm &&
+        !screen.hasResumeInput &&
+        (screen.inventory?.totalFields || 0) === 0;
+      if (formNotReached) {
+        if (!formReachRetried) {
+          formReachRetried = true;
+          await waitForTabSettle(tabId, 1500, 8000);
+          continue;
+        }
+        return await holdCurrentJob({
+          holdReason: "application_form_not_reached",
+          detail: APPLICATION_FORM_NOT_REACHED_TEXT,
+          isTruthFailure: false,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
+      }
+
+      // Ashby may still be uploading the resume: wait for it, so Submit never goes out before the
+      // site has the file ("Missing entry for required field: Resume").
+      for (let waited = 0; screen.resumeUploading && waited < ASHBY_UPLOAD_WAIT_MS && !stopRequested(); waited += 1000) {
+        await sleep(1000);
+        screen = await inspectTabFrames(tabId, jobMeta);
+      }
+
       // Enforce mandatory final submit gate immediately before any Submit/Next action
       state = await getAllState();
       const realAtsSupported = Boolean(
@@ -2923,8 +3595,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           screen.hasSubmitButton
       );
       const needResumeHere = Boolean(screen.hasResumeInput || screen.hasSubmitButton || !screen.hasNextButton);
+      // On Ashby only the site's own "file stored" state counts (the input keeps a file whose upload failed).
       const realResumeUploaded = Boolean(
-        !resumeUploadFailedInSession && (resumeUploadedInSession || screen.resumeUploaded || !needResumeHere)
+        !resumeUploadFailedInSession &&
+          !screen.resumeUploading &&
+          (screen.resumeOnAshby ? screen.resumeUploaded : resumeUploadedInSession || screen.resumeUploaded || !needResumeHere)
       );
       const submitGateInput = {
         jobMeta,
@@ -2958,7 +3633,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           executeAdapterAcrossTab(tabId, "armHumanAssistAutoSubmitWatcher", [
             { applicationId, focusNow, autoSubmitOnResolve: allowFinalSubmit }
           ]).catch(() => null);
-        await armQuestions(options.applicationId || "", !silentBackground);
+        const armedExec = await armQuestions(options.applicationId || "", !silentBackground);
+        const armedFields = (armedExec || []).flatMap((e) => (e?.result?.fields || []).map((f) => ({ ...f, frameId: e.frameId })));
         const reviewApp = await syncInFlightApplication(
           {
             status: "Needs You",
@@ -2971,12 +3647,14 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
             holdReason: "unanswered_questions",
             isTruthFailure: false,
             autoSubmitArmed: allowFinalSubmit,
-            errorFields: unresolvedQuestions.map((q) => ({
-              label: q,
-              errorMessage: "Jobify won't guess this answer",
-              kind: "yesno",
-              id: ""
-            })),
+            errorFields: armedFields.length
+              ? armedFields
+              : unresolvedQuestions.map((q) => ({
+                  label: q,
+                  errorMessage: "Jobify won't guess this answer",
+                  kind: "yesno",
+                  id: ""
+                })),
             validationErrors: []
           },
           { running: false, completed: false, stage: "needs_review", stepLabel: `${stepLabel}`, detail }
@@ -3001,6 +3679,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       }
 
       if (!submitGate.allowSubmit && !["dry_run", "safe_review_mode"].includes(submitGate.holdReason)) {
+        if (tabId && totalFilledFields > 0) {
+          await executeAdapterAcrossTab(tabId, "armHumanAssistAutoSubmitWatcher", [
+            { applicationId: options.applicationId || "", focusNow: false, autoSubmitOnResolve: false }
+          ]).catch(() => null);
+        }
         return await holdCurrentJob({
           decision: submitGate.decision,
           holdReason: submitGate.holdReason,
@@ -3053,7 +3736,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       const hasDisabledSubmit = actions.some((a) => a.hasDisabledSubmit);
 
       if (nextAct) {
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "advancing_step",
           stepLabel: `Advancing Wizard ('${nextAct.buttonText}')`,
           detail: `Filled ${totalFilledFields} fields so far — checking next step...`
@@ -3069,7 +3752,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           nextHealAttempts < 4
         ) {
           nextHealAttempts++;
-          await broadcastAutoApplyProgress(tabId, {
+          await emitWorkflowProgress({
             stage: "healing_validation",
             stepLabel: `AI Analyzing Wizard Error (${nextHealAttempts}/4)`,
             detail:
@@ -3079,7 +3762,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           const healRes = await executeMultiFrameValidationHeal(tabId, buildHealOptions(state));
           totalFilledFields += Number(healRes.healedCount || 0);
           if (healRes.analysisSummary) {
-            await broadcastAutoApplyProgress(tabId, {
+            await emitWorkflowProgress({
               stage: "healing_validation",
               stepLabel: `AI Repaired ${healRes.healedCount || 1} Field(s) — Retrying Step`,
               detail: healRes.analysisSummary
@@ -3115,6 +3798,12 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           Boolean(submitAct.hadHtml5Invalid)
         );
         const postSubmit = postRes.screen || (await inspectTabFrames(tabId, jobMeta));
+        // The site turned the Submit down: the form is still there with its Submit button and shows
+        // what is missing (or the browser refused it as invalid). Nothing was sent, so this click
+        // must not lock the job as "may have been submitted" for later runs.
+        if (submitJobKey && postRes.outcome === "validation_blocked" && (postSubmit?.hasValidationErrors || submitAct.hadHtml5Invalid) && !postSubmit?.hardBlocker?.blocked) {
+          await runLedger.clearSubmitIntent(submitJobKey);
+        }
 
         if (postRes.outcome === "otp" || postSubmit.otpChallenge?.detected) {
           // Loop continues so Check B reads & enters Greenhouse/ATS post-submit security code!
@@ -3146,7 +3835,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
               resumeDiff: resumeDiffItems,
               filledCount: receipt.totalFields,
               elapsedSeconds: receipt.elapsedSeconds,
-              notes: `Full Auto-Apply submitted (${receipt.totalFields} fields filled cleanly in ${receipt.elapsedSeconds}s).`
+              notes: `Full Auto-Apply submitted (${receipt.totalFields} fields filled cleanly${receipt.elapsedSeconds ? ` in ${receipt.elapsedSeconds}s` : ""}).`
             },
             {
               running: false,
@@ -3229,7 +3918,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 }
           }
 
-          await broadcastAutoApplyProgress(tabId, {
+          await emitWorkflowProgress({
             stage: "healing_validation",
             stepLabel: `AI Analyzing Form Error (${submitHealAttempts}/4)`,
             detail:
@@ -3242,7 +3931,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
           totalFilledFields += healedNow;
           if (healedNow > 0) {
             if (healRes.analysisSummary) {
-              await broadcastAutoApplyProgress(tabId, {
+              await emitWorkflowProgress({
                 stage: "healing_validation",
                 stepLabel: `AI Fixed ${healedNow} Field(s) — Re-Submitting`,
                 detail: healRes.analysisSummary
@@ -3265,7 +3954,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
         ]);
         const assistResults = (assistExec || []).map((e) => e?.result).filter((r) => r?.armed && r?.count > 0);
         const primaryAssist = assistResults[0] || null;
-        const allErrorFields = assistResults.flatMap((r) => r.fields || []);
+        const allErrorFields = (assistExec || [])
+          .filter((e) => e?.result?.armed && e.result.count > 0)
+          .flatMap((e) => (e.result.fields || []).map((f) => ({ ...f, frameId: e.frameId })));
         const fieldCount = allErrorFields.length || 1;
         const primaryFieldName = primaryAssist?.primaryLabel || "";
         const blockerMsg =
@@ -3325,7 +4016,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
       // If Submit button exists in DOM but is still disabled because of an unmarked required field, heal & unlock it!
       if (allowFinalSubmit && hasDisabledSubmit && submitHealAttempts < 3) {
         submitHealAttempts++;
-        await broadcastAutoApplyProgress(tabId, {
+        await emitWorkflowProgress({
           stage: "healing_validation",
           stepLabel: `AI Unlocking Disabled Submit (${submitHealAttempts}/3)`,
           detail: "Analyzing & fulfilling remaining unmarked fields to enable Submit..."
@@ -3402,7 +4093,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
 
     return { ok: true, submitted: false, tabId, totalFilledFields };
   } catch (err) {
-    await broadcastAutoApplyProgress(tabId, {
+    await emitWorkflowProgress({
       running: false,
       completed: false,
       error: err?.message || String(err),
@@ -3414,8 +4105,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}) {
   } finally {
     clearInterval(swKeepAliveTimer);
     await runLedger.finishRun(runId);
-    autoApplyRunning = false;
-    activeAutoApplyTabId = null;
+    // A run that was released must not remove a newer run's entry when it finally ends.
+    if (activeRuns.get(runId) === ctx) activeRuns.delete(runId);
   }
 }
 
@@ -3450,7 +4141,7 @@ async function runAutopilotQueue() {
       // Runs unattended, so re-check right before opening the portal: the job may have been
       // applied to by hand, or through another listing, since it was queued.
       const dupNow =
-        state.settings?.duplicateApplyGuard === false ? null : findSubmittedApplication(state.applications, item);
+        state.settings?.duplicateApplyGuard === false ? null : findSubmittedApplication(await appliedHistory(state.applications), item);
       if (dupNow) {
         latestQueue[idx].status = "Skipped (Already Applied)";
         latestQueue[idx].error = describeDuplicate(dupNow);
@@ -3465,8 +4156,9 @@ async function runAutopilotQueue() {
 
       let workerTabId = null;
       try {
-        const safeUrl = await resolveSafeLaunchJobUrl(item.url, item);
-        const tab = await chrome.tabs.create({ url: safeUrl, active: false });
+        const safeUrl = resolveSafeLaunchJobUrl(item.url);
+        if (!safeUrl) throw new Error("This link is a LinkedIn company or search page, not a job posting. Add the job's own link.");
+        const tab = await openJobTab(safeUrl);
         workerTabId = tab.id;
         await waitForTabComplete(tab.id, 18000);
         await ensureTabScripts(tab.id);
@@ -3643,6 +4335,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!senderHost || sender?.frameId !== 0 || hostFromUrl(sender.url || "") !== senderHost) {
           return { ok: false, error: "Only the page you are on can be approved." };
         }
+        if (isIdentityProviderUrl(sender?.tab?.url || "")) {
+          return { ok: false, error: "Jobify never types your password on a Google, Microsoft, Apple or other sign-in provider page. Sign in there yourself." };
+        }
         await updateCredentials({
           trustedPasswordHosts: normalizeApprovedHosts([...(state.credentials?.trustedPasswordHosts || []), senderHost])
         });
@@ -3701,6 +4396,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
           throw err;
         }
+      }
+
+      // Your verified standard resume drawn in a chosen template, to preview a look before saving it.
+      case "PREVIEW_RESUME_TEMPLATE": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const rawBank = await loadLocalEvidenceBank().catch(() => null);
+        const bank = rawBank ? resolveRuntimeEvidenceBank(rawBank, state) : null;
+        const sample = bank?.standardResume?.tailored;
+        if (!sample) return { ok: false, error: "No verified standard resume to preview yet." };
+        const style = resumeStyleFrom({ resumeTemplate: payload?.template, resumeTextSize: payload?.size });
+        const profileForPdf = { ...(state.profile || {}), personal: { ...(state.profile?.personal || {}), ...(bank.identity || {}) }, education: bank.education || state.profile?.education || [] };
+        return { ok: true, pdfBase64: buildPureJsResumePdfBase64(sample, profileForPdf, style), style };
       }
 
       case "COMPILE_TAILORED_RESUME_PDF": {
@@ -3895,8 +4602,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { ok: true, applications };
       }
 
+      case "PARSE_RESUME_TEXT": {
+        // Resume import: only Jobify's own pages. Nothing is saved here; the Hub shows the draft
+        // for review. With useAi the text goes to Gemini with the user's own key, and every value
+        // that comes back must appear in the resume text or it is dropped.
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const text = String(payload.text || "").slice(0, 60000);
+        if (text.trim().length < 40) return { ok: false, error: "There isn't enough text to read. Paste your resume text instead." };
+        const ruleDraft = parseResumeText(text);
+        if (!payload.useAi) return { ok: true, source: "rules", draft: ruleDraft, dropped: [] };
+        if (!String(state.settings?.geminiApiKey || "").trim()) {
+          return { ok: true, source: "rules", draft: ruleDraft, dropped: [], note: "No Gemini key saved, so the resume was read without AI." };
+        }
+        try {
+          const res = await callGemini({
+            prompt: buildResumeParsePrompt(text),
+            systemInstruction: RESUME_PARSE_SYSTEM,
+            jsonMode: true,
+            temperature: 0,
+            maxOutputTokens: 8192,
+            timeoutMs: 45000,
+            settings: state.settings
+          });
+          const { draft, dropped } = verifyDraftAgainstText(parseJsonResponse(res.text), text);
+          return { ok: true, source: "gemini", modelUsed: res.modelUsed || null, draft, dropped };
+        } catch (err) {
+          return { ok: true, source: "rules", draft: ruleDraft, dropped: [], note: `Gemini could not read it (${String(err?.message || err).slice(0, 120)}), so the resume was read without AI.` };
+        }
+      }
+
       case "UPSERT_SAVED_ANSWER": {
-        const item = await upsertSavedAnswer(payload.entry);
+        // Hub forms, the page widget and the Needs-you panel all send `savedAnswer`.
+        const entry = payload?.savedAnswer || payload?.entry;
+        if (!entry || !String(entry.questionLabel || "").trim() || !String(entry.answer || "").trim()) {
+          return { ok: false, error: "A saved answer needs a question and an answer." };
+        }
+        const item = await upsertSavedAnswer(entry);
         return { ok: true, item };
       }
 
@@ -3949,7 +4690,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const dup =
             payload.allowReapply || state.settings?.duplicateApplyGuard === false
               ? null
-              : findSubmittedApplication(state.applications, jb);
+              : findSubmittedApplication(await appliedHistory(state.applications), jb);
           if (dup) {
             skippedAlreadyApplied.push({ company: jb.company, title: jb.title, url: jb.url, reason: describeDuplicate(dup) });
             continue;
@@ -3989,9 +4730,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case "STOP_AUTOPILOT": {
         autopilotRunning = false;
-        autoApplyAbortFlag = true;
-        autoApplyQueueGeneration++;
-        pendingAutoApplyCount = 0;
+        abortAllRuns();
+        cancelWaitingRuns();
         await chrome.alarms.clear("jobify_autopilot_schedule");
         await appendAutopilotLog("Autopilot stopped by user.", "warn");
         return { ok: true };
@@ -4020,7 +4760,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return {
           ok: true,
           started: true,
-          queued: Boolean(autoApplyRunning && activeAutoApplyTabId && activeAutoApplyTabId !== targetTabId),
+          queued: pendingAutoApplyCount > 0,
           queueLength: pendingAutoApplyCount,
           tabId: targetTabId
         };
@@ -4029,15 +4769,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "LAUNCH_TAB_AND_AUTO_APPLY": {
         const rawJobUrl = String(payload.url || "").trim();
         if (!rawJobUrl) return { ok: false, error: "Missing job URL." };
-        // Default to silent background worker tab (active: false) so we NEVER hijack the user's current screen!
+        // By default the job runs in the minimized worker window (see openJobTab), never in the user's window.
         const shouldFocusTab = payload.active === true;
         const silentBackground = !shouldFocusTab;
         const jbMeta = payload.options?.jobMeta || payload.jobMeta || {};
-        const jobUrl = await resolveSafeLaunchJobUrl(rawJobUrl, jbMeta);
+        const jobUrl = resolveSafeLaunchJobUrl(rawJobUrl);
+        if (!jobUrl) {
+          return { ok: false, error: "This link is a LinkedIn company or search page, not a job posting. Add the job's own link." };
+        }
+        if (isNonJobPageUrl(jobUrl)) return { ok: false, error: NOT_A_JOB_PAGE };
+        if (needsOwnSignIn({ url: jobUrl })) return { ok: false, error: "Amazon applications need your own amazon.jobs sign-in with a code sent by email. Open the posting and apply there." };
         // Hub → Vault "Duplicate-Application Guard" (on by default) can turn this off.
         const allowReapply = Boolean(payload.allowReapply) || state.settings?.duplicateApplyGuard === false;
         if (!allowReapply) {
-          const dup = findSubmittedApplication(state.applications, {
+          const dup = findSubmittedApplication(await appliedHistory(state.applications), {
             url: jobUrl,
             altUrls: [rawJobUrl, jbMeta.url],
             company: jbMeta.company,
@@ -4053,14 +4798,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             };
           }
         }
-        const isCurrentlyBusy = Boolean(autoApplyRunning || pendingAutoApplyCount > 0);
+        // Waits only when every parallel slot is taken (or jobs are already waiting).
+        const isCurrentlyBusy = Boolean(runPoolFull() || pendingAutoApplyCount > 0);
 
         const queuedApp = await upsertApplication({
           ...(payload.applicationId ? { id: payload.applicationId } : {}),
           ...(allowReapply ? { allowReapply: true } : {}),
-          company: jbMeta.company || "Target Company",
-          role: jbMeta.title || "AI / Software Engineer",
-          location: jbMeta.location || "United States",
+          // Until the page is read, show only what the link says (no placeholder company or role).
+          company: jbMeta.company || labelFromJobUrl(jobUrl) || "Job posting",
+          role: jbMeta.title || "Job posting",
+          location: jbMeta.location || "",
           ats: jbMeta.ats || "Career Portal",
           url: jobUrl,
           status: "In Flight",
@@ -4069,22 +4816,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             ? `Application Started · Queued (#${pendingAutoApplyCount + 1})`
             : "Application Started",
           detail: isCurrentlyBusy
-            ? "Application started — queued in sequential FIFO worker pipeline."
-            : "Application started — initializing headless worker & reading job description...",
+            ? "Application started — waiting for a free run slot."
+            : "Application started in Jobify's background window, reading the job description.",
           matchScore: jbMeta.matchScore ?? null,
           resumeStatus: "Queued",
           coverLetterStatus: "Optional"
         });
 
         // If user explicitly requested foreground tab focus, create tab immediately; otherwise create when FIFO slot starts so background tabs never pile up!
-        let preCreatedTab = shouldFocusTab ? await chrome.tabs.create({ url: jobUrl, active: true }) : null;
+        let preCreatedTab = shouldFocusTab ? await openJobTab(jobUrl, { focus: true }) : null;
 
         const queueId = queuedApp?.id || `queue_${Date.now()}`;
         await runLedger.enqueue({ id: queueId, url: jobUrl, jobMeta: jbMeta, options: payload.options || {}, active: shouldFocusTab });
         const runTask = async () => {
           await runLedger.dequeue(queueId);
           const latestState = await getAllState();
-          const createdTab = preCreatedTab || (await chrome.tabs.create({ url: jobUrl, active: shouldFocusTab }));
+          const createdTab = preCreatedTab || (await openJobTab(jobUrl, { focus: shouldFocusTab }));
           try {
             await waitForTabComplete(createdTab.id, 18000);
             await ensureTabScripts(createdTab.id);
@@ -4139,11 +4886,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
         };
 
+        const launchKey = { key: `job:${jobKeyFromUrl(jobUrl)}` };
         if (payload.awaitCompletion) {
-          const out = await enqueueAutoApplyTask(runTask);
+          const out = await enqueueAutoApplyTask(runTask, launchKey);
           return { ...out, tabId: out?.tabId || preCreatedTab?.id || null, application: out?.application || queuedApp };
         }
-        enqueueAutoApplyTask(runTask).catch((err) => noteIgnoredError("worker:runTask", err));
+        enqueueAutoApplyTask(runTask, launchKey).catch((err) => noteIgnoredError("worker:runTask", err));
         return {
           ok: true,
           started: true,
@@ -4181,10 +4929,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         if (existingTab?.id) {
-          if (existingTab.windowId) {
-            await chrome.windows.update(existingTab.windowId, { focused: true }).catch((err) => noteIgnoredError("worker:merged", err));
-          }
-          await chrome.tabs.update(existingTab.id, { active: true });
+          await showJobTab(existingTab);
           await ensureTabScripts(existingTab.id);
 
           const needsYouReason = app?.status === "Needs You" ? app?.needsYouReason || "" : "";
@@ -4197,7 +4942,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
                 .sendMessage(existingTab.id, { type: "TOGGLE_COPILOT_DRAWER", payload: { open: true, tab: "autofill" } })
                 .catch(() => null);
             } else {
-              await chrome.tabs.create({ url: chrome.runtime.getURL("dashboard/dashboard.html#vault") }).catch(() => null);
+              await chrome.tabs.create({ url: chrome.runtime.getURL(`hub/index.html#/${hubRouteFor("logins")}`) }).catch(() => null);
             }
             await broadcastAutoApplyProgress(existingTab.id, {
               running: false,
@@ -4260,10 +5005,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         // Tab was previously closed manually -> re-open and automatically re-fill up to the blocker if not already Applied!
-        const fallbackUrl = await resolveSafeLaunchJobUrl(
-          app?.currentTabUrl || app?.url || rawUrl,
-          { company: app?.company || payload.company, title: app?.role || payload.role }
-        );
+        const fallbackUrl = resolveSafeLaunchJobUrl(app?.currentTabUrl || app?.url || rawUrl);
         if (!fallbackUrl) return { ok: false, error: "No URL available for this application." };
 
         const newTab = await chrome.tabs.create({ url: fallbackUrl, active: true });
@@ -4310,7 +5052,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const targetTabId = fromExtensionPage ? payload.tabId || sender?.tab?.id : sender?.tab?.id;
         if (!targetTabId) return { ok: false, error: "No target tab found to submit." };
         // A full auto-apply run (or another resume) already owns this tab and will submit it.
-        if ((autoApplyRunning && activeAutoApplyTabId === targetTabId) || humanFixResumeTabs.has(targetTabId)) {
+        if (runOnTab(targetTabId) || humanFixResumeTabs.has(targetTabId)) {
           return { ok: false, submitted: false, busy: true, error: "Auto-apply is already working on this tab." };
         }
 
@@ -4330,12 +5072,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           null;
 
         const jobMeta = {
-          company: app?.company || "Target Company",
-          title: app?.role || "AI / Software Engineer",
-          location: app?.location || "United States",
+          company: app?.company || labelFromJobUrl(app?.url || tabUrl) || "Job posting",
+          title: app?.role || "Job posting",
+          location: app?.location || "",
           ats: app?.ats || "Career Portal",
           url: app?.url || tabUrl,
-          matchScore: app?.matchScore || 94
+          matchScore: app?.matchScore ?? null
         };
         // "Submit Now" is an explicit click; otherwise submit only if this run was allowed to.
         // Only a run whose submit gate allowed it records autoSubmitArmed: true. Records without
@@ -4494,9 +5236,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "STOP_FULL_AUTO_APPLY": {
-        autoApplyAbortFlag = true;
-        autoApplyQueueGeneration++;
-        pendingAutoApplyCount = 0;
+        abortAllRuns();
+        cancelWaitingRuns();
         await runLedger.clearQueue();
         return { ok: true, stopping: true };
       }
@@ -4522,6 +5263,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { ok: true };
       }
 
+      case "GET_INBOX": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const inbox = (await chrome.storage.local.get(INBOX_KEY))[INBOX_KEY] || { syncedAt: null, messages: [], readIds: [] };
+        return { ok: true, inbox, connected: Boolean(state.credentials?.gmailAppPassword) };
+      }
+
+      case "SYNC_INBOX": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        return await syncInbox({ days: Number(payload?.days) || 45 });
+      }
+
+      case "MARK_INBOX_READ": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const inbox = (await chrome.storage.local.get(INBOX_KEY))[INBOX_KEY] || { messages: [], readIds: [] };
+        const ids = payload?.all ? inbox.messages.map((m) => m.id) : (Array.isArray(payload?.ids) ? payload.ids : []).map(String);
+        inbox.readIds = [...new Set([...(inbox.readIds || []), ...ids])];
+        await chrome.storage.local.set({ [INBOX_KEY]: inbox });
+        return { ok: true, inbox };
+      }
+
       case "GET_AUTO_APPLY_CONFIG": {
         return { ok: true, config: await getAutoApplyConfig() };
       }
@@ -4529,17 +5290,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "SET_AUTO_APPLY_CONFIG": {
         if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
         const current = await getAutoApplyConfig();
-        const next = {
+        const next = normalizeAutoConfig({
           ...current,
           enabled: Boolean(payload.enabled),
           minScore: Math.min(100, Math.max(0, Number(payload.minScore ?? current.minScore))),
           dailyCap: Math.min(50, Math.max(1, Number(payload.dailyCap ?? current.dailyCap))),
           intervalMinutes: Math.min(1440, Math.max(15, Number(payload.intervalMinutes ?? current.intervalMinutes))),
-          filters: payload.filters && typeof payload.filters === "object" ? payload.filters : current.filters
-        };
-        await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: next });
-        await scheduleAutoApply(next);
-        return { ok: true, config: next };
+          filters: payload.filters && typeof payload.filters === "object" ? payload.filters : current.filters,
+          lanes: Array.isArray(payload.lanes) ? payload.lanes : current.lanes,
+          runHours: Array.isArray(payload.runHours) ? payload.runHours : current.runHours,
+          applyOnNewMatches: payload.applyOnNewMatches === undefined ? Boolean(current.applyOnNewMatches) : Boolean(payload.applyOnNewMatches)
+        });
+        const nextRun = await scheduleAutoApply(next);
+        const saved = { ...next, nextRunAt: nextRun };
+        await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: saved });
+        return { ok: true, config: saved };
       }
 
       case "RUN_AUTO_APPLY_NOW": {
@@ -4554,10 +5319,54 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // Cleared jobs stay hidden from Browse so nothing already applied to comes back.
         const remembered = [...(lists.manualApplied || [])];
         for (const app of current.applications || []) {
-          if (app.url || app.company) remembered.push({ id: app.id, url: app.url || "", company: app.company || "", title: app.role || "", markedAt: new Date().toISOString(), fromClear: true });
+          if (app.url || app.company) remembered.push({ id: app.id, url: app.url || "", company: app.company || "", title: app.role || "", markedAt: new Date().toISOString(), appliedAt: app.appliedAt || "", fromClear: true, submitted: isSubmittedApplication(app) });
         }
         await chrome.storage.local.set({ [HUB_LISTS_KEY]: { ...lists, manualApplied: remembered }, [STORAGE_KEYS.APPLICATIONS]: [] });
         return { ok: true, cleared: (current.applications || []).length };
+      }
+
+      case "RESET_ACTIVITY": {
+        // Settings → Start fresh. Clears run history and the tracker; keeps profile, settings,
+        // logins, saved answers and the job feed. The Hub downloads a backup first.
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const ledger = await runLedger.read();
+        if (ledger.activeRun) return { ok: false, error: "An Auto Apply run is in progress. Stop it, then start fresh." };
+        const current = await getAllState();
+        const lists = (await chrome.storage.local.get(HUB_LISTS_KEY))[HUB_LISTS_KEY] || {};
+        const now = new Date().toISOString();
+        const remembered = [...(lists.manualApplied || [])];
+        // Jobs already sent to employers stay hidden in Browse and blocked by the duplicate guard.
+        for (const app of current.applications || []) {
+          if (isSubmittedApplication(app) && (app.url || app.company)) {
+            remembered.push({ id: app.id, url: app.url || "", company: app.company || "", title: app.role || "", markedAt: now, appliedAt: app.appliedAt || "", fromClear: true, submitted: true });
+          }
+        }
+        // A submit that never confirmed may still have reached the employer: treat it as applied.
+        for (const intent of Object.values(ledger.submitIntents || {})) {
+          if (intent?.url) remembered.push({ id: `intent-${intent.runId || ""}-${intent.url}`, url: intent.url, company: "", title: "", markedAt: now, fromClear: true, submitted: true });
+        }
+        const counts = {
+          applications: (current.applications || []).length,
+          tailoredResumes: (current.tailoredResumes || []).length,
+          logs: (current.autopilotLogs || []).length,
+          queue: (current.autopilotQueue || []).length
+        };
+        await chrome.storage.local.remove([
+          STORAGE_KEYS.TAILORED_RESUMES,
+          STORAGE_KEYS.COVER_LETTERS,
+          STORAGE_KEYS.AUDIT_RECORDS,
+          STORAGE_KEYS.AUTOPILOT_LOGS,
+          STORAGE_KEYS.INTERVIEW_PREPS,
+          STORAGE_KEYS.AUTO_APPLY_SESSION,
+          RUN_LEDGER_KEY,
+          INBOX_KEY
+        ]);
+        await chrome.storage.local.set({
+          [HUB_LISTS_KEY]: { ...lists, manualApplied: remembered },
+          [STORAGE_KEYS.APPLICATIONS]: [],
+          [STORAGE_KEYS.AUTOPILOT_QUEUE]: []
+        });
+        return { ok: true, cleared: counts, remembered: remembered.length };
       }
 
       case "GET_RUN_RECOVERY": {
@@ -4571,25 +5380,122 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const items = await runLedger.takePausedQueue();
         for (const item of items) {
           await runLedger.enqueue(item);
-          enqueueAutoApplyTask(async () => {
-            await runLedger.dequeue(item.id);
-            const tab = await chrome.tabs.create({ url: item.url, active: Boolean(item.active) });
-            await waitForTabComplete(tab.id, 18000);
-            await ensureTabScripts(tab.id);
-            return runFullAutoApplyWorkflow(tab.id, { ...item.options, _fromQueue: true, applicationId: item.id, jobMeta: item.jobMeta });
-          }).catch((err) => noteIgnoredError("worker:RESUME_PAUSED_QUEUE", err));
+          runQueuedJob(item).catch((err) => noteIgnoredError("worker:RESUME_PAUSED_QUEUE", err));
         }
         return { ok: true, resumed: items.length };
       }
 
       case "RESOLVE_SUBMISSION_UNCERTAINTY": {
-        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
-        await runLedger.clearSubmitIntent(String(payload.jobKey || ""));
-        return { ok: true };
+        // The user checked the site and says whether the job was sent. Only Jobify's own pages,
+        // from the user's click there, may answer this.
+        if (!isExtensionPageSender(sender) && !isHubWebAppSender(sender)) return { ok: false, error: "Not allowed." };
+        if (!payload.applicationId) {
+          await runLedger.clearSubmitIntent(String(payload.jobKey || ""));
+          return { ok: true };
+        }
+        const app = (state.applications || []).find((a) => a.id === payload.applicationId);
+        if (!app) return { ok: false, error: "Application not found." };
+        const outcome = payload.outcome === "submitted" ? "submitted" : payload.outcome === "not_submitted" ? "not_submitted" : "";
+        if (!outcome) return { ok: false, error: "Say whether it was submitted." };
+        const keys = [...new Set([app.url, app.currentTabUrl, app.applyUrl].filter(Boolean).map((u) => jobKeyFromUrl(u)))];
+        for (const key of keys) await runLedger.clearSubmitIntent(key);
+        if (outcome === "submitted") {
+          await upsertApplication({ id: app.id, status: "Applied", pipelineStage: "submitted", holdReason: null, stepLabel: "Submitted (you checked the site)", detail: "You checked the site and confirmed this application was sent." });
+        } else {
+          await upsertApplication({ id: app.id, holdReason: null, stepLabel: "Not sent (you checked the site)", detail: "You checked the site: this application was not sent. It can run again." });
+        }
+        return { ok: true, outcome, cleared: keys.length };
+      }
+
+      case "GET_NEEDS_YOU_FIELDS": {
+        if (!isExtensionPageSender(sender) && !isHubWebAppSender(sender)) return { ok: false, error: "Not allowed." };
+        const app = (state.applications || []).find((a) => a.id === payload.applicationId);
+        if (!app) return { ok: false, error: "Application not found." };
+        const tab = await liveApplicationTab(app);
+        const stored = { ok: true, live: false, fields: app.errorFields || [], consentItems: app.consentItems || [] };
+        if (!tab) return stored;
+        await ensureTabScripts(tab.id).catch((err) => noteIgnoredError("worker:needsYouFields", err));
+        const frames = await withTimeout(
+          chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: runAdapterInPage, args: ["describeAssistTargets", []] }),
+          6000,
+          null
+        );
+        const fields = (frames || []).flatMap((f) => (f?.result?.fields || []).map((field) => ({ ...field, frameId: f.frameId })));
+        if (!frames) return stored;
+        return { ok: true, live: true, tabId: tab.id, fields, consentItems: app.consentItems || [] };
+      }
+
+      case "ANSWER_NEEDS_YOU": {
+        if (!isExtensionPageSender(sender) && !isHubWebAppSender(sender)) return { ok: false, error: "Answers can only be sent from Jobify." };
+        const app = (state.applications || []).find((a) => a.id === payload.applicationId);
+        if (!app) return { ok: false, error: "Application not found." };
+        const answers = (Array.isArray(payload.answers) ? payload.answers : [])
+          .map((a) => ({
+            key: String(a?.key || "").slice(0, 40),
+            frameId: Number.isInteger(a?.frameId) ? a.frameId : 0,
+            label: String(a?.label || "").replace(/\s+/g, " ").replace(/\s*\*+\s*$/, "").trim().slice(0, 300),
+            values: (Array.isArray(a?.values) ? a.values : []).map((v) => String(v).slice(0, 300)).slice(0, 40),
+            text: String(a?.text ?? "").slice(0, 4000)
+          }))
+          .filter((a) => a.key && (a.values.length || a.text.trim()));
+        if (!answers.length) return { ok: false, error: "Answer at least one question." };
+        // saveOnly: keep the answers for a fresh run (used after a consent, which a fresh run ticks).
+        const saveOnly = payload.saveOnly === true;
+
+        // Single answers are saved so the same question is filled next time without asking.
+        if (payload.remember !== false || saveOnly) {
+          // Legal answers (agreements, consents) belong to this company only: one entry per company.
+          const scopes = [...new Set([app.url, app.currentTabUrl, app.applyUrl].map(answerScope).filter(Boolean))];
+          for (const a of answers) {
+            const answer = a.text.trim() || (a.values.length === 1 ? a.values[0] : "");
+            if (!a.label || !answer || a.label.length < 8) continue;
+            const legal = isLegalQuestion(a.label);
+            if (legal && !scopes.length) continue;
+            await upsertSavedAnswer({
+              id: `ua_${labelHash(`${legal ? `${scopes.join(",")}|` : ""}${a.label.toLowerCase()}`)}`,
+              scopes,
+              questionPattern: a.label.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+              questionLabel: a.label,
+              answer,
+              tags: ["needs-you"],
+              userConfirmed: true
+            }).catch((err) => noteIgnoredError("worker:answerNeedsYou", err));
+          }
+        }
+
+        const tab = saveOnly ? null : await liveApplicationTab(app);
+        if (!tab) return { ok: true, applied: 0, live: false, rerun: Boolean(app.url) };
+
+        await ensureTabScripts(tab.id).catch((err) => noteIgnoredError("worker:answerNeedsYou", err));
+        const byFrame = new Map();
+        for (const a of answers) byFrame.set(a.frameId, [...(byFrame.get(a.frameId) || []), a]);
+        const results = [];
+        for (const [frameId, list] of byFrame) {
+          const out = await withTimeout(
+            chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [frameId] }, func: runAdapterInPage, args: ["applyAssistAnswers", [list]] }),
+            15000,
+            null
+          );
+          results.push(...(out?.[0]?.result?.results || list.map((a) => ({ key: a.key, ok: false }))));
+        }
+        const failed = results.filter((r) => !r.ok).map((r) => answers.find((a) => a.key === r.key)?.label || r.key);
+        if (failed.length) return { ok: false, live: true, applied: results.length - failed.length, failed, error: `Couldn't fill: ${failed.join(", ")}. Open the live tab to finish it.` };
+
+        // Submit the way the on-page "Submit now" button does, unless the user keeps runs in dry run.
+        const canSubmit = state.settings?.tailoringDryRun === false && state.settings?.autoSubmitEnabled !== false;
+        if (!canSubmit) return { ok: true, live: true, applied: results.length, submitting: false };
+        const submitFrame = [...byFrame.keys()][0] ?? 0;
+        chrome.scripting
+          .executeScript({ target: { tabId: tab.id, frameIds: [submitFrame] }, func: runAdapterInPage, args: ["submitAssistNow", [app.id]] })
+          .catch((err) => noteIgnoredError("worker:answerNeedsYouSubmit", err));
+        await upsertApplication({ id: app.id, stepLabel: "Answers filled · submitting", detail: "Your answers were filled in. Jobify is checking the page and submitting." });
+        return { ok: true, live: true, applied: results.length, submitting: true };
       }
 
       case "CONFIRM_CONSENT": {
-        if (!isExtensionPageSender(sender)) return { ok: false, error: "Consent can only be confirmed in Jobify." };
+        // Only Jobify's own pages (the extension Hub or the trusted local web Hub) may record a consent,
+        // and only from the user's click there; consent boxes on job pages are never ticked unconfirmed.
+        if (!isExtensionPageSender(sender) && !isHubWebAppSender(sender)) return { ok: false, error: "Consent can only be confirmed in Jobify." };
         const key = String(payload.key || "");
         if (!/^[a-z0-9.:-]+\|.{3,}$/.test(key)) return { ok: false, error: "Invalid consent item." };
         const next = [...new Set([...(await getConsentConfirmations()), key])];
@@ -4614,6 +5520,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "ENABLE_SITE_ACCESS": {
         if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
         const origin = new URL(String(payload.url || "")).origin;
+        if (isIdentityProviderUrl(`${origin}/`)) {
+          return { ok: false, error: "Jobify does not run on Google, Microsoft, Apple or other sign-in provider pages." };
+        }
         const id = `jobify_${origin.replace(/[^a-z0-9]/gi, "_")}`;
         const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
         if (!existing.length) {
@@ -4626,6 +5535,41 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { ok: true, status: currentAutoApplyStatus, queueLength: pendingAutoApplyCount };
       }
 
+      case "TEST_GMAIL_READER": {
+        // Hub "Test Gmail reader": signs in to Gmail over IMAP through the local server and says
+        // only whether that worked. No code, subject or sender comes back to the page.
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Not allowed." };
+        const email = String(state.credentials?.portalEmail || "").trim();
+        const appPassword = String(state.credentials?.gmailAppPassword || "");
+        if (!email || !appPassword) return { ok: false, error: "Save your portal email and a Gmail app password first." };
+        if (!/@(gmail|googlemail)\.com$/i.test(email)) {
+          return { ok: false, error: "The Gmail reader signs in with your portal email, and that isn't a Gmail address. Use a Gmail address as your portal email, or leave this empty and Jobify reads codes from Gmail open in Chrome." };
+        }
+        const companionUrl = state.settings?.companionServerUrl || "http://127.0.0.1:18765";
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 20000);
+          const resp = await fetch(`${companionUrl}/api/imap-otp`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, appPassword, senderFilter: "", sinceEpochMs: Date.now() }),
+            signal: controller.signal
+          }).finally(() => clearTimeout(timer));
+          const data = await resp.json().catch(() => ({}));
+          if (resp.ok && data?.ok) return { ok: true, connected: true };
+          const raw = String(data?.error || `HTTP ${resp.status}`);
+          const refused = /auth|credential|password|login/i.test(raw);
+          return {
+            ok: false,
+            error: refused
+              ? "Gmail refused the app password. Check it's a 16-letter app password for this Gmail account (2-Step Verification must be on)."
+              : `Gmail could not be reached: ${redactDiagnosticText(raw).slice(0, 160)}`
+          };
+        } catch (_) {
+          return { ok: false, error: "The local Jobify server isn't running. Start it with python3 backend/server.py, then test again." };
+        }
+      }
+
       case "FETCH_IMAP_OTP": {
         const res = await fetchOtpDualEngine(state, {
           tabUrl: sender?.tab?.url || payload.tabUrl || "",
@@ -4636,11 +5580,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "OPEN_DASHBOARD": {
-        const hubRoutes = { jobs: "jobs", tracker: "tracker", overview: "today", autopilot: "tracker" };
-        const dashUrl = payload.legacy || (payload.tab && !hubRoutes[payload.tab])
-          ? chrome.runtime.getURL(`dashboard/dashboard.html${payload.tab ? "#" + payload.tab : ""}`)
-          : chrome.runtime.getURL(`hub/index.html#/${hubRoutes[payload.tab] || "today"}`);
-        await chrome.tabs.create({ url: dashUrl });
+        await chrome.tabs.create({ url: chrome.runtime.getURL(`hub/index.html#/${hubRouteFor(payload.tab)}`) });
         return { ok: true };
       }
 

@@ -17,6 +17,13 @@ export const AUDIT = `(() => {
   const lum = (c) => { const v = c.slice(0, 3).map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); const checked = new Set();
   while (walker.nextNode()) { const el = walker.currentNode.parentElement; if (!walker.currentNode.textContent.trim() || checked.has(el) || !visible(el) || el.closest(".sr-only, .skip-link, :disabled, script, style")) continue; checked.add(el); const s = getComputedStyle(el); const fgRaw = parse(s.color); if (!fgRaw) continue; const bg = bgOf(el); const fg = blend(fgRaw, bg); const a = lum(fg), b = lum(bg); const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); const size = parseFloat(s.fontSize); const large = size >= 24 || (size >= 18.66 && Number(s.fontWeight) >= 700); if (ratio < (large ? 3 : 4.5)) add("contrast", el, ratio.toFixed(2) + " " + walker.currentNode.textContent.trim()); }
+  // Text spilling out of a control (a button narrower than its label, a clipped chip or badge).
+  for (const el of document.querySelectorAll("button, a.btn, .btn, .badge, .pill, .fchip, [role=tab], label.answer-opt")) {
+    if (!visible(el) || el.closest(".sr-only")) continue;
+    const s = getComputedStyle(el);
+    if (s.overflowX === "auto" || s.overflowX === "scroll" || s.textOverflow === "ellipsis") continue;
+    if (el.scrollWidth > el.clientWidth + 2) add("clipped", el, el.scrollWidth + ">" + el.clientWidth + " " + nameOf(el).slice(0, 40));
+  }
   const doc = document.documentElement;
   return { issues: issues.slice(0, 30), overflow: Math.max(doc.scrollWidth, document.body.scrollWidth) - innerWidth, h1: document.querySelector("main h1")?.innerText || "" };
 })()`;

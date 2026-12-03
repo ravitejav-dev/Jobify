@@ -1,0 +1,392 @@
+{
+  "id": "gh-dropbox-8328511",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/dropbox/jobs/8328511",
+  "job": {
+    "company": "Dropbox",
+    "title": "Application Security Engineer",
+    "sourceUrl": "https://jobs.dropbox.com/listing/8328511?gh_jid=8328511"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_70226851": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_70226852": {
+      "label": "Website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_70226853": {
+      "label": "What is your legal first name?",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "hand"
+    },
+    "question_70226854": {
+      "label": "What are your personal pronouns?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "She / Her / Hers",
+        "He / Him / His",
+        "They / Them / Their",
+        "Zie / Ze / Zir / Hir / Zir",
+        "Please use my name",
+        "Multiple pronouns - Please ask me",
+        "Other - Please ask me"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_70226855": {
+      "label": "Current Location",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Australia",
+        "Canada - Alberta",
+        "Canada - British Columbia",
+        "Canada - Ontario",
+        "Canada - Quebec",
+        "Canada - Saskatchewan",
+        "Canada - New Brunswick",
+        "Canada - Newfoundland and Labrador",
+        "Canada - Northwest Territories",
+        "Canada - Nova Scotia",
+        "Canada - Nunavut",
+        "Canada - Manitoba",
+        "Canada - Prince Edward Island",
+        "Canada - Yukon",
+        "United Kingdom",
+        "France",
+        "Germany",
+        "Ireland",
+        "Israel",
+        "Japan",
+        "Mexico",
+        "Netherlands",
+        "Poland",
+        "Singapore",
+        "Sweden",
+        "Switzerland",
+        "Taiwan",
+        "US - Alabama",
+        "US - Alaska",
+        "US - Arizona",
+        "US - Arkansas",
+        "US - California",
+        "US - Colorado",
+        "US - Connecticut",
+        "US - Delaware",
+        "US - Florida",
+        "US - Georgia",
+        "US - Hawaii",
+        "US - Idaho",
+        "US - Illinois",
+        "US - Indiana",
+        "US - Iowa",
+        "US - Kansas",
+        "US - Kentucky",
+        "US - Louisiana",
+        "US - Maine",
+        "US - Maryland",
+        "US - Massachusetts",
+        "US - Michigan",
+        "US - Minnesota",
+        "US - Mississippi",
+        "US - Missouri",
+        "US - Montana",
+        "US - Nebraska",
+        "US - Nevada",
+        "US - New Hampshire",
+        "US - New Jersey",
+        "US - New Mexico",
+        "US - New York",
+        "US - North Carolina",
+        "US - North Dakota",
+        "US - Ohio",
+        "US - Oklahoma",
+        "US - Oregon",
+        "US - Pennsylvania",
+        "US - Rhode Island",
+        "US - South Carolina",
+        "US - South Dakota",
+        "US - Tennessee",
+        "US - Texas",
+        "US - Utah",
+        "US - Vermont",
+        "US - Virginia",
+        "US - Washington",
+        "US - Washington, D.C",
+        "US - West Virginia",
+        "US - Wisconsin",
+        "Other Location"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "US - Illinois"
+      },
+      "labelSource": "hand"
+    },
+    "question_70226856": {
+      "label": "Please provide the zip code of your primary residence.",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "62701"
+      },
+      "labelSource": "hand"
+    },
+    "question_70226857": {
+      "label": "Will you now or in the future require sponsorship or a visa transfer for employment visa status (ie: H-1B visa)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "No, I can work for any US employer without sponsorship (eg: US citizen, permanent resident, EAD, etc.)",
+        "Yes, I require sponsorship or a visa transfer (eg: J-1, F-1 CPT/OPT, H-1B, TN, etc.)"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes, I require sponsorship or a visa transfer (eg: J-1, F-1 CPT/OPT, H-1B, TN, etc.)"
+      },
+      "labelSource": "hand"
+    },
+    "question_70226858[][]": {
+      "label": "How did you hear about this role? (Please select all that apply)",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "BuiltIn",
+        "Contacted by Recruiter",
+        "Dropbox Career Site",
+        "Dropbox Talent Community",
+        "Facebook",
+        "Glassdoor",
+        "Google Search",
+        "In Person Event",
+        "Indeed",
+        "InHerSight",
+        "Instagram",
+        "LinkedIn",
+        "Referral from Dropboxer",
+        "The Muse"
+      ],
+      "category": "other",
+      "expect": {
+        "value": [
+          "Dropbox Career Site"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "question_70226859": {
+      "label": "Have you previously worked for Dropbox?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, former employee",
+        "Yes, former contingent worker or vendor",
+        "No, I have not previously worked for Dropbox"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No, I have not previously worked for Dropbox"
+      },
+      "labelSource": "hand"
+    },
+    "question_70226860": {
+      "label": "Do you have at least 4 years of full time relevant working experience?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_70226861": {
+      "label": "Please email me about future job openings",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_70226862": {
+      "label": "Location Cost Tier",
+      "type": "select",
+      "required": false,
+      "options": [
+        "High Cost",
+        "Mid Cost",
+        "Low Cost",
+        "Unknown"
+      ],
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_70226863": {
+      "label": "Fingerprint",
+      "type": "text",
+      "required": false,
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "veteran_status": {
+      "label": "VeteranStatus",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I don't wish to answer",
+        "I identify as one or more of the classifications of a protected veteran",
+        "I am not a protected veteran"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a protected veteran"
+      },
+      "labelSource": "standard"
+    },
+    "race": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Two or More Races",
+        "Native Hawaiian or Other Pacific Islander",
+        "White",
+        "Hispanic or Latino",
+        "Black or African American",
+        "Asian",
+        "American Indian or Alaskan Native"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian"
+      },
+      "labelSource": "standard"
+    },
+    "gender": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Female",
+        "Male"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    }
+  }
+}

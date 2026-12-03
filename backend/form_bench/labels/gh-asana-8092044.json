@@ -1,0 +1,88 @@
+{
+  "question_68292363": {
+    "category": "identity",
+    "expect": {
+      "value": "Jordan Example",
+      "allowHold": true
+    }
+  },
+  "question_68292365": {
+    "category": "experience",
+    "expect": {
+      "value": "Software Engineer"
+    }
+  },
+  "question_68292367": {
+    "category": "links",
+    "expect": {
+      "value": "https://example.com",
+      "match": "url",
+      "allowHold": true
+    }
+  },
+  "question_68292368": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68292369": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68292370": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_68292371": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_68328185": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68523349": {
+    "category": "legal",
+    "expect": {
+      "pick": "^No",
+      "allowHold": true
+    }
+  },
+  "question_68523350": {
+    "category": "legal",
+    "expect": {
+      "pick": "^No"
+    }
+  },
+  "question_68523351": {
+    "category": "legal",
+    "expect": {
+      "oneOf": [
+        "N/A",
+        "NA"
+      ]
+    }
+  },
+  "question_68659041": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "demographic_52921": {
+    "category": "eeo",
+    "expect": {
+      "value": "Male"
+    }
+  }
+}

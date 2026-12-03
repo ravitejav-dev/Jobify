@@ -1,0 +1,60 @@
+{
+  "cards[de1b6bdc-4410-4ec4-87b5-e67c5bb39299][field0]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[de1b6bdc-4410-4ec4-87b5-e67c5bb39299][field1]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[bebb410c-3d13-4f39-927c-abe83bd155af][field0]": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        140000,
+        150000,
+        160000
+      ],
+      "match": "number"
+    }
+  },
+  "cards[bebb410c-3d13-4f39-927c-abe83bd155af][field1]": {
+    "category": "logistics",
+    "expect": {
+      "value": [
+        "Annual Base Salary"
+      ],
+      "allowHold": true
+    }
+  },
+  "cards[cef0070a-71d6-4880-bc8c-559acae6fde1][field0]": {
+    "category": "location",
+    "expect": {
+      "value": "Central Time Zone"
+    }
+  },
+  "cards[a143460b-ca32-48b8-9280-a3a919f0518f][field0]": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "cards[a143460b-ca32-48b8-9280-a3a919f0518f][field1]": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "consent[marketing]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

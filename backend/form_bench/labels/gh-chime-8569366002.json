@@ -1,0 +1,84 @@
+{
+  "question_38831375002": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains"
+    }
+  },
+  "question_38831376002": {
+    "category": "location",
+    "expect": {
+      "value": "United States of America"
+    }
+  },
+  "question_38831377002": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_38831378002": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_38831379002": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_38831380002": {
+    "category": "legal",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "demographic_4024620002": {
+    "category": "eeo",
+    "expect": {
+      "value": "Man"
+    }
+  },
+  "demographic_4024621002": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  },
+  "demographic_4024622002": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  },
+  "demographic_4024623002": {
+    "category": "eeo",
+    "expect": {
+      "pick": "^No, I am not a veteran"
+    }
+  },
+  "demographic_4024624002": {
+    "category": "eeo",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "demographic_4024625002[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "I don't wish to answer"
+      ],
+      "allowHold": true
+    }
+  }
+}

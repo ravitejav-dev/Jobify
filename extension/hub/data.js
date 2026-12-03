@@ -55,7 +55,12 @@ export async function writeCachedFeed(feed) {
 }
 
 export const clearCachedFeed = () => (IN_EXTENSION ? chrome.storage.local.remove(FEED_KEY) : idb("readwrite", (store) => store.delete("latest")));
-export const isFeedFresh = (feed) => Boolean(feed?.fetchedAt) && !feed.partial && Date.now() - new Date(feed.fetchedAt).getTime() < HUB_FRESH_MS;
+export const isFeedFresh = (feed, extraCount = 0) => {
+  if (!feed?.fetchedAt || feed.partial) return false;
+  const isFixture = feed.health?.length === 1 && feed.health[0]?.sourceId === "greenhouse:fixture";
+  if (!isFixture && (feed.health?.length || 0) < JOB_SOURCES.length + extraCount) return false;
+  return Date.now() - new Date(feed.fetchedAt).getTime() < HUB_FRESH_MS;
+};
 
 export async function readUserLists() {
   const fallback = { manualApplied: [], hiddenIds: [], customSources: [] };
@@ -75,6 +80,8 @@ export async function writeUserLists(lists) {
   const payload = {
     manualApplied: lists?.manualApplied || [],
     hiddenIds: lists?.hiddenIds || [],
+    // Companies hidden from Browse and Auto Apply (Hide company in job details).
+    hiddenCompanies: lists?.hiddenCompanies || [],
     customSources: lists?.customSources || []
   };
   try {
@@ -87,7 +94,7 @@ export async function writeUserLists(lists) {
 
 export async function loadLiveFeed(previous, onProgress, customSources = [], onPartial = null) {
   const extra = IN_EXTENSION
-    ? (customSources || []).filter((s) => ["greenhouse", "ashby", "lever"].includes(s?.type) && s?.slug)
+    ? (customSources || []).filter((s) => ["greenhouse", "ashby", "lever", "smartrecruiters", "workable"].includes(s?.type) && s?.slug)
     : [];
   if (IN_EXTENSION) {
     let listener = null;
@@ -113,8 +120,14 @@ export async function loadLiveFeed(previous, onProgress, customSources = [], onP
   }
   const existingIds = new Set(JOB_SOURCES.map((s) => s.id));
   const mergedSources = [...JOB_SOURCES, ...extra.filter((s) => !existingIds.has(s.id))];
-  const firstFill = !previous?.jobs?.length || previous.partial === true;
-  return refreshJobFeed({ fetchImpl: sourceFetch, sources: mergedSources, previous, onProgress, onPartial: firstFill ? onPartial : null, concurrency: 12, timeoutMs: 12000 });
+  const prevCount = previous?.jobs?.length || 0;
+  const firstFill = !prevCount || previous.partial === true || (previous.health?.length || 0) < mergedSources.length;
+  const partialHandler = firstFill && onPartial
+    ? (partial) => {
+        if (!prevCount || previous?.partial === true || (partial?.jobs?.length || 0) > prevCount) onPartial(partial);
+      }
+    : null;
+  return refreshJobFeed({ fetchImpl: sourceFetch, sources: mergedSources, previous, onProgress, onPartial: partialHandler, concurrency: 12, timeoutMs: 12000 });
 }
 
 export const loadJobDetail = (job) => hydrateJob(job, { fetchImpl: sourceFetch });
@@ -137,10 +150,20 @@ export function externalSearchLinks(query = "", { workMode = "ALL", maxHoursAgo 
   if (remote) dice.set("filters.workplaceTypes", "Remote");
   const indeed = new URLSearchParams({ q: remote ? `${q} remote` : q, l: remote ? "Remote" : where });
   if (hours) indeed.set("fromage", String(Math.max(1, Math.ceil(hours / 24))));
+  const zip = new URLSearchParams({ search: q, location: remote ? "Remote" : where });
+  if (hours) zip.set("days", String(Math.max(1, Math.ceil(hours / 24))));
   return [
     { label: "LinkedIn", url: `https://www.linkedin.com/jobs/search/?${linkedin}` },
-    { label: "Dice", url: `https://www.dice.com/jobs?${dice}` },
     { label: "Indeed", url: `https://www.indeed.com/jobs?${indeed}` },
+    { label: "Glassdoor", url: `https://www.glassdoor.com/Job/jobs.htm?${new URLSearchParams({ sc: "0kf", occ: "", locKeyword: remote ? "Remote" : where, "typedKeyword": q })}` },
+    { label: "Wellfound", url: `https://wellfound.com/jobs?${new URLSearchParams({ q, l: remote ? "Remote" : where })}` },
+    { label: "Built In", url: `https://builtin.com/jobs${remote ? "/remote" : ""}?${new URLSearchParams({ search: q })}` },
+    { label: "YC Startup Jobs", url: `https://www.workatastartup.com/jobs?${new URLSearchParams({ query: q })}` },
+    { label: "Levels.fyi Jobs", url: `https://www.levels.fyi/jobs?${new URLSearchParams({ searchText: q })}` },
+    { label: "Dice", url: `https://www.dice.com/jobs?${dice}` },
+    { label: "ZipRecruiter", url: `https://www.ziprecruiter.com/jobs-search?${zip}` },
+    { label: "SimplyHired", url: `https://www.simplyhired.com/search?${new URLSearchParams({ q, l: remote ? "Remote" : where })}` },
+    { label: "Monster", url: `https://www.monster.com/jobs/search?${new URLSearchParams({ q, where: remote ? "Remote" : where })}` },
     { label: "Google Jobs", url: `https://www.google.com/search?${new URLSearchParams({ q: `${q} jobs ${remote ? "remote" : where}`, ibp: "htl;jobs" })}` }
   ];
 }
@@ -172,14 +195,20 @@ const RUNTIME_MAP = {
   JOBIFY_WEB_PING: async () => ({ ok: true, connected: true }),
   JOBIFY_WEB_GET_STATE: () => chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }),
   JOBIFY_WEB_GET_SCORES: async () => {
-    const res = await chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 2000 } });
+    const res = await chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 12000 } });
     return { ok: Boolean(res?.ok), scores: (res?.jobs || []).filter((j) => j?.match).map((j) => [j.id, j.match]) };
+  },
+  JOBIFY_WEB_GET_FEED: async (payload = {}) => {
+    if (payload?.force) return chrome.runtime.sendMessage({ type: "REFRESH_JOB_FEED", payload });
+    const feed = (await chrome.storage.local.get(FEED_KEY))[FEED_KEY] || null;
+    return { ok: Boolean(feed && Array.isArray(feed.jobs)), feed };
   },
   JOBIFY_WEB_AUTO_APPLY: (payload) => chrome.runtime.sendMessage({ type: "LAUNCH_TAB_AND_AUTO_APPLY", payload: { active: false, ...payload } }),
   JOBIFY_WEB_UPSERT_APPLICATION: (payload) => chrome.runtime.sendMessage({ type: "UPSERT_APPLICATION", payload }),
   JOBIFY_WEB_DELETE_APPLICATION: (payload) => chrome.runtime.sendMessage({ type: "DELETE_APPLICATION", payload }),
   JOBIFY_WEB_STOP_AUTO_APPLY: () => chrome.runtime.sendMessage({ type: "STOP_FULL_AUTO_APPLY" }),
-  JOBIFY_WEB_OPEN_HUB: () => chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD", payload: { legacy: true, tab: "vault" } }),
+  JOBIFY_WEB_OPEN_HUB: () => chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "overview" } }),
+  JOBIFY_WEB_OPEN_APP_TAB: (payload) => chrome.runtime.sendMessage({ type: "OPEN_APPLICATION_TAB", payload }),
   JOBIFY_WEB_UPDATE_PROFILE: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_PROFILE", payload }),
   JOBIFY_WEB_UPDATE_SETTINGS: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_SETTINGS", payload }),
   JOBIFY_WEB_GET_RESUME_PDF: (payload) => chrome.runtime.sendMessage({ type: "GET_RESUME_PDF_BYTES", payload }),
@@ -187,9 +216,14 @@ const RUNTIME_MAP = {
   JOBIFY_WEB_GENERATE_COVER_LETTER: (payload) => chrome.runtime.sendMessage({ type: "GENERATE_COVER_LETTER", payload }),
   JOBIFY_WEB_COMPILE_COVER_LETTER_PDF: (payload) => chrome.runtime.sendMessage({ type: "COMPILE_COVER_LETTER_PDF", payload }),
   JOBIFY_WEB_GENERATE_INTERVIEW_PREP: (payload) => chrome.runtime.sendMessage({ type: "GENERATE_INTERVIEW_PREP", payload }),
+  PARSE_RESUME_TEXT: (payload) => chrome.runtime.sendMessage({ type: "PARSE_RESUME_TEXT", payload }),
   UPSERT_SAVED_ANSWER: (payload) => chrome.runtime.sendMessage({ type: "UPSERT_SAVED_ANSWER", payload }),
   DELETE_SAVED_ANSWER: (payload) => chrome.runtime.sendMessage({ type: "DELETE_SAVED_ANSWER", payload }),
+  JOBIFY_WEB_UPSERT_SAVED_ANSWER: (payload) => chrome.runtime.sendMessage({ type: "UPSERT_SAVED_ANSWER", payload }),
+  JOBIFY_WEB_DELETE_SAVED_ANSWER: (payload) => chrome.runtime.sendMessage({ type: "DELETE_SAVED_ANSWER", payload }),
+  JOBIFY_WEB_CONFIRM_CONSENT: (payload) => chrome.runtime.sendMessage({ type: "CONFIRM_CONSENT", payload }),
   UPDATE_CREDENTIALS: (payload) => chrome.runtime.sendMessage({ type: "UPDATE_CREDENTIALS", payload }),
+  TEST_GMAIL_READER: () => chrome.runtime.sendMessage({ type: "TEST_GMAIL_READER" }),
   RESTORE_STATE_BACKUP: (payload) => chrome.runtime.sendMessage({ type: "RESTORE_STATE_BACKUP", payload }),
   GET_DIAGNOSTICS_LOG: () => chrome.runtime.sendMessage({ type: "GET_DIAGNOSTICS_LOG" }),
   CONFIRM_CONSENT: (payload) => chrome.runtime.sendMessage({ type: "CONFIRM_CONSENT", payload }),
@@ -197,7 +231,16 @@ const RUNTIME_MAP = {
   GET_AUTO_APPLY_CONFIG: () => chrome.runtime.sendMessage({ type: "GET_AUTO_APPLY_CONFIG" }),
   SET_AUTO_APPLY_CONFIG: (payload) => chrome.runtime.sendMessage({ type: "SET_AUTO_APPLY_CONFIG", payload }),
   RUN_AUTO_APPLY_NOW: () => chrome.runtime.sendMessage({ type: "RUN_AUTO_APPLY_NOW" }),
+  GET_INBOX: () => chrome.runtime.sendMessage({ type: "GET_INBOX" }),
+  PREVIEW_RESUME_TEMPLATE: (payload) => chrome.runtime.sendMessage({ type: "PREVIEW_RESUME_TEMPLATE", payload }),
+  SYNC_INBOX: (payload) => chrome.runtime.sendMessage({ type: "SYNC_INBOX", payload }),
+  MARK_INBOX_READ: (payload) => chrome.runtime.sendMessage({ type: "MARK_INBOX_READ", payload }),
   CLEAR_APPLICATIONS: () => chrome.runtime.sendMessage({ type: "CLEAR_APPLICATIONS" }),
+  RESET_ACTIVITY: () => chrome.runtime.sendMessage({ type: "RESET_ACTIVITY" }),
+  JOBIFY_WEB_GET_NEEDS_YOU_FIELDS: (payload) => chrome.runtime.sendMessage({ type: "GET_NEEDS_YOU_FIELDS", payload }),
+  JOBIFY_WEB_ANSWER_NEEDS_YOU: (payload) => chrome.runtime.sendMessage({ type: "ANSWER_NEEDS_YOU", payload }),
+  JOBIFY_WEB_RESOLVE_SUBMISSION: (payload) => chrome.runtime.sendMessage({ type: "RESOLVE_SUBMISSION_UNCERTAINTY", payload }),
+  JOBIFY_WEB_ANSWER_QUESTION: (payload) => chrome.runtime.sendMessage({ type: "ANSWER_APPLICATION_QUESTION", payload }),
   GET_PORTAL_ACCOUNTS: () => chrome.runtime.sendMessage({ type: "GET_PORTAL_ACCOUNTS" }),
   FORGET_PORTAL_ACCOUNT: (payload) => chrome.runtime.sendMessage({ type: "FORGET_PORTAL_ACCOUNT", payload })
 };
@@ -206,10 +249,15 @@ if (IN_EXTENSION) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.jobify_auto_apply_session?.newValue) emit("JOBIFY_EXT_PROGRESS", changes.jobify_auto_apply_session.newValue);
+    if (changes[FEED_KEY]?.newValue) {
+      emit("JOBIFY_EXT_FEED_UPDATED", changes[FEED_KEY].newValue);
+    }
     if (changes.jobify_applications?.newValue || changes.jobify_tailored_resumes?.newValue || changes.jobify_profile?.newValue || changes.jobify_settings?.newValue) {
       emit("JOBIFY_EXT_STATE_CHANGED", {
         applications: changes.jobify_applications?.newValue || null,
-        tailoredResumes: changes.jobify_tailored_resumes?.newValue || null
+        tailoredResumes: changes.jobify_tailored_resumes?.newValue || null,
+        profile: changes.jobify_profile?.newValue || null,
+        settings: changes.jobify_settings?.newValue || null
       });
     }
   });

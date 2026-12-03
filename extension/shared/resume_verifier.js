@@ -950,7 +950,9 @@ export function verifyTailoredResume(resume, evidenceBank, options = {}) {
         }
       }
     }
-    if (refPr.affiliationStatus === "unconfirmed") {
+    // A project confirmed as personal is held to the same rule as an unconfirmed one:
+    // it must never be presented as employer or client work.
+    if (refPr.affiliationStatus === "unconfirmed" || refPr.affiliation === "personal") {
       const prText = [pr.name, pr.stack, ...(pr.bullets || []).map((b) => (typeof b === "string" ? b : b?.text || ""))].join(" ");
       const employerNames = (evidenceBank?.roles || []).flatMap((role) => String(role.company || "").split(/\s*\(Client:\s*|\)/i)).map((name) => name.trim()).filter((name) => name.length > 1);
       const affiliationRe = new RegExp(`\\b(${[...employerNames.map(escapeRe), "at work", "work project"].join("|")})\\b`, "i");
@@ -1331,7 +1333,7 @@ export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, { has
   if (!label) return { matched: false };
 
   const isQuestion =
-    /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\s+(?:visa|authori[sz]ation))\w*|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+    /\b(work\s*authori[sz]\w*|(?:legally|lawfully)\s*(?:authori[sz]\w*|permitted|eligible|allowed|able)|(?:authorized|eligible|able|permitted)\s+to\s+work|allowed\s+to\s+work\s+in\b|authori[sz]ation\s+to\s+work|(?:can|could|may)\s+you\s+(?:legally|lawfully)\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\s+(?:visa|authori[sz]ation))\w*|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
       label
     );
   if (!isQuestion) return { matched: false };
@@ -1448,7 +1450,7 @@ export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, { has
 
   // General US work authorization
   if (
-    /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|right\s+to\s+work)\b/i.test(
+    /\b(work\s*authori[sz]\w*|(?:legally|lawfully)\s*(?:authori[sz]\w*|permitted|eligible|allowed|able)|(?:authorized|eligible|able|permitted)\s+to\s+work|allowed\s+to\s+work\s+in\b|authori[sz]ation\s+to\s+work|(?:can|could|may)\s+you\s+(?:legally|lawfully)\s+work|right\s+to\s+work)\b/i.test(
       label
     )
   ) {

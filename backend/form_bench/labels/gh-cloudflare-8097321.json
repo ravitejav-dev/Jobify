@@ -1,0 +1,61 @@
+{
+  "question_68338703": {
+    "category": "identity",
+    "expect": {
+      "oneOf": [
+        "Jordan Example",
+        "N/A",
+        "NA",
+        "Same"
+      ]
+    }
+  },
+  "question_68338704": {
+    "category": "links",
+    "expect": {
+      "oneOf": [
+        "https://example.com",
+        "https://github.com/example",
+        "https://www.linkedin.com/in/example"
+      ],
+      "match": "url",
+      "allowHold": true
+    }
+  },
+  "question_68338705": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains"
+    }
+  },
+  "question_68338706": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_68338707[][]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68338708": {
+    "category": "logistics",
+    "expect": {
+      "pick": "^I am willing to relocate",
+      "allowHold": true
+    }
+  },
+  "question_68338709": {
+    "category": "location",
+    "expect": {
+      "value": "Springfield",
+      "match": "contains"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "urls[Personal Website]": {
+    "category": "links",
+    "expect": {
+      "value": "https://example.com",
+      "match": "url",
+      "allowHold": true
+    }
+  }
+}

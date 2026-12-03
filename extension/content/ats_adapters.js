@@ -105,12 +105,14 @@
     /^(|company|target\s+company|unknown(?:\s+company)?|united\s+states|usa|u\.?s\.?a?\.?|americas|north\s+america|california|san\s+francisco|remote|hybrid|careers?|jobs?|talent\s+community|career\s+portal|job\s+portal|icims|workday|greenhouse|lever|ashby|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|privacy\s+policy|data\s+privacy)$/i;
 
   const INVALID_TITLE_RE =
-    /^(|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|enter\s+your\s+information|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|talent\s+community|privacy\s+policy|join\s+our\s+talent\s+community)$/i;
+    /^(|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|enter\s+your\s+information|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|talent\s+community|privacy\s+policy|join\s+our\s+talent\s+community|enter\s+your\b.*|(?:my|personal|contact|candidate)\s+(?:information|details|profile)|apply(?:\s+now)?|application(?:\s+form)?|start\s+(?:your\s+)?application|sign\s*up|register|verify\s+your\s+email|welcome(?:\s+back)?.*)$/i;
 
   function cleanExtractedCompany(raw) {
     return String(raw || "")
       .replace(/^(?:careers?|jobs?|working)\s+(?:at|with)\s+/i, "")
       .replace(/\s+(?:careers?|jobs?)$/i, "")
+      // A site name like "Amazon.jobs" or "acme.com" is the company's domain, not its name.
+      .replace(/^([a-z0-9][\w-]*)\.(?:jobs|careers|com|io|co|ai|net|org)$/i, "$1")
       .replace(/\s+/g, " ")
       .trim();
   }
@@ -192,9 +194,29 @@
   let confirmedConsentKeys = new Set();
   let lastKnownPersonal = null;
 
-  function consentKey(label = "", host = location.hostname) {
+  // Where a consent applies. Greenhouse, Ashby, Lever and SmartRecruiters host every company on one
+  // site, so a consent is kept to the company's own board there: agreeing to Waymo's statement never
+  // ticks the same wording for another company.
+  function consentScope(href = location.href) {
+    let url;
+    try {
+      url = new URL(href);
+    } catch (_) {
+      return String(href || "").toLowerCase();
+    }
+    const host = url.hostname.toLowerCase();
+    const first = (url.pathname.split("/").filter(Boolean)[0] || "").toLowerCase();
+    if (/(^|\.)greenhouse\.io$/.test(host)) {
+      const board = (url.searchParams.get("for") || (first === "embed" ? "" : first)).toLowerCase();
+      return board ? `${host}/${board}` : host;
+    }
+    if (/^(jobs\.ashbyhq\.com|jobs\.lever\.co|jobs\.eu\.lever\.co|jobs\.smartrecruiters\.com)$/.test(host) && first) return `${host}/${first}`;
+    return host;
+  }
+
+  function consentKey(label = "", scope = consentScope()) {
     const clean = String(label).replace(/[*\s]+/g, " ").trim().toLowerCase().slice(0, 220);
-    return `${String(host).toLowerCase()}|${clean}`;
+    return `${String(scope).toLowerCase()}|${clean}`;
   }
 
   function setConsentConfirmations(keys = []) {
@@ -245,7 +267,7 @@
         if (!isConsentText(text) || isMarketingOptIn(text)) continue;
         const key = consentKey(label);
         if (!confirmedConsentKeys.has(key) && !items.some((item) => item.key === key)) {
-          items.push({ key, host: location.hostname, label: label.slice(0, 220) });
+          items.push({ key, host: consentScope(), label: label.slice(0, 220) });
         }
       }
     }
@@ -1399,6 +1421,62 @@
   }
 
   // Word-safe option text matcher (prevents "male" matching "female" or "no" matching "none" prematurely)
+  // "No", "not", "none of the above", "prefer not to say", "don't", "decline": the answer denies or withholds.
+  function isNegatedChoiceText(text = "") {
+    return /\b(no|not|none|never|neither|without|decline|don'?t|do not|does not|doesn'?t|am not|n\/a)\b/i.test(String(text));
+  }
+
+  // "Which of the following apply to you?" lists of identity categories (veteran, disability,
+  // LGBTQ+, ...). Each option is checked against the user's own saved answers: options that are
+  // true are chosen, "None of the above" only when every listed category is answered "no".
+  // Returns null when the list isn't one of these, { hold: true } when the profile can't answer
+  // every option (the user decides), else { indexes } of the options to choose.
+  const IDENTITY_CATEGORIES = [
+    ["veteranStatus", /veteran|military|armed forces|service member|national guard|reservist/i],
+    ["disabilityStatus", /disab|impairment/i],
+    ["transgender", /transgender|\btrans\b/i],
+    ["lgbtq", /lgbt|queer|\bgay\b|lesbian|bisexual|pansexual|asexual|sexual minority/i],
+    ["hispanicOrLatino", /hispanic|latin[oax]\b|latine/i]
+  ];
+  const NONE_OPTION_RE = /none of (the above|these)|^none$|^not applicable$|^n\/?a$|do not (identify|belong) (with|to) any/i;
+  const DECLINE_OPTION_RE = /prefer not|decline|(do not|don'?t) wish|choose not|rather not/i;
+  function identityStatus(value) {
+    const v = String(value ?? "").trim();
+    if (!v) return "unknown";
+    if (DECLINE_OPTION_RE.test(v)) return "decline";
+    return isNegatedChoiceText(v) ? "no" : "yes";
+  }
+  function resolveIdentityChoice(question, optionTexts = [], profile = {}, { multi = true } = {}) {
+    const eeo = profile?.workAuthAndEEO || {};
+    const options = optionTexts.map((t) => String(t || "").replace(/\s+/g, " ").trim());
+    const kinds = options.map((t) => {
+      if (!t) return "blank";
+      if (NONE_OPTION_RE.test(t)) return "none";
+      if (DECLINE_OPTION_RE.test(t)) return "decline";
+      const hit = IDENTITY_CATEGORIES.find(([, re]) => re.test(t));
+      return hit ? hit[0] : "other";
+    });
+    const categoryCount = kinds.filter((k) => IDENTITY_CATEGORIES.some(([key]) => key === k)).length;
+    const hasNone = kinds.includes("none");
+    if (categoryCount < 2 && !(categoryCount >= 1 && hasNone)) return null;
+    // An option Jobify has no saved answer for ("First-generation student", "Woman") would be
+    // asserted false by leaving it unticked or choosing "None", so the user answers this one.
+    if (kinds.includes("other")) return { hold: true };
+    const statuses = kinds.map((k) => (IDENTITY_CATEGORIES.some(([key]) => key === k) ? identityStatus(eeo[k]) : k));
+    if (statuses.includes("unknown")) return { hold: true };
+    const declineIndex = kinds.indexOf("decline");
+    if (statuses.includes("decline")) return declineIndex >= 0 ? { indexes: [declineIndex] } : { hold: true };
+    const yes = statuses.map((st, i) => (st === "yes" ? i : -1)).filter((i) => i >= 0);
+    if (yes.length) return multi || yes.length === 1 ? { indexes: yes } : { hold: true };
+    const noneIndex = kinds.indexOf("none");
+    if (noneIndex >= 0) return { indexes: [noneIndex] };
+    return multi ? { indexes: [] } : { hold: true };
+  }
+  function isIdentityQuestion(label = "", optionTexts = []) {
+    if (resolveIdentityChoice(label, optionTexts, {}) !== null) return true;
+    return /veteran|disab|transgender|sexual orientation|lgbt|gender identity|\bgender\b|\brace\b|ethnicity|hispanic|latin[oax]/i.test(String(label));
+  }
+
   function findMatchingOptionElement(optionEls, desiredCandidates) {
     const candidates = (Array.isArray(desiredCandidates) ? desiredCandidates : [desiredCandidates])
       .filter(Boolean)
@@ -1420,16 +1498,24 @@
       if (!cLow) continue;
       const escaped = cLow.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const wordRe = new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`, "i");
-      const wbMatch = optionEls.find((o) => wordRe.test(norm(o.innerText || o.textContent || o.text)));
+      // A phrase never matches inside an option that negates it ("protected veteran" vs "I am not a protected veteran").
+      const wbMatch = optionEls.find((o) => {
+        const txt = norm(o.innerText || o.textContent || o.text);
+        if (cLow.length >= 5 && isNegatedChoiceText(txt) !== isNegatedChoiceText(cLow)) return false;
+        return wordRe.test(txt);
+      });
       if (wbMatch) return wbMatch;
     }
 
-    // Pass 3: Safe substring match for longer phrases (> 4 chars, never for "male" / "no" / "us")
+    // Pass 3: Safe substring match for longer phrases (> 4 chars, never for "male" / "no" / "us").
+    // Both sides must agree on negation: "I am not a protected veteran" contains "veteran" but must
+    // never pick the option "Veteran" (or "Protected veteran" pick "I am not a protected veteran").
     for (const cand of candidates) {
       const cLow = norm(cand);
       if (cLow.length < 5) continue;
       const sub = optionEls.find((o) => {
         const txt = norm(o.innerText || o.textContent || o.text);
+        if (isNegatedChoiceText(txt) !== isNegatedChoiceText(cLow)) return false;
         return txt.includes(cLow) || (txt.length >= 5 && cLow.includes(txt));
       });
       if (sub) return sub;
@@ -1608,6 +1694,30 @@
 
   // Records a Yes/No question left for the user. askAiToPickOption reports labels without
   // an element; an anchored entry is never replaced by an unanchored one.
+  // Yes/No screening questions answered only from the user's own saved answer
+  // (Hub -> Profile -> Identity -> Screening answers). Blank means the run holds; never a guess.
+  const SCREENING_RULES = [
+    { keys: ["relativesAtCompany"], re: /\brelatives\b|\brelative\s+(who|currently|employed|working|at|of)\b|family\s*members?\s*(employed|working|at|who\s*work)|immediate\s*family|related\s+to\s+any(one|\s+employee|\s+director|\s+officer|\s+board)|close\s+personal\s+relationship|conflict\s*of\s*interest/i },
+    { keys: ["nonCompeteRestriction"], re: /non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|post-?employment\s*(restriction|obligation|agreement)|bound\s+by\s+any\s+(agreements?|contracts?|obligations?)|restrict\s+your\s+ability\s+to\s+work|prevent(\s+or\s+restrict)?\s+you\s+from\s+working|contractual\s+(obligation|restriction)/i },
+    { keys: ["securityClearance", "governmentOrClearance"], re: /security\s*clearanc|active\s*clearanc|hold.*clearance/i },
+    { keys: ["governmentOrClearance"], re: /government\s*(employee|official|agency|employment|service|entity)|public\s*official|worked\s*for\s*(the\s*)?(u\.?s\.?\s*|federal\s*|state\s*|foreign\s*)?government|revolving\s*door|current\s*or\s*former.*?(auditor|deloitte|pwc|pricewaterhouse|ernst\s*(&|and)\s*young|\bey\b|kpmg)|employed\s+by.*?(deloitte|pwc|ernst|kpmg)/i },
+    { keys: ["over18"], re: /18\s*\+?\s*(?:years|yrs)|\b18\s*\+|eighteen|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i },
+    { keys: ["previouslyEmployedAtCompany"], re: /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i }
+  ];
+
+  // Returns { matched: false } when the question isn't one of these, else { matched: true, answer }
+  // where answer is the candidate list from the user's saved answer, or null (hold for the user).
+  function screeningQuestionAnswer(text, eeo = {}, onlyKey = "") {
+    const rule = SCREENING_RULES.find((r) => (!onlyKey || r.keys[0] === onlyKey) && r.re.test(text));
+    if (!rule) return { matched: false };
+    for (const key of rule.keys) {
+      const v = String(eeo?.[key] || "").trim();
+      if (/^yes$/i.test(v)) return { matched: true, answer: ["Yes"] };
+      if (/^no$/i.test(v)) return { matched: true, answer: ["No", "None"] };
+    }
+    return { matched: true, answer: null };
+  }
+
   function noteUnresolvedYesNo(cleanLabel, anchorEl = null) {
     if (!cleanLabel) return;
     UNRESOLVED_YESNO_QUESTIONS.add(cleanLabel);
@@ -1622,7 +1732,7 @@
     if (!label) return { matched: false };
 
     const isQuestion =
-      /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\s+(?:visa|authori[sz]ation))\w*|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+      /\b(work\s*authori[sz]\w*|(?:legally|lawfully)\s*(?:authori[sz]\w*|permitted|eligible|allowed|able)|(?:authorized|eligible|able|permitted)\s+to\s+work|allowed\s+to\s+work\s+in\b|authori[sz]ation\s+to\s+work|(?:can|could|may)\s+you\s+(?:legally|lawfully)\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\s+(?:visa|authori[sz]ation))\w*|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
         label
       );
     if (!isQuestion) return { matched: false };
@@ -1718,7 +1828,7 @@
     }
 
     if (
-      /\b(work\s*authori[sz]\w*|legally\s*(?:authori[sz]\w*|permitted|eligible)|(?:authorized|eligible|able|permitted)\s+to\s+work|right\s+to\s+work)\b/i.test(
+      /\b(work\s*authori[sz]\w*|(?:legally|lawfully)\s*(?:authori[sz]\w*|permitted|eligible|allowed|able)|(?:authorized|eligible|able|permitted)\s+to\s+work|allowed\s+to\s+work\s+in\b|authori[sz]ation\s+to\s+work|(?:can|could|may)\s+you\s+(?:legally|lawfully)\s+work|right\s+to\s+work)\b/i.test(
         label
       )
     ) {
@@ -1729,14 +1839,123 @@
     return { matched: true, action: "hold", holdReason: "ambiguous_work_authorization_question", answer: null, candidates: null };
   }
 
+  // Saved answers are reused when a new question asks the same thing in other words.
+  // Words that change the meaning must all agree: company and place names, numbers, and
+  // "not / never / without". So "Are you authorized to work in the US?" reuses the answer to
+  // "Are you legally authorized to work in the United States?", while "Have you worked at
+  // Roblox?" never reuses an answer about Anthropic, and "now" never matches "in the future".
+  const QUESTION_STOPWORDS = new Set(
+    "a an the of to in on at for with and or if is are am be been being was were do does did you your yours yourself have has had will would can could should shall may might please this that these those any our we us me my i it its as by from about which what who whom whose there here currently presently kindly select choose one following below above question answer applicable apply per".split(" ")
+  );
+  const QUESTION_SYNONYMS = {
+    authorised: "authorized", eligible: "authorized", allowed: "authorized", permitted: "authorized", legally: "", lawfully: "",
+    sponsorship: "sponsor", sponsored: "sponsor", sponsoring: "sponsor",
+    require: "need", requires: "need", required: "need", needed: "need", needs: "need",
+    worked: "work", working: "work", works: "work", employed: "employ", employment: "employ", employer: "employ",
+    organisation: "organization", organization: "company", firm: "company"
+  };
+  const MEANING_WORDS = /^(not|no|never|without|none|neither|nor|non|unable|cannot|cant|dont|doesnt|didnt|wont|isnt|arent)$/;
+
+  function questionTokens(text) {
+    const norm = String(text || "")
+      .toLowerCase()
+      .replace(/\(required\)|\*/g, " ")
+      .replace(/\bu\.\s?s\.?\s?a?\.?(?=\s|$|[?,;:])/g, " usa ")
+      .replace(/\bunited states(?: of america)?\b/g, " usa ")
+      .replace(/\b(?:in|within|for) the us\b/g, " usa ")
+      .replace(/\bon[\s-]site\b/g, "onsite")
+      .replace(/n['’]t\b/g, "nt")
+      .replace(/can not/g, "cannot")
+      .replace(/[^a-z0-9+#]+/g, " ");
+    const out = new Set();
+    for (const raw of norm.split(" ")) {
+      if (!raw) continue;
+      const word = Object.prototype.hasOwnProperty.call(QUESTION_SYNONYMS, raw) ? QUESTION_SYNONYMS[raw] : raw;
+      if (word && !QUESTION_STOPWORDS.has(word)) out.add(word);
+    }
+    return out;
+  }
+
+  function sameQuestion(a, b) {
+    const ta = questionTokens(a);
+    const tb = questionTokens(b);
+    if (ta.size < 2 || tb.size < 2) return false;
+    const strict = (set) => [...set].filter((w) => MEANING_WORDS.test(w) || /\d/.test(w)).sort().join(" ");
+    if (strict(ta) !== strict(tb)) return false;
+    let shared = 0;
+    for (const w of ta) if (tb.has(w)) shared++;
+    const union = ta.size + tb.size - shared;
+    // Short questions must match word for word; longer ones may differ by about one word in five.
+    return Math.min(ta.size, tb.size) <= 3 ? shared === union : shared / union >= 0.8;
+  }
+
+  // Legal agreements, consents and acknowledgements (arbitration, privacy notices, AI policies,
+  // interview recording) bind the user to one employer's terms. An answer given for one company is
+  // only reused at that same company, never at another, even when the wording is identical.
+  const LEGAL_QUESTION_RE = /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(?:ood|and)|certify\s+that.*?(?:true|accurate|complete)|acknowledg|\bconsent\b|agree\s+to\s+(?:the|our|these|this|its)\b|privacy\s+(?:notice|policy|statement)|\bai\s+policy\b|\brecord(?:ed|ing|ings)?\b[^?.]{0,80}\binterview|\binterview\w*\b[^?.]{0,80}\brecord|note-?\s?tak|\bmetaview\b|\bbrighthire\b|\btranscri(?:be|bed|bes|ption)\b/i;
+
+  function isLegalQuestion(text) {
+    return LEGAL_QUESTION_RE.test(String(text || ""));
+  }
+
+  // The company a form belongs to: the board on shared ATS hosts, otherwise the site.
+  function answerScope(href = "") {
+    let url;
+    try {
+      url = new URL(href);
+    } catch (_) {
+      return "";
+    }
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+    const first = (url.pathname.split("/").filter(Boolean)[0] || "").toLowerCase();
+    if (/(^|\.)greenhouse\.io$/.test(host)) {
+      const board = (url.searchParams.get("for") || (first === "embed" ? "" : first)).toLowerCase();
+      return board ? `greenhouse.io/${board}` : "";
+    }
+    if (/^(jobs\.ashbyhq\.com|jobs\.lever\.co|jobs\.eu\.lever\.co|jobs\.smartrecruiters\.com)$/.test(host)) return first ? `${host}/${first}` : "";
+    return host;
+  }
+
+  // The companies this form belongs to: the page itself and, for a form embedded in an
+  // employer's careers page, that page.
+  function pageAnswerScopes() {
+    let referrer = "";
+    try {
+      referrer = window.top === window ? "" : document.referrer;
+    } catch (_) {
+      referrer = document.referrer;
+    }
+    return [...new Set([answerScope(location.href), answerScope(referrer)].filter(Boolean))];
+  }
+
+  // True when this saved answer is for the question with this label. scopes are the companies
+  // (answerScope) the form belongs to; legal answers match only when one of them is the answer's.
+  function savedAnswerMatches(sa, label, { scopes = pageAnswerScopes() } = {}) {
+    if (!sa || !sa.answer) return false;
+    const text = String(label || "");
+    if (isLegalQuestion(text) || isLegalQuestion(sa.questionLabel || sa.questionPattern || "")) {
+      const own = new Set((Array.isArray(sa.scopes) ? sa.scopes : []).filter(Boolean));
+      if (!(Array.isArray(scopes) ? scopes : []).some((scope) => scope && own.has(scope))) return false;
+    }
+    if (sa.questionPattern) {
+      try {
+        if (new RegExp(sa.questionPattern, "i").test(text.toLowerCase())) return true;
+      } catch (_) {
+        // An unreadable saved pattern falls through to the wording check.
+      }
+    }
+    // Rewording is only trusted for answers the user gave or confirmed.
+    return sa.userConfirmed === true && Boolean(sa.questionLabel) && sameQuestion(sa.questionLabel, text);
+  }
+
   function findUserConfirmedSavedAnswer(labelRaw, savedAnswers = []) {
     const label = String(labelRaw || "").replace(/\s+/g, " ").trim().toLowerCase();
     if (!label || !Array.isArray(savedAnswers)) return null;
     for (const sa of savedAnswers) {
-      if (!sa?.questionPattern || !sa?.answer) continue;
+      if (!sa?.answer) continue;
       if (!(sa.userConfirmed === true || !String(sa.id || "").startsWith("sa_"))) continue;
       try {
-        if (new RegExp(sa.questionPattern, "i").test(label)) {
+        if (savedAnswerMatches(sa, label)) {
           return String(sa.answer).trim();
         }
       } catch (err) {
@@ -1776,7 +1995,7 @@
     }
 
     if (
-      /\b(background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen|essential\s*functions|perform\s+the\s+(?:duties|responsibilities|essential)|able\s+to\s+perform.*?(?:with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation|arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(?:ood|and)|certify\s+that.*?(?:true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(?:notice|policy|statement)|consent\s+to\s+(?:electronic|receive|processing|data)|\bai\s+policy\b)\b/i.test(
+      /\b(background\s*(?:check|screen|investig)|drug\s*(?:test|screen)|reference\s*check|pre-?employment\s*screen|essential\s*functions|perform\s+the\s+(?:duties|responsibilities|essential)|able\s+to\s+perform.*?(?:with\s+or\s+without|duties|functions)|driver'?s\s*licen[sc]e|reliable\s+transportation|arbitrat\w*|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(?:ood|and)|certify\s+that.*?(?:true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(?:notice|policy|statement)|consent\s+to\s+(?:electronic|receive|processing|data)|\bai\s+policy\b|\brecord(?:ed|ing|ings)?\b[^?.]{0,80}\binterview|\binterview\w*\b[^?.]{0,80}\brecord|note-?\s?tak|\bmetaview\b|\bbrighthire\b|\btranscri(?:be|bed|bes|ption)\b)\b/i.test(
         q
       )
     ) {
@@ -1799,8 +2018,57 @@
       return null;
     }
 
+    const screening = screeningQuestionAnswer(q, eeo);
+    if (screening.matched) {
+      if (screening.answer) return screening.answer;
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
     if (
-      /previously\s*(?:been\s+)?(worked|employed|contracted|interned)|ever\s+been\s+employed\s+by|former\s*(employee|contractor|intern|worker)|currently\s*(employed|working)\s*(at|by|for)|relativ|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor|\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student|hispanic|latino|transgender|disabil|veteran/i.test(
+      /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i.test(
+        q
+      ) ||
+      /relatives|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor/i.test(
+        q
+      )
+    ) {
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    if (/hispanic|latino/i.test(q)) {
+      if (eeo.hispanicOrLatino) return [eeo.hispanicOrLatino];
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    if (/transgender/i.test(q)) {
+      if (eeo.transgender) return [eeo.transgender];
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    if (/disabil/i.test(q)) {
+      if (eeo.disabilityStatus) return [eeo.disabilityStatus];
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    if (/veteran/i.test(q)) {
+      if (eeo.veteranStatus) return [eeo.veteranStatus];
+      const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+      if (userAns) return [userAns];
+      noteUnresolvedYesNo(cleanLabel, anchorEl);
+      return null;
+    }
+    if (
+      /\bu\.?s\.?\s*(citizen|person)\b|permanent\s*resident|felon|convict|criminal|debar|sanction|embargo|suspend|terminat|disciplin|currently\s*enrolled|full[- ]time\s*student/i.test(
         q
       )
     ) {
@@ -1889,7 +2157,7 @@
 
     // 1. Legal / Arbitration / Consent / AI Policy / Background Check (require user-confirmed saved answer)
     if (
-      /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(ood|and)|certify\s+that.*?(true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(notice|policy|statement)|consent\s+to\s+(electronic|receive|processing|data)|\bai\s+policy\b/i.test(
+      /arbitrat|read\s+the\s+.*agreement|terms\s+of\s+the\s+agreement|confirm\s+i\s+have\s+read|read\s+and\s+underst(ood|and)|certify\s+that.*?(true|accurate|complete)|acknowledge\s+and\s+agree|privacy\s+(notice|policy|statement)|consent\s+to\s+(electronic|receive|processing|data)|\bai\s+policy\b|\brecord(?:ed|ing|ings)?\b[^?.]{0,80}\binterview|\binterview\w*\b[^?.]{0,80}\brecord|note-?\s?tak|\bmetaview\b|\bbrighthire\b|\btranscri(?:be|bed|bes|ption)\b/i.test(
         pLow
       )
     ) {
@@ -1909,28 +2177,56 @@
       return ["None of the above", "No"];
     }
     if (
-      /relatives?\s*(employed|working|at|who\s*work)|family\s*members?\s*(employed|working|at|who\s*work)|immediate\s*family|related\s+to\s+any(one|\s+employee|\s+director|\s+officer|\s+board)|close\s+personal\s+relationship|conflict\s+of\s+interest/i.test(
+      /\brelatives\b|\brelative\s+(who|currently|employed|working|at|of)\b|family\s*members?\s*(employed|working|at|who\s*work)|immediate\s*family|related\s+to\s+any(one|\s+employee|\s+director|\s+officer|\s+board)|close\s+personal\s+relationship|conflict\s+of\s+interest/i.test(
         pLow
       )
     ) {
-      return [eeo.relativesAtCompany || "No", "No", "None"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "relativesAtCompany");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (/security\s*clearance|active\s*clearance|hold.*clearance/i.test(pLow)) {
-      return [eeo.securityClearance || eeo.governmentOrClearance || "No", "No", "None"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "securityClearance");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (
       /government\s*(employee|official|agency|employment|service|entity)|public\s*official|worked\s*for\s*(the\s*)?(u\.?s\.?\s*|federal\s*|state\s*|foreign\s*)?government|revolving\s*door|current\s*or\s*former.*?(auditor|deloitte|pwc|pricewaterhouse|ernst\s*(&|and)\s*young|\bey\b|kpmg)|employed\s+by.*?(deloitte|pwc|ernst|kpmg)/i.test(
         pLow
       )
     ) {
-      return [eeo.governmentOrClearance || "No", "No", "None"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "governmentOrClearance");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (
       /non-?compete|non-?solicitation|restrictive\s*covenant|post-?employment\s*(restriction|obligation|agreement)|bound\s+by\s+any\s+(agreements?|contracts?|obligations?)|restrict\s+your\s+ability\s+to\s+work|prevent\s+or\s+restrict\s+you\s+from\s+working|contractual\s+(obligation|restriction)/i.test(
         pLow
       )
     ) {
-      return [eeo.nonCompeteRestriction || "No", "No"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "nonCompeteRestriction");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (
       /felony|convicted|criminal\s*(offense|history|record)|pleaded\s+guilty|debarred|suspended|excluded.*federal|oig|gsa\s*exclusion|terminated\s+for\s+cause|asked\s+to\s+resign|disciplinary\s+action/i.test(
@@ -1939,8 +2235,15 @@
     ) {
       return ["No"];
     }
-    if (/18\s*years|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i.test(pLow)) {
-      return [eeo.over18 || "Yes", "Yes"];
+    if (/18\s*\+?\s*(?:years|yrs)|\b18\s*\+|eighteen|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i.test(pLow)) {
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "over18");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (/background\s*(check|screen|investig)|drug\s*(test|screen)|reference\s*check|pre-?employment\s*screen/i.test(pLow)) {
       if (eeo.backgroundCheckConfirmed === true && eeo.backgroundCheckConsent) {
@@ -1984,7 +2287,14 @@
         pLow
       )
     ) {
-      return [eeo.previouslyEmployedAtCompany || "No", "No"];
+      {
+        const sc = screeningQuestionAnswer(pLow, eeo, "previouslyEmployedAtCompany");
+        if (sc.answer) return sc.answer;
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
     }
     if (/address\s*from\s*which\s*you\s*plan|working\s*address|home\s*address|mailing\s*address|full\s*address/i.test(pLow)) {
       return [
@@ -2004,7 +2314,15 @@
         pLow
       )
     ) {
-      return ["Yes", eeo.workArrangement || "Hybrid"];
+      const arr = String(eeo.workArrangement || "").trim();
+      if (arr) {
+        if (/^remote(?:\s+only)?$/i.test(arr)) return ["No", "Remote"];
+        return ["Yes", arr];
+      }
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/notice\s*period|earliest.*start|when\s*can\s*you\s*start|start\s*date|available\s*to\s*start/i.test(pLow)) {
       if (eeo.earliestStartDate) return [eeo.earliestStartDate];
@@ -2032,9 +2350,16 @@
           if (isRange) return [comp.displayHourlyRange, comp.displayHourly, String(comp.targetHourly)];
           return [comp.displayHourly, String(comp.targetHourly), comp.displayHourlyRange];
         }
-        if (isNumericInput) return [String(eeo.desiredHourlyTarget || 50)];
-        if (isRange) return [eeo.desiredHourlyRangeDisplay || "$50/hr - $60/hr", "50-60", "$50/hr"];
-        return [eeo.desiredHourlyDisplay || "$50/hr", String(eeo.desiredHourlyTarget || 50), eeo.desiredHourlyRangeDisplay || "$50/hr - $60/hr"];
+        const savedHourly = eeo.desiredHourlyTarget || eeo.desiredHourlyDisplay || eeo.desiredHourlyRangeDisplay;
+        if (!savedHourly) {
+          const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+          if (userAns) return [userAns];
+          if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+          return { skip: true };
+        }
+        if (isNumericInput) return [String(eeo.desiredHourlyTarget || savedHourly)];
+        if (isRange) return [eeo.desiredHourlyRangeDisplay || eeo.desiredHourlyDisplay || String(savedHourly)].filter(Boolean);
+        return [eeo.desiredHourlyDisplay, eeo.desiredHourlyTarget ? String(eeo.desiredHourlyTarget) : "", eeo.desiredHourlyRangeDisplay].filter(Boolean);
       }
 
       if (comp?.type === "annual") {
@@ -2043,19 +2368,26 @@
         return [String(comp.targetAnnual), comp.displayAnnual, comp.displayAnnualRange];
       }
 
-      if (isNumericInput) return [String(eeo.desiredSalaryTarget || 120000)];
+      const savedSalary = eeo.desiredSalaryTarget || eeo.desiredSalaryDisplay || eeo.desiredSalaryRangeNumeric;
+      if (!savedSalary) {
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
+      if (isNumericInput) return [String(eeo.desiredSalaryTarget || savedSalary)];
       if (isRange) {
         return [
-          eeo.desiredSalaryRangeNumeric || "120000-140000",
-          eeo.desiredSalaryDisplay || "$120,000 - $140,000",
-          String(eeo.desiredSalaryTarget || 120000)
-        ];
+          eeo.desiredSalaryRangeNumeric,
+          eeo.desiredSalaryDisplay,
+          eeo.desiredSalaryTarget ? String(eeo.desiredSalaryTarget) : ""
+        ].filter(Boolean);
       }
       return [
-        String(eeo.desiredSalaryTarget || 120000),
-        eeo.desiredSalaryDisplay || "$120,000 - $140,000",
-        eeo.desiredSalaryRangeNumeric || "120000-140000"
-      ];
+        eeo.desiredSalaryTarget ? String(eeo.desiredSalaryTarget) : "",
+        eeo.desiredSalaryDisplay,
+        eeo.desiredSalaryRangeNumeric
+      ].filter(Boolean);
     }
 
     if ((/how\s*did\s*you\s*hear|referral\s*source|\bsource\b/i.test(pLow)) && !/open[- ]?source/i.test(pLow)) {
@@ -2091,58 +2423,99 @@
       return [p.fullName];
     }
 
-    // 3b. EEO / Demographic Self-Identification
-    if (/hispanic|latino/i.test(combinedLow)) return [eeo.hispanicOrLatino || "No", "No"];
+    // 3b. EEO / Demographic Self-Identification (answered ONLY when user saved values; blank holds/skips)
+    if (/hispanic|latino/i.test(combinedLow)) {
+      if (eeo.hispanicOrLatino) return [eeo.hispanicOrLatino];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
+    }
     if (/\brace\b|ethnicity/i.test(combinedLow)) {
-      return [eeo.raceEthnicity || "Asian", "Asian (Not Hispanic or Latino)", "Asian"];
+      if (eeo.raceEthnicity) return [eeo.raceEthnicity, ...( /^asian$/i.test(eeo.raceEthnicity) ? ["Asian (Not Hispanic or Latino)"] : [] )];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/lgbtq/i.test(combinedLow) && !/sexual\s*orientation/i.test(combinedLow)) {
-      return [eeo.lgbtq || "No", "No", "Heterosexual / Straight", "Straight"];
+      if (eeo.lgbtq) return [eeo.lgbtq, ...( /^no$/i.test(eeo.lgbtq) ? ["Heterosexual / Straight", "Straight"] : [] )];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/sexual\s*orientation/i.test(combinedLow)) {
-      return [
-        eeo.sexualOrientation || "Straight",
-        "Heterosexual / Straight",
-        "Straight / Heterosexual",
-        "Heterosexual",
-        "Straight",
-        "No"
-      ];
+      if (eeo.sexualOrientation) {
+        return [
+          eeo.sexualOrientation,
+          ...( /straight|heterosexual/i.test(eeo.sexualOrientation) ? ["Heterosexual / Straight", "Straight / Heterosexual", "Heterosexual", "Straight", "No"] : [] )
+        ];
+      }
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/transgender/i.test(combinedLow)) {
-      return [eeo.transgender || "No", "No"];
+      if (eeo.transgender) return [eeo.transgender];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/\bgender\b|\bsex\b/i.test(combinedLow)) {
-      return [eeo.gender || "Male", "Male", "Man"];
+      if (eeo.gender) return [eeo.gender, ...( /^male$/i.test(eeo.gender) ? ["Man"] : /^female$/i.test(eeo.gender) ? ["Woman"] : [] )];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (
       /veteran/i.test(combinedLow) &&
       !/^\s*(name|mm|dd|yyyy|month|day|year|date|employee\s*id)\s*\*?\s*$/i.test(pLow)
     ) {
-      return [
-        eeo.veteranStatus || "I am not a protected veteran",
-        "I am not a veteran",
-        "No"
-      ];
+      if (eeo.veteranStatus) {
+        return [
+          eeo.veteranStatus,
+          ...( /^no\b|not a/i.test(eeo.veteranStatus) ? ["I am not a protected veteran", "I am not a veteran", "No"] : [] )
+        ];
+      }
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (
       /disability|disabled|handicap/i.test(combinedLow) &&
       !/^\s*(name|mm|dd|yyyy|month|day|year|date|employee\s*id)\s*\*?\s*$/i.test(pLow)
     ) {
-      return [
-        eeo.disabilityStatus || "No, I do not have a disability and have not had one in the past",
-        "No, I do not have a disability",
-        "No, I don't have a disability",
-        "No"
-      ];
+      if (eeo.disabilityStatus) {
+        return [
+          eeo.disabilityStatus,
+          ...( /^no\b|do not have/i.test(eeo.disabilityStatus) ? ["No, I do not have a disability and have not had one in the past", "No, I do not have a disability", "No, I don't have a disability", "No"] : [] )
+        ];
+      }
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
 
     // 4. Name, Pronouns, Pronunciation, Contact & Location
-    if (/pronounc(e|iation)/i.test(`${pLow} ${hLow}`)) {
-      return ["Rah-vih-teh-jah Veh-lah-nah-tee (He/Him)"];
+    if (/pronounc(?:e|iation)|pronunciat/i.test(`${pLow} ${hLow}`)) {
+      if (p.pronunciation) return [p.pronunciation];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/\bpronouns?\b/i.test(`${pLow} ${hLow}`)) {
-      return [p.pronouns || "He/Him", "He/Him/His", "He/Him"];
+      if (p.pronouns) return [p.pronouns];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
     }
     if (/preferred\s*(first\s*)?name|\bnickname\b|preferred_name/i.test(combinedLow)) {
       return [p.firstName || p.preferredName];
@@ -2562,6 +2935,30 @@
     return filled;
   }
 
+  // Ashby shows the file name the moment a file is chosen, then uploads it (a spinner, with
+  // "Replace" disabled) and only then adds the remove button. A file counts as attached only once
+  // that upload has finished; Submit clicked earlier came back "Missing entry for required field: Resume".
+  const ASHBY_FILE_SELECTOR = ".ashby-application-form-input-file";
+  function ashbyUploadState(fileInput, fileName = "") {
+    const box = fileInput?.closest?.(ASHBY_FILE_SELECTOR) || null;
+    if (!box) return null;
+    const names = Array.from(box.querySelectorAll(".ashby-application-form-input-file-item-name"), (el) => (el.textContent || "").replace(/\s+/g, " ").trim());
+    const shown = names.some((text) => (fileName ? text === fileName || text.includes(fileName) : text.length > 2));
+    const replace = box.querySelector(".ashby-application-form-input-file-dropzone-upload");
+    const uploading = Boolean(box.querySelector("svg.loadingSvg, [class*='loadingIcon'], [aria-busy='true'], [role='progressbar']")) || Boolean(replace?.disabled && shown);
+    const stored = shown && !uploading && Boolean(box.querySelector(".ashby-application-form-input-file-item-delete"));
+    return { shown, uploading, stored };
+  }
+
+  async function waitForAshbyUpload(fileInput, fileName, timeoutMs = 8000) {
+    let state = ashbyUploadState(fileInput, fileName);
+    for (let waited = 0; state && !state.stored && waited < timeoutMs; waited += 250) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      state = ashbyUploadState(fileInput, fileName);
+    }
+    return Boolean(state?.stored);
+  }
+
   async function attachBase64PdfToInput(fileInput, base64, fileName) {
     if (!fileInput || !base64 || !fileName) return false;
     try {
@@ -2589,29 +2986,86 @@
       fileInput.dispatchEvent(new Event("change", { bubbles: true }));
       fileInput.dispatchEvent(new Event("blur", { bubbles: true }));
 
+      if (ashbyUploadState(fileInput, fileName)) {
+        // A form that wasn't ready yet ignores the first change: if Ashby neither shows the file
+        // nor starts uploading it, choose the file once more.
+        let started = false;
+        for (let waited = 0; waited < 4000 && !started; waited += 250) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          const st = ashbyUploadState(fileInput, fileName);
+          started = Boolean(st?.shown || st?.uploading);
+        }
+        if (!started && fileInput.isConnected) {
+          const again = new DataTransfer();
+          again.items.add(file);
+          try {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files")?.set?.call(fileInput, again.files);
+          } catch (_) {
+            fileInput.files = again.files;
+          }
+          fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        // The fill step has a time limit, so a slow upload is left running here; the run waits
+        // for it before Submit and holds the job if it never finishes (see resumeUploading).
+        const stored = await waitForAshbyUpload(fileInput, fileName);
+        if (stored) highlightFilledElement(fileInput.closest(ASHBY_FILE_SELECTOR) || fileInput);
+        return stored || Boolean(ashbyUploadState(fileInput, fileName)?.uploading);
+      }
+
       const attachedFile = fileInput.files?.[0];
-      const verified = Boolean(
+      let verified = Boolean(
         attachedFile &&
           attachedFile.name === fileName &&
           Number(attachedFile.size) === bytes.byteLength &&
           bytes.byteLength > 0
       );
-      if (verified) highlightFilledElement(fileInput.parentElement || fileInput);
+      // Newer Greenhouse and Ashby forms upload the file at once, then remove or clear the input
+      // and show the file name instead. Wait for that name rather than calling the upload failed.
+      for (let waited = 0; !verified && waited < 6000; waited += 500) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        verified = Boolean(findShownUploadedFileName(collectAccessibleSameOriginDocs(document), fileName));
+      }
+      if (verified) highlightFilledElement(fileInput.isConnected ? fileInput.parentElement || fileInput : findShownUploadedFileName(collectAccessibleSameOriginDocs(document), fileName));
       return verified;
     } catch (_) {
       return false;
     }
   }
 
+  // The element showing exactly this file name, as upload widgets do once a file is attached.
+  // Matching the full generated name (e.g. Name_Company_Resume.pdf) keeps unrelated text out.
+  function findShownUploadedFileName(docs, fileName) {
+    const name = String(fileName || "").trim();
+    if (name.length < 5) return null;
+    for (const d of docs) {
+      for (const el of d.querySelectorAll?.("div, span, p, a, li, strong, b, em, small") || []) {
+        if (el.childElementCount > 3 || el.closest("script, style, template, [hidden], [aria-hidden='true']")) continue;
+        const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (text === name || (text.includes(name) && text.length <= name.length + 30)) return el;
+      }
+    }
+    return null;
+  }
+
   function detectResumeAttachmentState(doc = document, expectedFileName = "") {
     const docs = collectAccessibleSameOriginDocs(doc);
     let hasResumeInput = false;
+    let onAshby = false;
     for (const d of docs) {
       const fileInputs = queryAllDeep(d, "input[type='file']").filter(isActionableFileInput);
       const resumeInputs = selectResumeFileInputs(fileInputs);
       if (resumeInputs.length > 0) {
         hasResumeInput = true;
         for (const fi of resumeInputs) {
+          const ashby = ashbyUploadState(fi, expectedFileName);
+          if (ashby) {
+            // On Ashby the input keeps the file even when the upload never finished; only a
+            // finished upload counts.
+            if (ashby.stored) return { hasResumeInput: true, resumeUploaded: true, fileName: expectedFileName || "", size: null, onAshby: true };
+            if (ashby.uploading || ashby.shown) return { hasResumeInput: true, resumeUploaded: false, fileName: "", size: 0, uploading: Boolean(ashby.uploading), onAshby: true };
+            onAshby = true;
+            continue;
+          }
           const attached = fi.files?.[0];
           const nameMatches = expectedFileName
             ? attached?.name === expectedFileName
@@ -2623,12 +3077,13 @@
       }
       const uploadedBadges = Array.from(
         d.querySelectorAll?.(
-          "[data-automation-id='file-upload-item-name'], [data-automation-id='file-upload-successful'], [data-jobify-resume-attached='true'], .ashby-application-form-file-upload-filename, .uploaded-file-name, .file-upload__filename"
+          "[data-automation-id='file-upload-item-name'], [data-automation-id='file-upload-successful'], [data-jobify-resume-attached='true'], .uploaded-file-name, .file-upload__filename"
         ) || []
       );
       for (const badge of uploadedBadges) {
         const badgeText = (badge.innerText || badge.textContent || "").trim();
         if (badgeText.length <= 2 || looksLikeNonResumeUpload(badgeText)) continue;
+        if (expectedFileName && !badgeText.includes(expectedFileName)) continue;
         const fieldText = (
           badge.closest?.("[data-automation-id*='formField' i], .field, .form-group, fieldset")?.innerText || ""
         ).slice(0, 300);
@@ -2636,7 +3091,10 @@
         return { hasResumeInput, resumeUploaded: true, fileName: badgeText, size: null };
       }
     }
-    return { hasResumeInput, resumeUploaded: false, fileName: "", size: 0 };
+    if (expectedFileName && findShownUploadedFileName(docs, expectedFileName)) {
+      return { hasResumeInput, resumeUploaded: true, fileName: expectedFileName, size: null };
+    }
+    return { hasResumeInput, resumeUploaded: false, fileName: "", size: 0, ...(onAshby ? { onAshby: true } : {}) };
   }
 
   function isElementVisible(el) {
@@ -2663,7 +3121,9 @@
       try {
         const allNodes = node.querySelectorAll?.("*") || [];
         for (const el of allNodes) {
-          if (el.shadowRoot) visit(el.shadowRoot);
+          // Jobify's own widget lives in a shadow root, where el.closest("#jobify-copilot-host")
+          // can't see it, so its controls (e.g. the résumé picker) were read as the employer's form.
+          if (el.shadowRoot && el.id !== "jobify-copilot-host") visit(el.shadowRoot);
         }
       } catch (err) {
   noteIgnoredError("adapters:visit", err);
@@ -2906,205 +3366,15 @@
     return false;
   }
 
-  // Execute Google / Microsoft / Generic OAuth Account Chooser, Identifier/Password Login & Consent Approval
-  async function performOAuthProviderStep(credentials, profile = null, doc = document) {
-    const targetEmail = String(credentials?.portalEmail || profile?.personal?.email || "")
-      .toLowerCase()
-      .trim();
-    const targetPassword = resolvePortalPasswordForHost(credentials).trim();
-    let actionsTaken = 0;
-
-    // 1. Account Chooser Tile Selection (Google [data-identifier] / [data-email], Microsoft #tilesHolder, or matching email tile)
-    const findAccountTile = () => {
-      const tileCandidates = queryAllDeep(
-        doc,
-        "[data-jobify-oauth-account], [data-identifier], [data-email], [data-test-id], #tilesHolder [role='button'], #tilesHolder .table, li [role='link'], div[role='link'], div[role='button'], button, a"
-      ).filter((el) => !el.disabled && isElementVisible(el) && !el.closest("#jobify-copilot-host"));
-
-      // Pass A: Exact match on user's configured email
-      const exactTile = tileCandidates.find((el) => {
-        const idAttr = (
-          el.getAttribute("data-identifier") ||
-          el.getAttribute("data-email") ||
-          el.getAttribute("data-test-id") ||
-          el.getAttribute("data-jobify-oauth-account") ||
-          ""
-        )
-          .toLowerCase()
-          .trim();
-        const txt = (el.innerText || el.textContent || "").replace(/\s+/g, " ").toLowerCase();
-        if (/use\s+another\s+account|add\s+another\s+account|sign\s+out|remove\s+an?\s+account/i.test(txt)) {
-          return false;
-        }
-        return idAttr === targetEmail || (targetEmail && txt.includes(targetEmail) && txt.length < 180);
-      });
-      if (exactTile) return exactTile;
-
-      // Pass B: Any active signed-in Google/Microsoft account tile with an email address
-      return (
-        tileCandidates.find((el) => {
-          const idAttr = (
-            el.getAttribute("data-identifier") ||
-            el.getAttribute("data-email") ||
-            el.getAttribute("data-test-id") ||
-            el.getAttribute("data-jobify-oauth-account") ||
-            ""
-          )
-            .toLowerCase()
-            .trim();
-          const txt = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
-          if (/use\s+another\s+account|add\s+another\s+account|sign\s+out|remove|forgot|privacy|terms/i.test(txt)) {
-            return false;
-          }
-          if (idAttr && idAttr.includes("@")) return true;
-          if (el.hasAttribute("data-jobify-oauth-account")) return true;
-          return false;
-        }) || null
-      );
-    };
-
-    const findOAuthConsentButton = () => {
-      const btns = queryAllDeep(
-        doc,
-        "#submit_approve_access, #acceptButton, [data-jobify-oauth-consent], #idSIButton9, button[type='submit'], input[type='submit'], button, [role='button'], a[role='button']"
-      ).filter((b) => !isButtonDisabledState(b) && isElementVisible(b) && !b.closest("#jobify-copilot-host"));
-
-      return (
-        btns.find((b) => {
-          const txt = (b.innerText || b.value || b.getAttribute("aria-label") || "")
-            .replace(/[→›»↗⟶▶]+/g, "")
-            .replace(/\s+/g, " ")
-            .trim();
-          if (isAgreementOrTermsButtonText(txt)) return false;
-          if (b.id === "submit_approve_access" || b.id === "acceptButton" || b.hasAttribute("data-jobify-oauth-consent")) {
-            return true;
-          }
-          return /^(continue(\s+as\s+.+)?|allow(\s+access)?|authorize(\s+app)?|confirm|yes,?\s*i'?m\s*in|yes)$/i.test(
-            txt
-          );
-        }) || null
-      );
-    };
-
-    const accountTile = findAccountTile();
-    if (accountTile) {
-      clickElementAndInner(accountTile);
-      actionsTaken++;
-      for (let w = 0; w < 8; w++) {
-        await sleep(280);
-        const consentBtn = findOAuthConsentButton();
-        const pwNow = queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable);
-        if (consentBtn && pwNow.length === 0) {
-          clickElementAndInner(consentBtn);
-          actionsTaken++;
-          await sleep(600);
-          break;
-        }
-        if (pwNow.length > 0) break;
-      }
-      if (queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length === 0) {
-        return { handled: true, filled: actionsTaken, submittedAuthForm: true, mode: "oauth_account_chooser" };
-      }
-    }
-
-    // 2. If on an Account Chooser screen with only "Use another account" and no visible inputs yet, click "Use another account"
-    const visibleEmailInputs = queryAllDeep(
-      doc,
-      "input#identifierId, input[name='loginfmt'], #i0116, input[type='email'], input[name='identifier'], input[name='username'], input[autocomplete='username']"
-    ).filter(isVisibleAndEditable);
-    const visiblePwInputs = queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable);
-
-    if (visibleEmailInputs.length === 0 && visiblePwInputs.length === 0) {
-      const useAnotherBtn = queryAllDeep(doc, "li, div[role='link'], div[role='button'], button, a").find((el) => {
-        if (!isElementVisible(el)) return false;
-        const t = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
-        return /^(use\s+another\s+account|use\s+a\s+different\s+account|sign\s+in\s+with\s+a\s+different\s+account)$/i.test(t);
-      });
-      if (useAnotherBtn) {
-        clickElementAndInner(useAnotherBtn);
-        actionsTaken++;
-        await sleep(750);
-      }
-    }
-
-    // 3. OAuth Email / Identifier Input Step (Google #identifierId, Microsoft loginfmt / #i0116)
-    const emailInputsNow = queryAllDeep(
-      doc,
-      "input#identifierId, input[name='loginfmt'], #i0116, input[type='email'], input[name='identifier'], input[name='username'], input[autocomplete='username']"
-    ).filter(isVisibleAndEditable);
-
-    if (emailInputsNow.length > 0 && targetEmail) {
-      if (setNativeValue(emailInputsNow[0], targetEmail)) {
-        actionsTaken++;
-      }
-      await sleep(120);
-      if (queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length === 0) {
-        const nextBtn =
-          doc.querySelector("#identifierNext button, #identifierNext, #idSIButton9") ||
-          queryAllDeep(doc, "button[type='submit'], input[type='submit'], button, [role='button']").find((b) => {
-            if (isButtonDisabledState(b) || !isElementVisible(b)) return false;
-            const t = (b.innerText || b.value || "").replace(/\s+/g, " ").trim();
-            return /^(next|continue|sign\s*in|proceed|submit)$/i.test(t);
-          });
-        if (nextBtn) {
-          clickElementAndInner(nextBtn);
-          actionsTaken++;
-          for (let i = 0; i < 9; i++) {
-            await sleep(280);
-            if (
-              queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length > 0 ||
-              Boolean(findOAuthConsentButton())
-            ) {
-              break;
-            }
-          }
-        }
-      }
-    }
-
-    // 4. OAuth Password Step (Google Passwd / #passwordNext, Microsoft passwd / #i0118)
-    const pwInputsNow = queryAllDeep(doc, "input[type='password'], input[name='Passwd'], input[name='passwd'], #i0118").filter(
-      isVisibleAndEditable
-    );
-    if (pwInputsNow.length > 0 && targetPassword) {
-      for (const pw of pwInputsNow) {
-        if (setNativeValue(pw, targetPassword)) actionsTaken++;
-      }
-      await sleep(140);
-      const pwSubmit =
-        doc.querySelector("#passwordNext button, #passwordNext, #idSIButton9") ||
-        findAuthSubmitButton(false, doc);
-      if (pwSubmit) {
-        clickElementAndInner(pwSubmit);
-        actionsTaken++;
-        for (let i = 0; i < 8; i++) {
-          await sleep(280);
-          const consentAfterPw = findOAuthConsentButton();
-          if (consentAfterPw && queryAllDeep(doc, "input[type='password']").filter(isVisibleAndEditable).length === 0) {
-            clickElementAndInner(consentAfterPw);
-            actionsTaken++;
-            await sleep(500);
-            break;
-          }
-        }
-      }
-      return { handled: true, filled: actionsTaken, submittedAuthForm: true, mode: "oauth_password" };
-    }
-
-    // 5. Final Consent / "Continue" / "Allow" / "Stay signed in?" Step
-    const consentBtnFinal = findOAuthConsentButton();
-    if (consentBtnFinal) {
-      clickElementAndInner(consentBtnFinal);
-      actionsTaken++;
-      await sleep(600);
-      return { handled: true, filled: actionsTaken, submittedAuthForm: true, mode: "oauth_consent" };
-    }
-
+  // Identity-provider screens (Google, Microsoft, Apple, Okta... account chooser, password, "Allow").
+  // Signing in there, choosing an account and granting an app access to it are the user's own
+  // decisions: Jobify types nothing, clicks nothing and pauses the run as Needs You.
+  function performOAuthProviderStep() {
     return {
-      handled: actionsTaken > 0,
-      filled: actionsTaken,
-      submittedAuthForm: actionsTaken > 0,
-      mode: "oauth_provider"
+      handled: false,
+      filled: 0,
+      needsIdentityProviderSignIn: true,
+      host: location.hostname
     };
   }
 
@@ -3304,8 +3574,9 @@
   }
 
   // The saved password may only be typed on hosts the service worker lists as trusted
-  // (known ATS / identity-provider hosts, sites the user approved, per-site passwords)
-  // or on this machine. Fails closed when the trust lists are missing.
+  // (known ATS hosts, sites the user approved, per-site passwords) or on this machine.
+  // Never on identity-provider sign-in hosts (Google, Microsoft, Apple, Okta...).
+  // Fails closed when the trust lists are missing.
   function isPasswordTrustedHere(credentials, host = location.hostname) {
     const h = String(host || "").toLowerCase().trim();
     if (location.protocol === "chrome-extension:") return true;
@@ -3317,6 +3588,7 @@
         return key && (h === key || h.endsWith(`.${key}`));
       });
     const trust = credentials?.passwordTrust || {};
+    if (!Array.isArray(trust.blockedSuffixes) || matches(trust.blockedSuffixes)) return false;
     return (
       matches(trust.suffixes) ||
       matches(trust.approvedHosts) ||
@@ -3963,6 +4235,12 @@
     let triedSignIn = Boolean(authHistory?.triedSignIn);
     let savedDomainPassword = null;
 
+    // Stage 0a: an identity-provider screen (Google / Microsoft / Apple account chooser, password or
+    // "Allow" page) always pauses for the user before anything else is considered.
+    if (isOAuthProviderScreen(document)) {
+      return { ...performOAuthProviderStep(), totalFilled: 0, createdAccount, triedSignIn };
+    }
+
     const blocker = detectHardBlockerChallenge(document);
     if (blocker.blocked) {
       return {
@@ -3994,19 +4272,6 @@
       };
     }
     const activeHostPassword = resolvePortalPasswordForHost(credentials);
-
-    // Stage 0a: If already inside an OAuth Provider Screen (Google Accounts, Microsoft Live/Entra, or embedded OAuth Account Chooser)
-    if (isOAuthProviderScreen(document)) {
-      const oauthRes = await performOAuthProviderStep(credentials, profile, document);
-      if (oauthRes.handled) {
-        return {
-          ...oauthRes,
-          createdAccount,
-          triedSignIn,
-          needsEmailVerification: detectEmailVerificationBanner(document)
-        };
-      }
-    }
 
     // Stage 0b: Click "Apply as a Guest" / "Continue without signing in" if available
     const guestBtn = findGuestOrSkipAuthButton(document);
@@ -4069,8 +4334,7 @@
           }
         }
         if (isOAuthProviderScreen(document)) {
-          const oauthStep = await performOAuthProviderStep(credentials, profile, document);
-          totalFilled += oauthStep.filled || 0;
+          return { ...performOAuthProviderStep(), totalFilled, createdAccount, triedSignIn };
         }
         if (pwVisible.length === 0) {
           return {
@@ -4102,9 +4366,7 @@
           for (let i = 0; i < 8; i++) {
             await sleep(280);
             if (isOAuthProviderScreen(document)) {
-              const inlineOAuth = await performOAuthProviderStep(credentials, profile, document);
-              totalFilled += inlineOAuth.filled || 0;
-              break;
+              return { ...performOAuthProviderStep(), totalFilled, createdAccount, triedSignIn };
             }
             pwVisible = queryAllDeep(document, "input[type='password']").filter(isVisibleAndEditable);
             if (pwVisible.length > 0 || hasRealCandidateFormFields(document)) break;
@@ -4769,6 +5031,8 @@
   async function askAiToPickOption(label, optionLabels, jobMeta, profile = null) {
     const cleanOptions = (optionLabels || []).map((o) => String(o || "").trim()).filter(Boolean).slice(0, 24);
     if (!label || cleanOptions.length === 0) return null;
+    // Identity and self-identification answers come only from the user's own profile, never a model.
+    if (isIdentityQuestion(label, cleanOptions)) return null;
     try {
       if (typeof chrome !== "undefined" && chrome.runtime?.id) {
         const resp = await Promise.race([
@@ -6327,6 +6591,8 @@
       needsEmailVerificationBanner,
       hasCandidateForm,
       resumeUploaded: resumeState.resumeUploaded,
+      resumeUploading: Boolean(resumeState.uploading),
+      resumeOnAshby: Boolean(resumeState.onAshby),
       hasResumeInput: resumeState.hasResumeInput,
       passwordCount: pwVisible.length,
       authErrorText: hasVisibleAuthError(),
@@ -6607,12 +6873,28 @@
             handledRadioGroups.add(groupKey);
             continue;
           }
-          let desired = resolveDesiredValueForField(ctx, profile, el, meta, savedAnswers);
           const radioWrappers = radios.map((r) => ({
             radio: r,
             innerText: getChoiceOptionLabel(r) || `${r.value || ""}`
           }));
           const radioOptTexts = radioWrappers.map((w) => w.innerText);
+          const identityPick = resolveIdentityChoice(ctx.primaryLabel, radioOptTexts, profile, { multi: false });
+          if (identityPick) {
+            handledRadioGroups.add(groupKey);
+            if (identityPick.hold) {
+              if (req) noteUnresolvedYesNo(String(ctx.primaryLabel || "").split("|")[0].trim(), el);
+              continue;
+            }
+            const pickRadio = radioWrappers[identityPick.indexes[0]]?.radio;
+            if (pickRadio && clickCheckboxOrRadioReliably(pickRadio)) {
+              highlightFilledElement(pickRadio);
+              filledCount++;
+              filledInPass++;
+              await reportStep(ctx.primaryLabel.split("|")[0].trim() || "Choice");
+            }
+            continue;
+          }
+          let desired = resolveDesiredValueForField(ctx, profile, el, meta, savedAnswers);
           const isBinYesNo = isBinaryYesNoOptionList(radioOptTexts);
           if (!desired && (req || isBinYesNo || !onlyNeededCleanMode) && fillOpenEndedWithAI) {
             desired = await askAiToPickOption(ctx.primaryLabel, radioOptTexts, meta, profile);
@@ -6643,12 +6925,30 @@
               continue;
             }
             const groupReq = isFieldRequired(el, cbGroup.groupCtx);
-            let desired = resolveDesiredValueForField(cbGroup.groupCtx, profile, el, meta, savedAnswers);
             const wrappers = cbGroup.checkboxes.map((cb) => ({
               cb,
               innerText: getChoiceOptionLabel(cb)
             }));
             const cbOptTexts = wrappers.map((w) => w.innerText);
+            const identity = resolveIdentityChoice(cbGroup.groupCtx.primaryLabel, cbOptTexts, profile, { multi: true });
+            if (identity) {
+              handledCheckboxGroups.add(cbGroup.groupKey);
+              if (identity.hold) {
+                if (groupReq) noteUnresolvedYesNo(String(cbGroup.groupCtx.primaryLabel || "").split("|")[0].trim(), el);
+                continue;
+              }
+              for (const index of identity.indexes) {
+                const box = wrappers[index]?.cb;
+                if (box && !box.checked && clickCheckboxOrRadioReliably(box)) highlightFilledElement(box);
+              }
+              if (identity.indexes.length) {
+                filledCount++;
+                filledInPass++;
+                await reportStep(cbGroup.groupCtx.primaryLabel.split("|")[0].trim() || "Checkbox Group");
+              }
+              continue;
+            }
+            let desired = resolveDesiredValueForField(cbGroup.groupCtx, profile, el, meta, savedAnswers);
             const isBinYesNo = isBinaryYesNoOptionList(cbOptTexts);
             if (!desired && (groupReq || isBinYesNo) && fillOpenEndedWithAI) {
               desired = await askAiToPickOption(cbGroup.groupCtx.primaryLabel, cbOptTexts, meta, profile);
@@ -6764,9 +7064,9 @@
       let matchedAnswer = null;
       for (const sa of savedAnswers) {
         if (usedSavedIds.has(sa.id)) continue;
-        if (sa.questionPattern) {
+        if (sa.questionPattern || sa.questionLabel) {
           try {
-            if (new RegExp(sa.questionPattern, "i").test(q.fullLabel)) {
+            if (savedAnswerMatches(sa, q.fullLabel)) {
               matchedAnswer = sa.answer;
               usedSavedIds.add(sa.id);
               break;
@@ -6828,13 +7128,20 @@
 
     const postInventory = extractFormFieldsInventory(profile, meta);
     const resumeState = detectResumeAttachmentState(document, expectedResumeName);
+    // The site finished the upload after our first check: the page now shows the exact file we attached.
+    if (resumeAttachFailed && expectedResumeName && resumeState.resumeUploaded && resumeState.fileName.includes(expectedResumeName)) {
+      resumeAttachFailed = false;
+      attachedResume = true;
+    }
     const unconfirmedConsent = detectUnconfirmedConsentItems(document);
     const fieldResults = (postInventory.fields || []).map((field) => {
       const isFile = /_file$/.test(field.kind || "");
       const needsConsent = unconfirmedConsent.some((item) => item.label && field.label && item.label.startsWith(field.label.slice(0, 40)));
       let reason = null;
       if (!field.currentlyFilled && needsConsent) reason = "Needs your explicit consent";
-      else if (!field.currentlyFilled && isFile && !field.isCoverLetter) reason = resumeAttachFailed ? "Resume attachment could not be verified" : "No resume was attached";
+      // An optional upload box (such as Ashby's "Autofill from resume") is not missing anything
+      // once the real resume field holds the file.
+      else if (!field.currentlyFilled && isFile && !field.isCoverLetter && (field.required || !resumeState.resumeUploaded)) reason = resumeAttachFailed ? "Resume attachment could not be verified" : "No resume was attached";
       else if (!field.currentlyFilled && field.required) reason = "No verified answer is saved";
       return {
         label: field.label,
@@ -7458,14 +7765,23 @@
           if (cleanDigits !== curVal && setNativeValue(el, cleanDigits)) healedCount++;
         } else if ((el.type === "url" || /url|http/i.test(errLow)) && !/^https?:\/\//i.test(curVal)) {
           if (setNativeValue(el, `https://${curVal}`)) healedCount++;
+        } else if (
+          /required|can.?t\s+be\s+blank|cannot\s+be\s+(?:blank|empty)|is\s+empty|please\s+(?:enter|fill|provide)|missing/i.test(errLow) &&
+          el.dataset?.jobifyReentered !== "1"
+        ) {
+          // The page says this field is empty although it shows a value: the form's own state never
+          // took the typed value (it was typed before the page finished loading, or the page redrew).
+          // Entering the same value again, once, as a real edit lets the form register it.
+          if (el.dataset) el.dataset.jobifyReentered = "1";
+          if (setNativeValue(el, curVal)) healedCount++;
         }
       } else if (!curVal && flagged && el.tagName !== "SELECT" && el.type !== "radio") {
         let matchedSavedVal = "";
         const lblLow = String(ctx.fullLabel || "").toLowerCase();
         for (const sa of savedAnswers) {
-          if (!sa?.questionPattern || !sa?.answer) continue;
+          if (!sa?.answer) continue;
           try {
-            if (new RegExp(sa.questionPattern, "i").test(lblLow)) {
+            if (savedAnswerMatches(sa, lblLow)) {
               matchedSavedVal = sa.answer;
               break;
             }
@@ -7867,6 +8183,21 @@
         continue;
       }
 
+      if (el.type === "checkbox") {
+        // "Select all that apply" questions are one question with several boxes, not one per box.
+        const group = checkboxGroupOf(el);
+        if (group) {
+          if (group.members.some((m) => seenEls.has(m))) continue;
+          const anyChecked = group.members.some((m) => m.checked);
+          const groupFlagged = flagged || group.members.some((m) => m.getAttribute("aria-invalid") === "true");
+          if (groupFlagged || ((req || group.required) && !anyChecked)) {
+            addTarget(el, group.wrap, group.question || ctx.primaryLabel || "Choose at least one option", effectiveErr || "Please choose at least one option", groupFlagged ? 0 : 1, "checkbox_group");
+          }
+          group.members.forEach((m) => seenEls.add(m));
+          continue;
+        }
+      }
+
       if (el.type === "checkbox" || el.getAttribute("role") === "checkbox") {
         const checked = el.type === "checkbox" ? el.checked : el.getAttribute("aria-checked") === "true";
         if (flagged || (req && !checked)) {
@@ -7906,6 +8237,219 @@
 
     targets.sort((a, b) => a.priority - b.priority);
     return targets;
+  }
+
+  // ---- Answering held fields from the Hub ----
+  // The Hub shows each field Jobify could not fill, with the options the page really offers,
+  // and sends back the user's choice. Nothing here picks an answer by itself.
+
+  const ASSIST_KEY_ATTR = "data-jobify-assist-key";
+  const assistFramePrefix = `f${Math.random().toString(36).slice(2, 7)}`;
+  let assistKeySeq = 0;
+
+  const cleanOptionText = (text) => String(text || "").replace(/\s+/g, " ").replace(/\s*\*\s*$/, "").trim();
+
+  // The visible text of one choice (radio, checkbox, option button), without its value attribute.
+  function choiceText(el) {
+    if (!el) return "";
+    if (el.id) {
+      const explicit = (el.getRootNode?.() || document).querySelector?.(`label[for="${CSS.escape(el.id)}"]`);
+      const t = cleanOptionText(explicit?.innerText || explicit?.textContent);
+      if (t) return t;
+    }
+    const parent = el.closest?.("label");
+    const pt = cleanOptionText(parent?.innerText || parent?.textContent);
+    if (pt) return pt;
+    const aria = cleanOptionText(el.getAttribute?.("aria-label"));
+    if (aria) return aria;
+    const own = cleanOptionText(el.innerText || el.textContent);
+    if (own) return own;
+    return cleanOptionText(el.value && !/^(on|true|1)$/i.test(el.value) ? el.value : "");
+  }
+
+  // Two or more checkboxes that answer one question. Null for a lone checkbox and for consent boxes.
+  function checkboxGroupOf(el) {
+    if (!el || el.type !== "checkbox") return null;
+    const scope = el.getRootNode?.() || document;
+    const wrap =
+      el.closest?.("fieldset, [role='group'], .application-question, .ashby-application-form-field-entry, [class*='fieldEntry'], [data-automation-id*='formField'], .field, .form-group") ||
+      el.parentElement?.parentElement ||
+      null;
+    let members = el.name ? Array.from(scope.querySelectorAll(`input[type='checkbox'][name="${CSS.escape(el.name)}"]`)) : [];
+    if (members.length < 2 && wrap) members = Array.from(wrap.querySelectorAll("input[type='checkbox']"));
+    members = members.filter((m) => !m.disabled && m.type === "checkbox");
+    if (members.length < 2 || members.length > 40) return null;
+    if (members.some((m) => isConsentText(choiceText(m)))) return null;
+    const legend = cleanOptionText(wrap?.querySelector?.("legend")?.innerText);
+    const optionTexts = new Set(members.map(choiceText));
+    let question = legend;
+    if (!question && wrap) {
+      const heads = Array.from(wrap.querySelectorAll("label, legend, h2, h3, h4, p, span, div")).filter(
+        (n) => !n.querySelector("input") && !n.closest("label input") && cleanOptionText(n.innerText).length > 3
+      );
+      question = heads.map((n) => cleanOptionText(n.innerText)).find((t) => !optionTexts.has(t) && t.length < 300) || "";
+    }
+    const required =
+      members.some((m) => m.required || m.getAttribute("aria-required") === "true") ||
+      wrap?.getAttribute?.("aria-required") === "true" ||
+      /\*\s*$|\(required\)/i.test(String(wrap?.querySelector?.("legend, label")?.innerText || "").trim());
+    return { members, wrap: wrap || el, question, required };
+  }
+
+  function radioGroupOf(el) {
+    const scope = el.getRootNode?.() || document;
+    if (el.name) return Array.from(scope.querySelectorAll(`input[type='radio'][name="${CSS.escape(el.name)}"]`));
+    const wrap = el.closest?.(YESNO_QUESTION_WRAPPER_SELECTOR) || el.parentElement;
+    return Array.from(wrap?.querySelectorAll?.("input[type='radio']") || [el]);
+  }
+
+  // Custom option controls (ARIA radios, Yes/No pill buttons) inside one question.
+  function customChoicesIn(container) {
+    return Array.from(
+      container?.querySelectorAll?.("[role='radio'], [role='option'], button:not([type='submit']), [role='button']") || []
+    ).filter((o) => !o.closest("#jobify-copilot-host, #jobify-assist-callout") && choiceText(o));
+  }
+
+  // { key, options, multi, input } for one held field. input: "choice" | "text" | "file" | "consent".
+  function describeAssistTarget(t) {
+    const el = t.el;
+    if (!el) return { options: [], multi: false, input: "text" };
+    let key = el.getAttribute(ASSIST_KEY_ATTR);
+    if (!key) {
+      key = `${assistFramePrefix}_${++assistKeySeq}`;
+      el.setAttribute(ASSIST_KEY_ATTR, key);
+    }
+    const out = (options, multi = false, input = "choice") => ({
+      key,
+      options: [...new Set(options.map(cleanOptionText).filter(Boolean))].slice(0, 60),
+      multi,
+      input,
+      required: t.priority === 0 || isFieldRequired(el, getFieldContext(el))
+    });
+    if (el.type === "file") return out([], false, "file");
+    if (t.kind === "checkbox_group") return out((checkboxGroupOf(el)?.members || []).map(choiceText), true);
+    if (el.tagName === "INPUT" && el.type === "radio") return out(radioGroupOf(el).map(choiceText));
+    if (el.tagName === "INPUT" && el.type === "checkbox") {
+      if (isConsentText(choiceText(el)) || isConsentText(t.label)) return out([], false, "consent");
+      return out(["Yes"], false, "choice");
+    }
+    if (el.tagName === "SELECT") {
+      const opts = Array.from(el.options).filter(
+        (o, i) => o.value !== "" && !(i === 0 && /^(select|choose|please|--|none selected)/i.test(o.text.trim()))
+      );
+      return out(opts.map((o) => o.text), el.multiple);
+    }
+    if (el.getAttribute("role") === "radiogroup") return out(customChoicesIn(el).map(choiceText));
+    if (el.getAttribute("role") === "combobox" || isComboboxInput(el)) {
+      const listId = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
+      const list = listId ? (el.getRootNode?.() || document).getElementById?.(listId) : null;
+      const opts = Array.from(list?.querySelectorAll?.("[role='option']") || []).map(choiceText);
+      return opts.length ? out(opts) : out([], false, "text");
+    }
+    if (t.kind === "yesno") {
+      const wrap = el.closest?.(YESNO_QUESTION_WRAPPER_SELECTOR) || el;
+      const opts = customChoicesIn(wrap).map(choiceText);
+      return opts.length ? out(opts) : out(["Yes", "No"]);
+    }
+    return out([], false, "text");
+  }
+
+  // Every field the page still needs, with options, for the Hub's answer panel.
+  function describeAssistTargets() {
+    const fields = collectActionableBrokenTargets(document).map((t) => ({
+      label: t.label,
+      errorMessage: t.errorMessage,
+      kind: t.kind,
+      ...describeAssistTarget(t)
+    }));
+    return { url: location.href, fields };
+  }
+
+  const sameChoice = (a, b) => {
+    const x = cleanOptionText(a).toLowerCase();
+    const y = cleanOptionText(b).toLowerCase();
+    return Boolean(x && y) && (x === y || x.startsWith(`${y} `) || y.startsWith(`${x} `));
+  };
+
+  async function applyOneAssistAnswer(el, answer) {
+    const values = (Array.isArray(answer.values) ? answer.values : []).map(String).filter(Boolean);
+    const text = String(answer.text || values[0] || "").trim();
+    if (el.type === "file") return false;
+    if (el.type === "checkbox") {
+      const group = checkboxGroupOf(el);
+      if (group) {
+        if (!values.length) return false;
+        for (const m of group.members) {
+          const want = values.some((v) => sameChoice(choiceText(m), v));
+          if (m.checked !== want) dispatchRealClick(m);
+        }
+        return group.members.some((m) => m.checked);
+      }
+      if (isConsentText(choiceText(el))) return false;
+      if (/^(yes|true|checked)$/i.test(text) && !el.checked) dispatchRealClick(el);
+      return el.checked === /^(yes|true|checked)$/i.test(text);
+    }
+    if (el.type === "radio") {
+      const pick = radioGroupOf(el).find((r) => sameChoice(choiceText(r), text));
+      if (!pick) return false;
+      if (!pick.checked) dispatchRealClick(pick);
+      return pick.checked;
+    }
+    if (el.tagName === "SELECT") {
+      const opt = Array.from(el.options).find((o) => sameChoice(o.text, text) || o.value === text);
+      if (!opt) return false;
+      setNativeValue(el, opt.value);
+      return el.value === opt.value;
+    }
+    if (el.getAttribute("role") === "radiogroup" || (!/^(INPUT|TEXTAREA)$/.test(el.tagName) && customChoicesIn(el).length)) {
+      const pick = customChoicesIn(el).find((o) => sameChoice(choiceText(o), text));
+      if (!pick) return false;
+      dispatchRealClick(pick);
+      return true;
+    }
+    if (el.getAttribute("role") === "combobox" || isComboboxInput(el)) {
+      if (!text) return false;
+      const res = await fillComboboxControl(el, [text], getFieldContext(el), null, false, null);
+      return Boolean(res?.filled ?? res) || hasComboboxSelection(el);
+    }
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
+      if (!text) return false;
+      return setNativeValue(el, text);
+    }
+    return false;
+  }
+
+  // answers: [{ key, values: [option text...], text }]. Only keys that live in this frame are used.
+  async function applyAssistAnswers(answers = []) {
+    const results = [];
+    for (const answer of Array.isArray(answers) ? answers : []) {
+      if (!answer?.key) continue;
+      const el = queryAllDeep(document, `[${ASSIST_KEY_ATTR}="${CSS.escape(String(answer.key))}"]`)[0];
+      if (!el) continue;
+      let ok = false;
+      try {
+        ok = await applyOneAssistAnswer(el, answer);
+      } catch (err) {
+        noteIgnoredError("adapters:applyAssistAnswers", err);
+      }
+      results.push({ key: answer.key, ok });
+    }
+    return { results };
+  }
+
+  // Same as the "Submit now" button in the on-page callout: the worker re-checks the page first.
+  async function submitAssistNow(applicationId = "") {
+    const watcher = window.__JOBIFY_HUMAN_ASSIST_WATCHER__;
+    if (typeof watcher?.submitNow === "function") {
+      await watcher.submitNow();
+      return { ok: true, via: "watcher" };
+    }
+    if (typeof chrome === "undefined" || !chrome.runtime?.id) return { ok: false };
+    const resp = await chrome.runtime.sendMessage({
+      type: "RESUME_AUTO_APPLY_AFTER_HUMAN_FIX",
+      payload: { applicationId, url: location.href, manualOverride: true }
+    });
+    return { ok: Boolean(resp?.ok), via: "message", submitted: Boolean(resp?.submitted) };
   }
 
   function renderHumanAssistCallout({ primaryTarget, remainingCount, resolved = false, statusText = "", onFocusClick = null, onSubmitNow = null }) {
@@ -8106,6 +8650,7 @@
       const el = t.el;
       if (!el || !el.isConnected) return true;
       if (t.kind === "yesno") return isYesNoQuestionAnswered(el);
+      if (t.kind === "checkbox_group") return (checkboxGroupOf(el)?.members || [el]).some((m) => m.checked);
       if (t.kind === "file" || el.type === "file") {
         return Boolean(el.files && el.files.length > 0);
       }
@@ -8279,7 +8824,8 @@
     window.__JOBIFY_HUMAN_ASSIST_WATCHER__ = {
       applicationId,
       initialSnapshot,
-      cleanup
+      cleanup,
+      submitNow: () => triggerAutoResume(true)
     };
 
     return {
@@ -8292,7 +8838,8 @@
         label: t.label,
         errorMessage: t.errorMessage,
         kind: t.kind,
-        id: t.el.id || t.el.name || ""
+        id: t.el.id || t.el.name || "",
+        ...describeAssistTarget(t)
       }))
     };
   }
@@ -8378,6 +8925,11 @@
     collectLiveFormDiagnostics,
     attachBase64PdfToInput,
     detectResumeAttachmentState,
+    savedAnswerMatches,
+    isLegalQuestion,
+    answerScope,
+    consentScope,
+    consentKey,
     selectResumeFileInputs,
     autofillPortalAuth,
     performAutonomousAuth,
@@ -8389,6 +8941,8 @@
     detectGdprConsentRequirement,
     detectUnconfirmedConsentItems,
     setConsentConfirmations,
+    resolveIdentityChoice,
+    findMatchingOptionElement,
     getIgnoredErrors: () => [...ignoredErrors],
     collectAccessibleSameOriginDocs,
     isValidExtractedCompany,
@@ -8409,6 +8963,10 @@
     clearHumanAssistHighlights,
     locateAndHighlightActionableErrorFields,
     armHumanAssistAutoSubmitWatcher,
+    describeAssistTargets,
+    applyAssistAnswers,
+    submitAssistNow,
+    checkboxGroupOf,
     inspectAutonomousScreenState,
     ensureApplicationFormOpen,
     runFullAutofill,

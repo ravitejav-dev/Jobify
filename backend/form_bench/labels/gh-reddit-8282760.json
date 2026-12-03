@@ -1,0 +1,94 @@
+{
+  "question_69882530": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains"
+    }
+  },
+  "question_69882531": {
+    "category": "experience",
+    "expect": {
+      "value": "Example Software Co."
+    }
+  },
+  "question_69882532": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_69882533": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_69882534": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_69882837": {
+    "category": "experience",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "question_69882838": {
+    "category": "experience",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "demographic_430[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "Male"
+      ]
+    }
+  },
+  "demographic_431": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  },
+  "demographic_432[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "I don't wish to answer"
+      ],
+      "allowHold": true
+    }
+  },
+  "demographic_433": {
+    "category": "eeo",
+    "expect": {
+      "pick": "^No"
+    }
+  },
+  "demographic_434": {
+    "category": "eeo",
+    "expect": {
+      "value": "No military service"
+    }
+  },
+  "demographic_436[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "I don't wish to answer"
+      ],
+      "allowHold": true
+    }
+  }
+}

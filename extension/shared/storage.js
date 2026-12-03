@@ -10,7 +10,7 @@ import {
   SAMPLE_PROFILE_NAME
 } from "./default_profile.js";
 import { formatCompanyResumeFileName } from "./pdf_generator.js";
-import { jobKeyFromUrl } from "./run_ledger.js";
+import { isSignInPageUrl, mergeDuplicateApplications, scrubStoredUrl, trackerJobKey } from "./page_kind.js";
 import { isSubmittedApplication, AUTOMATION_STATUSES } from "./application_dedupe.js";
 
 export const STORAGE_KEYS = {
@@ -250,13 +250,14 @@ export function migrateStoredState(existing = {}, secrets = {}, localProfile = n
   } else if (
     (localEmail && isPlaceholderEmail(existing[KEYS.CREDENTIALS].portalEmail)) ||
     (!existing[KEYS.CREDENTIALS].portalPassword && secrets.portalPassword) ||
-    (!existing[KEYS.CREDENTIALS].gmailAppPassword && secrets.gmailAppPassword)
+    (!existing[KEYS.CREDENTIALS].gmailAppPassword && !existing[KEYS.CREDENTIALS].gmailAppPasswordRemoved && secrets.gmailAppPassword)
   ) {
     patch[KEYS.CREDENTIALS] = {
       ...existing[KEYS.CREDENTIALS],
       ...(localEmail && isPlaceholderEmail(existing[KEYS.CREDENTIALS].portalEmail) ? { portalEmail: localEmail } : {}),
       ...(secrets.portalPassword && !existing[KEYS.CREDENTIALS].portalPassword ? { portalPassword: secrets.portalPassword } : {}),
-      ...(secrets.gmailAppPassword && !existing[KEYS.CREDENTIALS].gmailAppPassword ? { gmailAppPassword: secrets.gmailAppPassword } : {})
+      // A Gmail app password the user removed in the Hub is not copied back from local_secrets.json.
+      ...(secrets.gmailAppPassword && !existing[KEYS.CREDENTIALS].gmailAppPassword && !existing[KEYS.CREDENTIALS].gmailAppPasswordRemoved ? { gmailAppPassword: secrets.gmailAppPassword } : {})
     };
   }
 
@@ -452,7 +453,36 @@ export async function clearWorkerTabReferences(closedTabId) {
   }
 }
 
-export async function upsertApplication(rawEntry) {
+// Writes to the tracker run one at a time. Two runs updating at once used to read the same
+// list, and the second write dropped the first or added a second row for the same job.
+let applicationWrites = Promise.resolve();
+export function upsertApplication(rawEntry) {
+  const result = applicationWrites.then(() => upsertApplicationNow(rawEntry));
+  applicationWrites = result.catch(() => undefined);
+  return result;
+}
+
+// Folds rows that point at the same job into one (see mergeDuplicateApplications).
+export function mergeDuplicateApplicationRows() {
+  const result = applicationWrites.then(async () => {
+    const state = await getAllState();
+    let scrubbed = 0;
+    const cleaned = (state.applications || []).map((app) => {
+      const url = app.url ? scrubStoredUrl(app.url) : app.url;
+      const currentTabUrl = app.currentTabUrl ? scrubStoredUrl(app.currentTabUrl) : app.currentTabUrl;
+      if (url === app.url && currentTabUrl === app.currentTabUrl) return app;
+      scrubbed++;
+      return { ...app, url, currentTabUrl };
+    });
+    const { applications, removed } = mergeDuplicateApplications(cleaned);
+    if (removed > 0 || scrubbed > 0) await chrome.storage.local.set({ [KEYS.APPLICATIONS]: applications });
+    return removed;
+  });
+  applicationWrites = result.catch(() => undefined);
+  return result;
+}
+
+async function upsertApplicationNow(rawEntry) {
   // allowReapply is a one-off instruction for this write, never stored on the record.
   const { allowReapply = false, ...appEntry } = rawEntry || {};
   // Pause details describe only the status they arrived with; a status update without them clears them.
@@ -460,12 +490,18 @@ export async function upsertApplication(rawEntry) {
     if (appEntry.needsYouReason === undefined) appEntry.needsYouReason = null;
     if (appEntry.needsYouHost === undefined) appEntry.needsYouHost = null;
   }
+  // Links never keep an email address or session value (sign-in pages put them in the query).
+  if (appEntry.url) appEntry.url = scrubStoredUrl(appEntry.url);
+  if (appEntry.currentTabUrl) appEntry.currentTabUrl = scrubStoredUrl(appEntry.currentTabUrl);
   const state = await getAllState();
   const apps = [...state.applications];
-  // Tracking parameters (iframe flags, referral IDs) must not create a second row for the same job.
-  const keyOf = (url) => jobKeyFromUrl(String(url || "").replace(/\/(?:confirmation|thanks?|submitted)\/?$/i, ""));
-  const jobKey = appEntry.url ? keyOf(appEntry.url) : "";
+  // Tracking parameters (iframe flags, referral IDs) and the same Greenhouse job reached through a
+  // company career site or the embedded form must not create a second row for the same job.
+  const keyOf = (url) => trackerJobKey(url);
+  const jobKey = appEntry.url && !isSignInPageUrl(appEntry.url) ? keyOf(appEntry.url) : "";
   const idx = apps.findIndex((a) => (appEntry.id && a.id === appEntry.id) || (jobKey && a.url && keyOf(a.url) === jobKey));
+  // A sign-in page the run passed through is not the job: keep the row's job link.
+  if (idx >= 0 && appEntry.url && apps[idx].url && isSignInPageUrl(appEntry.url)) delete appEntry.url;
 
   const now = new Date().toISOString();
   const marksApplied =
@@ -523,9 +559,10 @@ export async function upsertApplication(rawEntry) {
     const created = {
       ...appEntry,
       id: appEntry.id || `app_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      // No invented role or location: blanks stay blank until the job page is read.
       company: appEntry.company || "Unknown Company",
-      role: appEntry.role || "Software / AI Engineer",
-      location: appEntry.location || "United States",
+      role: appEntry.role || "Job posting",
+      location: appEntry.location || "",
       salary: appEntry.salary || "",
       ats: appEntry.ats || "Career Portal",
       url: appEntry.url || "",
@@ -573,7 +610,9 @@ export async function upsertSavedAnswer(entry) {
   const idx = list.findIndex(
     (x) =>
       (entry.id && x.id === entry.id) ||
-      x.questionLabel.toLowerCase().trim() === (entry.questionLabel || "").toLowerCase().trim()
+      // A legal answer for one company never replaces another company's (answerScope scopes).
+      (x.questionLabel.toLowerCase().trim() === (entry.questionLabel || "").toLowerCase().trim() &&
+        (x.scopes || []).join(",") === (entry.scopes || []).join(","))
   );
   const item = {
     id: entry.id || `sa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -589,8 +628,11 @@ export async function upsertSavedAnswer(entry) {
     questionLabel: entry.questionLabel || "Custom Question",
     answer: entry.answer || "",
     tags: entry.tags || ["custom"],
+    ...(Array.isArray(entry.scopes) && entry.scopes.length ? { scopes: entry.scopes.slice(0, 6).map(String) } : {}),
     updatedAt: new Date().toISOString()
   };
+  // Only answers the user typed or confirmed are reused on forms, so keep that mark across edits.
+  if (entry.userConfirmed === true || (idx >= 0 && list[idx].userConfirmed === true)) item.userConfirmed = true;
   if (idx >= 0) {
     list[idx] = { ...list[idx], ...item };
   } else {

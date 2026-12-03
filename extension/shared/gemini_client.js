@@ -1,4 +1,5 @@
 import { noteIgnoredError } from "./diagnostics.js";
+import { savedAnswerMatches } from "./answer_match.js";
 // Jobify Gemini AI Engine
 // Supports Gemini 3.x models with Smart Quota Fallback and verified tailoring integration.
 
@@ -322,7 +323,7 @@ export async function callGemini({
   throw new Error(`All Gemini models failed. Trace: ${errors.join(" | ")}`);
 }
 
-function parseJsonResponse(rawText) {
+export function parseJsonResponse(rawText) {
   const cleaned = String(rawText || "")
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
@@ -587,9 +588,9 @@ export async function diagnoseFormErrorsWithGemini(
 
       if (["text", "textarea", ""].includes(f.kind || "") && !cur) {
         for (const sa of savedAnswers || []) {
-          if (!sa?.questionPattern || !sa?.answer) continue;
+          if (!sa?.answer) continue;
           try {
-            if (new RegExp(sa.questionPattern, "i").test(lbl)) {
+            if (savedAnswerMatches(sa, lbl)) {
               repairs.push({
                 refId: f.refId,
                 action: "fill_text",

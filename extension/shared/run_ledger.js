@@ -1,7 +1,15 @@
 // Durable auto-apply state. MV3 can stop the service worker at any time, so anything needed to
 // recover safely, or to avoid a second submission, is written here first.
 export const RUN_LEDGER_KEY = "jobify_run_ledger";
-const EMPTY = { activeRun: null, lastRunId: null, submitIntents: {}, queue: [] };
+// activeRuns holds every run in progress (several can run at once); activeRun is the first of
+// them, kept for readers that only ask whether anything is running.
+const EMPTY = { activeRun: null, activeRuns: {}, lastRunId: null, submitIntents: {}, queue: [] };
+
+function runsOf(ledger) {
+  const runs = { ...(ledger.activeRuns || {}) };
+  if (ledger.activeRun?.runId && !runs[ledger.activeRun.runId]) runs[ledger.activeRun.runId] = ledger.activeRun;
+  return runs;
+}
 
 function memoryArea() {
   let value = {};
@@ -40,13 +48,27 @@ export function createRunLedger(area = globalThis.chrome?.storage?.local || memo
   return {
     read,
     beginRun: (run) => update((ledger) => {
-      ledger.activeRun = { ...run, startedAt: new Date().toISOString() };
+      const runs = runsOf(ledger);
+      runs[run.runId] = { ...run, startedAt: new Date().toISOString() };
+      ledger.activeRuns = runs;
+      ledger.activeRun = Object.values(runs)[0] || null;
     }),
     finishRun: (runId) => update((ledger) => {
-      if (ledger.activeRun?.runId === runId) ledger.activeRun = null;
+      const runs = runsOf(ledger);
+      delete runs[runId];
+      ledger.activeRuns = runs;
+      ledger.activeRun = Object.values(runs)[0] || null;
       ledger.lastRunId = runId;
       for (const [key, intent] of Object.entries(ledger.submitIntents)) {
         if (intent.runId === runId && intent.status === "pending") delete ledger.submitIntents[key];
+      }
+    }),
+    // A run that saw its submission confirmed. Named by run id: with several runs, the run that
+    // finished last may be a different one.
+    confirmRun: (runId) => update((ledger) => {
+      if (!runId) return;
+      for (const [key, intent] of Object.entries(ledger.submitIntents)) {
+        if (intent.runId === runId) delete ledger.submitIntents[key];
       }
     }),
     confirmLastRun: () => update((ledger) => {
@@ -86,11 +108,14 @@ export function createRunLedger(area = globalThis.chrome?.storage?.local || memo
       return items;
     }),
     recoverAfterRestart: () => update((ledger) => {
-      const interruptedRun = ledger.activeRun;
+      const interruptedRuns = Object.values(runsOf(ledger));
+      const interruptedRun = interruptedRuns[0] || null;
       ledger.activeRun = null;
+      ledger.activeRuns = {};
       ledger.queue = ledger.queue.map((item) => ({ ...item, status: "paused" }));
       return {
         interruptedRun,
+        interruptedRuns,
         pausedQueue: ledger.queue,
         unresolvedSubmissions: Object.entries(ledger.submitIntents).map(([jobKey, intent]) => ({ jobKey, ...intent }))
       };

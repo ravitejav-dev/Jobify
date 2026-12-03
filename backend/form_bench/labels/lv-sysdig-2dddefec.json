@@ -1,0 +1,42 @@
+{
+  "cards[26dc055a-35fa-4612-b2de-7a1d8bb303be][field0]": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains"
+    }
+  },
+  "cards[ecea9e95-e0db-4e80-94eb-6a42b72ee940][field0]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[d37ca937-824d-49b6-a333-403d436b86d8][field0]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[536252e3-740c-43c9-8ec4-fda3366f1336][field0]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[c483ef9f-e1f2-4ca4-b735-984ba381e5ad][field0]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[2d980b93-04fe-4067-a1f2-a939d60ec6e9][field0]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

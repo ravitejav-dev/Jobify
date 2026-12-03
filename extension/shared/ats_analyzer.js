@@ -1,5 +1,6 @@
 // Deterministic + Semantic ATS Keyword Scanner, Evidence-Grounded Coverage Scorer & Dealbreaker Engine
 import { analyzeJobPosting, mapRequirementsToEvidence } from "./verified_tailor.js";
+import { locationScope } from "./jobs/normalize.js";
 
 export const TECH_KEYWORD_DICTIONARY = [
   // Languages
@@ -322,6 +323,56 @@ export function scoreResumeATS(profile, jobDescription = "", tailoredResume = nu
   };
 }
 
+// ---- Target-role fit -------------------------------------------------------------------------
+// A job title matches one of the user's target roles when it is the same kind of role (engineer,
+// scientist, analyst...) and shares that role's focus. AI/ML targets need an AI/ML signal in the
+// title. No target roles saved means no role check (never a guessed default).
+const ROLE_NOUN_FAMILIES = [
+  ["engineer", /\b(engineer(?:ing)?|developer|programmer|swe|sde|member of technical staff|mts)\b/],
+  ["scientist", /\b(scientist|researcher)\b/],
+  ["analyst", /\banalyst\b/],
+  ["architect", /\barchitect\b/],
+  ["designer", /\bdesigner\b/],
+  ["manager", /\b(manager|director|head of)\b/]
+];
+const ROLE_FILLER = new Set(["senior", "sr", "junior", "jr", "staff", "lead", "principal", "i", "ii", "iii", "iv", "v", "the", "of", "and", "for", "with", "a", "an", "to", "in", "on", "at", "new", "grad", "level", "entry", "mid"]);
+const ROLE_NOUN_WORD = /^(engineer|engineering|developer|programmer|swe|sde|mts|scientist|researcher|analyst|architect|designer|manager|director)$/;
+
+function roleTokens(text = "") {
+  const t = ` ${String(text).toLowerCase()} `
+    .replace(/artificial intelligence|machine learning|deep learning|fine[- ]?tuning|gen(?:erative)?[- ]?ai\b|\bllms?\b|\bnlp\b|\bml\b|\bagents?\b|\binference\b/g, " ai ")
+    .replace(/[^a-z0-9+#]+/g, " ");
+  return new Set(t.split(/\s+/).filter((w) => w && !ROLE_FILLER.has(w) && !ROLE_NOUN_WORD.test(w) && !/^\d+$/.test(w)));
+}
+
+function roleFamily(text = "") {
+  const t = String(text).toLowerCase();
+  return ROLE_NOUN_FAMILIES.find(([, re]) => re.test(t))?.[0] || "";
+}
+
+// Words that turn an engineering title into a different job (support, sales, testing, IT, ...).
+// A title carrying one only matches a target role that carries it too, so "Technical Software
+// Support Engineer" is not a "Backend Software Engineer" just because both say "software".
+const OFF_TRACK_ROLE_WORDS = new Set(["support", "sales", "presales", "solutions", "solution", "customer", "success", "account", "consultant", "consulting", "recruiter", "recruiting", "writer", "documentation", "qa", "quality", "test", "tester", "testing", "sdet", "it", "helpdesk", "desk", "field", "implementation", "partner", "technician", "administrator", "admin", "operations", "network", "hardware", "mechanical", "electrical", "manufacturing"]);
+const offTrackWords = (tokens) => [...tokens].filter((w) => OFF_TRACK_ROLE_WORDS.has(w));
+
+export function matchTargetRole(title = "", targetRoles = []) {
+  const targets = (Array.isArray(targetRoles) ? targetRoles : []).map((r) => String(r || "").trim()).filter(Boolean);
+  if (!targets.length || !String(title || "").trim()) return null;
+  const family = roleFamily(title);
+  const tokens = roleTokens(String(title).replace(/\bpre[- ]sales\b/gi, "presales"));
+  const offTrack = offTrackWords(tokens);
+  for (const target of targets) {
+    const tFamily = roleFamily(target);
+    if (tFamily && tFamily !== family) continue;
+    const tTokens = roleTokens(String(target).replace(/\bpre[- ]sales\b/gi, "presales"));
+    if (tTokens.has("ai") && !tokens.has("ai")) continue;
+    if (offTrack.some((w) => !tTokens.has(w))) continue;
+    if (tTokens.size === 0 || [...tTokens].some((w) => tokens.has(w))) return { matched: true, role: target };
+  }
+  return { matched: false, role: null };
+}
+
 export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   const title = (jobMeta.title || "").toLowerCase();
   const jd = (jobMeta.description || "").toLowerCase();
@@ -368,30 +419,56 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
     const nums = salMatches.map((m) => parseInt(m[1] + m[2], 10)).filter((n) => n >= 50000 && n <= 900000);
     if (nums.length > 0) {
       extractedSalaryMax = Math.max(...nums);
-      if (extractedSalaryMax < (profile?.preferences?.minSalary || 115000)) {
+      // Only a minimum the user saved counts; there is no assumed default.
+      const minSalary = Number(profile?.preferences?.minSalary) || 0;
+      if (minSalary > 0 && extractedSalaryMax < minSalary) {
         dealbreakers.push(
-          `Listed max salary ($${extractedSalaryMax.toLocaleString()}) is below your $${(profile.preferences.minSalary || 115000).toLocaleString()} minimum.`
+          `Listed max salary ($${extractedSalaryMax.toLocaleString()}) is below your $${minSalary.toLocaleString()} minimum.`
         );
       }
     }
   }
 
-  // Score strictly from evidence-backed must-have coverage (never keyword stuffing)
-  let matchScore = reqMap.mustHaveCoveragePct;
+  // Mostly evidence-backed must-have coverage, plus how much of the posting's wider skill list
+  // your profile covers. A posting with two must-haves you both have is a good match, not a
+  // perfect one, unless the rest of its skills are yours too.
+  //
+  // A posting that names only a few checkable requirements says little either way, so both parts
+  // are pulled toward a neutral 50% until the posting names about six (must-haves count double).
+  // Three matched skills out of three is a decent match, not a perfect one; 100 needs a long list
+  // that is nearly all yours. Without this, thin postings filled the top of the feed at 100%.
+  const PRIOR_WEIGHT = 6;
+  const smoothed = (got, total) => ((got + 0.5 * PRIOR_WEIGHT) / (total + PRIOR_WEIGHT)) * 100;
+  const mustMaps = reqMap.mustHaveMappings || [];
+  const niceMaps = reqMap.niceToHaveMappings || [];
+  const reqTotal = mustMaps.length * 2 + niceMaps.length;
+  const reqGot = mustMaps.reduce((sum, m) => sum + 2 * (Number(m.weight) || 0), 0) + niceMaps.reduce((sum, m) => sum + (Number(m.weight) || 0), 0);
+  const evidencePct = reqTotal ? smoothed(reqGot, reqTotal) : reqMap.mustHaveCoveragePct;
+  const kwTotal = Number(kw.totalDetected) || 0;
+  const keywordPct = kwTotal ? smoothed((kw.matched || []).length, kwTotal) : evidencePct;
+  let matchScore = 0.7 * evidencePct + 0.3 * keywordPct;
   if (kw.totalDetected === 0 && analysis.mustHaves.length === 0) {
     matchScore = 0;
   }
-  if (dealbreakers.length > 0) matchScore = Math.min(matchScore, Math.max(15, matchScore - dealbreakers.length * 25));
+  // A hard blocker (seniority, sponsorship, a dealbreaker phrase, salary below your minimum)
+  // means you most likely can't take this job, so it can never look like a strong match.
+  if (dealbreakers.length > 0) matchScore = Math.min(matchScore, 20);
 
-  const prefLocs = (profile?.preferences?.preferredLocations || []).map((l) => l.toLowerCase());
-  const locationMatch = !loc || prefLocs.some((pl) => loc.includes(pl)) || /united states|us|remote|hybrid/i.test(loc);
-  if (!locationMatch) matchScore = Math.max(15, matchScore - 15);
+  const roleFit = matchTargetRole(jobMeta.title || "", profile?.preferences?.targetRoles);
+  if (roleFit && !roleFit.matched) matchScore = Math.min(matchScore, 40);
+
+  const prefLocs = (profile?.preferences?.preferredLocations || []).map((l) => String(l).toLowerCase()).filter(Boolean);
+  const scope = loc ? locationScope(jobMeta.location || "") : "unknown";
+  const locationMatch = !loc || prefLocs.some((pl) => loc.includes(pl)) || scope === "us" || (scope === "unknown" && /remote|hybrid/i.test(loc));
+  if (!locationMatch) matchScore = Math.max(0, matchScore - 15);
 
   const primaryHoldReason =
     analysis.knockouts?.[0]?.code || (reqMap.mustHaveCoveragePct < 75 ? "low_must_have_coverage" : null);
 
   return {
     matchScore: Math.min(100, Math.max(0, Math.round(matchScore))),
+    roleFit,
+    locationMatch,
     mustHaveCoveragePct: reqMap.mustHaveCoveragePct,
     keywordCoveragePct: kw.keywordCoveragePct,
     gaps: reqMap.gaps,

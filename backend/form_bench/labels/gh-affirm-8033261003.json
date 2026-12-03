@@ -1,0 +1,41 @@
+{
+  "question_33135512003": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_33135514003": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_33135515003": {
+    "category": "location",
+    "expect": {
+      "value": "Illinois"
+    }
+  },
+  "question_33135516003": {
+    "category": "other",
+    "expect": {
+      "pick": "career site",
+      "allowHold": true
+    }
+  },
+  "question_33135520003": {
+    "category": "links",
+    "expect": {
+      "anyText": true,
+      "allowHold": true
+    }
+  },
+  "question_33135521003": {
+    "category": "experience",
+    "expect": {
+      "pick": "not previously"
+    }
+  }
+}
