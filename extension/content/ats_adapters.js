@@ -2935,6 +2935,30 @@
     return filled;
   }
 
+  // Ashby shows the file name the moment a file is chosen, then uploads it (a spinner, with
+  // "Replace" disabled) and only then adds the remove button. A file counts as attached only once
+  // that upload has finished; Submit clicked earlier came back "Missing entry for required field: Resume".
+  const ASHBY_FILE_SELECTOR = ".ashby-application-form-input-file";
+  function ashbyUploadState(fileInput, fileName = "") {
+    const box = fileInput?.closest?.(ASHBY_FILE_SELECTOR) || null;
+    if (!box) return null;
+    const names = Array.from(box.querySelectorAll(".ashby-application-form-input-file-item-name"), (el) => (el.textContent || "").replace(/\s+/g, " ").trim());
+    const shown = names.some((text) => (fileName ? text === fileName || text.includes(fileName) : text.length > 2));
+    const replace = box.querySelector(".ashby-application-form-input-file-dropzone-upload");
+    const uploading = Boolean(box.querySelector("svg.loadingSvg, [class*='loadingIcon'], [aria-busy='true'], [role='progressbar']")) || Boolean(replace?.disabled && shown);
+    const stored = shown && !uploading && Boolean(box.querySelector(".ashby-application-form-input-file-item-delete"));
+    return { shown, uploading, stored };
+  }
+
+  async function waitForAshbyUpload(fileInput, fileName, timeoutMs = 8000) {
+    let state = ashbyUploadState(fileInput, fileName);
+    for (let waited = 0; state && !state.stored && waited < timeoutMs; waited += 250) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      state = ashbyUploadState(fileInput, fileName);
+    }
+    return Boolean(state?.stored);
+  }
+
   async function attachBase64PdfToInput(fileInput, base64, fileName) {
     if (!fileInput || !base64 || !fileName) return false;
     try {
@@ -2961,6 +2985,32 @@
       fileInput.dispatchEvent(new Event("input", { bubbles: true }));
       fileInput.dispatchEvent(new Event("change", { bubbles: true }));
       fileInput.dispatchEvent(new Event("blur", { bubbles: true }));
+
+      if (ashbyUploadState(fileInput, fileName)) {
+        // A form that wasn't ready yet ignores the first change: if Ashby neither shows the file
+        // nor starts uploading it, choose the file once more.
+        let started = false;
+        for (let waited = 0; waited < 4000 && !started; waited += 250) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          const st = ashbyUploadState(fileInput, fileName);
+          started = Boolean(st?.shown || st?.uploading);
+        }
+        if (!started && fileInput.isConnected) {
+          const again = new DataTransfer();
+          again.items.add(file);
+          try {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files")?.set?.call(fileInput, again.files);
+          } catch (_) {
+            fileInput.files = again.files;
+          }
+          fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        // The fill step has a time limit, so a slow upload is left running here; the run waits
+        // for it before Submit and holds the job if it never finishes (see resumeUploading).
+        const stored = await waitForAshbyUpload(fileInput, fileName);
+        if (stored) highlightFilledElement(fileInput.closest(ASHBY_FILE_SELECTOR) || fileInput);
+        return stored || Boolean(ashbyUploadState(fileInput, fileName)?.uploading);
+      }
 
       const attachedFile = fileInput.files?.[0];
       let verified = Boolean(
@@ -3000,12 +3050,22 @@
   function detectResumeAttachmentState(doc = document, expectedFileName = "") {
     const docs = collectAccessibleSameOriginDocs(doc);
     let hasResumeInput = false;
+    let onAshby = false;
     for (const d of docs) {
       const fileInputs = queryAllDeep(d, "input[type='file']").filter(isActionableFileInput);
       const resumeInputs = selectResumeFileInputs(fileInputs);
       if (resumeInputs.length > 0) {
         hasResumeInput = true;
         for (const fi of resumeInputs) {
+          const ashby = ashbyUploadState(fi, expectedFileName);
+          if (ashby) {
+            // On Ashby the input keeps the file even when the upload never finished; only a
+            // finished upload counts.
+            if (ashby.stored) return { hasResumeInput: true, resumeUploaded: true, fileName: expectedFileName || "", size: null, onAshby: true };
+            if (ashby.uploading || ashby.shown) return { hasResumeInput: true, resumeUploaded: false, fileName: "", size: 0, uploading: Boolean(ashby.uploading), onAshby: true };
+            onAshby = true;
+            continue;
+          }
           const attached = fi.files?.[0];
           const nameMatches = expectedFileName
             ? attached?.name === expectedFileName
@@ -3017,7 +3077,7 @@
       }
       const uploadedBadges = Array.from(
         d.querySelectorAll?.(
-          "[data-automation-id='file-upload-item-name'], [data-automation-id='file-upload-successful'], [data-jobify-resume-attached='true'], .ashby-application-form-file-upload-filename, .uploaded-file-name, .file-upload__filename"
+          "[data-automation-id='file-upload-item-name'], [data-automation-id='file-upload-successful'], [data-jobify-resume-attached='true'], .uploaded-file-name, .file-upload__filename"
         ) || []
       );
       for (const badge of uploadedBadges) {
@@ -3034,7 +3094,7 @@
     if (expectedFileName && findShownUploadedFileName(docs, expectedFileName)) {
       return { hasResumeInput, resumeUploaded: true, fileName: expectedFileName, size: null };
     }
-    return { hasResumeInput, resumeUploaded: false, fileName: "", size: 0 };
+    return { hasResumeInput, resumeUploaded: false, fileName: "", size: 0, ...(onAshby ? { onAshby: true } : {}) };
   }
 
   function isElementVisible(el) {
@@ -6531,6 +6591,8 @@
       needsEmailVerificationBanner,
       hasCandidateForm,
       resumeUploaded: resumeState.resumeUploaded,
+      resumeUploading: Boolean(resumeState.uploading),
+      resumeOnAshby: Boolean(resumeState.onAshby),
       hasResumeInput: resumeState.hasResumeInput,
       passwordCount: pwVisible.length,
       authErrorText: hasVisibleAuthError(),
