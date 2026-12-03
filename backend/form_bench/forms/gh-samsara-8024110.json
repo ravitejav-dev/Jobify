@@ -1,0 +1,386 @@
+{
+  "id": "gh-samsara-8024110",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/samsara/jobs/8024110",
+  "job": {
+    "company": "Samsara",
+    "title": "AI Engineer, Customer Success",
+    "sourceUrl": "https://www.samsara.com/company/careers/roles/8024110?gh_jid=8024110"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": false,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_67774964": {
+      "label": "Preferred First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "question_67774965": {
+      "label": "Preferred Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "hand"
+    },
+    "question_67774966": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_67774967": {
+      "label": "Will you now or in the future require Samsara to commence (“sponsor”) an immigration case in order to employ you?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_67774968": {
+      "label": "At Samsara, we encourage employees to bring their whole selves to work (this includes applicants too!) Feel free to share your preferred name and pronouns (she/her, they/them, he/him, ze/zir etc.).",
+      "type": "text",
+      "required": false,
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_67774969": {
+      "label": "Processing of Personal Data",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Acknowledge/Confirm"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_67774970": {
+      "label": "Are you currently legally authorized to work in the country in which this job is based (e.g. you are a citizen, you have a visa, etc.)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_67774971": {
+      "label": "What is the zip code of your primary residence?",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "62701"
+      },
+      "labelSource": "hand"
+    },
+    "question_67774972": {
+      "label": "Most Recent Employer",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "hand"
+    },
+    "question_67774973": {
+      "label": "Have you previously worked at Samsara?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, as a full-time employee",
+        "Yes, as a contractor",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_67774974": {
+      "label": "How did you hear about this opportunity?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Samsara Careers Site",
+        "LinkedIn Jobs",
+        "LinkedIn Post",
+        "LinkedIn InMail / Message from a Recruiter or Hiring Manager",
+        "Direct Email / Call/ Text from a Recruiter or Hiring Manager",
+        "Indeed / Glassdoor",
+        "Reddit Ad",
+        "BuiltIn",
+        "RepVue",
+        "Women in Sales Club",
+        "Wellfound",
+        "Just Join IT",
+        "Industry Conference or Event",
+        "Samsara Hosted Event",
+        "Instahyre",
+        "Naukri",
+        "University / Campus Recruiting",
+        "School Alumni Job Board or LinkedIn Group",
+        "Company Alumni Job Board or LinkedIn Group",
+        "Hardware FYI"
+      ],
+      "category": "other",
+      "expect": {
+        "value": "Samsara Careers Site"
+      },
+      "labelSource": "hand"
+    },
+    "question_67774975[][]": {
+      "label": "Where have you learned about Samsara? Select all that apply.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "LinkedIn",
+        "Samsara blog or website",
+        "News or press coverage",
+        "Podcast",
+        "Industry event or conference",
+        "Word of mouth (friend, family, or colleague)",
+        "A current Samsara employee",
+        "Glassdoor or Blind",
+        "X / Twitter",
+        "Instagram",
+        "Facebook",
+        "YouTube",
+        "Tiktok",
+        "Other",
+        "I wasn't familiar with Samsara before applying"
+      ],
+      "category": "other",
+      "expect": {
+        "value": [
+          "Samsara blog or website"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_67774976": {
+      "label": "If you selected 'Other' for where you learned about Samsara, please share additional details.",
+      "type": "text",
+      "required": false,
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_67774977": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_67774978": {
+      "label": "AI Policy for Interviewers",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_498": {
+      "label": "How do you identify? (gender identity)",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Agender",
+        "Cis-man",
+        "Cis-woman",
+        "Gender Fluid",
+        "Genderqueer",
+        "Man",
+        "Non-Binary",
+        "Transgender",
+        "Trans non-binary",
+        "Woman",
+        "I prefer to self describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Man"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_500": {
+      "label": "How do you identify? (race/ethnicity)",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Black / of African descent",
+        "East Asian (inclusive of Chinese, Japanese, Korean, Mongolian, Tibetan, and Taiwanese)",
+        "Latinx / Hispanic",
+        "Middle Eastern",
+        "Native American or Alaska Native",
+        "Pacific Islander or Native Hawaiian",
+        "South Asian (inclusive of Bangladeshi, Bhutanese, Indian, Nepali, Pakistani, and Sri Lankan)",
+        "Southeast Asian (inclusive of Burmese, Cambodian, Filipino, Hmong, Indonesian, Laotian, Malaysian, Mien, Singaporean, Thai, and Vietnamese)",
+        "Two or more races",
+        "White",
+        "I prefer to self describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "allowHold": true,
+        "value": "I don't wish to answer"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_501": {
+      "label": "If you are based in the US, what is your veteran status?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I am a protected veteran",
+        "I am not a protected veteran",
+        "I prefer to self describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a protected veteran"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_502": {
+      "label": "Do you have a physical or mental disability, impairment, or condition that substantially limits major life activity?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, I have a disability (or previously had a disability)",
+        "No, I don’t have a disability",
+        "I prefer to self describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No, I don’t have a disability"
+      },
+      "labelSource": "hand"
+    }
+  }
+}

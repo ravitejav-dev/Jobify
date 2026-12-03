@@ -1,0 +1,170 @@
+{
+  "question_38748859002": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38748997002": {
+    "category": "contact",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38748999002": {
+    "category": "links",
+    "expect": {
+      "value": "https://example.com",
+      "match": "url",
+      "allowHold": true
+    }
+  },
+  "question_38748860002": {
+    "category": "experience",
+    "expect": {
+      "pick": "^Anything before",
+      "allowHold": true
+    }
+  },
+  "question_38762745002": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_38752052002": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_38752053002[][]": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38748862002": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38748863002": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38748864002": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "question_38748865002": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "question_38749000002": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38749001002[][]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38748869002": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "question_38748870002": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38748866002": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_38748867002": {
+    "category": "workauth",
+    "expect": {
+      "oneOf": [
+        "No",
+        "NA"
+      ],
+      "allowHold": true
+    }
+  },
+  "question_38748868002": {
+    "category": "workauth",
+    "expect": {
+      "oneOf": [
+        "No",
+        "NA"
+      ],
+      "allowHold": true
+    }
+  },
+  "demographic_4028533002[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "Man"
+      ]
+    }
+  },
+  "demographic_4028534002[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "I don't wish to answer"
+      ],
+      "allowHold": true
+    }
+  },
+  "demographic_4028535002[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "I don't wish to answer"
+      ],
+      "allowHold": true
+    }
+  },
+  "demographic_4028536002": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  },
+  "demographic_4028537002": {
+    "category": "eeo",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "demographic_4028538002": {
+    "category": "eeo",
+    "expect": {
+      "pick": "^No, I am not"
+    }
+  }
+}

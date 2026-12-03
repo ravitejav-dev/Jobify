@@ -1,0 +1,334 @@
+{
+  "id": "gh-coinbase-8099099",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/coinbase/jobs/8099099",
+  "job": {
+    "company": "Coinbase",
+    "title": "Embedded Engineer [Office of the CTO]",
+    "sourceUrl": "https://www.coinbase.com/careers/positions/8099099?gh_jid=8099099"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_68354008": {
+      "label": "Linkedin Profile URL",
+      "type": "text",
+      "required": true,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url"
+      },
+      "labelSource": "standard"
+    },
+    "question_68354009": {
+      "label": "Are you at least 18 years of age?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "legal",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_68354010": {
+      "label": "Have you previously been employed by Coinbase in any capacity?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_68354011": {
+      "label": "How did you hear about this job?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Career Page",
+        "LinkedIn",
+        "Indeed",
+        "BuiltIn",
+        "Job Board",
+        "PompCryptoJobs",
+        "Glassdoor",
+        "Coinbase Event",
+        "On Campus Recruiting",
+        "Conference",
+        "Referral",
+        "Family/Friend",
+        "Coinbase Blog",
+        "Twitter Ad",
+        "Farcaster"
+      ],
+      "category": "other",
+      "expect": {
+        "value": "Career Page"
+      },
+      "labelSource": "hand"
+    },
+    "question_68354012": {
+      "label": "Please confirm receipt of the above linked Global Data Privacy Notice and US Arbitration Agreement.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Confirmed"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68354013": {
+      "label": "Are you legally authorized to work in the country where this position is located?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_68354014": {
+      "label": "I understand that Coinbase may use AI tools to assist in the application and interview process.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68354015": {
+      "label": "Which of the following best describes how you use AI tools today?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I am opposed to using AI tools in my workflow and prefer traditional/manual workflows.",
+        "I do not use AI tools for my work but I am not against it.",
+        "I have experimented with AI tools (professionally and/or personally).",
+        "I regularly use AI tools to speed up existing tasks (e.g., drafting, summarizing, debugging, basic analysis).",
+        "I design or automate workflows with AI tools (e.g., building agents, integrating AI into team processes)."
+      ],
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68354016": {
+      "label": "Will you require sponsorship for employment visa status now or in the future?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_68354017": {
+      "label": "Are you a current government official or were you a government official in the last five years (e.g., employee of a government agency or a government owned/controlled company, holder of public office or a civil service position)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "No, I am not a current or former Government Official",
+        "Yes, I am a current Government Official",
+        "Yes, I am a former Government Official"
+      ],
+      "category": "legal",
+      "expect": {
+        "allowHold": true,
+        "value": "No, I am not a current or former Government Official"
+      },
+      "labelSource": "hand"
+    },
+    "question_68354018": {
+      "label": "Are you a close relative of a government official (i.e., child/step-child, spouse/partner, parent/guardian, aunt/uncle, first cousin, in-law)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, I am a relative of a government official.",
+        "No, I am not a relative of a government official."
+      ],
+      "category": "legal",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68354019": {
+      "label": "To your knowledge, do you or a close relative currently hold a role, have a significant financial interest in, or maintain a close personal relationship with a senior leader at a company connected to Coinbase that could create an actual or perceived conflict of interest?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "legal",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68354020": {
+      "label": "To your knowledge, were you referred to this position by a senior leader or decision‑maker at a current or prospective institutional client, business partner, or vendor of Coinbase?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "legal",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "veteran_status": {
+      "label": "VeteranStatus",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I don't wish to answer",
+        "I identify as one or more of the classifications of a protected veteran",
+        "I am not a protected veteran"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a protected veteran"
+      },
+      "labelSource": "standard"
+    },
+    "race": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Two or More Races",
+        "Native Hawaiian or Other Pacific Islander",
+        "White",
+        "Hispanic or Latino",
+        "Black or African American",
+        "Asian",
+        "American Indian or Alaskan Native"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian"
+      },
+      "labelSource": "standard"
+    },
+    "gender": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Female",
+        "Male"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    }
+  }
+}

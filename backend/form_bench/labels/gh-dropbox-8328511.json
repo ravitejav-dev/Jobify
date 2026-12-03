@@ -1,0 +1,70 @@
+{
+  "question_70226853": {
+    "category": "identity",
+    "expect": {
+      "value": "Jordan"
+    }
+  },
+  "question_70226854": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_70226855": {
+    "category": "location",
+    "expect": {
+      "pick": "Illinois"
+    }
+  },
+  "question_70226856": {
+    "category": "location",
+    "expect": {
+      "value": "62701"
+    }
+  },
+  "question_70226857": {
+    "category": "workauth",
+    "expect": {
+      "pick": "^Yes"
+    }
+  },
+  "question_70226858[][]": {
+    "category": "other",
+    "expect": {
+      "pickAll": [
+        "Dropbox Career Site"
+      ]
+    }
+  },
+  "question_70226859": {
+    "category": "experience",
+    "expect": {
+      "pick": "^No"
+    }
+  },
+  "question_70226860": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_70226861": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_70226862": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_70226863": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  }
+}

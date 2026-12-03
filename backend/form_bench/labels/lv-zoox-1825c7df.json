@@ -1,0 +1,33 @@
+{
+  "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field0]": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field1]": {
+    "category": "legal",
+    "expect": {
+      "value": "India",
+      "match": "contains"
+    }
+  },
+  "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field2]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field3]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field4]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  }
+}

@@ -1,0 +1,344 @@
+{
+  "id": "gh-brex-8606885002",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/brex/jobs/8606885002",
+  "job": {
+    "company": "Brex",
+    "title": "AI Engineer, Ecosystem",
+    "sourceUrl": "https://www.brex.com/careers/8606885002?gh_jid=8606885002"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "preferred_name": {
+      "label": "Preferred First Name",
+      "type": "text",
+      "required": false,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": false,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_37075654002": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_37096508002": {
+      "label": "Website or GitHub",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_37096509002": {
+      "label": "What are your preferred gender pronouns? (She/Her/Hers; He/Him/His; They/Them/Theirs, etc.)",
+      "type": "text",
+      "required": false,
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_37096510002": {
+      "label": "How did you hear about us?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Career Page",
+        "Referral",
+        "LinkedIn",
+        "Social Media (Instagram, X)",
+        "Glassdoor",
+        "RepVue",
+        "Brex Blog / Employee Stories",
+        "Brex Video / Ad",
+        "Event / Conference",
+        "News / Media / Podcast",
+        "Other"
+      ],
+      "category": "other",
+      "expect": {
+        "value": "Career Page"
+      },
+      "labelSource": "hand"
+    },
+    "question_37096511002": {
+      "label": "If you heard about us through a referral, please state the Brex employee's name.",
+      "type": "text",
+      "required": false,
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_37096512002": {
+      "label": "What country are you based in?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Brazil",
+        "Canada",
+        "USA",
+        "Netherlands",
+        "United Kingdom",
+        "Other"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "USA"
+      },
+      "labelSource": "hand"
+    },
+    "question_37096513002": {
+      "label": "Are you authorized to work in the stated location of this role?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_37096514002": {
+      "label": "If you're not authorized to work at the stated location, what sponsorship would you require for the role?",
+      "type": "text",
+      "required": false,
+      "category": "workauth",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_37096515002": {
+      "label": "Do you currently live in, or plan to relocate to, the specified location to meet this in-office requirement?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, I live here",
+        "Yes, I plan to relocate",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "allowHold": true,
+        "value": "Yes, I plan to relocate"
+      },
+      "labelSource": "hand"
+    },
+    "question_37096516002": {
+      "label": "Do you consent to Brex processing your personal information for the purpose of assessing your candidacy for this position in accordance with Brex’s Applicant Privacy Policy?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Consent"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_37096517002": {
+      "label": "This role requires in-office work three days per week (Mon, Wed, Thurs). Do you acknowledge and agree to this requirement?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, I’m currently located here",
+        "Yes, I’d relocate prior to the start of the role",
+        "No, I’m not located nearby"
+      ],
+      "category": "logistics",
+      "expect": {
+        "allowHold": true,
+        "value": "Yes, I’d relocate prior to the start of the role"
+      },
+      "labelSource": "hand"
+    },
+    "question_37096518002": {
+      "label": "Do you currently, or have you previously, worked at Capital One or a company acquired by Capital One as an employee, contractor, consultant, or temp? (For example Capital One Bank, N.A., Capital One Services, Inc., Chevy Chase Bank, Discover, Hibernia, ING Direct, North Fork Bank)",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_37096519002": {
+      "label": "If you currently work, or have previously worked, at Capital One or a company acquired by Capital One, please provide your Employee ID (EID). This information is required for former/current employees.",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_37878687002": {
+      "label": "If you currently work, or have previously worked, at Capital One or a company acquired by Capital One, please provide your Employee ID (EID). This information is required for former/current employees.",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_39409930002": {
+      "label": "Have you previously worked at Brex?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "veteran_status": {
+      "label": "VeteranStatus",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I don't wish to answer",
+        "I identify as one or more of the classifications of a protected veteran",
+        "I am not a protected veteran"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a protected veteran"
+      },
+      "labelSource": "standard"
+    },
+    "race": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Two or More Races",
+        "Native Hawaiian or Other Pacific Islander",
+        "White",
+        "Hispanic or Latino",
+        "Black or African American",
+        "Asian",
+        "American Indian or Alaskan Native"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian"
+      },
+      "labelSource": "standard"
+    },
+    "gender": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Female",
+        "Male"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    }
+  }
+}

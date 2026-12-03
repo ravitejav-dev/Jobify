@@ -1,0 +1,323 @@
+{
+  "id": "gh-datadog-7194969",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/datadog/jobs/7194969",
+  "job": {
+    "company": "Datadog",
+    "title": "AI Research Engineer - Datadog AI Research",
+    "sourceUrl": "https://careers.datadoghq.com/detail/7194969/?gh_jid=7194969"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "preferred_name": {
+      "label": "Preferred First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "question_59674544": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_59674545": {
+      "label": "Website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_59674546": {
+      "label": "I certify that the information provided in this application is true and correct to the best of my knowledge. I understand that any false statements or omissions may result in disqualification from employment consideration or, if employed, in termination.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_59674547": {
+      "label": "I understand my application will be processed in accordance with Datadog’s Candidate Privacy Policy.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_59674548": {
+      "label": "Are you legally authorised to work full-time in the country where this job is based?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, no restriction.",
+        "Yes, but I will need sponsorship in the future.",
+        "No, I need sponsorship now."
+      ],
+      "category": "workauth",
+      "expect": {
+        "allowHold": true,
+        "value": "No, I need sponsorship now."
+      },
+      "labelSource": "hand"
+    },
+    "question_59674549[][]": {
+      "label": "In what cities are you available to work?",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Amsterdam",
+        "Atlanta",
+        "Bangalore",
+        "Barcelona",
+        "Barueri São Paulo",
+        "Bordeaux",
+        "Boston",
+        "Chicago",
+        "Copenhagen",
+        "Denver",
+        "Dubai",
+        "Dublin",
+        "Grenoble",
+        "Hamburg",
+        "Jakarta",
+        "Lisbon",
+        "London",
+        "Lyon",
+        "Madrid",
+        "Melbourne",
+        "Mexico City",
+        "Montpellier",
+        "Mumbai",
+        "Nantes",
+        "New York City",
+        "Nice",
+        "Osaka",
+        "Paris",
+        "Pittsburgh",
+        "Remote",
+        "Riyadh",
+        "Salt Lake City",
+        "San Francisco",
+        "San Jose (Campbell)",
+        "San Sebastian",
+        "São Paulo",
+        "Seattle",
+        "Seoul",
+        "Singapore",
+        "Sophia Antipolis",
+        "Stockholm",
+        "Sydney",
+        "Tel Aviv",
+        "Tokyo",
+        "Toronto"
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_59674550[][]": {
+      "label": "Please select all the languages you speak fluently.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Arabic",
+        "Bahasa Indonesia",
+        "Bulgarian",
+        "Cantonese",
+        "Croatian",
+        "Czech",
+        "Danish",
+        "Dutch",
+        "English",
+        "Estonian",
+        "Finnish",
+        "French",
+        "German",
+        "Greek",
+        "Hebrew",
+        "Hindi",
+        "Hungarian",
+        "Italian",
+        "Japanese",
+        "Korean",
+        "Latvian",
+        "Lithuanian",
+        "Malay",
+        "Mandarin",
+        "Norwegian",
+        "Polish",
+        "Portuguese",
+        "Portuguese (Brazilian)",
+        "Romanian",
+        "Russian",
+        "Slovak",
+        "Slovenian",
+        "Spanish",
+        "Swedish",
+        "Tagalog",
+        "Thai",
+        "Turkish",
+        "Ukrainian",
+        "Vietnamese"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": [
+          "English"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_59674551": {
+      "label": "How did you hear about this opportunity?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Advisor or Faculty referral",
+        "AfroTech",
+        "Angelist",
+        "Attended a talk or conference",
+        "Blind App",
+        "Break Through Tech",
+        "BuiltIn Boston",
+        "BuiltIn NYC",
+        "ColorStack",
+        "Campus Event",
+        "Carnegie Mellon University department or mailing list",
+        "Datadog Employee",
+        "Datadog's Careers Page",
+        "Event",
+        "Flexjobs",
+        "Girls Who Code",
+        "Github",
+        "Glassdoor",
+        "Hacker News",
+        "Hired",
+        "Hiretual",
+        "I love Datadog's product!",
+        "Instagram",
+        "JobTeaser",
+        "LinkedIn (Datadog Page)",
+        "LinkedIn (Job Posting)",
+        "MLT (Management Leadership for Tomorrow)",
+        "Rewriting the Code",
+        "School job board",
+        "SHPE (Society of Hispanic Professional Engineers)",
+        "The Muse",
+        "Thrive",
+        "Underdog",
+        "Welcome to the Jungle",
+        "Other"
+      ],
+      "category": "other",
+      "expect": {
+        "allowHold": true,
+        "oneOf": [
+          "Datadog's Careers Page"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "demographic_1757": {
+      "label": "Voluntary Self-Identification of Gender:",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Female",
+        "Male",
+        "Non-binary/third gender",
+        "Prefer to self describe as",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "hand"
+    }
+  }
+}

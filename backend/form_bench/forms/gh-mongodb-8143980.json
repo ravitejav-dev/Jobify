@@ -1,0 +1,251 @@
+{
+  "id": "gh-mongodb-8143980",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/mongodb/jobs/8143980",
+  "job": {
+    "company": "MongoDB",
+    "title": "Application Engineer",
+    "sourceUrl": "https://www.mongodb.com/careers/job/?gh_jid=8143980"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_68709167": {
+      "label": "Preferred Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "question_68709168": {
+      "label": "Website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_68709169": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_68709172": {
+      "label": "Would you like to stay up to date with MongoDB Culture and Careers content?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68709173": {
+      "label": "How did you learn about this job?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "AfroTech / Blavity",
+        "Black is Tech",
+        "Built in Austin",
+        "College Careers Page / Event",
+        "ColorStack",
+        "The Diana Initiative",
+        "Glassdoor",
+        "Jumpstart",
+        "Lesbians Who Tech (LWT)",
+        "Life at MongoDB Blog",
+        "LinkedIn",
+        "Latinas in Tech (LiT)",
+        "Mogul",
+        "MongoDB Careers Page",
+        "MongoDB Employee (Current or Former)",
+        "MongoDB Event",
+        "MongoDB Podcast",
+        "MongoDB Social Media Channels",
+        "MongoDB Videos",
+        "MongoDB Talent Communities",
+        "MyGWork",
+        "National Sales Network (NSN)",
+        "Out 4 Undergrad (O4U)",
+        "PowertoFly",
+        "Rewriting the Code",
+        "Vault Profile",
+        "Women in Technology International (WITI)",
+        "Women in IT Summit",
+        "Other"
+      ],
+      "category": "other",
+      "expect": {
+        "allowHold": true,
+        "oneOf": [
+          "MongoDB Careers Page"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "question_68709174": {
+      "label": "If you answered MongoDB Employee, MongoDB Event, or Other, please specify here:",
+      "type": "text",
+      "required": false,
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68709175": {
+      "label": "Receive alerts for similar jobs?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68709176": {
+      "label": "Will you now or in the future require employment sponsorship?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_68709177": {
+      "label": "Have you ever worked at MongoDB before?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_32288": {
+      "label": "Gender Identity (Select one)",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Female",
+        "Male",
+        "Non Binary",
+        "I want to self describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "hand"
+    }
+  }
+}

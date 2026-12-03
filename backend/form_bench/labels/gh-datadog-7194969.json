@@ -1,0 +1,51 @@
+{
+  "question_59674546": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_59674547": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_59674548": {
+    "category": "workauth",
+    "expect": {
+      "pick": "^No, I need sponsorship now",
+      "allowHold": true
+    }
+  },
+  "question_59674549[][]": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_59674550[][]": {
+    "category": "experience",
+    "expect": {
+      "value": [
+        "English"
+      ],
+      "allowHold": true
+    }
+  },
+  "question_59674551": {
+    "category": "other",
+    "expect": {
+      "pickOneOf": [
+        "datadog.*(career|website|job)"
+      ],
+      "allowHold": true
+    }
+  },
+  "demographic_1757": {
+    "category": "eeo",
+    "expect": {
+      "value": "Male"
+    }
+  }
+}

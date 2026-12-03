@@ -1,0 +1,62 @@
+{
+  "question_69283988": {
+    "category": "experience",
+    "expect": {
+      "value": "Example Software Co."
+    }
+  },
+  "question_69283989": {
+    "category": "experience",
+    "expect": {
+      "value": "Example State University"
+    }
+  },
+  "question_69283990": {
+    "category": "other",
+    "expect": {
+      "pickOneOf": [
+        "^Other$"
+      ],
+      "allowHold": true
+    }
+  },
+  "question_69283992": {
+    "category": "location",
+    "expect": {
+      "value": "Illinois"
+    }
+  },
+  "question_69283993": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_70234565": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_69283994": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_69283995": {
+    "category": "workauth",
+    "expect": {
+      "value": "H-1B",
+      "match": "contains"
+    }
+  },
+  "demographic_29784[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "Asian"
+      ]
+    }
+  }
+}

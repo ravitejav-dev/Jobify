@@ -1,0 +1,98 @@
+{
+  "cards[0dcc0ded-a5be-409e-91f1-b4256dc08e35][field0]": {
+    "category": "other",
+    "expect": {
+      "pickOneOf": [
+        "Loadsmart Website"
+      ],
+      "allowHold": true
+    }
+  },
+  "cards[2feaeb96-2503-49a2-91b7-f757a069881d][field0]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[2feaeb96-2503-49a2-91b7-f757a069881d][field1]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[613e6dbe-84ea-4137-aa6d-e51578779b51][field0]": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        140000,
+        150000,
+        160000
+      ],
+      "match": "number"
+    }
+  },
+  "cards[8e3dac68-3048-4b3d-a32c-b909d46aaa4a][field0]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[8e3dac68-3048-4b3d-a32c-b909d46aaa4a][field1]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[8e3dac68-3048-4b3d-a32c-b909d46aaa4a][field2]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[8e3dac68-3048-4b3d-a32c-b909d46aaa4a][field3]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[197a6a9b-cd89-4314-b231-1cf3ae76cbf6][field0]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[9ad285b4-66ca-458b-9506-1a533d311e4d][field0]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[3a4a44da-9d50-4443-9008-fe8a64547a46][field0]": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[2acb5480-9135-4e75-9539-02c71f8708c3][field0]": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "cards[194946e3-fdb7-4051-be93-1857fe9678ab][field0]": {
+    "category": "location",
+    "expect": {
+      "value": [
+        "No"
+      ]
+    }
+  },
+  "cards[194946e3-fdb7-4051-be93-1857fe9678ab][field1]": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "question_64482324": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_64482325": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_64482326": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains"
+    }
+  },
+  "question_64743018": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "question_64482327": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_64482328": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_64482330": {
+    "category": "workauth",
+    "expect": {
+      "pick": "^No,",
+      "allowHold": true
+    }
+  },
+  "question_64482331": {
+    "category": "workauth",
+    "expect": {
+      "pick": "require immigration sponsorship now",
+      "allowHold": true
+    }
+  }
+}

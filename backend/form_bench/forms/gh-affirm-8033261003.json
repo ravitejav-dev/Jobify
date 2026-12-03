@@ -1,0 +1,323 @@
+{
+  "id": "gh-affirm-8033261003",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/affirm/jobs/8033261003",
+  "job": {
+    "company": "Affirm",
+    "title": "Machine Learning Engineer II (ROA + LTV ML)",
+    "sourceUrl": "https://job-boards.greenhouse.io/affirm/jobs/8033261003"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_33135509003": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_33135510003": {
+      "label": "Current Company",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "question_33135511003": {
+      "label": "Preferred Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "question_33135512003": {
+      "label": "Name Pronunciation",
+      "type": "text",
+      "required": false,
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_33135513003": {
+      "label": "Pronouns",
+      "type": "select",
+      "required": true,
+      "options": [
+        "He/him/his",
+        "She/her/hers",
+        "They/them/theirs",
+        "My pronouns are not listed",
+        "I prefer not to say",
+        "I prefer to self describe"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_33135514003": {
+      "label": "Do you now, or will you in the future, require immigration sponsorship to work for Affirm in Canada?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_33135515003": {
+      "label": "Which U.S. State or Canadian Province do you reside in?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Alabama",
+        "Alaska",
+        "Arizona",
+        "Arkansas",
+        "California",
+        "Colorado",
+        "Connecticut",
+        "District of Columbia",
+        "Delaware",
+        "Florida",
+        "Georgia",
+        "Hawaii",
+        "Idaho",
+        "Illinois",
+        "Indiana",
+        "Iowa",
+        "Kansas",
+        "Kentucky",
+        "Louisiana",
+        "Maine",
+        "Maryland",
+        "Massachusetts",
+        "Michigan",
+        "Minnesota",
+        "Mississippi",
+        "Missouri",
+        "Montana",
+        "Nebraska",
+        "Nevada",
+        "New Hampshire",
+        "New Jersey",
+        "New Mexico",
+        "New York",
+        "North Carolina",
+        "North Dakota",
+        "Ohio",
+        "Oklahoma",
+        "Oregon",
+        "Pennsylvania",
+        "Rhode Island",
+        "South Carolina",
+        "South Dakota",
+        "Tennessee",
+        "Texas",
+        "Utah",
+        "Vermont",
+        "Virginia",
+        "Washington",
+        "West Virginia",
+        "Wisconsin",
+        "Wyoming",
+        "Alberta",
+        "Ontario",
+        "British Columbia",
+        "Saskatchewan",
+        "Manitoba",
+        "Nova Scotia",
+        "New Brunswick",
+        "Newfoundland",
+        "Prince Edward Island",
+        "Quebec"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "Illinois"
+      },
+      "labelSource": "hand"
+    },
+    "question_33135516003": {
+      "label": "How did you first learn about Affirm as an employer?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Affirm blog",
+        "Affirm Recruiting Team reached out",
+        "Affirm’s Career Site",
+        "AfroTech",
+        "Alumni Forum",
+        "Built In",
+        "Facebook",
+        "Glassdoor",
+        "I have used Affirm as a product",
+        "I know someone that works at Affirm",
+        "Include.io",
+        "Indeed",
+        "Infoshare",
+        "Instagram",
+        "LinkedIn",
+        "Nextplay",
+        "POCIT",
+        "SheTO",
+        "The Muse",
+        "Twitter",
+        "Virtual Career Fair",
+        "Other"
+      ],
+      "category": "other",
+      "expect": {
+        "allowHold": true,
+        "value": "Affirm’s Career Site"
+      },
+      "labelSource": "hand"
+    },
+    "question_33135517003": {
+      "label": "GitHub",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_33135518003": {
+      "label": "Twitter",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_33135519003": {
+      "label": "Portfolio",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_33135520003": {
+      "label": "Other Links",
+      "type": "textarea",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "anyText": true,
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_33135521003": {
+      "label": "Have you previously been employed at Affirm for any length of time?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I have not previously been employed at Affirm",
+        "I have been employed at Affirm as a full-time employee",
+        "I have been employed at Affirm as a part-time employee",
+        "I have been employed at Affirm as an intern",
+        "I have been employed at Affirm as a contractor"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "I have not previously been employed at Affirm"
+      },
+      "labelSource": "hand"
+    }
+  }
+}

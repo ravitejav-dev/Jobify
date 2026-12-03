@@ -1,0 +1,220 @@
+{
+  "id": "gh-lyft-8900188002",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/lyft/jobs/8900188002",
+  "job": {
+    "company": "Lyft",
+    "title": "Android Engineer, Luxury",
+    "sourceUrl": "https://app.careerpuck.com/job-board/lyft/job/8900188002?gh_jid=8900188002"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "question_38875324002": {
+      "label": "Please describe any need for a reasonable accommodation for this hiring process (no documentation required).",
+      "type": "text",
+      "required": false,
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38875325002": {
+      "label": "Work Authorization",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I am authorized to work for any employer in the country in which this position is based.",
+        "I require/will require Lyft's sponsorship to obtain work authorization in the country in which this position is based (e.g. H-1B, TN, etc.)",
+        "My status to work in the country in which this position is based is unknown."
+      ],
+      "category": "workauth",
+      "expect": {
+        "allowHold": true,
+        "value": "I require/will require Lyft's sponsorship to obtain work authorization in the country in which this position is based (e.g. H-1B, TN, etc.)"
+      },
+      "labelSource": "hand"
+    },
+    "question_38875326002": {
+      "label": "Please review the linked document:",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I acknowledge that I have read and understood the terms of the Lyft Candidate Privacy Notice."
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38875327002[][]": {
+      "label": "Please share your gender pronouns.",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "She / Her",
+        "He / Him",
+        "They / Them",
+        "Ae / Aer",
+        "Ey / Em",
+        "Fae / Faer",
+        "Ne / Nem",
+        "Per / Per",
+        "Ve / Vir",
+        "Xe / Xem",
+        "Xie / Hir",
+        "Yo / Yo",
+        "Ze / Hir",
+        "Ze / Zir",
+        "Other"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38875328002": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_38875329002": {
+      "label": "Do you have an advanced english level (writing, listening, speaking)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "Yes",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38875330002": {
+      "label": "Have you been employed by Lyft, or any subsidiary, affiliate, or business unit of Lyft, in the past (whether on a full-time or part-time basis)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_38875331002": {
+      "label": "Zip / postal code",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "62701"
+      },
+      "labelSource": "hand"
+    },
+    "question_38875332002": {
+      "label": "This position is required to work out of a Lyft Office in Mexico City, if you do not reside within the country and within commutable proximity to the office, are you open to relocating?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I am willing to relocate before starting employment.",
+        "I am not willing to relocate before starting employment.",
+        "I already reside near a Lyft office and I am able to work at an On-site Office."
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38875333002": {
+      "label": "I certify that the facts set forth in this Application for Employment are true and complete to the best of my knowledge. I understand that if I am employed, false statements, omissions or misrepresentations may result in my dismissal. I authorize the Employer to make an investigation of any of the facts set forth in this application and release the Employer from any liability. The employer may contact any provided references.",
+      "type": "text",
+      "required": true,
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    }
+  }
+}
