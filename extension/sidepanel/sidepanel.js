@@ -79,7 +79,7 @@ function renderVaultContent(state) {
     ["GitHub", p.github, p.github],
     ["Portfolio", p.portfolio, p.portfolio],
     ["Portal Email", creds.portalEmail || p.email, creds.portalEmail || p.email],
-    ["Portal Password", creds.portalPassword || "", hasPortalPw ? "••••••••••••" : "Set in Hub Vault"],
+    ["Portal Password", creds.portalPassword || "", hasPortalPw ? "••••••••••••" : "Set in Hub → Profile → Portal logins"],
     ["Desired Salary", state.profile?.workAuthAndEEO?.desiredSalaryDisplay, state.profile?.workAuthAndEEO?.desiredSalaryDisplay],
     ["Summary", state.profile?.summaryShort, state.profile?.summaryShort]
   ];
@@ -100,7 +100,7 @@ function renderVaultContent(state) {
     b.addEventListener("click", () => {
       const [k, rawVal] = fields[Number(b.dataset.idx)];
       if (!rawVal) {
-        setLiveStatus(`Set ${k} in Hub Vault first.`);
+        setLiveStatus(`Set ${k} in Hub → Profile first.`);
         return;
       }
       copyText(rawVal, k);

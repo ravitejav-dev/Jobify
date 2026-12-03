@@ -16,9 +16,26 @@ function sanitizePdfText(str) {
     .replace(/\)/g, "\\)");
 }
 
+// Times is narrower than Helvetica; widths are averages, so wrapping stays a little conservative.
+let widthFactor = 1;
 function estimateTextWidth(text, fontSize, isBold = false) {
-  const avgFactor = isBold ? 0.53 : 0.49;
+  const avgFactor = (isBold ? 0.53 : 0.49) * widthFactor;
   return String(text || "").length * fontSize * avgFactor;
+}
+
+// Resume looks. All use built-in PDF fonts, one column and selectable text, so ATS parsing is unchanged.
+export const RESUME_TEMPLATES = {
+  classic: { label: "Classic", font: "Helvetica", header: "center", rule: true },
+  modern: { label: "Modern", font: "Helvetica", header: "left", rule: false },
+  serif: { label: "Serif", font: "Times", header: "center", rule: true }
+};
+export const RESUME_TEXT_SIZES = { small: 0.95, normal: 1, large: 1.06 };
+const FONT_NAMES = { Helvetica: ["Helvetica", "Helvetica-Bold"], Times: ["Times-Roman", "Times-Bold"] };
+
+export function resumeStyleFrom(settings = {}) {
+  const template = RESUME_TEMPLATES[settings?.resumeTemplate] ? settings.resumeTemplate : "classic";
+  const size = RESUME_TEXT_SIZES[settings?.resumeTextSize] ? settings.resumeTextSize : "normal";
+  return { template, size, ...RESUME_TEMPLATES[template], sizeScale: RESUME_TEXT_SIZES[size] };
 }
 
 function wrapTextLines(text, maxWidthPts, fontSize, isBold = false) {
@@ -64,8 +81,10 @@ export function formatCompanyResumeFileName(companyName, fallbackSuffix = "Resum
   return `${prefix}_${cleanComp || fallbackSuffix}.pdf`;
 }
 
-export function buildPureJsResumePdfBase64(tailored, profile = {}) {
+export function buildPureJsResumePdfBase64(tailored, profile = {}, style = resumeStyleFrom()) {
   const p = { ...(profile.personal || {}), ...(tailored?.identity || {}) };
+  widthFactor = style.font === "Times" ? 0.9 : 1;
+  const centered = style.header !== "left";
   const PAGE_W = 612; // 8.5 in
   const PAGE_H = 792; // 11 in
   const MARGIN_X = 34;
@@ -82,7 +101,7 @@ export function buildPureJsResumePdfBase64(tailored, profile = {}) {
       }
     };
 
-    const sz = (base) => Number((base * scale).toFixed(2));
+    const sz = (base) => Number((base * scale * style.sizeScale).toFixed(2));
 
     const drawText = (txt, x, yPos, size, bold = false) => {
       const fontRef = bold ? "/F2" : "/F1";
@@ -99,7 +118,8 @@ export function buildPureJsResumePdfBase64(tailored, profile = {}) {
       y -= 3.2 * scale;
       drawText(title.toUpperCase(), MARGIN_X, y, sz(8.8), true);
       y -= 2.4 * scale;
-      currentOps().push(`0.2 0.25 0.35 RG 0.6 w ${MARGIN_X} ${y.toFixed(1)} m ${PAGE_W - MARGIN_X} ${y.toFixed(1)} l S`);
+      if (style.rule !== false) currentOps().push(`0.2 0.25 0.35 RG 0.6 w ${MARGIN_X} ${y.toFixed(1)} m ${PAGE_W - MARGIN_X} ${y.toFixed(1)} l S`);
+      else y += 1.4 * scale;
       y -= 8.4 * scale;
     };
 
@@ -108,7 +128,7 @@ export function buildPureJsResumePdfBase64(tailored, profile = {}) {
     if (fullName) {
       const nameSize = sz(14.5);
       const nameW = estimateTextWidth(fullName, nameSize, true);
-      drawText(fullName, Math.max(MARGIN_X, (PAGE_W - nameW) / 2), y, nameSize, true);
+      drawText(fullName, centered ? Math.max(MARGIN_X, (PAGE_W - nameW) / 2) : MARGIN_X, y, nameSize, true);
       y -= 10.5 * scale;
     }
 
@@ -116,7 +136,7 @@ export function buildPureJsResumePdfBase64(tailored, profile = {}) {
     if (targetJobTitle) {
       const roleSize = sz(9.4);
       const roleW = estimateTextWidth(targetJobTitle, roleSize, true);
-      drawText(targetJobTitle, Math.max(MARGIN_X, (PAGE_W - roleW) / 2), y, roleSize, true);
+      drawText(targetJobTitle, centered ? Math.max(MARGIN_X, (PAGE_W - roleW) / 2) : MARGIN_X, y, roleSize, true);
       y -= 9.5 * scale;
     }
 
@@ -128,7 +148,7 @@ export function buildPureJsResumePdfBase64(tailored, profile = {}) {
       const contactLine = contactParts.join("  |  ");
       const cSize = sz(7.9);
       const contactW = estimateTextWidth(contactLine, cSize, false);
-      drawText(contactLine, Math.max(MARGIN_X, (PAGE_W - contactW) / 2), y, cSize, false);
+      drawText(contactLine, centered ? Math.max(MARGIN_X, (PAGE_W - contactW) / 2) : MARGIN_X, y, cSize, false);
       y -= 6 * scale;
     }
 
@@ -272,13 +292,18 @@ export function buildPureJsResumePdfBase64(tailored, profile = {}) {
 
   // Try standard scale first; gently tighten to 0.90 only if slightly over 1 page.
   // Excessively bloated resumes still spill onto page 2 so the verifier catches them.
-  for (const scale of [1.0, 0.94, 0.90]) {
-    const pages = renderAtScale(scale);
-    if (pages.length === 1) {
-      return assemblePdfFromPages(pages, PAGE_W, PAGE_H);
+  const fonts = FONT_NAMES[style.font] || FONT_NAMES.Helvetica;
+  try {
+    for (const scale of [1.0, 0.94, 0.90]) {
+      const pages = renderAtScale(scale);
+      if (pages.length === 1) {
+        return assemblePdfFromPages(pages, PAGE_W, PAGE_H, fonts);
+      }
     }
+    return assemblePdfFromPages(renderAtScale(1.0), PAGE_W, PAGE_H, fonts);
+  } finally {
+    widthFactor = 1;
   }
-  return assemblePdfFromPages(renderAtScale(1.0), PAGE_W, PAGE_H);
 }
 
 export function buildPureJsCoverLetterPdfBase64(coverLetterText, meta = {}, profile = {}) {
@@ -341,14 +366,14 @@ export function buildPureJsCoverLetterPdfBase64(coverLetterText, meta = {}, prof
   return assemblePdfFromPages(pages, PAGE_W, PAGE_H);
 }
 
-function assemblePdfFromPages(pages, pageW, pageH) {
+function assemblePdfFromPages(pages, pageW, pageH, fonts = FONT_NAMES.Helvetica) {
   const objects = [];
   const pageIds = pages.map((_, idx) => 5 + idx * 2);
 
   objects[1] = `<< /Type /Catalog /Pages 2 0 R >>`;
   objects[2] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pages.length} >>`;
-  objects[3] = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>`;
-  objects[4] = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>`;
+  objects[3] = `<< /Type /Font /Subtype /Type1 /BaseFont /${fonts[0]} /Encoding /WinAnsiEncoding >>`;
+  objects[4] = `<< /Type /Font /Subtype /Type1 /BaseFont /${fonts[1]} /Encoding /WinAnsiEncoding >>`;
 
   pages.forEach((ops, idx) => {
     const pageObjId = 5 + idx * 2;
@@ -379,7 +404,9 @@ function assemblePdfFromPages(pages, pageW, pageH) {
 
 export async function generateTailoredResumePdf(tailored, profile, settings) {
   const companionUrl = settings?.companionServerUrl || "http://127.0.0.1:18765";
-  try {
+  const style = resumeStyleFrom(settings);
+  // The LaTeX engine has one fixed look; any other template or size uses the built-in writer.
+  if (style.template === "classic" && style.size === "normal") try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 4500);
     const resp = await fetch(`${companionUrl}/api/compile-pdf`, {
@@ -399,8 +426,8 @@ export async function generateTailoredResumePdf(tailored, profile, settings) {
     // Companion server offline — use pure-JS native PDF generator seamlessly
   }
   return {
-    pdfBase64: buildPureJsResumePdfBase64(tailored, profile),
-    engine: "jobify-native-pdf"
+    pdfBase64: buildPureJsResumePdfBase64(tailored, profile, style),
+    engine: style.template === "classic" ? "jobify-native-pdf" : `jobify-native-pdf:${style.template}`
   };
 }
 

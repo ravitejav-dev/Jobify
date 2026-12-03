@@ -1,0 +1,44 @@
+{
+  "question_65239477[][]": {
+    "category": "other",
+    "expect": {
+      "value": [
+        "Careers Website"
+      ]
+    }
+  },
+  "question_65239478": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_65239479": {
+    "category": "workauth",
+    "expect": {
+      "pick": "^Citizen or permanent resident",
+      "allowHold": true
+    }
+  },
+  "question_65239480[][]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_65239481[][]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "demographic_353[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "Male"
+      ]
+    }
+  }
+}

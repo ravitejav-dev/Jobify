@@ -31,7 +31,7 @@ const CHROME_BIN = [
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const WEB_VIEWS = ["dashboard", "jobs", "autopilot", "tracker", "profile", "resume", "interview", "insider", "staffing", "inbox"];
-const HUB_VIEWS = ["overview", "tracker", "jobs", "autopilot", "resume", "cover", "interview", "network", "vault"];
+const HUB_VIEWS = ["today", "tracker", "jobs", "queue", "resume", "interview", "network", "profile", "settings"];
 
 class Page {
   constructor(wsUrl, name) {
@@ -242,7 +242,7 @@ async function main() {
     }
     if (ONLY.has("hub")) {
       for (const v of HUB_VIEWS) {
-        const page = await open(`chrome-extension://${extId}/dashboard/dashboard.html#${v}`, `hub_${v}`);
+        const page = await open(`chrome-extension://${extId}/hub/index.html#/${v}`, `hub_${v}`);
         await sleep(1500);
         await record(page, `hub_${v}.png`);
         await record(page, `hub_${v}_full.png`, { fullPage: true });

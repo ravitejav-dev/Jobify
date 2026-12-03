@@ -1,0 +1,28 @@
+{
+  "opportunityLocationId": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        "San Francisco, CA",
+        "New York City, NY"
+      ],
+      "allowHold": true
+    }
+  },
+  "cards[3fb97697-cf62-4c71-a0d9-12f4f6b9a0be][field0]": {
+    "category": "workauth",
+    "expect": {
+      "value": "US Work Visa Holder"
+    }
+  },
+  "cards[f1dca0d7-9680-41c4-acbd-f0af530124bd][field0]": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        "San Francisco, CA",
+        "New York City, NY"
+      ],
+      "allowHold": true
+    }
+  }
+}

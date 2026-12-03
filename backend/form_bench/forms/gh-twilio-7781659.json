@@ -1,0 +1,211 @@
+{
+  "id": "gh-twilio-7781659",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/twilio/jobs/7781659",
+  "job": {
+    "company": "Twilio",
+    "title": "Applications Engineer 2",
+    "sourceUrl": "https://job-boards.greenhouse.io/twilio/jobs/7781659"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "preferred_name": {
+      "label": "Preferred First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_65239476": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_65239477[][]": {
+      "label": "How did you hear about Twilio?",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Careers Website",
+        "LinkedIn",
+        "Twitter",
+        "Glassdoor",
+        "Indeed",
+        "Twilio Blog",
+        "Conference or Event",
+        "Content (e.g. videos, ads, billboards etc)",
+        "Other"
+      ],
+      "category": "other",
+      "expect": {
+        "value": [
+          "Careers Website"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "question_65239478": {
+      "label": "Are you legally authorized to work in the country in which this role is located?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_65239479": {
+      "label": "What is the source of your right to work where this role is listed?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Citizen or permanent resident where this role is listed",
+        "Citizen of a country with an unlimited right to work where this role is listed",
+        "Valid visa with permission to work with any employer where this role is listed",
+        "I do not currently have an unlimited right to work where this role is listed and will require sponsorship"
+      ],
+      "category": "workauth",
+      "expect": {
+        "allowHold": true,
+        "value": "Citizen or permanent resident where this role is listed"
+      },
+      "labelSource": "hand"
+    },
+    "question_65239480[][]": {
+      "label": "By clicking the \"Acknowledge\" button, you acknowledge that Twilio processes data in accordance with the Twilio Applicant Privacy Policy.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Acknowledge"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_65239481[][]": {
+      "label": "By checking this box, I confirm I have read, reviewed and understood the guidelines outlined in the Candidate AI Responsible Use Policy. I affirm that all the information and materials I submit throughout my application and candidacy will reflect my own work and experience.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Acknowledge"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_353[]": {
+      "label": "Voluntary Self-Identification of Gender",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Male",
+        "Female",
+        "Transgender",
+        "Gender Nonconforming",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "Male"
+        ]
+      },
+      "labelSource": "hand"
+    }
+  }
+}

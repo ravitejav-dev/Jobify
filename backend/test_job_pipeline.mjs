@@ -4,11 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { classifySponsorship, hasExactPostingUrl, htmlToText, locationScope, makePostedAt } from "../extension/shared/jobs/normalize.js";
-import { parseAmazonList, parseHnHiringThread, parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseHimalayasList, parseJobicyList, parseLeverList, parseRemoteOkList, parseRemotiveList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseUsaJobsList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
-import { explainEmptyQuery, fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
+import { parseAmazonList, parseHnHiringThread, parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseHimalayasList, parseJobicyList, parseLeverList, parseRemoteOkList, parseRemotiveList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseUsaJobsList, parseWorkableDetail, parseWorkableList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
+import { explainEmptyQuery, feedSummary, fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
-import { isAllowedSourceUrl, JOB_SOURCES } from "../extension/shared/jobs/registry.js";
+import { isAllowedSourceUrl, JOB_SOURCES, sourceListUrl } from "../extension/shared/jobs/registry.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "../extension/shared/jobs/applied_match.js";
+import { applicationStats, needsYouCount, needsYouNotice, newlyWaiting, waitingReason } from "../extension/shared/app_stats.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const NOW = new Date("2026-11-18T12:00:00Z");
@@ -113,6 +114,38 @@ test("source failures are typed, visible, retried and keep the last good jobs as
   assert.equal(invalid.health.lastError.type, "invalid_response");
   const timeout = await fetchSource(lever, { wait: noWait, timeoutMs: 5, fetchImpl: (_, init) => new Promise((_ok, no) => init.signal.addEventListener("abort", () => no(Object.assign(new Error("aborted"), { name: "AbortError" })))) });
   assert.equal(timeout.health.lastError.type, "timeout");
+});
+
+test("boards that failed during a short outage or a rate limit get one more read; real errors do not", async () => {
+  const ok = respond({ "/jobs?content=false": greenhousePayload, "/jobs/11": { content: `<p>${DESCRIPTION}</p>` } });
+  let online = false;
+  const waits = [];
+  const wait = async (ms) => { waits.push(ms); if (ms >= 4000) online = true; };
+  const feed = await refreshJobFeed({ sources: [gh], wait, now: () => NOW, fetchImpl: async (url, init) => { if (!online) throw new TypeError("Failed to fetch"); return ok(url, init); } });
+  assert.equal(feed.health[0].status, "ok");
+  assert.equal(feed.health[0].retriedAfterOutage, true);
+  assert.equal(feed.jobs.length, 1);
+  assert.ok(waits.includes(4000));
+
+  // Still offline after the pause: the board stays failed with the network error, read once more only.
+  let reads = 0;
+  const down = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl: async () => { reads += 1; throw new TypeError("Failed to fetch"); } });
+  assert.equal(down.health[0].status, "failed");
+  assert.equal(down.health[0].lastError.type, "network");
+  assert.equal(reads, 8);
+
+  // A board that rate-limited the whole first read gets one more read after a longer pause.
+  let limited = true;
+  const pauses = [];
+  const later = await refreshJobFeed({ sources: [gh], wait: async (ms) => { pauses.push(ms); if (ms >= 15000) limited = false; }, now: () => NOW, fetchImpl: async (url, init) => (limited ? new Response("{}", { status: 429 }) : ok(url, init)) });
+  assert.equal(later.health[0].status, "ok");
+  assert.ok(pauses.includes(15000));
+
+  // A 404 is not an outage, so there is no second pass for it.
+  let notFoundReads = 0;
+  const gone = await refreshJobFeed({ sources: [gh], wait: noWait, now: () => NOW, fetchImpl: async () => { notFoundReads += 1; return new Response("{}", { status: 404 }); } });
+  assert.equal(gone.health[0].lastError.type, "not_found");
+  assert.equal(notFoundReads, 1);
 });
 
 test("closed jobs disappear and duplicates merge", async () => {
@@ -385,13 +418,18 @@ test("a 429 waits for the board's Retry-After before trying again", async () => 
 test("Remotive is read at most every six hours, and USAJobs stays off without a key", async () => {
   const remotive = JOB_SOURCES.find((item) => item.type === "remotive");
   const usajobs = JOB_SOURCES.find((item) => item.type === "usajobs");
+  // Reads are counted per site: the employer-board lookup for Remotive listings is a separate request.
   let reads = 0;
-  const fetchImpl = async () => {
-    reads += 1;
+  let usajobsReads = 0;
+  const fetchImpl = async (url) => {
+    const host = new URL(String(url)).hostname;
+    if (host.endsWith("remotive.com")) reads += 1;
+    if (host.endsWith("usajobs.gov")) usajobsReads += 1;
     return Response.json({ jobs: [{ id: 9, title: "Backend Engineer", company_name: "Acme Remote", url: "https://remotive.com/remote-jobs/software-development/backend-engineer-9", candidate_required_location: "USA", publication_date: "2026-11-17T10:00:00", description: DESCRIPTION }] });
   };
   const first = await refreshJobFeed({ sources: [remotive, usajobs], fetchImpl, wait: noWait, now: () => NOW });
-  assert.equal(reads, 1, "USAJobs made no request without a key");
+  assert.equal(usajobsReads, 0, "USAJobs made no request without a key");
+  assert.equal(reads, 1, "Remotive was read once");
   assert.equal(first.health.find((h) => h.sourceId === usajobs.id).status, "disabled");
   const second = await refreshJobFeed({ sources: [remotive], previous: first, fetchImpl, wait: noWait, now: () => new Date(NOW.getTime() + 60 * 60000) });
   assert.equal(reads, 1, "an hour later the last Remotive read is reused");
@@ -469,6 +507,24 @@ test("a bot-protection challenge is reported as such and never retried", async (
   assert.equal(result.health.status, "failed");
   assert.equal(result.health.lastError.type, "bot_check");
   assert.match(result.health.lastError.message, /bot protection/);
+});
+
+test("a challenged board rests for an hour and keeps its last jobs, then is read again", async () => {
+  let calls = 0;
+  const challenged = async () => { calls++; return new Response("<html>challenge</html>", { status: 429, headers: { "cf-mitigated": "challenge", "content-type": "text/html" } }); };
+  const listed = { id: "workday:acme:R1", sourceId: workday.id, source: "workday", company: "Acme", title: "Software Engineer", url: "https://acme.wd1.myworkdayjobs.com/Careers/job/R1", location: "Remote", postedAt: { ageHours: 1, label: "1h ago" }, sponsorship: { status: "unknown", label: "" }, minimumYears: null };
+  const before = { jobs: [listed], health: [{ sourceId: workday.id, status: "ok", lastSuccessAt: "2026-11-18T09:00:00Z", checkedAt: "2026-11-18T09:00:00Z" }] };
+  const first = await refreshJobFeed({ sources: [workday], previous: before, fetchImpl: challenged, wait: noWait, now: () => NOW, linkEmployers: false });
+  assert.equal(calls, 1);
+  assert.equal(first.health[0].lastError.type, "bot_check");
+  // 20 minutes later: no request, and the last jobs are still listed, marked stale.
+  const second = await refreshJobFeed({ sources: [workday], previous: first, fetchImpl: challenged, wait: noWait, now: () => new Date(NOW.getTime() + 20 * 60000), linkEmployers: false });
+  assert.equal(calls, 1, "no read while cooling off");
+  assert.equal(second.jobs.length, 1);
+  assert.ok(second.jobs[0].staleSince);
+  // An hour after the challenge the board is tried again.
+  await refreshJobFeed({ sources: [workday], previous: second, fetchImpl: challenged, wait: noWait, now: () => new Date(NOW.getTime() + 61 * 60000), linkEmployers: false });
+  assert.equal(calls, 2);
 });
 
 test("a board's first read fetches 8 descriptions, and the next refresh fills in the rest", async () => {
@@ -555,4 +611,391 @@ test("HN Who is hiring posts become jobs that link to the post, and other commen
   assert.equal(acme.ats, "HN Who's Hiring");
   assert.equal(acme.sponsorship.status, "sponsors", "sponsorship comes from the post's own words");
   assert.ok(hasExactPostingUrl(acme));
+});
+
+test("expanded job registry has 230+ unique sources, missing-source feeds refresh automatically, and Workday subdomains share a host limit", async () => {
+  assert.ok(JOB_SOURCES.length >= 230, `expected >= 230 sources, got ${JOB_SOURCES.length}`);
+  assert.equal(new Set(JOB_SOURCES.map((s) => s.id)).size, JOB_SOURCES.length, "source ids must be unique");
+
+  // Shared Workday host gate: concurrent fetches across different *.myworkdayjobs.com subdomains never exceed limit=2
+  let activeWd = 0;
+  let maxWd = 0;
+  await Promise.all(
+    ["nvidia.wd5", "salesforce.wd12", "adobe.wd5", "cisco.wd5", "paypal.wd1"].map((sub) =>
+      fetchJson(`https://${sub}.myworkdayjobs.com/wday/cxs/co/Site/jobs`, {
+        wait: noWait,
+        fetchImpl: async () => {
+          activeWd += 1;
+          maxWd = Math.max(maxWd, activeWd);
+          await new Promise((r) => setTimeout(r, 15));
+          activeWd -= 1;
+          return Response.json({ jobPostings: [] });
+        }
+      })
+    )
+  );
+  assert.ok(maxWd <= 2, `Workday subdomains should share cap=2, observed max=${maxWd}`);
+
+  // Missing-source freshness check: a recent cached feed with fewer health entries than sources still refreshes in background
+  resetJobFeedForTests();
+  const beta = { id: "greenhouse:beta", type: "greenhouse", slug: "beta", company: "Beta" };
+  const betaPayload = { jobs: [{ ...greenhousePayload.jobs[0], id: 22, absolute_url: "https://job-boards.greenhouse.io/beta/jobs/22" }] };
+  const routes = respond({ "/acme/jobs?content=false": greenhousePayload, "/beta/jobs?content=false": betaPayload, "/jobs/11": { content: DESCRIPTION }, "/jobs/22": { content: DESCRIPTION } });
+  const oneSource = await getJobFeed({ sources: [gh], fetchImpl: routes, wait: noWait, now: () => NOW.getTime() });
+  assert.equal(oneSource.feed.health.length, 1);
+  const expanded = await getJobFeed({ sources: [gh, beta], fetchImpl: routes, wait: noWait, now: () => NOW.getTime() + 5000 });
+  assert.equal(expanded.stale, true, "cache missing new sources must be treated as stale");
+  assert.equal(expanded.refreshing, true, "cache missing new sources must start a background refresh");
+  await new Promise((r) => setTimeout(r, 40));
+  const after = await getJobFeed({ sources: [gh, beta], fetchImpl: routes, wait: noWait, now: () => NOW.getTime() + 6000 });
+  assert.equal(after.feed.health.length, 2, "background refresh populated all sources");
+  resetJobFeedForTests();
+});
+
+test("Auto Apply lanes share one daily limit, best matches first, and run at set times", async () => {
+  const { normalizeAutoConfig, nextRunAt, pickAcrossLanes, MAX_LANES } = await import("../extension/shared/auto_lanes.js");
+  // An old single-filter config becomes the Default lane.
+  const old = normalizeAutoConfig({ minScore: 72, filters: { workMode: "Remote" } });
+  assert.equal(old.lanes.length, 1);
+  assert.deepEqual(old.lanes[0], { id: "default", name: "Default", enabled: true, minScore: 72, resumeFocus: "", filters: { workMode: "Remote" } });
+  assert.equal(normalizeAutoConfig({ lanes: [{ resumeFocus: "  Lead with <b>evaluation</b>   work " }] }).lanes[0].resumeFocus, "Lead with bevaluation/b work");
+  // At most five lanes and four run times; bad hours are dropped and duplicates merged.
+  const many = normalizeAutoConfig({ lanes: Array.from({ length: 8 }, (_, i) => ({ id: "same", name: `L${i}`, minScore: 500 })), runHours: [23, 5, 5, 11, 17, 25, -1, "x", 2] });
+  assert.equal(many.lanes.length, MAX_LANES);
+  assert.equal(new Set(many.lanes.map((l) => l.id)).size, MAX_LANES);
+  assert.ok(many.lanes.every((l) => l.minScore === 100));
+  assert.deepEqual(many.runHours, [2, 5, 11, 17]);
+
+  const job = (id, score, age = 1) => ({ id, matchScore: score, postedAt: { ageHours: age } });
+  const remote = { id: "r", name: "Remote", enabled: true, minScore: 80 };
+  const bay = { id: "b", name: "Bay Area", enabled: true, minScore: 60 };
+  const off = { id: "o", name: "Off", enabled: false, minScore: 0 };
+  const picks = pickAcrossLanes([
+    { lane: remote, jobs: [job("a", 95), job("b", 79), job("c", 85)] },
+    { lane: bay, jobs: [job("a", 95), job("d", 70), job("e", 88, 5), job("f", 88, 2)] },
+    { lane: off, jobs: [job("z", 99)] }
+  ], 4);
+  assert.deepEqual(picks.map((p) => p.job.id), ["a", "f", "e", "c"], "shared cap, best first, newer wins a tie, disabled lane skipped");
+  assert.equal(picks[0].lane.id, "r", "a job found by two lanes counts once, under the first lane");
+  assert.equal(pickAcrossLanes([{ lane: remote, jobs: [job("b", 79)] }], 5).length, 0, "below the lane's score");
+  assert.equal(pickAcrossLanes([{ lane: bay, jobs: [job("d", 70)] }], 0).length, 0, "no room left today");
+
+  const now = new Date(2026, 10, 30, 12, 30);
+  assert.equal(nextRunAt([], now), null);
+  assert.equal(nextRunAt([5, 17], now).getHours(), 17);
+  const tomorrow = nextRunAt([5, 11], now);
+  assert.equal(tomorrow.getDate(), 1);
+  assert.equal(tomorrow.getHours(), 5);
+});
+
+test("Inbox: job emails are sorted by meaning, matched to the right application, and only move the tracker forward", async () => {
+  const { classifyEmail, matchApplication, trackerUpdateFor } = await import("../extension/shared/email_classify.js");
+  const c = (subject, snippet = "", from = "Recruiting <no-reply@greenhouse.io>") => classifyEmail({ from, subject, snippet });
+  assert.equal(c("Your application to Acme", "Thank you for applying. Unfortunately we have decided to move forward with other candidates."), "Rejection");
+  assert.equal(c("Thanks for applying to Acme!", "We received your application and will review it."), "Applied");
+  assert.equal(c("Acme: next step", "We'd like to schedule a phone screen. Please share your availability."), "Interview");
+  assert.equal(c("Acme coding challenge", "Please complete the HackerRank assessment within 5 days."), "Assessment");
+  assert.equal(c("Your offer from Acme", "We are pleased to offer you the position."), "Offer");
+  assert.equal(c("Verify your email", "Your verification code is 123456"), "Verification");
+  assert.equal(c("20 new jobs for you", "", "LinkedIn <jobs-noreply@linkedin.com>"), "Job alerts");
+  assert.equal(c("Lunch on Friday?", "See you there"), null);
+
+  const apps = [
+    { id: "a1", company: "Scale", status: "Applied", createdAt: "2026-11-01T00:00:00Z" },
+    { id: "a2", company: "Scale AI", status: "Applied", createdAt: "2026-11-01T00:00:00Z" },
+    { id: "a3", company: "Box", status: "Applied", createdAt: "2026-11-01T00:00:00Z" }
+  ];
+  assert.equal(matchApplication({ from: "Scale AI Recruiting <jobs@scale.com>", subject: "Update" }, apps).id, "a2", "longest name wins");
+  assert.equal(matchApplication({ from: "x@y.com", subject: "Your inbox is full" }, apps), null, "short names need a whole word");
+  assert.equal(matchApplication({ from: "Talent <t@box.com>", subject: "Box: next steps" }, apps).id, "a3");
+
+  const applied = { status: "Applied", pipelineStage: "submitted", createdAt: "2026-11-01T00:00:00Z" };
+  assert.deepEqual(trackerUpdateFor("Rejection", applied, "2026-11-10T00:00:00Z"), { status: "Rejected", pipelineStage: "rejected" });
+  assert.deepEqual(trackerUpdateFor("Interview", applied, "2026-11-10T00:00:00Z"), { status: "Recruiter Screen", pipelineStage: "interview" });
+  assert.equal(trackerUpdateFor("Rejection", applied, "2026-10-01T00:00:00Z"), null, "mail older than the application");
+  assert.equal(trackerUpdateFor("Applied", applied, "2026-11-10T00:00:00Z"), null);
+  assert.equal(trackerUpdateFor("Interview", { status: "Offer", pipelineStage: "offer", createdAt: applied.createdAt }, "2026-11-10T00:00:00Z"), null, "never moves backward");
+  assert.equal(trackerUpdateFor("Rejection", { status: "Needs You", pipelineStage: "needs_you", createdAt: applied.createdAt }, "2026-11-10T00:00:00Z"), null, "only submitted applications move");
+});
+
+test("Tiered polling: boards with recent postings are re-read after 5 minutes, quiet boards after 20", async () => {
+  const at = (min) => new Date(NOW.getTime() + min * 60000);
+  const hot = { id: "greenhouse:hotco", type: "greenhouse", slug: "hotco", company: "HotCo" };
+  const quiet = { id: "greenhouse:quietco", type: "greenhouse", slug: "quietco", company: "QuietCo" };
+  const posting = (slug, id, published) => ({ jobs: [{ id, title: "Software Engineer", absolute_url: `https://job-boards.greenhouse.io/${slug}/jobs/${id}`, location: { name: "Remote - United States" }, first_published: published, updated_at: published }] });
+  const routes = {
+    "/hotco/jobs?content=false": posting("hotco", 21, "2026-11-18T08:00:00Z"),
+    "/hotco/jobs/21": { content: DESCRIPTION },
+    "/quietco/jobs?content=false": posting("quietco", 31, "2026-10-01T08:00:00Z"),
+    "/quietco/jobs/31": { content: DESCRIPTION }
+  };
+  const first = await refreshJobFeed({ sources: [hot, quiet], now: () => at(0), wait: noWait, fetchImpl: respond(routes) });
+  assert.equal(first.jobs.length, 2);
+  const read = [];
+  const tracking = async (url) => { read.push(String(url)); return respond(routes)(url); };
+  await refreshJobFeed({ sources: [hot, quiet], previous: first, now: () => at(10), wait: noWait, fetchImpl: tracking });
+  assert.ok(read.some((u) => u.includes("/hotco/")), "active board read again after 10 minutes");
+  assert.ok(!read.some((u) => u.includes("/quietco/")), "quiet board reused for now");
+  read.length = 0;
+  await refreshJobFeed({ sources: [hot, quiet], previous: first, now: () => at(25), wait: noWait, fetchImpl: tracking });
+  assert.ok(read.some((u) => u.includes("/quietco/")), "quiet board read after 20 minutes");
+});
+
+test("Hide company hides every job from that company, and only that company", () => {
+  const job = (company, id) => ({ id, company, title: "Software Engineer", url: `https://boards.greenhouse.io/x/jobs/${id}` });
+  const ctx = { applications: [], hiddenCompanies: ["Example Co"] };
+  assert.equal(isJobExcluded(job("Example Co", "1"), ctx).reason, "hidden");
+  assert.equal(isJobExcluded(job("  example co ", "2"), ctx).reason, "hidden");
+  assert.equal(isJobExcluded(job("Example Company", "3"), ctx).excluded, false);
+  assert.equal(isJobExcluded(job("Other Co", "4"), ctx).excluded, false);
+  assert.equal(isJobExcluded(job("Example Co", "5"), { applications: [] }).excluded, false);
+});
+
+test("A board that 404s twice in a row is parked as moved or closed, rechecked daily, and comes back on a good read", async () => {
+  let reads = 0;
+  const gone = async () => { reads += 1; return new Response("{}", { status: 404 }); };
+  const at = (h) => () => new Date(NOW.getTime() + h * 3600000);
+  const first = await refreshJobFeed({ sources: [gh], wait: noWait, now: at(0), fetchImpl: gone });
+  assert.equal(first.health[0].status, "failed", "one 404 is still a failure");
+  assert.equal(first.health[0].notFoundStreak, 1);
+  const second = await refreshJobFeed({ sources: [gh], previous: first, wait: noWait, now: at(1), fetchImpl: gone });
+  assert.equal(second.health[0].status, "disabled");
+  assert.equal(second.health[0].lastError.type, "board_gone");
+  assert.equal(feedSummary(second).failed.length, 0, "a parked board is not counted as failing");
+  const readsBefore = reads;
+  const third = await refreshJobFeed({ sources: [gh], previous: second, wait: noWait, now: at(5), fetchImpl: gone });
+  assert.equal(reads, readsBefore, "a parked board is not read again within a day");
+  assert.equal(third.health[0].status, "disabled");
+  const back = await refreshJobFeed({ sources: [gh], previous: third, wait: noWait, now: at(26), fetchImpl: respond({ "/jobs?content=false": greenhousePayload, "/jobs/11": { content: `<p>${DESCRIPTION}</p>` } }) });
+  assert.equal(back.health[0].status, "ok", "the daily recheck brings a revived board straight back");
+  assert.equal(back.health[0].notFoundStreak, 0);
+  assert.equal(back.jobs.length, 1);
+});
+
+test("job-board listings are matched to the employer's own posting only by company and exact title", async () => {
+  const { companyKey, linkAggregatorJobs, sameJobTitle, slugCandidates } = await import("../extension/shared/jobs/employer_link.js");
+  const { isAggregatorJob, needsOwnSignIn } = await import("../extension/shared/jobs/registry.js");
+  const listing = (id, company, title) => ({ id, source: "himalayas", sourceId: "himalayas", ats: "Himalayas", company, title, url: `https://himalayas.app/companies/x/jobs/${id}` });
+  const feed = {
+    jobs: [
+      { id: "gh:1", source: "greenhouse", sourceId: "greenhouse:acme", ats: "Greenhouse", company: "Acme", title: "Backend Engineer", url: "https://job-boards.greenhouse.io/acme/jobs/1" },
+      listing("h1", "Acme", "Backend Engineer (Remote, US)"),
+      listing("h2", "Leland", "Software Engineering Coach"),
+      listing("h3", "Leland", "Senior Software Engineering Coach"),
+      listing("h4", "Other Co", "Platform Engineer"),
+      listing("h5", "Offline Co", "Data Engineer")
+    ]
+  };
+  const requests = [];
+  const http = async (url) => {
+    requests.push(url);
+    if (url.includes("boards-api.greenhouse.io/v1/boards/otherco/")) return { jobs: [{ id: 5, title: "Platform Engineer", absolute_url: "https://job-boards.greenhouse.io/otherco/jobs/5", company_name: "A Different Company" }] };
+    if (url.includes("api.ashbyhq.com/posting-api/job-board/leland")) return { jobs: [{ id: "c0ach", title: "Software Engineering Coach", jobUrl: "https://jobs.ashbyhq.com/leland/c0ach", applyUrl: "https://jobs.ashbyhq.com/leland/c0ach/application", isListed: true, location: "Remote" }] };
+    if (url.includes("offline")) throw Object.assign(new Error("offline"), { type: "network" });
+    throw Object.assign(new Error("HTTP 404"), { type: "not_found", httpStatus: 404 });
+  };
+  const now = Date.parse("2026-12-02T12:00:00Z");
+  const out = await linkAggregatorJobs(feed, { http, isAggregator: isAggregatorJob, now });
+  const byId = Object.fromEntries(out.jobs.map((job) => [job.id, job]));
+
+  // Already read from the employer directly: the copy is dropped and the board credited.
+  assert.equal(byId.h1, undefined);
+  assert.deepEqual(byId["gh:1"].listedOn, { name: "Himalayas", url: "https://himalayas.app/companies/x/jobs/h1" });
+  // Found on the employer's Ashby board: applied to there, like any other job.
+  assert.equal(byId.h2.employerLinked, true);
+  assert.equal(byId.h2.ats, "Ashby");
+  assert.match(byId.h2.url, /^https:\/\/jobs\.ashbyhq\.com\/leland\//);
+  assert.equal(isAggregatorJob(byId.h2), false);
+  // A different level is a different job.
+  assert.equal(byId.h3.employerLinked, undefined);
+  assert.equal(isAggregatorJob(byId.h3), true);
+  // A board with that slug that belongs to another company is never used.
+  assert.equal(byId.h4.employerLinked, undefined);
+  // A network error is not remembered, so the next refresh tries again; a miss is remembered.
+  assert.equal(out.employerLinks[companyKey("Offline Co")], undefined);
+  assert.equal(out.employerLinks[companyKey("Other Co")].board, null);
+  assert.equal(out.employerLinks[companyKey("Leland")].board.type, "ashby");
+
+  // The next refresh reuses what it learned and makes no new requests for those companies.
+  const before = requests.length;
+  const again = await linkAggregatorJobs({ jobs: feed.jobs.filter((job) => job.id !== "h5") }, { http, isAggregator: isAggregatorJob, cache: out.employerLinks, now: now + 60 * 60000 });
+  assert.equal(requests.length, before);
+  assert.equal(again.jobs.find((job) => job.id === "h2").employerLinked, true);
+  // New lookups are capped per refresh.
+  const many = { jobs: Array.from({ length: 30 }, (_, i) => listing(`m${i}`, `Company ${i}`, "Platform Engineer")) };
+  const capped = [];
+  await linkAggregatorJobs(many, { http: async (url) => { capped.push(url); throw Object.assign(new Error("404"), { type: "not_found" }); }, isAggregator: isAggregatorJob, now, maxLookups: 5 });
+  // Each company may be tried under two slugs (company0, company-0); only five companies are looked up.
+  assert.equal(new Set(capped.map((u) => u.match(/(?:boards|job-board|postings)\/([^/?]+)/)[1].replace(/-/g, ""))).size, 5);
+
+  assert.equal(sameJobTitle("Senior Backend Engineer - Remote", "Sr. Backend Engineer"), true);
+  assert.equal(sameJobTitle("Backend Engineer II", "Backend Engineer III"), false);
+  assert.deepEqual(slugCandidates("Red Canyon Engineering & Software"), ["redcanyonengineeringsoftware", "red-canyon-engineering-software"]);
+  // Amazon applications need the user's own amazon.jobs sign-in: opened, never auto-applied.
+  assert.equal(needsOwnSignIn({ url: "https://www.amazon.jobs/en/jobs/10611925/software-dev-engineer-ii" }), true);
+  assert.equal(needsOwnSignIn({ source: "amazon", url: "" }), true);
+  assert.equal(needsOwnSignIn({ url: "https://job-boards.greenhouse.io/acme/jobs/1" }), false);
+});
+
+test("Today numbers come only from the tracker, and a notice fires only for jobs that newly need the user", () => {
+  const now = new Date("2026-11-18T15:00:00").getTime();
+  const today = new Date("2026-11-18T09:00:00").toISOString();
+  const yesterday = new Date("2026-11-17T09:00:00").toISOString();
+  const apps = [
+    { id: "a", company: "Acme", role: "Engineer", status: "Applied", appliedAt: today, elapsedSeconds: 120 },
+    { id: "b", company: "Beta", role: "Engineer", status: "Applied", appliedAt: today, elapsedSeconds: 360 },
+    { id: "c", company: "Gamma", role: "Engineer", status: "Applied", appliedAt: yesterday },
+    { id: "d", company: "Delta", role: "Engineer", status: "Needs You", consentItems: [{ label: "I agree" }], updatedAt: today },
+    { id: "e", company: "Echo", role: "Engineer", status: "Needs You", errorFields: [{ label: "Why us?", input: "textarea" }], updatedAt: today },
+    { id: "f", company: "Fox", role: "Engineer", status: "Needs You", errorFields: [{ label: "Resume", input: "file" }], holdReason: "run_timed_out", updatedAt: today },
+    { id: "g", company: "Golf", role: "Engineer", status: "In Flight", createdAt: today },
+    { id: "h", company: "Hotel", role: "Engineer", status: "Skipped", updatedAt: today }
+  ];
+  const stats = applicationStats(apps, { now, holdText: { run_timed_out: "Run timed out" } });
+  assert.equal(stats.submittedToday, 2);
+  assert.equal(stats.submittedWeek, 3);
+  assert.equal(stats.needsYou, 3);
+  assert.equal(stats.inFlight, 1);
+  assert.equal(stats.startedToday, 1);
+  // Only runs with a measured time count; the hand-marked row has none.
+  assert.equal(stats.runsMeasured, 2);
+  assert.equal(stats.medianRunMinutes, 2);
+  // Skips are not counted against the share sent.
+  assert.equal(stats.sentShareWeek, 50);
+  assert.deepEqual(stats.topReasons.map((r) => r.label).sort(), ["Consent needed", "Questions to answer", "Run timed out"]);
+  assert.equal(waitingReason({ holdReason: "captcha_blocked" }), "Captcha blocked");
+  assert.deepEqual(applicationStats([]), { submittedToday: 0, submittedWeek: 0, startedToday: 0, needsYou: 0, inFlight: 0, topReasons: [], medianRunMinutes: null, runsMeasured: 0, sentShareWeek: null });
+
+  assert.equal(needsYouCount(apps), 3);
+  assert.equal(needsYouCount(null), 0);
+  const before = [{ id: "d", status: "Needs You" }, { id: "e", status: "In Flight" }];
+  const fresh = newlyWaiting(before, apps);
+  assert.deepEqual(fresh.map((a) => a.id), ["e", "f"]);
+  assert.deepEqual(newlyWaiting(apps, apps), []);
+  const one = needsYouNotice([apps[4]]);
+  assert.equal(one.title, "Echo needs you");
+  assert.match(one.message, /^Engineer: Questions to answer\./);
+  // The notice names companies and reasons, never answers or field values.
+  assert.ok(!/Why us/.test(one.message));
+  const many = needsYouNotice(apps.slice(3, 8).map((a) => ({ ...a, status: "Needs You" })));
+  assert.equal(many.title, "5 applications need you");
+  assert.match(many.message, /^Delta, Echo, Fox and 2 more\./);
+  assert.equal(needsYouNotice([]), null);
+});
+
+test("Workable boards are read from the public careers widget with descriptions, US scope and exact links", async () => {
+  const acme = { id: "workable:acme", type: "workable", slug: "acme", company: "Acme" };
+  const payload = {
+    name: "Acme",
+    jobs: [
+      { title: "Backend Engineer", shortcode: "AB12CD34EF", published_on: "2026-11-17", telecommuting: false, employment_type: "Full-time", description: `<p>${DESCRIPTION}</p>`, locations: [{ city: "Austin", region: "Texas", country: "United States", countryCode: "US", hidden: false }] },
+      { title: "Platform Engineer", shortcode: "ZZ99", published_on: "2026-11-16", telecommuting: true, description: "<p>Role</p>", locations: [{ city: "London", region: "England", country: "United Kingdom", countryCode: "GB", hidden: false }] },
+      { title: "", shortcode: "NOPE" },
+      { title: "No code" }
+    ]
+  };
+  const [us, uk, ...rest] = parseWorkableList(payload, acme);
+  assert.equal(rest.length, 0);
+  assert.equal(us.url, "https://apply.workable.com/acme/j/AB12CD34EF/");
+  assert.equal(us.locationScope, "us");
+  assert.equal(us.location, "Austin, Texas, United States");
+  assert.match(us.descriptionText, /Python and TypeScript/);
+  assert.equal(uk.locationScope, "non_us");
+  assert.equal(uk.workMode, "Remote");
+  assert.throws(() => parseWorkableList({ name: "Acme" }, acme), /not a list/);
+  assert.equal(parseWorkableDetail({ state: "closed", description: "<p>x</p>" }).closed, true);
+  assert.match(parseWorkableDetail({ state: "published", description: "<p>Role</p>", requirements: "<p>Python</p>" }).descriptionText, /Role[\s\S]*Python/);
+
+  assert.equal(sourceListUrl(acme), "https://apply.workable.com/api/v1/widget/accounts/acme?details=true");
+  const listed = JOB_SOURCES.find((s) => s.type === "workable");
+  assert.ok(listed, "at least one Workable board is registered");
+  assert.equal(isAllowedSourceUrl(`https://apply.workable.com/api/v1/widget/accounts/${listed.slug}?details=true`), true);
+  assert.equal(isAllowedSourceUrl(`https://apply.workable.com/api/v2/accounts/${listed.slug}/jobs/ABC`), true);
+  assert.equal(isAllowedSourceUrl("https://apply.workable.com/api/v1/widget/accounts/not-a-listed-board"), false);
+  assert.equal(isAllowedSourceUrl(`http://apply.workable.com/api/v1/widget/accounts/${listed.slug}`), false);
+
+  const result = await fetchSource(acme, { wait: noWait, now: () => NOW, fetchImpl: respond({ "/widget/accounts/acme": payload }) });
+  assert.equal(result.health.status, "ok");
+  assert.ok(result.jobs.some((j) => j.url === "https://apply.workable.com/acme/j/AB12CD34EF/" && j.descriptionStatus === "full" && j.ats === "Workable"));
+});
+
+test("a first fill stores at most one partial feed per interval, then the finished feed last", async () => {
+  const boards = Array.from({ length: 6 }, (_, i) => ({ id: `greenhouse:b${i}`, type: "greenhouse", slug: `b${i}`, company: `B${i}` }));
+  const fetchImpl = async (url) => {
+    const m = String(url).match(/boards\/(b\d)\/jobs\?content=false/);
+    if (m) return Response.json({ jobs: [{ ...greenhousePayload.jobs[0], id: 100 + Number(m[1][1]), absolute_url: `https://job-boards.greenhouse.io/${m[1]}/jobs/${100 + Number(m[1][1])}` }] });
+    return Response.json({ content: DESCRIPTION });
+  };
+  const writes = [];
+  let stored = null;
+  const hadChrome = "chrome" in globalThis;
+  const before = globalThis.chrome;
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async (key) => (typeof key === "string" && key === "jobify_job_feed_v2" && stored ? { [key]: stored } : {}),
+        set: async (obj) => {
+          if (obj.jobify_job_feed_v2) {
+            writes.push(obj.jobify_job_feed_v2.partial === true ? "partial" : "full");
+            await new Promise((r) => setTimeout(r, 5));
+            stored = obj.jobify_job_feed_v2;
+          }
+        }
+      }
+    }
+  };
+  try {
+    resetJobFeedForTests();
+    const partials = [];
+    const result = await getJobFeed({ forceRefresh: true, sources: boards, concurrency: 1, partialEveryMs: 0, wait: noWait, credentials: {}, fetchImpl, onPartial: (feed) => partials.push(feed) });
+    assert.ok(partials.length >= 4, "the page still hears every partial feed");
+    assert.deepEqual(writes, ["partial", "full"], "one partial write inside the interval, and the finished feed is written last");
+    assert.equal(stored.partial, undefined);
+    assert.equal(result.feed.jobs.length, 6);
+  } finally {
+    resetJobFeedForTests();
+    if (hadChrome) globalThis.chrome = before;
+    else delete globalThis.chrome;
+  }
+});
+
+test("Best match puts fresh postings first among equal matches and spreads companies, without changing the shown score", async () => {
+  const { bestMatchOrder, agePenalty } = await import("../extension/shared/jobs/rank.js");
+  const job = (id, company, score, days, blockers = []) => ({ id, company, matchScore: score, match: { blockers }, postedAt: { ageHours: days === null ? null : days * 24 } });
+  // The real first page: ten near-identical Sierra roles, several two months old, above fresh matches.
+  const jobs = [
+    ...Array.from({ length: 6 }, (_, i) => job(`sierra${i}`, "Sierra", 80, 71)),
+    job("fresh_ai", "HeyGen", 78, 2),
+    job("fresh_eval", "Mercor", 76, 1),
+    ...["Braintrust", "LangChain", "Decagon", "Notion"].map((co, i) => job(`other${i}`, co, 70, 10)),
+    job("ancient", "Woongjin", 81, 600),
+    job("blocked", "Acme", 95, 1, ["Posting requires 5+ years of experience"]),
+    job("unscored", "Quiet", null, 1)
+  ];
+  const order = bestMatchOrder(jobs).map((j) => j.id);
+  assert.deepEqual(order.slice(0, 2), ["fresh_ai", "fresh_eval"], order.join(","));
+  assert.ok(order.indexOf("ancient") > order.indexOf("fresh_eval"), "a 600-day-old posting doesn't top fresh matches");
+  assert.ok(order.slice(0, 8).filter((id) => id.startsWith("sierra")).length <= 2, `one company doesn't fill the top: ${order.join(",")}`);
+  assert.ok(order.indexOf("sierra0") < order.indexOf("ancient"), "a two-month-old match still beats a 600-day-old one");
+  assert.equal(order.at(-1), "blocked", "jobs with blockers still come last");
+  assert.ok(order.indexOf("unscored") > order.indexOf("sierra5"), "unscored jobs come after scored ones");
+  assert.equal(jobs.find((j) => j.id === "ancient").matchScore, 81, "the shown score is unchanged");
+  assert.equal(agePenalty(24), 0);
+  assert.ok(agePenalty(60 * 24) > agePenalty(20 * 24) && agePenalty(2000 * 24) <= 30);
+  // Equal score and age: order is stable by age, nothing is dropped.
+  assert.equal(bestMatchOrder(jobs).length, jobs.length);
+});
+
+test("A title that asks for a spoken language is a blocker unless the profile lists it", async () => {
+  const { languageBlocker, scoreJob } = await import("../extension/shared/jobs/pipeline.js");
+  assert.match(languageBlocker({ title: "Software Engineer, Agent (Spanish speaking)" }, {}), /Spanish speaker/);
+  assert.match(languageBlocker({ title: "Software Engineer, Agent (Brazilian Portuguese speaking)" }, {}), /Portuguese/);
+  assert.match(languageBlocker({ title: "Bilingual (Japanese) Solutions Engineer" }, {}), /Japanese/);
+  assert.equal(languageBlocker({ title: "Software Engineer, Agent (Spanish speaking)" }, { personal: { spokenLanguages: ["Spanish"] } }), "");
+  assert.equal(languageBlocker({ title: "Brazilian Portuguese speaking Engineer" }, { personal: { spokenLanguages: "Portuguese, English" } }), "");
+  for (const title of ["Software Engineer, Agent", "Speaker Recognition ML Engineer", "Software Engineer (Japan)", "Python Engineer"]) {
+    assert.equal(languageBlocker({ title }, {}), "", title);
+  }
+  const scored = scoreJob({ title: "Software Engineer (French speaking)", descriptionStatus: "missing", description: "", sponsorship: { status: "unknown" } }, {});
+  assert.ok(scored.blockers.some((b) => /French speaker/.test(b)), JSON.stringify(scored.blockers));
 });

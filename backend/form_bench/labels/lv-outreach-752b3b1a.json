@@ -1,0 +1,14 @@
+{
+  "cards[001326c7-6b46-464c-a794-0c3336b493b5][field0]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[001326c7-6b46-464c-a794-0c3336b493b5][field1]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  }
+}

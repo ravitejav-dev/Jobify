@@ -1,0 +1,273 @@
+{
+  "id": "gh-databricks-8829033002",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/databricks/jobs/8829033002",
+  "job": {
+    "company": "Databricks",
+    "title": "AI Automation Engineer",
+    "sourceUrl": "https://databricks.com/company/careers/open-positions/job?gh_jid=8829033002"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "preferred_name": {
+      "label": "Preferred First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_38447265002": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_38447266002": {
+      "label": "Website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_38447267002": {
+      "label": "How did you hear about this job?",
+      "type": "text",
+      "required": true,
+      "category": "other",
+      "expect": {
+        "oneOf": [
+          "company website",
+          "career"
+        ],
+        "match": "contains"
+      },
+      "labelSource": "hand"
+    },
+    "question_38447268002": {
+      "label": "Are you legally authorized to work in the country in which you are applying?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38447269002": {
+      "label": "Do you now or will you in the future need sponsorship for employment visa status in the country in which you are applying?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38447270002": {
+      "label": "Do you currently or have you previously worked for Databricks in the past?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "No",
+        "Yes - I currently work at Databricks",
+        "Yes - Previous Full-Time Employee",
+        "Yes - Previous Contractor",
+        "Yes - Previous Intern"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_38447271002[][]": {
+      "label": "Please confirm whether any of the below applies to you. Select all that apply. Note: This information will only be used to ensure compliance with U.S. sanctions and export controls.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Citizen or permanent resident of Cuba, Iran, North Korea, or Syria",
+        "Ordinarily a resident of Cuba, Iran, North Korea, Syria or the Crimea, Donetsk, Luhansk, Zaporizhzhia, or Kherson regions of Ukraine",
+        "Ordinarily a resident of Russia or Belarus and not willing to relocate for a Databricks role",
+        "None of the above"
+      ],
+      "category": "legal",
+      "expect": {
+        "value": [
+          "None of the above"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "question_38447272002[][]": {
+      "label": "If you selected a response to the prior question other than “none of the above,” please confirm whether any of the following also applies to you. Select all that apply.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "U.S. citizen",
+        "U.S. non-citizen national",
+        "U.S. permanent resident (Green Card holder)",
+        "Individual granted asylum in the U.S.",
+        "Individual granted refugee status in the U.S.",
+        "Individual granted citizenship in a country other than Cuba, Iran, North Korea, or Syria",
+        "Individual granted permanent residency in a country other than Cuba, Iran, North Korea, or Syria",
+        "None of these apply to me",
+        "Not applicable (i.e., I selected “none of the above” for the prior question)"
+      ],
+      "category": "legal",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "veteran_status": {
+      "label": "VeteranStatus",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I don't wish to answer",
+        "I identify as one or more of the classifications of a protected veteran",
+        "I am not a protected veteran"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a protected veteran"
+      },
+      "labelSource": "standard"
+    },
+    "race": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Two or More Races",
+        "Native Hawaiian or Other Pacific Islander",
+        "White",
+        "Hispanic or Latino",
+        "Black or African American",
+        "Asian",
+        "American Indian or Alaskan Native"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian"
+      },
+      "labelSource": "standard"
+    },
+    "gender": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Female",
+        "Male"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    }
+  }
+}

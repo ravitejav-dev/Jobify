@@ -1,0 +1,88 @@
+{
+  "question_19173587008": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_19173589008": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_19173590008": {
+    "category": "logistics",
+    "expect": {
+      "anyText": true,
+      "allowHold": true
+    }
+  },
+  "question_19173591008": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_19173592008": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_19173593008": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "question_19173594008": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_19173595008": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_19173598008": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_19173599008": {
+    "category": "location",
+    "expect": {
+      "oneOf": [
+        "relocating",
+        "Springfield"
+      ],
+      "match": "contains",
+      "allowHold": true
+    }
+  },
+  "question_19173600008": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_19173601008": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_19173602008": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

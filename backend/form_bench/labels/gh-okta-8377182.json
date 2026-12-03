@@ -1,0 +1,58 @@
+{
+  "question_70741532": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_70741533": {
+    "category": "workauth",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "question_70741534": {
+    "category": "legal",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "question_70741535": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_70741536": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_70741537": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_70741538": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_70741539[][]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_70741540[][]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

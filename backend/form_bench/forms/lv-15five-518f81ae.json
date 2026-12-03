@@ -1,0 +1,285 @@
+{
+  "id": "lv-15five-518f81ae",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/15five/518f81ae-167b-4239-ba64-6bc9e91e6666/apply",
+  "job": {
+    "company": "15Five",
+    "title": "Senior AI Platform Engineer",
+    "sourceUrl": "https://jobs.lever.co/15five/518f81ae-167b-4239-ba64-6bc9e91e6666/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "pronouns": {
+      "label": "Pronouns",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "He/him",
+        "She/her",
+        "They/them",
+        "Xe/xem",
+        "Ze/hir",
+        "Ey/em",
+        "Hir/hir",
+        "Fae/faer",
+        "Hu/hu",
+        "Use name only"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "customPronounsOption": {
+      "label": "Pronouns",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Custom"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn]": {
+      "label": "LinkedIn URL",
+      "type": "text",
+      "required": true,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url"
+      },
+      "labelSource": "standard"
+    },
+    "cards[de1b6bdc-4410-4ec4-87b5-e67c5bb39299][field0]": {
+      "label": "We require that candidates provide proof of their legal right to work in the United States after hiring; will you be able to provide this documentation after you are hired?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[de1b6bdc-4410-4ec4-87b5-e67c5bb39299][field1]": {
+      "label": "Will you now, or in the future require 15Five to commence (sponsor) an immigration case in order to employ you (for example, H-1B or other employment-based immigration case)?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[bebb410c-3d13-4f39-927c-abe83bd155af][field0]": {
+      "label": "What is your desired salary range for this role?",
+      "type": "text",
+      "required": true,
+      "category": "logistics",
+      "expect": {
+        "oneOf": [
+          140000,
+          150000,
+          160000
+        ],
+        "match": "number"
+      },
+      "labelSource": "hand"
+    },
+    "cards[bebb410c-3d13-4f39-927c-abe83bd155af][field1]": {
+      "label": "Does your range reflect Base Pay or On-Target Earnings",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Annual Base Salary",
+        "Annual On-Target Earnings (typical for Sales/GTM roles with commission)"
+      ],
+      "category": "logistics",
+      "expect": {
+        "value": [
+          "Annual Base Salary"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[cef0070a-71d6-4880-bc8c-559acae6fde1][field0]": {
+      "label": "Which US time zone do you work from?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Eastern Time Zone",
+        "Central Time Zone",
+        "Mountain Time Zone",
+        "Pacific Time Zone"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "Central Time Zone"
+      },
+      "labelSource": "hand"
+    },
+    "cards[a143460b-ca32-48b8-9280-a3a919f0518f][field0]": {
+      "label": "Describe your biggest company contribution in your current role. How did you leverage knowledge from past companies/projects?",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "cards[a143460b-ca32-48b8-9280-a3a919f0518f][field1]": {
+      "label": "Give a detailed example of how you promoted AI-native development to accelerate productivity and delivery, how did you measure success and resolve bottlenecks.",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "eeo[gender]": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Male",
+        "Female",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    },
+    "eeo[race]": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Hispanic or Latino",
+        "White (Not Hispanic or Latino)",
+        "Black or African American (Not Hispanic or Latino)",
+        "Native Hawaiian or Other Pacific Islander (Not Hispanic or Latino)",
+        "Asian (Not Hispanic or Latino)",
+        "American Indian or Alaska Native (Not Hispanic or Latino)",
+        "Two or More Races (Not Hispanic or Latino)",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian (Not Hispanic or Latino)"
+      },
+      "labelSource": "standard"
+    },
+    "eeo[veteran]": {
+      "label": "Veteran status",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I am a veteran",
+        "I am not a veteran",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a veteran"
+      },
+      "labelSource": "standard"
+    },
+    "consent[marketing]": {
+      "label": "consent[marketing]",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Yes, 15Five can contact me about future job opportunities for up to 2 yearsPrivacy policy"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

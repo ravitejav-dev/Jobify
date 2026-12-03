@@ -172,6 +172,7 @@ const ATS_LABELS = {
   ashby: "Ashby",
   lever: "Lever",
   smartrecruiters: "SmartRecruiters",
+  workable: "Workable",
   workday: "Workday",
   amazon: "Amazon Jobs",
   remotive: "Remotive",
@@ -185,7 +186,8 @@ const ATS_LABELS = {
 export function withCompatibilityFields(job) {
   return {
     ...job,
-    ats: ATS_LABELS[job.source] || job.source,
+    // A board listing matched to the employer's posting is applied to on the employer's form.
+    ats: job.employerLinked && job.ats ? job.ats : ATS_LABELS[job.source] || job.source,
     postedHoursAgo: job.postedAt.ageHours,
     postedLabel: job.postedAt.label,
     h1bSponsor: job.sponsorship.status === "sponsors",

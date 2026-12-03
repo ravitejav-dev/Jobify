@@ -1,0 +1,307 @@
+{
+  "id": "gh-anthropic-5471539008",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/anthropic/jobs/5471539008",
+  "job": {
+    "company": "Anthropic",
+    "title": "Accounting Analytics & BI Engineer",
+    "sourceUrl": "https://job-boards.greenhouse.io/anthropic/jobs/5471539008"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "question_19173587008": {
+      "label": "(Optional) Personal Preferences",
+      "type": "text",
+      "required": false,
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_19173597008": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": true,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url"
+      },
+      "labelSource": "standard"
+    },
+    "question_19173589008": {
+      "label": "Are you open to working in-person in one of our offices 25% of the time?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "value": "Yes",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_19173590008": {
+      "label": "When is the earliest you would want to start working with us?",
+      "type": "text",
+      "required": false,
+      "category": "logistics",
+      "expect": {
+        "anyText": true,
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_19173591008": {
+      "label": "Do you have any deadlines or timeline considerations we should be aware of?",
+      "type": "text",
+      "required": false,
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_19173592008": {
+      "label": "AI Policy for Application",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_19173593008": {
+      "label": "Why Anthropic?",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "question_19173594008": {
+      "label": "Do you require visa sponsorship?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_19173595008": {
+      "label": "Will you now or will you in the future require employment visa sponsorship to work in the country in which the job you're applying for is located?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_19173596008": {
+      "label": "Additional Information",
+      "type": "textarea",
+      "required": false,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_19173598008": {
+      "label": "Are you open to relocation for this role?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_19173599008": {
+      "label": "What is the address from which you plan on working? If you would need to relocate, please type \"relocating\".",
+      "type": "text",
+      "required": false,
+      "category": "location",
+      "expect": {
+        "oneOf": [
+          "relocating",
+          "Springfield"
+        ],
+        "match": "contains",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_19173600008": {
+      "label": "Have you ever interviewed at Anthropic before?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_19173601008": {
+      "label": "Please read the arbitration agreement below",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I will read the arbitration agreement below."
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_19173602008": {
+      "label": "Agreement to Arbitrate",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I understand and agree to the terms of the Agreement to Arbitrate set forth above."
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "veteran_status": {
+      "label": "VeteranStatus",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I don't wish to answer",
+        "I identify as one or more of the classifications of a protected veteran",
+        "I am not a protected veteran"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a protected veteran"
+      },
+      "labelSource": "standard"
+    },
+    "race": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Two or More Races",
+        "Native Hawaiian or Other Pacific Islander",
+        "White",
+        "Hispanic or Latino",
+        "Black or African American",
+        "Asian",
+        "American Indian or Alaskan Native"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian"
+      },
+      "labelSource": "standard"
+    },
+    "gender": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Female",
+        "Male"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    }
+  }
+}

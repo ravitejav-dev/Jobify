@@ -1,0 +1,224 @@
+{
+  "id": "lv-acceldata-d69a1a62",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/acceldata/d69a1a62-284c-47d1-b74f-ea02dffad32f/apply",
+  "job": {
+    "company": "Acceldata",
+    "title": "Field Engineering Co-Op",
+    "sourceUrl": "https://jobs.lever.co/acceldata/d69a1a62-284c-47d1-b74f-ea02dffad32f/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": false,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn]": {
+      "label": "LinkedIn URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[GitHub]": {
+      "label": "GitHub URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Portfolio]": {
+      "label": "Portfolio URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Others]": {
+      "label": "Other website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field0]": {
+      "label": "Are you enrolled and in good standing in the co-op program?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field1]": {
+      "label": "Which term are you applying for?",
+      "type": "textarea",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field2]": {
+      "label": "Are you currently enrolled in a college or university? If yes, please provide the name of the institution and your field of study.",
+      "type": "textarea",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field3]": {
+      "label": "What year are you expected to graduate?",
+      "type": "textarea",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "value": 2020,
+        "match": "number",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field4]": {
+      "label": "Do you require any sponsorship?",
+      "type": "textarea",
+      "required": true,
+      "category": "workauth",
+      "expect": {
+        "value": "yes",
+        "match": "contains",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field5]": {
+      "label": "Which programming languages are you most comfortable with?",
+      "type": "textarea",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "anyText": true,
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field6]": {
+      "label": "Please provide links to your GitHub, portfolio, or technical projects (if applicable).",
+      "type": "textarea",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "anyText": true,
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field7]": {
+      "label": "Are you local to Kitchener and willing to work onsite?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    }
+  }
+}

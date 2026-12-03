@@ -72,13 +72,38 @@ async function initPopup() {
   }
 
   renderStats(state);
-  const dryRunOn = state.settings?.tailoringDryRun !== false;
-  document.getElementById("dry-run-state").textContent = dryRunOn ? "On · holds before submit" : "Off · live submit allowed";
+  let dryRunOn = state.settings?.tailoringDryRun !== false;
+  const dryRunEl = document.getElementById("dry-run-state");
   const autoSubLabel = document.getElementById("auto-submit-label");
-  if (autoSubLabel) {
-    autoSubLabel.textContent = dryRunOn
-      ? "Auto-submit if unlocked (held while Dry run is on)"
-      : "Submit automatically when every check passes";
+  const paintDryRun = () => {
+    if (dryRunEl) {
+      dryRunEl.textContent = dryRunOn ? "On · click to unlock" : "Off · live submit allowed";
+      dryRunEl.style.cursor = "pointer";
+      dryRunEl.title = "Click to toggle Dry run safety";
+    }
+    if (autoSubLabel) {
+      autoSubLabel.textContent = dryRunOn
+        ? "Auto-submit if unlocked (held while Dry run is on)"
+        : "Submit automatically when every check passes";
+    }
+  };
+  paintDryRun();
+  if (dryRunEl) {
+    dryRunEl.tabIndex = 0;
+    dryRunEl.setAttribute("role", "button");
+    const toggleDryRun = async () => {
+      dryRunOn = !dryRunOn;
+      await chrome.runtime.sendMessage({
+        type: "UPDATE_SETTINGS",
+        payload: { settings: { tailoringDryRun: dryRunOn } }
+      });
+      paintDryRun();
+      setStatus(dryRunOn ? "Dry run ON — holds before final submit" : "Dry run OFF — live submit allowed when checks pass");
+    };
+    dryRunEl.addEventListener("click", toggleDryRun);
+    dryRunEl.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggleDryRun(); }
+    });
   }
 
   const autoSubChk = document.getElementById("chk-auto-submit");
@@ -183,11 +208,11 @@ async function initPopup() {
 
   const launchAutoApplyFromPopup = async ({ tailorResume }) => {
     if (!tab?.id) return;
-    const shouldSubmit = autoSubChk ? autoSubChk.checked : true;
+    const shouldSubmit = !dryRunOn && (autoSubChk ? autoSubChk.checked : true);
     setStatus(
       tailorResume
-        ? `Starting ${shouldSubmit ? "Tailor → Fill → Submit" : "Tailor → Fill → Review"}...`
-        : `Starting Fast ${shouldSubmit ? "Apply" : "Fill"}...`
+        ? `Starting ${shouldSubmit ? "Tailor → Fill → Submit" : "Tailor → Fill → Review (Dry run)"}...`
+        : `Starting Fast ${shouldSubmit ? "Apply" : "Fill (Dry run)"}...`
     );
     const resp = await chrome.runtime
       .sendMessage({
@@ -195,7 +220,7 @@ async function initPopup() {
         payload: {
           tabId: tab.id,
           options: {
-            autoSubmit: shouldSubmit,
+            autoSubmit: autoSubChk ? autoSubChk.checked : true,
             tailorResume,
             preferredModel: state.settings?.primaryModel || "gemini-3.5-flash",
             jobMeta: pageCtx?.pageMeta || null
@@ -305,7 +330,7 @@ async function initPopup() {
       await chrome.sidePanel.open({ windowId: tab.windowId });
       window.close();
     } else {
-      chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "vault" } });
+      chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD" });
       window.close();
     }
   });

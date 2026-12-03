@@ -1,7 +1,25 @@
 // Jobify in-page panel: edge pill, compact tabs Panel & Autonomous Take-Control HUD
 (function initJobifyCopilotWidget() {
-  if (window.__JOBIFY_WIDGET_LOADED__) return;
+  // After the extension reloads, Chrome re-injects this script into open tabs, but the copy from
+  // before the reload is still on the page with its "loaded" flag set and a dead connection. Skip
+  // loading only when an earlier copy is still connected; otherwise retire it and take over, so an
+  // open Hub tab reconnects without a manual refresh.
+  if (window.__JOBIFY_WIDGET_LOADED__) {
+    let alive = false;
+    const onAlive = () => { alive = true; };
+    window.addEventListener("jobify-widget-alive", onAlive);
+    window.dispatchEvent(new CustomEvent("jobify-widget-probe"));
+    window.removeEventListener("jobify-widget-alive", onAlive);
+    if (alive) return;
+    window.dispatchEvent(new CustomEvent("jobify-widget-retire"));
+  }
   window.__JOBIFY_WIDGET_LOADED__ = true;
+  let retired = false;
+  const extensionAlive = () => typeof chrome !== "undefined" && Boolean(chrome.runtime?.id);
+  window.addEventListener("jobify-widget-probe", () => {
+    if (!retired && extensionAlive()) window.dispatchEvent(new CustomEvent("jobify-widget-alive"));
+  });
+  window.addEventListener("jobify-widget-retire", () => { if (!extensionAlive()) retired = true; });
 
   const ignoredErrors = [];
   function noteIgnoredError(scope, error) {
@@ -1059,6 +1077,9 @@
       const resumes = appState.profile?.resumes || [];
       const autoSubOn = appState.settings?.autoSubmitEnabled !== false;
       const compRaw = pageMeta?.compensation?.raw || "";
+      const adapterUnresolved = (window.__JOBIFY_ADAPTERS__?.getUnresolvedYesNoQuestions?.() || []).map((u) => (typeof u === "string" ? u : u?.label || "")).filter(Boolean);
+      const statusUnresolved = Array.isArray(autoApplyStatus?.unansweredQuestions) ? autoApplyStatus.unansweredQuestions : [];
+      const unresolvedList = [...new Set([...adapterUnresolved, ...statusUnresolved])].slice(0, 3);
 
       body.innerHTML = `
         <div class="jb-job-box">
@@ -1075,6 +1096,25 @@
             ${!hasApiKey ? `<span class="jb-mini-chip warn" id="jb-warn-apikey" style="cursor:pointer;">Set Gemini Key in Hub ↗</span>` : ""}
           </div>
         </div>
+
+        ${
+          unresolvedList.length
+            ? `<div class="jb-job-box" style="border-color:var(--jf-warn-soft);background:var(--jf-warn-soft);margin-bottom:9px;">
+                <div style="font-size:11.5px;font-weight:700;color:var(--jf-warn);margin-bottom:6px;">Needs your answer (${unresolvedList.length})</div>
+                ${unresolvedList
+                  .map(
+                    (q, idx) => `<div class="jb-unres-item" style="margin-bottom:6px;">
+                      <div style="font-size:11px;color:var(--jf-ink);margin-bottom:3px;line-height:1.3;">${escapeHtml(q)}</div>
+                      <div style="display:flex;gap:5px;">
+                        <input type="text" class="jb-select jb-unres-input" data-q-idx="${idx}" placeholder="Answer to save..." style="flex:1;background:var(--jf-surface);" />
+                        <button type="button" class="jb-sm-btn jb-unres-save" data-q-idx="${idx}">Save &amp; Fill</button>
+                      </div>
+                    </div>`
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
 
         <button class="jb-btn hero" id="jb-btn-full-auto">
           Tailor &amp; Auto-Apply
@@ -1143,7 +1183,39 @@
       `;
 
       body.querySelector("#jb-warn-apikey")?.addEventListener("click", () => {
-        safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "vault" } });
+        safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "settings" } });
+      });
+
+      body.querySelectorAll(".jb-unres-save").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const idx = Number(btn.dataset.qIdx);
+          const questionLabel = unresolvedList[idx];
+          const inp = body.querySelector(`.jb-unres-input[data-q-idx="${idx}"]`);
+          const answer = String(inp?.value || "").trim();
+          if (!questionLabel || !answer) {
+            showToast("Type your verified answer first.", "warn");
+            return;
+          }
+          btn.disabled = true;
+          btn.textContent = "Saving...";
+          const res = await safeSendMessage({
+            type: "UPSERT_SAVED_ANSWER",
+            payload: { savedAnswer: { questionLabel, answer, userConfirmed: true } }
+          });
+          if (res?.ok) {
+            showToast("Saved to Vault — filling page...", "success");
+            await executeAutofillFromUI({
+              resumeChoice: body.querySelector("#jb-resume-select")?.value,
+              fillOpenEndedWithAI: true
+            });
+            await refreshStateAndAnalyze();
+            renderTabContent();
+          } else {
+            btn.disabled = false;
+            btn.textContent = "Save & Fill";
+            showToast(res?.error || "Could not save answer", "warn");
+          }
+        });
       });
 
       const autoSubChk = body.querySelector("#jb-chk-autosubmit");
@@ -1272,8 +1344,8 @@
       body.querySelector("#jb-btn-auth")?.addEventListener("click", async (clickEv) => {
         let creds = appState.credentials || {};
         if (!(creds.hasPortalPassword ?? Boolean(creds.portalPassword))) {
-          showToast("Set Portal Password in Hub → Vault first", "warn");
-          safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "vault" } });
+          showToast("Set your portal password in Hub → Profile → Portal logins first", "warn");
+          safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "logins" } });
           return;
         }
         if (!window.__JOBIFY_ADAPTERS__.isPasswordTrustedHere?.(creds)) {
@@ -1459,12 +1531,22 @@
         ["Full Name", p.fullName, p.fullName],
         ["Email", p.email, p.email],
         ["Phone", p.phone, p.phone],
-        ["Location", `${p.city}, ${p.stateCode} ${p.postalCode}`, `${p.city}, ${p.stateCode} ${p.postalCode}`],
+        ["Location", [p.city, [p.stateCode, p.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", "), [p.city, [p.stateCode, p.postalCode].filter(Boolean).join(" ")].filter(Boolean).join(", ")],
         ["LinkedIn", p.linkedin, p.linkedin],
         ["GitHub", p.github, p.github],
         ["Portfolio", p.portfolio, p.portfolio],
         ["Portal Password", hasSecretPw ? "••••••••••••" : pwHiddenHere ? "Hidden on this site" : "Not set", creds.portalPassword || ""]
       ];
+      const workList = Array.isArray(appState.profile?.workExperience) ? appState.profile.workExperience.slice(0, 4) : [];
+      const flatBullets = [];
+      const expCopyItems = [];
+      for (const w of workList) {
+        const bullets = (w.highlights || []).map((b) => (typeof b === "string" ? b : b?.text || "")).filter(Boolean).slice(0, 3);
+        const startIdx = flatBullets.length;
+        flatBullets.push(...bullets);
+        expCopyItems.push({ role: `${w.title || "Role"} · ${w.company || ""}`, period: w.period || "", bullets, startIdx });
+      }
+      const topSkills = (appState.profile?.allSkillsFlat || []).slice(0, 14);
 
       body.innerHTML = `
         <div class="jb-sec-lbl" style="margin-top:0;">Copy profile details</div>
@@ -1481,6 +1563,31 @@
             .join("")}
         </div>
 
+        ${
+          expCopyItems.length
+            ? `<div class="jb-sec-lbl">Experience bullets (click to copy)</div>
+              ${expCopyItems
+                .map(
+                  (item) => `<div class="jb-sa-card" style="cursor:default;">
+                    <div style="font-weight:700;font-size:11px;color:var(--jf-ink);">${escapeHtml(item.role)} <span style="font-weight:500;color:var(--jf-muted);">${escapeHtml(item.period)}</span></div>
+                    ${item.bullets
+                      .map(
+                        (b, bi) => `<button type="button" class="jb-copy-bullet" data-b-idx="${item.startIdx + bi}" style="display:block;width:100%;text-align:left;background:none;border:none;padding:3px 0;margin-top:2px;font-size:11px;color:var(--jf-ink-2);cursor:pointer;line-height:1.3;">• ${escapeHtml(b.slice(0, 110))}${b.length > 110 ? "…" : ""}</button>`
+                      )
+                      .join("")}
+                  </div>`
+                )
+                .join("")}`
+            : ""
+        }
+
+        ${
+          topSkills.length
+            ? `<div class="jb-sec-lbl">Skills (click to copy)</div>
+              <div style="margin-bottom:6px;">${topSkills.map((sk) => `<button type="button" class="jb-chip match jb-copy-skill" data-skill="${escapeHtml(sk)}" style="border:none;cursor:pointer;">${escapeHtml(sk)}</button>`).join("")}</div>`
+            : ""
+        }
+
         <div class="jb-sec-lbl">Saved Answers</div>
         ${(appState.savedAnswers || [])
           .slice(0, 4)
@@ -1495,15 +1602,29 @@
           .join("")}
 
         <button class="jb-btn secondary" id="jb-open-vault" style="margin-top:6px;">
-          Edit Profile, Cover Letters &amp; Vault in Hub ↗
+          Edit saved answers in Hub ↗
         </button>
       `;
+
+      body.querySelectorAll(".jb-copy-bullet").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const val = flatBullets[Number(btn.dataset.bIdx)];
+          if (val) copyText(val).then((ok) => showToast(ok ? "Copied bullet!" : "Couldn't copy. Click the page first.", ok ? "success" : "warn"));
+        });
+      });
+
+      body.querySelectorAll(".jb-copy-skill").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const sk = btn.dataset.skill;
+          if (sk) copyText(sk).then((ok) => showToast(ok ? `Copied ${sk}!` : "Couldn't copy.", ok ? "success" : "warn"));
+        });
+      });
 
       body.querySelectorAll(".jb-copy-item").forEach((btn) => {
         btn.addEventListener("click", () => {
           const [k, , rawVal] = copyPairs[Number(btn.dataset.copyIdx)];
           if (!rawVal) {
-            showToast(`Set ${k} in Hub → Vault`, "warn");
+            showToast(`Set ${k} in Hub → Profile`, "warn");
             return;
           }
           copyText(rawVal).then((ok) =>
@@ -1523,13 +1644,15 @@
       });
 
       body.querySelector("#jb-open-vault")?.addEventListener("click", () => {
-        safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "vault" } });
+        safeSendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "answers" } });
       });
     }
   }
 
   function mountWidget() {
     if (!IS_TOP_FRAME) return;
+    // The Hub shows run progress itself; the floating panel would cover its top bar.
+    if (isJobifyWebAppPage()) return;
     const existingHost = document.getElementById("jobify-copilot-host");
     if (existingHost) {
       hostEl = existingHost;
@@ -1630,13 +1753,17 @@
       window.addEventListener("pointerup", onUp);
     });
 
-    pillEl.addEventListener("click", async (ev) => {
+    pillEl.addEventListener("click", (ev) => {
       if (ev.target?.id === "jb-pill-hide" || didDrag) return;
       clearTimeout(collapseTimer);
-      await refreshStateAndAnalyze();
+      // Open at once with what the panel already knows, then refresh it: waiting on the
+      // background worker first made the pill feel dead for a moment on a busy machine.
       userMinimized = false;
       drawerOpen = true;
       renderDrawer();
+      refreshStateAndAnalyze()
+        .then(() => { if (drawerOpen) renderDrawer(); })
+        .catch((err) => noteIgnoredError("widget:pillRefresh", err));
     });
 
     shadowRoot.getElementById("jb-pill-hide").addEventListener("click", (ev) => {
@@ -1698,7 +1825,11 @@
   ]);
 
   function applyAutoApplyProgressUpdate(payload) {
-    autoApplyStatus = payload ? { ...payload, _hudDismissed: false } : null;
+    // The same finished status is often written more than once (tracker, receipt). A repeat must
+    // not restart the collapse timer or bring a dismissed HUD back.
+    const prev = autoApplyStatus;
+    const sameFinish = Boolean(prev && payload && !prev.running && !payload.running && prev.stage === payload.stage);
+    autoApplyStatus = payload ? { ...payload, _hudDismissed: Boolean(sameFinish && prev._hudDismissed) } : null;
     if (autoApplyStatus?.running) {
       clearTimeout(collapseTimer);
       hiddenForTab = false;
@@ -1706,7 +1837,8 @@
     } else if (
       autoApplyStatus &&
       !autoApplyStatus.running &&
-      (autoApplyStatus.stage === "completed" || autoApplyStatus.stage === "ready_for_review")
+      (autoApplyStatus.stage === "completed" || autoApplyStatus.stage === "ready_for_review") &&
+      !sameFinish
     ) {
       clearTimeout(collapseTimer);
       const delayMs = autoApplyStatus.stage === "completed" ? 1350 : 2200;
@@ -1809,7 +1941,7 @@
   // and then read saved state, launch auto-apply or receive progress updates.
   function isJobifyWebAppPage() {
     const p = location.pathname;
-    const onAppPath = p === "/legacy" || p === "/" || p.startsWith("/app");
+    const onAppPath = p === "/" || p.startsWith("/app");
     return (
       IS_TOP_FRAME &&
       (location.hostname === "127.0.0.1" || location.hostname === "localhost") &&
@@ -1848,6 +1980,16 @@
             "*"
           );
         }
+        if (changes.jobify_job_feed_v2?.newValue) {
+          window.postMessage(
+            {
+              source: "jobify-extension",
+              type: "JOBIFY_EXT_FEED_UPDATED",
+              payload: changes.jobify_job_feed_v2.newValue
+            },
+            "*"
+          );
+        }
         if (
           changes.jobify_applications?.newValue ||
           changes.jobify_tailored_resumes?.newValue ||
@@ -1873,6 +2015,9 @@
       if (event.source !== window) return;
       const data = event.data;
       if (!data || data.source !== "jobify-webapp" || !data.type) return;
+      // A copy left over from before an extension reload must not answer: its replies would say
+      // "connected" with no working connection behind them. The re-injected copy answers instead.
+      if (retired || !extensionAlive()) return;
       const reqId = data.reqId || null;
 
       const reply = (respPayload) => {
@@ -1972,6 +2117,20 @@
           reply(res);
           return;
         }
+        // Needs You: read a held job's missing fields (with their options) and send the answers.
+        if (data.type === "JOBIFY_WEB_GET_NEEDS_YOU_FIELDS") {
+          reply(await safeSendMessage({ type: "GET_NEEDS_YOU_FIELDS", payload: data.payload || {} }));
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_ANSWER_NEEDS_YOU") {
+          reply(await safeSendMessage({ type: "ANSWER_NEEDS_YOU", payload: data.payload || {} }));
+          return;
+        }
+        // "Check if it was sent": the user says whether the site received the application.
+        if (data.type === "JOBIFY_WEB_RESOLVE_SUBMISSION") {
+          reply(await safeSendMessage({ type: "RESOLVE_SUBMISSION_UNCERTAINTY", payload: data.payload || {} }));
+          return;
+        }
         if (data.type === "JOBIFY_WEB_STOP_AUTO_APPLY") {
           const res = await safeSendMessage({ type: "STOP_FULL_AUTO_APPLY" });
           reply(res);
@@ -2029,15 +2188,41 @@
           return;
         }
         if (data.type === "JOBIFY_WEB_GET_SCORES") {
-          const res = await safeSendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 2000 } });
+          const res = await safeSendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { limit: 12000 } });
           const scores = (res?.jobs || [])
             .filter((j) => j?.match)
             .map((j) => [j.id, j.match]);
           reply({ ok: Boolean(res?.ok), scores });
           return;
         }
+        if (data.type === "JOBIFY_WEB_GET_FEED") {
+          if (data.payload?.force) {
+            const res = await safeSendMessage({ type: "REFRESH_JOB_FEED", payload: data.payload || {} });
+            reply({ ok: Boolean(res?.ok && res?.feed), feed: res?.feed || null });
+          } else {
+            const snap = await chrome.storage.local.get(["jobify_job_feed_v2"]);
+            const feed = snap?.jobify_job_feed_v2 || null;
+            reply({ ok: Boolean(feed && Array.isArray(feed.jobs)), feed });
+          }
+          return;
+        }
         if (data.type === "JOBIFY_WEB_COMPILE_COVER_LETTER_PDF") {
           const res = await safeSendMessage({ type: "COMPILE_COVER_LETTER_PDF", payload: data.payload || {} });
+          reply(res);
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_UPSERT_SAVED_ANSWER") {
+          const res = await safeSendMessage({ type: "UPSERT_SAVED_ANSWER", payload: data.payload || {} });
+          reply(res);
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_DELETE_SAVED_ANSWER") {
+          const res = await safeSendMessage({ type: "DELETE_SAVED_ANSWER", payload: data.payload || {} });
+          reply(res);
+          return;
+        }
+        if (data.type === "JOBIFY_WEB_CONFIRM_CONSENT") {
+          const res = await safeSendMessage({ type: "CONFIRM_CONSENT", payload: data.payload || {} });
           reply(res);
           return;
         }

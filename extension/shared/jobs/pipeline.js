@@ -1,6 +1,7 @@
 // Fetch, validate, merge and query live jobs. Network access is injected so the same code
 // runs in the extension, the local web app, the live checker and offline tests.
-import { HN_HIRING_SEARCH_URL, JOB_SOURCES, amazonSearchUrl, himalayasSearchUrl, hnItemUrl, sourceListUrl, usaJobsSearchUrl } from "./registry.js";
+import { HN_HIRING_SEARCH_URL, JOB_SOURCES, amazonSearchUrl, himalayasSearchUrl, hnItemUrl, isAggregatorJob, sourceListUrl, usaJobsSearchUrl } from "./registry.js";
+import { linkAggregatorJobs } from "./employer_link.js";
 import { buildJob, withCompatibilityFields } from "./normalize.js";
 import {
   FeedError,
@@ -17,17 +18,19 @@ import {
   parseUsaJobsList,
   parseSmartRecruitersDetail,
   parseSmartRecruitersList,
+  parseWorkableDetail,
+  parseWorkableList,
   parseWorkdayDetail,
   parseWorkdayList
 } from "./parsers.js";
 import { evaluateJobMatch } from "../ats_analyzer.js";
 import { classifyRoleFit } from "../verified_tailor.js";
 
-export const FEED_FRESH_MS = 15 * 60 * 1000;
-const ENGINEERING_NOUN_RE = /\b(engineer|engineering|developer|scientist|swe|sde|mts|member of technical staff)\b/i;
-const TITLE_RE = /\b(software|full[- ]?stack|back[- ]?end|front[- ]?end|platform|machine learning|ml|ai|llm|data engineer|data scientist|applied scientist|research engineer|forward deployed|site reliability|sre|devops|cloud engineer|infrastructure engineer|systems engineer|security engineer|member of technical staff|mts|swe|sde)\b/i;
+export const FEED_FRESH_MS = 5 * 60 * 1000;
+const ENGINEERING_NOUN_RE = /\b(engineer|engineering|developer|scientist|swe|sde|sdet|mts|member of technical staff|architect|programmer|technologist)\b/i;
+const TITLE_RE = /\b(software|swe|sde|developer|front[- ]?end|back[- ]?end|full[- ]?stack|platform|systems|infra|infrastructure|cloud|devops|sre|site reliability|data engineer|data scientist|machine learning|ml engineer|ai engineer|llm|research scientist|research engineer|applied scientist|decision scientist|forward deployed|security engineer|product security|application security|firmware|embedded|mobile engineer|ios engineer|android engineer|web engineer|ui engineer|product engineer|application engineer|applications engineer|solutions engineer|production engineer|quality engineer|test engineer|qa engineer|sdet|automation engineer|analytics engineer|compiler engineer|distributed systems|database engineer|network engineer|storage engineer|graphics engineer|robotics engineer|autonomy engineer|computer vision|nlp engineer|deep learning|genai|member of technical staff|mts|architect|programmer|technologist)\b/i;
 const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b|policy|student|part[- ]time|rf and technical surveillance|countermeasures|offensive security|physical security|firmware|silicon|\basic\b|\brtl\b|field response)/i;
-const MAX_PER_SOURCE = 60;
+const MAX_PER_SOURCE = 250;
 const DETAILS_PER_SOURCE = 24;
 // The first read of a board fetches fewer descriptions so a fresh install fills quickly; later
 // refreshes reuse those and spend the full budget on the rest.
@@ -39,7 +42,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Boards rate-limit per host (Greenhouse answers 429 when ~5 of its boards are read at
 // once), so requests to one host are capped and queued instead of fired together.
-const HOST_LIMITS = { "boards-api.greenhouse.io": 2, "api.ashbyhq.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1, "hn.algolia.com": 1 };
+const HOST_LIMITS = { "boards-api.greenhouse.io": 2, "api.ashbyhq.com": 2, "myworkdayjobs.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1, "hn.algolia.com": 1 };
 const hostGates = new Map();
 
 async function withHostSlot(url, task) {
@@ -49,9 +52,10 @@ async function withHostSlot(url, task) {
   } catch {
     return task();
   }
-  const limit = HOST_LIMITS[host] || 3;
-  const gate = hostGates.get(host) || { active: 0, queue: [] };
-  hostGates.set(host, gate);
+  const gateHost = host.endsWith(".myworkdayjobs.com") ? "myworkdayjobs.com" : host;
+  const limit = HOST_LIMITS[gateHost] || 3;
+  const gate = hostGates.get(gateHost) || { active: 0, queue: [] };
+  hostGates.set(gateHost, gate);
   // A released slot is handed straight to the next waiter, so active never drops below the
   // limit in between and a new caller can't slip in ahead of the queue.
   if (gate.active >= limit) await new Promise((resolve) => gate.queue.push(resolve));
@@ -182,6 +186,7 @@ async function listRaw(source, http, credentials = {}) {
   if (source.type === "ashby") return parseAshbyList(await http(url));
   if (source.type === "lever") return parseLeverList(await http(url));
   if (source.type === "smartrecruiters") return parseSmartRecruitersList(await http(url), source);
+  if (source.type === "workable") return parseWorkableList(await http(url), source);
   const seen = new Map();
   for (const offset of [0, 20]) {
     const payload = await http(url, {
@@ -217,6 +222,7 @@ async function addDetails(raw, source, http) {
     let detail = null;
     if (source.type === "greenhouse") detail = parseGreenhouseDetail(await http(`https://boards-api.greenhouse.io/v1/boards/${source.slug}/jobs/${raw.sourceJobId}`));
     if (source.type === "smartrecruiters") detail = parseSmartRecruitersDetail(await http(raw.detailUrl));
+    if (source.type === "workable") detail = parseWorkableDetail(await http(`https://apply.workable.com/api/v2/accounts/${source.slug}/jobs/${raw.sourceJobId}`));
     if (source.type === "workday") detail = parseWorkdayDetail(await http(raw.detailUrl, { headers: { Accept: "application/json" } }));
     if (!detail) return raw;
     const merged = { ...raw, ...Object.fromEntries(Object.entries(detail).filter(([, value]) => value !== "" && value !== undefined)) };
@@ -231,10 +237,17 @@ async function addDetails(raw, source, http) {
 // rate, so a description cached from an earlier refresh is reused while the posting's
 // updated_at is unchanged. Reused postings keep the sponsorship and years read from the full text.
 function reusableDetail(raw, source, previousById) {
-  if (source.type !== "greenhouse" || raw.descriptionText || !raw.posted?.updated) return null;
+  if (raw.descriptionText) return null;
   const prev = previousById.get(String(raw.sourceJobId));
-  if (!prev || prev.descriptionStatus !== "full" || prev.staleSince || prev.sourceUpdatedAt !== raw.posted.updated) return null;
-  return prev;
+  if (!prev || prev.descriptionStatus !== "full" || prev.staleSince) return null;
+  if (source.type === "greenhouse") {
+    if (!raw.posted?.updated || prev.sourceUpdatedAt !== raw.posted.updated) return null;
+    return prev;
+  }
+  if (source.type === "workday" || source.type === "smartrecruiters") {
+    return prev;
+  }
+  return null;
 }
 
 export async function fetchSource(source, { fetchImpl = fetch, now = () => new Date(), timeoutMs = 10000, wait = sleep, credentials = {}, previousJobs = [] } = {}) {
@@ -368,9 +381,55 @@ export async function hydrateJob(job, { fetchImpl = fetch, now = () => new Date(
 // A board read successfully in the last few minutes is reused instead of read again, even on a
 // forced refresh: postings rarely change that fast, and back-to-back reads trip rate limits.
 const MIN_REREAD_MINUTES = 5;
+// Boards that posted in the last few days are read on every sync; quiet boards less often,
+// so new roles show up within minutes without re-reading hundreds of idle boards.
+export const QUIET_REREAD_MINUTES = 20;
+const HOT_POSTING_HOURS = 72;
+
+function isHotSource(source, previous) {
+  return (previous?.jobs || []).some((job) => job.sourceId === source.id && Number.isFinite(job.postedAt?.ageHours) && job.postedAt.ageHours <= HOT_POSTING_HOURS);
+}
+
+// A board that answered 404 on two reads in a row has most likely moved or closed. It is parked
+// (status "disabled", so it no longer counts as a failure or slows refreshes) and checked again
+// once a day; one good read brings it straight back.
+const GONE_AFTER_404S = 2;
+const GONE_RECHECK_MS = 24 * 3600 * 1000;
+function parkGoneBoard(source, previous, now) {
+  const health = (previous?.health || []).find((h) => h.sourceId === source.id);
+  if (!health || (health.notFoundStreak || 0) < GONE_AFTER_404S) return null;
+  const checked = new Date(health.checkedAt || 0).getTime();
+  if (new Date(now()).getTime() - checked >= GONE_RECHECK_MS) return null;
+  return { jobs: [], health: { ...health, status: "disabled", jobCount: 0, reusedFromLastRead: true } };
+}
+// A board whose bot protection challenged the last read is left alone for an hour: reading it
+// again every few minutes keeps the challenge going. Its last jobs stay listed, marked stale.
+const CHALLENGE_COOL_OFF_MS = 60 * 60 * 1000;
+function coolOffChallengedBoard(source, previous, now) {
+  const health = (previous?.health || []).find((h) => h.sourceId === source.id);
+  if (health?.status !== "failed" || health.lastError?.type !== "bot_check") return null;
+  const checked = new Date(health.checkedAt || 0).getTime();
+  if (!checked || new Date(now()).getTime() - checked >= CHALLENGE_COOL_OFF_MS) return null;
+  return { jobs: [], health: { ...health, coolingOff: true } };
+}
+function goneBoardHealth(result, source, previous, now) {
+  const before = (previous?.health || []).find((h) => h.sourceId === source.id);
+  const health = { ...result.health, checkedAt: new Date(now()).toISOString() };
+  if (health.status !== "failed" || health.lastError?.type !== "not_found") return { ...result, health: { ...health, notFoundStreak: 0 } };
+  const streak = (before?.notFoundStreak || 0) + 1;
+  const gone = streak >= GONE_AFTER_404S;
+  return {
+    ...result,
+    health: {
+      ...health,
+      notFoundStreak: streak,
+      ...(gone ? { status: "disabled", lastError: { type: "board_gone", message: "This board returned 404 on two reads in a row, so the company likely moved or closed it. Jobify checks it again once a day.", httpStatus: 404 } } : {})
+    }
+  };
+}
 
 function reuseRecent(source, previous, now) {
-  const minutes = Number(source.minRefreshMinutes) || MIN_REREAD_MINUTES;
+  const minutes = Number(source.minRefreshMinutes) || (isHotSource(source, previous) ? MIN_REREAD_MINUTES : QUIET_REREAD_MINUTES);
   if (!minutes || !previous) return null;
   const health = (previous.health || []).find((h) => h.sourceId === source.id);
   const last = health?.status === "ok" ? new Date(health.lastSuccessAt || 0).getTime() : 0;
@@ -382,7 +441,7 @@ function reuseRecent(source, previous, now) {
 // many different hosts are read at once.
 // onPartial, when given, receives a merged feed of the sources finished so far (marked
 // partial: true) first after partialEveryMs and then at doubling gaps, so a first load can show jobs early.
-export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES, previous = null, now = () => new Date(), concurrency = 12, timeoutMs = 10000, wait = sleep, onProgress = null, onPartial = null, partialEveryMs = 2500, credentials = {} } = {}) {
+export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES, previous = null, now = () => new Date(), concurrency = 12, timeoutMs = 10000, wait = sleep, onProgress = null, onPartial = null, partialEveryMs = 2500, credentials = {}, linkEmployers = true } = {}) {
   let completed = 0;
   let lastPartialAt = Date.now();
   // Each partial is a full copy of the feed so far, so the gap doubles (2.5s, 5s, 10s, ...):
@@ -407,7 +466,11 @@ export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES,
   }
   await mapLimit(order, concurrency, async (index) => {
     const source = sources[index];
-    const result = reuseRecent(source, previous, now) || (await fetchSource(source, { fetchImpl, now, timeoutMs, wait, credentials, previousJobs: previousBySource.get(source.id) || [] }));
+    const result =
+      reuseRecent(source, previous, now) ||
+      parkGoneBoard(source, previous, now) ||
+      coolOffChallengedBoard(source, previous, now) ||
+      goneBoardHealth(await fetchSource(source, { fetchImpl, now, timeoutMs, wait, credentials, previousJobs: previousBySource.get(source.id) || [] }), source, previous, now);
     completed += 1;
     done[index] = result;
     onProgress?.({ completed, total: sources.length, sourceId: source.id });
@@ -424,8 +487,38 @@ export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES,
     }
     return result;
   });
-  return mergeJobs(done, previous, now());
+  // A short outage (the laptop waking, Wi-Fi switching, the local Hub server restarting) fails
+  // every board read during it at once, and those boards would then show "failed" until the next
+  // sync. Boards that failed only on a network error, a timeout or a rate limit get one more read
+  // after a pause; a rate limit gets a longer pause so the board's limiter has reset.
+  const failedWith = (index) => done[index]?.health?.status === "failed" && done[index].health.lastError?.type;
+  const transient = order.filter((index) => TRANSIENT_ERRORS.has(failedWith(index)));
+  if (transient.length) {
+    await wait(transient.some((index) => failedWith(index) === "rate_limited") ? RATE_LIMIT_RETRY_DELAY_MS : RETRY_PASS_DELAY_MS);
+    await mapLimit(transient, concurrency, async (index) => {
+      const source = sources[index];
+      const retry = goneBoardHealth(await fetchSource(source, { fetchImpl, now, timeoutMs, wait, credentials, previousJobs: previousBySource.get(source.id) || [] }), source, previous, now);
+      done[index] = { ...retry, health: { ...retry.health, retriedAfterOutage: true } };
+    });
+  }
+  const merged = mergeJobs(done, previous, now());
+  if (!linkEmployers) return merged;
+  // Point job-board listings at the employer's own Greenhouse, Ashby or Lever posting where one exists.
+  try {
+    return await linkAggregatorJobs(merged, {
+      http: (url) => fetchJson(url, { fetchImpl, timeoutMs: Math.min(timeoutMs, 5000), wait, retries: 0 }),
+      isAggregator: isAggregatorJob,
+      cache: previous?.employerLinks || {},
+      now: new Date(now()).getTime()
+    });
+  } catch (err) {
+    console.warn("[Jobify] Employer links skipped:", err?.message || err);
+    return { ...merged, employerLinks: previous?.employerLinks || {} };
+  }
 }
+const TRANSIENT_ERRORS = new Set(["network", "timeout", "rate_limited"]);
+const RETRY_PASS_DELAY_MS = 4000;
+const RATE_LIMIT_RETRY_DELAY_MS = 15000;
 
 export function feedSummary(feed) {
   const health = feed?.health || [];
@@ -534,7 +627,8 @@ export function explainEmptyQuery(feed, filters = {}) {
 
 const scoreCache = new Map();
 let scoreCacheOwner = "";
-const MAX_SCORED_PER_QUERY = 2000;
+// Scoring is cached per job and takes well under a millisecond, so the whole feed gets a score.
+const MAX_SCORED_PER_QUERY = 12000;
 
 function scoreOwner(profile, evidenceBank) {
   return JSON.stringify([profile?.skills, profile?.preferences, evidenceBank?.version, evidenceBank?.evidence?.length, evidenceBank?.skills]);
@@ -555,8 +649,29 @@ function sponsorshipBlockers(job, evidenceBank = null) {
   return blockers;
 }
 
+const SPOKEN_LANGUAGES = "Spanish|Brazilian Portuguese|Portuguese|French|German|Italian|Dutch|Japanese|Korean|Mandarin|Cantonese|Chinese|Arabic|Hindi|Russian|Polish|Turkish|Vietnamese|Thai|Hebrew|Swedish|Norwegian|Danish|Finnish|Indonesian|Tagalog|Ukrainian|Czech|Greek|Romanian|Hungarian";
+const LANGUAGE_IN_TITLE = new RegExp(`\\b(${SPOKEN_LANGUAGES})[\\s-]+speak(?:ing|er)\\b|\\b(?:fluent|bilingual)[\\s(:-]+(?:in\\s+)?(${SPOKEN_LANGUAGES})\\b|\\b(${SPOKEN_LANGUAGES})[\\s-]+(?:fluent|bilingual)\\b`, "i");
+
+// Spoken languages the user listed in their profile (not programming languages).
+function profileSpokenLanguages(profile = {}) {
+  const raw = [profile?.personal?.spokenLanguages, profile?.preferences?.spokenLanguages, profile?.spokenLanguages].flat().filter(Boolean);
+  return raw.flatMap((item) => String(item).split(/[,;/]/)).map((item) => item.trim().toLowerCase()).filter(Boolean);
+}
+
+// A title such as "Software Engineer (Spanish speaking)" asks for a language. It is a blocker
+// unless the profile lists that language.
+export function languageBlocker(job, profile = {}) {
+  const m = String(job?.title || "").match(LANGUAGE_IN_TITLE);
+  if (!m) return "";
+  const language = (m[1] || m[2] || m[3] || "").replace(/\s+/g, " ");
+  const known = profileSpokenLanguages(profile);
+  const base = language.toLowerCase().replace(/^brazilian\s+/, "");
+  if (known.some((k) => k === language.toLowerCase() || k === base || k.includes(base))) return "";
+  return `Title asks for a ${language} speaker, and your profile doesn't list ${language}.`;
+}
+
 export function scoreJob(job, profile = {}, evidenceBank = null) {
-  const baseBlockers = sponsorshipBlockers(job, evidenceBank);
+  const baseBlockers = [...sponsorshipBlockers(job, evidenceBank), languageBlocker(job, profile)].filter(Boolean);
   if (job.descriptionStatus !== "full") {
     return { score: null, matched: [], gaps: [], blockers: baseBlockers, note: "Full job description is not loaded yet." };
   }
@@ -565,9 +680,15 @@ export function scoreJob(job, profile = {}, evidenceBank = null) {
   const requirementCount = (result.keywords?.matched?.length || 0) + (result.keywords?.missing?.length || 0);
   const hasMeaningfulSignals = (result.keywords?.matched?.length || 0) > 0 || (result.gaps?.length || 0) > 0;
   const scorable = requirementCount >= 3 && hasMeaningfulSignals;
+  const fitNotes = [
+    result.roleFit && !result.roleFit.matched ? "This title isn't one of the target roles in your profile, so the score is capped at 40." : "",
+    result.locationMatch === false ? "Location is outside the US and your preferred locations." : ""
+  ].filter(Boolean);
+  const note = scorable ? fitNotes.join(" ") : "Too few checkable engineering requirements matched to score.";
   return {
     score: scorable ? result.matchScore : null,
-    ...(scorable ? {} : { note: "Too few checkable engineering requirements matched to score." }),
+    ...(note ? { note } : {}),
+    roleFit: result.roleFit || null,
     matched: (result.keywords?.matched || []).slice(0, 10).map((item) => item.keyword),
     gaps: (result.gaps || []).slice(0, 8).map((gap) => gap.requirement || gap.canonical || String(gap)),
     blockers: [...new Set(blockers)].slice(0, 5)
@@ -593,7 +714,7 @@ export function queryJobs(feed, filters = {}, profile = {}, evidenceBank = null)
   const filtered = (feed?.jobs || []).filter((job) => matchesFilters(job, filters)).sort(newestFirst);
   const scored = filtered.map((job, index) => {
     const match = filters.skipScoring
-      ? { score: null, matched: [], gaps: [], blockers: sponsorshipBlockers(job, evidenceBank), note: "Connect the extension to score this job against your verified profile." }
+      ? { score: null, matched: [], gaps: [], blockers: [...sponsorshipBlockers(job, evidenceBank), languageBlocker(job, profile)].filter(Boolean), note: "Connect the extension to score this job against your verified profile." }
       : index < MAX_SCORED_PER_QUERY
       ? cachedScore(job, profile, evidenceBank)
       : { score: null, matched: [], gaps: [], blockers: [], note: "Open this job to score it." };

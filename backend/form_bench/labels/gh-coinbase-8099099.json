@@ -1,0 +1,75 @@
+{
+  "question_68354009": {
+    "category": "legal",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_68354010": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_68354011": {
+    "category": "other",
+    "expect": {
+      "pick": "^Career Page$"
+    }
+  },
+  "question_68354012": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68354013": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_68354014": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68354015": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68354016": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_68354017": {
+    "category": "legal",
+    "expect": {
+      "pick": "^No",
+      "allowHold": true
+    }
+  },
+  "question_68354018": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68354019": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68354020": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  }
+}

@@ -102,6 +102,36 @@ export function parseSmartRecruitersDetail(payload) {
   };
 }
 
+// Workable's public careers widget (apply.workable.com/api/v1/widget/accounts/{slug}?details=true)
+// returns every open role with its description, so no per-job call is needed.
+export function parseWorkableList(payload, source) {
+  return expectArray(payload?.jobs, "Workable jobs").filter((j) => j?.shortcode && j?.title).map((j) => {
+    const places = (j.locations || []).filter((l) => l && !l.hidden);
+    const label = (l) => [l.city, l.region, l.country].filter(Boolean).join(", ");
+    const location = places.length ? places.map(label).filter(Boolean).join(" • ") : [j.city, j.state, j.country].filter(Boolean).join(", ");
+    const countries = places.length ? places.map((l) => l.countryCode || l.country).filter(Boolean) : [j.country].filter(Boolean);
+    const isUs = countries.some((c) => c === "US" || locationScope("", c) === "us");
+    return {
+      sourceJobId: String(j.shortcode),
+      title: decodeEntities(j.title),
+      url: `https://apply.workable.com/${source.slug}/j/${j.shortcode}/`,
+      location: j.telecommuting && !/remote/i.test(location) ? [location, "Remote"].filter(Boolean).join(" • ") : location,
+      locationScope: isUs ? "us" : countries.length ? "non_us" : locationScope(location),
+      workMode: j.telecommuting ? "Remote" : "",
+      employmentType: j.employment_type || "",
+      posted: { published: j.published_on || j.created_at },
+      descriptionText: j.description ? htmlToText(j.description) : ""
+    };
+  });
+}
+
+export function parseWorkableDetail(payload) {
+  return {
+    closed: Boolean(payload?.state) && payload.state !== "published",
+    descriptionText: ["description", "requirements", "benefits"].map((key) => htmlToText(payload?.[key] || "")).filter(Boolean).join("\n\n")
+  };
+}
+
 export function parseWorkdayList(payload, source) {
   return expectArray(payload?.jobPostings, "Workday postings").filter((j) => j?.title && j?.externalPath).map((j) => {
     const location = j.locationsText || "";

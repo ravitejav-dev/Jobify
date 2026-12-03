@@ -1,0 +1,365 @@
+{
+  "id": "gh-instacart-8403432",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/instacart/jobs/8403432",
+  "job": {
+    "company": "Instacart",
+    "title": "Applied Scientist II - Advertiser Optimization",
+    "sourceUrl": "https://instacart.careers/job/?gh_jid=8403432"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_70974297": {
+      "label": "Are you currently, or have you previously, worked for Instacart?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_70974298": {
+      "label": "How did you hear about this job?",
+      "type": "text",
+      "required": true,
+      "category": "other",
+      "expect": {
+        "oneOf": [
+          "company website",
+          "career"
+        ],
+        "match": "contains"
+      },
+      "labelSource": "hand"
+    },
+    "question_70974299": {
+      "label": "LinkedIn Profile:",
+      "type": "text",
+      "required": true,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url"
+      },
+      "labelSource": "standard"
+    },
+    "question_70974300": {
+      "label": "Are you legally entitled to work in Canada?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_70974301": {
+      "label": "Are you authorized to work in the United States?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_70974302": {
+      "label": "Which state or province do you currently live in?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "(US) Alabama",
+        "(US) Alaska",
+        "(US) Arizona",
+        "(US) Arkansas",
+        "(US) California",
+        "(US) Colorado",
+        "(US) Connecticut",
+        "(US) Delaware",
+        "(US) Florida",
+        "(US) Georgia",
+        "(US) Hawaii",
+        "(US) Idaho",
+        "(US) Illinois",
+        "(US) Indiana",
+        "(US) Iowa",
+        "(US) Kansas",
+        "(US) Kentucky",
+        "(US) Louisiana",
+        "(US) Maine",
+        "(US) Maryland",
+        "(US) Massachusetts",
+        "(US) Michigan",
+        "(US) Minnesota",
+        "(US) Mississippi",
+        "(US) Missouri",
+        "(US) Montana",
+        "(US) Nebraska",
+        "(US) Nevada",
+        "(US) New Hampshire",
+        "(US) New Jersey",
+        "(US) New Mexico",
+        "(US) New York",
+        "(US) North Carolina",
+        "(US) North Dakota",
+        "(US) Ohio",
+        "(US) Oklahoma",
+        "(US) Oregon",
+        "(US) Pennsylvania",
+        "(US) Rhode Island",
+        "(US) South Carolina",
+        "(US) South Dakota",
+        "(US) Tennessee",
+        "(US) Texas",
+        "(US) Utah",
+        "(US) Vermont",
+        "(US) Virginia",
+        "(US) Washington",
+        "(US) Washington, D.C.",
+        "(US) West Virginia",
+        "(US) Wisconsin",
+        "(US) Wyoming",
+        "(CAN) Alberta",
+        "(CAN) British Columbia",
+        "(CAN) Manitoba",
+        "(CAN) New Brunswick",
+        "(CAN) Newfoundland and Labrador",
+        "(CAN) Nova Scotia",
+        "(CAN) Ontario",
+        "(CAN) Prince Edward Island",
+        "(CAN) Quebec",
+        "(CAN) Saskatchewan"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "(US) Illinois"
+      },
+      "labelSource": "hand"
+    },
+    "question_70974303": {
+      "label": "Will you now or in the future require immigration sponsorship to work for Instacart?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_70975660": {
+      "label": "Do you hold a PhD in operations research, mathematics, statistics, economics, or a related quantitative discipline?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_1214": {
+      "label": "What is your gender or gender identity?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Woman",
+        "Man",
+        "Non-Conforming/Non-Binary/Third Gender",
+        "Not Listed",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Man"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_1215": {
+      "label": "Do you identify as a member of the 2SLGBTQIA+ community?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "allowHold": true,
+        "value": "I don't wish to answer"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_1216[]": {
+      "label": "Please indicate which best describes your race/ethnicity/national heritage and/or cultural background. Check all that apply.",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "White / Caucasian (A person having origins in any of the original peoples of Europe, the Middle East, or North Africa)",
+        "Hispanic or Latinx (A person of Cuban, Mexican, Puerto Rican, South or Central American or other Spanish culture or origin regardless of race)",
+        "Black or African Heritage (A person of African, Caribbean, West Indian descent)",
+        "Asian or Asian-American (A person having origins in any of the original peoples of Asia and the Indian subcontinent including all 48 Asian countries - ie. Cambodia, China, India, Japan, Korea, Malaysia, Pakistan, the Philippine Islands, Thailand, Vietnam)",
+        "Native Hawaiian or other Pacific Islander (A person having origins in any of the original peoples of Hawaii, Guam, Samoa, or other Pacific Islands)",
+        "Indigenous Peoples (A person having origins in any of the original peoples origin including First Nations, Inuit, Métis)",
+        "Non-Canadian Indigenous Peoples (A person from United States, Australia, Central/South America)",
+        "A race, ethnicity, or origin not shown",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "allowHold": true,
+        "value": [
+          "Asian or Asian-American (A person having origins in any of the original peoples of Asia and the Indian subcontinent including all 48 Asian countries - ie. Cambodia, China, India, Japan, Korea, Malaysia, Pakistan, the Philippine Islands, Thailand, Vietnam)"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "demographic_1217": {
+      "label": "Do you identify as a Person of Colour?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "allowHold": true,
+        "value": "I don't wish to answer"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_1218": {
+      "label": "Disability Status",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, I have a disability, or have a history/record of having a disability",
+        "No, I don't have a disability, or a history/record of having a disability",
+        "I am unsure of my disability status",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No, I don't have a disability, or a history/record of having a disability"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_1219": {
+      "label": "Are you a Canadian Armed Forces Veteran/Reservist or the spouse of a Canadian Armed Forces Veteran/Reservist?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes - I am a Canadian Armed Forces Veteran/Reservist",
+        "Yes - I am the spouse of a Canadian Armed Forces Veteran/Reservist",
+        "Yes - I am both the spouse and a Canada Armed Forces Veteran/Reservist",
+        "Yes - I am veteran or spouse of a veteran (non-Canadian Armed Services)",
+        "No",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    }
+  }
+}

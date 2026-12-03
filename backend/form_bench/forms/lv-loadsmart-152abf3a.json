@@ -1,0 +1,371 @@
+{
+  "id": "lv-loadsmart-152abf3a",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/loadsmart/152abf3a-d8b3-4289-b746-3c16dbabc703/apply",
+  "job": {
+    "company": "Loadsmart",
+    "title": "Forward Deployed Engineer",
+    "sourceUrl": "https://jobs.lever.co/loadsmart/152abf3a-d8b3-4289-b746-3c16dbabc703/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-03",
+  "labelStatus": "labeled",
+  "fields": {
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "pronouns": {
+      "label": "Pronouns",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "He/him",
+        "She/her",
+        "They/them",
+        "Xe/xem",
+        "Ze/hir",
+        "Ey/em",
+        "Hir/hir",
+        "Fae/faer",
+        "Hu/hu",
+        "Use name only"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "customPronounsOption": {
+      "label": "Pronouns",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Custom"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": false,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn]": {
+      "label": "LinkedIn URL",
+      "type": "text",
+      "required": true,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url"
+      },
+      "labelSource": "standard"
+    },
+    "urls[Twitter]": {
+      "label": "Twitter URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[GitHub]": {
+      "label": "GitHub URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Portfolio]": {
+      "label": "Portfolio URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Other]": {
+      "label": "Other website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[0dcc0ded-a5be-409e-91f1-b4256dc08e35][field0]": {
+      "label": "We like to know where great talent comes from. Please select the option that best applies to how you heard about our company or this opportunity.",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Linkedin",
+        "Loadsmart Website",
+        "Youtube",
+        "Glassdoor",
+        "Loadsmart Engineering Blog",
+        "Event",
+        "Friend",
+        "Instagram",
+        "WomakersCode Community",
+        "Other"
+      ],
+      "category": "other",
+      "expect": {
+        "allowHold": true,
+        "oneOf": [
+          "Loadsmart Website"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "cards[2feaeb96-2503-49a2-91b7-f757a069881d][field0]": {
+      "label": "Are you legally eligible to work in the U.S.?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[2feaeb96-2503-49a2-91b7-f757a069881d][field1]": {
+      "label": "Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa status)?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[613e6dbe-84ea-4137-aa6d-e51578779b51][field0]": {
+      "label": "What is your target compensation (USD/Year)?",
+      "type": "textarea",
+      "required": true,
+      "category": "logistics",
+      "expect": {
+        "oneOf": [
+          140000,
+          150000,
+          160000
+        ],
+        "match": "number"
+      },
+      "labelSource": "hand"
+    },
+    "cards[8e3dac68-3048-4b3d-a32c-b909d46aaa4a][field0]": {
+      "label": "Are you currently using AI in your work?",
+      "type": "radio",
+      "required": false,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[8e3dac68-3048-4b3d-a32c-b909d46aaa4a][field1]": {
+      "label": "What tools are you using and how often?",
+      "type": "textarea",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[8e3dac68-3048-4b3d-a32c-b909d46aaa4a][field2]": {
+      "label": "Give a concrete example of impact (e.g. time saved, quality improved)",
+      "type": "textarea",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[8e3dac68-3048-4b3d-a32c-b909d46aaa4a][field3]": {
+      "label": "Any limitations or concerns you’ve encountered",
+      "type": "textarea",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[197a6a9b-cd89-4314-b231-1cf3ae76cbf6][field0]": {
+      "label": "How do you classify your experience developing in Python?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Basic",
+        "Intermediate",
+        "Advanced"
+      ],
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[9ad285b4-66ca-458b-9506-1a533d311e4d][field0]": {
+      "label": "How do you classify your experience developing in Typescript?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Basic",
+        "Intermediate",
+        "Advanced"
+      ],
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[3a4a44da-9d50-4443-9008-fe8a64547a46][field0]": {
+      "label": "Are you able to travel 50% of time to client engagements?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[2acb5480-9135-4e75-9539-02c71f8708c3][field0]": {
+      "label": "Please share why you would be a great fit to this position.",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "cards[194946e3-fdb7-4051-be93-1857fe9678ab][field0]": {
+      "label": "Are you located in the Chicagoland area?",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "location",
+      "expect": {
+        "value": [
+          "No"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "cards[194946e3-fdb7-4051-be93-1857fe9678ab][field1]": {
+      "label": "Are you open to being onsite?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "value": "Yes",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}
