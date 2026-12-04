@@ -555,7 +555,7 @@
         right: 0;
         top: 0;
         height: 2px;
-        background: linear-gradient(90deg, #2dd4bf, #818cf8, #2dd4bf);
+        background: linear-gradient(90deg, #2dd4bf, #38bdf8, #2dd4bf);
         background-size: 200% 100%;
         animation: jb-hud-scan 2s linear infinite;
         pointer-events: none;

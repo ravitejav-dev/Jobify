@@ -151,6 +151,7 @@ const state = {
   customSources: userLists.customSources || [],
   newJobIds: new Set(),
   launching: new Map(),
+  exitingJobs: new Map(),
   sessionAppliedIds: new Set(),
   selectedId: null,
   mobileDetailOpen: false,
@@ -204,6 +205,17 @@ function statusOf(app = {}) {
   return "Saved";
 }
 const apps = () => state.extension?.applications || [];
+function inFlightApplications() {
+  return apps().filter((app) => statusOf(app) === "In Flight");
+}
+function liveInFlightCount() {
+  const set = new Set(inFlightApplications().map((a) => canonicalJobUrl(a.url) || a.id));
+  for (const id of state.launching.keys()) {
+    const job = findJob(id);
+    set.add(canonicalJobUrl(job?.url) || id);
+  }
+  return set.size;
+}
 const profile = () => state.extension?.profile || null;
 const evidenceStub = () => ({ experienceSummary: { totalYearsText: profile()?.personal?.yearsOfExperienceRange || "" } });
 const exclusionCtx = () => ({ applications: apps(), manualApplied: state.manualApplied, hiddenIds: state.hiddenIds, hiddenCompanies: state.hiddenCompanies });
@@ -258,17 +270,11 @@ function rankWithStats(filters = {}, limit = 25000) {
   const savedSet = filters.onlySaved ? new Set(state.savedJobs) : null;
   let hiddenAppliedCount = 0;
   const filtered = base.filter((job) => {
-    const isSessionActive = state.sessionAppliedIds.has(job.id) || state.launching.has(job.id);
-    if (job.exclusion.excluded) {
-      if (job.exclusion.reason === "in_progress") {
-        if (filters.excludeInProgress) return false;
-        // Keep in-flight applications visible right in the feed so users can watch live progress.
-      } else if (isSessionActive && filters.excludeInProgress !== true) {
-        // Keep jobs launched in this session visible with their green Applied / In flight state.
-      } else {
-        hiddenAppliedCount += 1;
-        if (filters.hideApplied !== false) return false;
-      }
+    if (state.exitingJobs.has(job.id) && !filters.excludeInProgress) return true;
+    const isLaunching = state.launching.has(job.id) || state.sessionAppliedIds.has(job.id);
+    if (job.exclusion.excluded || isLaunching) {
+      hiddenAppliedCount += 1;
+      if (filters.hideApplied !== false) return false;
     }
     if (filters.hideBlocked && job.match.blockers.length > 0) return false;
     if (filters.relevantOnly !== false && isIrrelevantJob(job)) return false;
@@ -677,8 +683,11 @@ function launchPending(job, tracked) {
   return true;
 }
 function applyButton(job, tracked, excl, blocker, autoNow) {
-  const status = tracked ? statusOf(tracked) : "";
   const label = `${esc(job.title)} at ${esc(job.company)}`;
+  if (state.exitingJobs.has(job.id)) {
+    return `<span class="btn small state-btn ok in-flight-btn" aria-label="Application started for ${label}">${icon("check", 14)}Started</span>`;
+  }
+  const status = tracked ? statusOf(tracked) : "";
   if (status === "Submitted" || excl.reason === "applied") return `<span class="btn small state-btn ok" aria-label="Applied to ${label}">${icon("check", 14)}Applied</span>`;
   if (status === "In Flight" || launchPending(job, tracked)) {
     const stepText = appLiveActivity(tracked).stepLabel || "Preparing application...";
@@ -689,13 +698,14 @@ function applyButton(job, tracked, excl, blocker, autoNow) {
   if (isAggregatorJob(job)) return `<a class="btn small" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer" title="Listed on ${esc(job.ats || job.source)}: apply on the posting itself">Open posting</a>`;
   const retry = status === "Failed";
   const title = blocker || (state.connected ? (autoNow ? "Auto-apply with every check" : "Prepare in dry run") : "Connect the extension first");
-  return `<button class="btn small dark" data-prepare="${esc(job.id)}" ${blocker || !state.connected ? "disabled" : ""} title="${esc(title)}">${retry ? "Retry" : "Apply"}</button>`;
+  return `<button class="btn small dark apply-cta" data-prepare="${esc(job.id)}" ${blocker || !state.connected ? "disabled" : ""} title="${esc(title)}">${retry ? "Retry" : "Apply"}</button>`;
 }
 
 function jobCard(job) {
   const saved = state.savedJobs.includes(job.id);
   const tracked = appFor(job);
-  const status = tracked ? statusOf(tracked) : launchPending(job, tracked) ? "In Flight" : "";
+  const exitState = state.exitingJobs.get(job.id);
+  const status = exitState ? "In Flight" : tracked ? statusOf(tracked) : launchPending(job, tracked) ? "In Flight" : "";
   const activity = appLiveActivity(tracked);
   const isNew = state.newJobIds.has(job.id);
   const excl = job.exclusion || isJobExcluded(job, exclusionCtx());
@@ -704,7 +714,16 @@ function jobCard(job) {
   const places = String(job.location || "").split(/[•;|]/).map((x) => x.trim()).filter(Boolean);
   const where = places[0] || "Location not listed";
   const autoNow = canAutoSubmitNow();
-  const cardStateClass = status === "In Flight" ? " in-flight-card" : (status === "Submitted" || excl.reason === "applied") ? " applied-card" : "";
+  const cardStateClass = exitState
+    ? ` card-apply-started${exitState.phase === "swipe" ? " card-swipe-out" : ""}`
+    : status === "In Flight"
+    ? " in-flight-card"
+    : (status === "Submitted" || excl.reason === "applied")
+    ? " applied-card"
+    : "";
+  const exitBanner = exitState
+    ? `<div class="apply-started-banner" role="status">${icon("check", 14)}<span>Application started · Moving to In Flight</span></div>`
+    : "";
   const statusLine = status === "In Flight"
     ? `${sponsorshipBadge(job)}${pill("In Flight")}<span class="live-step-inline">${esc(activity.stepLabel || "Starting application...")}</span>`
     : excl.reason === "applied" || status === "Submitted"
@@ -712,13 +731,14 @@ function jobCard(job) {
     : `${sponsorshipBadge(job)}${excl.excluded && excl.reason !== "in_progress" ? badge(excl.reason === "skipped" ? "Skipped" : "Hidden", "warn") : status ? pill(status) : ""}${job.staleSince ? badge("Stale", "warn") : ""}`;
   return `<article class="jcard${cardStateClass}" style="--h:${hue(job.company)}" data-job="${esc(job.id)}" data-card-open="${esc(job.id)}">
     <div class="jcard-body">
-      <div class="jcard-top"><div class="jcard-meta"><span class="where">${esc(where)}${places.length > 1 ? `<em class="more">+${places.length - 1}</em>` : ""}</span><span class="when">${job.compensation ? `<em class="mode pay">${esc(job.compensation.text)}</em>` : ""}${job.workMode !== "Unknown" ? `<em class="mode">${esc(job.workMode)}</em>` : ""}${isNew ? '<em class="mode new">New</em>' : ""}${esc(job.postedAt.label.replace(/^Posted /, ""))}</span></div>${ring(job.matchScore, 58, "match")}</div>
+      ${exitBanner}
+      <div class="jcard-top"><div class="jcard-meta"><span class="where"><span class="where-text">${esc(where)}</span>${places.length > 1 ? `<em class="more">+${places.length - 1}</em>` : ""}</span><span class="when">${job.compensation ? `<em class="mode pay">${esc(job.compensation.text)}</em>` : ""}${job.workMode !== "Unknown" ? `<em class="mode">${esc(job.workMode)}</em>` : ""}${isNew ? '<em class="mode new">New</em>' : ""}${esc(job.postedAt.label.replace(/^Posted /, ""))}</span></div>${ring(job.matchScore, 58, "match")}</div>
       <h3><button class="jtitle" data-open="${esc(job.id)}">${esc(job.title)}</button></h3>
       ${skills.length ? `<div class="skill-row">${skills.map((skill) => `<span class="skill">${esc(skill)}</span>`).join("")}</div>` : ""}
       ${blocker ? `<p class="jblock">${icon("alert", 13)}${esc(blocker)}</p>` : `<p class="jstatus">${statusLine}</p>`}
       <div class="jcard-tools"><button data-save="${esc(job.id)}" aria-pressed="${saved}">${icon("bookmark", 14)}${saved ? "Saved" : "Save"}</button><button data-open="${esc(job.id)}">${icon("review", 14)}Details</button></div>
     </div>
-    <div class="jcard-foot">${avatar(job.company, "sm")}<strong>${esc(job.company)}</strong><span class="spacer"></span><a class="icon-btn small open-post" href="${esc(job.url)}" target="_blank" rel="noreferrer" aria-label="Open the original ${esc(job.company)} posting" title="Open original posting">${icon("external", 15)}</a><button class="btn small ghosted" data-hide-job="${esc(job.id)}">Pass</button>${applyButton(job, tracked, excl, blocker, autoNow)}</div>
+    <div class="jcard-foot">${avatar(job.company, "sm")}<strong>${esc(job.company)}</strong><span class="spacer"></span><a class="icon-btn small open-post" href="${esc(job.url)}" target="_blank" rel="noreferrer" aria-label="Open the original ${esc(job.company)} posting" title="Open original posting">${icon("external", 15)}</a><button class="btn small ghosted" data-hide-job="${esc(job.id)}" ${exitState ? "disabled" : ""}>Pass</button>${applyButton(job, tracked, excl, blocker, autoNow)}</div>
   </article>`;
 }
 
@@ -726,15 +746,21 @@ function jobCard(job) {
 // company with Pass and the main action. The whole card opens the job's details.
 function topMatchCard(job) {
   const tracked = appFor(job);
+  const exitState = state.exitingJobs.get(job.id);
   const excl = job.exclusion || isJobExcluded(job, exclusionCtx());
   const blocker = job.match?.blockers?.[0];
   const places = String(job.location || "").split(/[•;|]/).map((x) => x.trim()).filter(Boolean);
   const sub = [job.workMode !== "Unknown" ? job.workMode : "", job.compensation?.text || job.ats || ""].filter(Boolean).join(" · ");
-  return `<article class="jcard topcard" style="--h:${hue(job.company)}" data-job="${esc(job.id)}" data-card-open="${esc(job.id)}" tabindex="0" aria-label="${esc(job.title)} at ${esc(job.company)}">
+  const exitCls = exitState ? ` card-apply-started${exitState.phase === "swipe" ? " card-swipe-out" : ""}` : "";
+  const exitBanner = exitState
+    ? `<div class="apply-started-banner" role="status">${icon("check", 14)}<span>Application started · In flight</span></div>`
+    : "";
+  return `<article class="jcard topcard${exitCls}" style="--h:${hue(job.company)}" data-job="${esc(job.id)}" data-card-open="${esc(job.id)}" tabindex="0" aria-label="${esc(job.title)} at ${esc(job.company)}">
     <div class="tc-panel">
-      <div class="tc-top"><div class="tc-meta"><span class="where">${esc(places[0] || "Location not listed")}${places.length > 1 ? `<em class="more">+${places.length - 1}</em>` : ""}</span><span class="when">${esc(job.postedAt.label.replace(/^Posted /, ""))}</span></div>${ring(job.matchScore, 50, "match")}</div>
+      ${exitBanner}
+      <div class="tc-top"><div class="tc-meta"><span class="where"><span class="where-text">${esc(places[0] || "Location not listed")}</span>${places.length > 1 ? `<em class="more">+${places.length - 1}</em>` : ""}</span><span class="when">${esc(job.postedAt.label.replace(/^Posted /, ""))}</span></div>${ring(job.matchScore, 50, "match")}</div>
       <h3><button class="jtitle" data-open="${esc(job.id)}">${esc(job.title)}</button></h3>
-      <div class="tc-foot">${avatar(job.company, "sm")}<span class="tc-co"><strong>${esc(job.company)}</strong>${sub ? `<small>${esc(sub)}</small>` : ""}</span><button class="btn small pill-btn" data-hide-job="${esc(job.id)}">Pass</button>${applyButton(job, tracked, excl, blocker, canAutoSubmitNow()).replace(">Open posting</a>", ">Open</a>")}</div>
+      <div class="tc-foot">${avatar(job.company, "sm")}<span class="tc-co"><strong>${esc(job.company)}</strong>${sub ? `<small>${esc(sub)}</small>` : ""}</span><button class="btn small pill-btn" data-hide-job="${esc(job.id)}" ${exitState ? "disabled" : ""}>Pass</button>${applyButton(job, tracked, excl, blocker, canAutoSubmitNow()).replace(">Open posting</a>", ">Open</a>")}</div>
     </div>
   </article>`;
 }
@@ -755,7 +781,7 @@ function filterBar() {
   // Like Tsenta's bar: one search box, then the filters people change most. Everything else
   // (companies, role, source, excluded words, saved, other boards) lives in All filters.
   return `<div class="filterbar">
-    <div class="searchbox"><select aria-label="Search in" data-scope>${[["title", "Title"], ["company", "Company"], ["anywhere", "Anywhere"]].map(([v, l]) => `<option value="${v}" ${f.scope === v ? "selected" : ""}>${l}</option>`).join("")}</select>${icon("search", 18)}<input id="job-search" value="${esc(f.query)}" placeholder="Search by title or keyword" aria-label="Search jobs"></div>
+    <div class="searchbox"><select aria-label="Search in" data-scope>${[["title", "Title"], ["company", "Company"], ["anywhere", "Anywhere"]].map(([v, l]) => `<option value="${v}" ${f.scope === v ? "selected" : ""}>${l}</option>`).join("")}</select>${icon("search", 18)}<input id="job-search" value="${esc(f.query)}" placeholder="Search by title or keyword" aria-label="Search jobs">${f.query ? `<button type="button" class="search-clear" data-action="clear-search" aria-label="Clear search">${icon("close", 14)}</button>` : ""}</div>
     <div class="chips">
       ${chip("locations", "Where", changed("locations"), checks("locations", LOCATIONS), (f.locations || []).length)}
       ${chip("workMode", "Workplace", changed("workMode"), radios("workMode", [["ALL", "Any"], ["Remote", "Remote"], ["Hybrid", "Hybrid"], ["On-site", "On-site"]]))}
@@ -860,7 +886,8 @@ function decisionCard(app) {
 
 function liveRunCard() {
   const run = state.run;
-  if (!run?.running) return "";
+  const inFlightCount = liveInFlightCount();
+  if (!run?.running && !inFlightCount) return "";
   const stages = [
     ["Reading JD", /extract/i],
     ["Tailoring", /tailor|eligib/i],
@@ -868,14 +895,19 @@ function liveRunCard() {
     ["Filling", /fill|heal|advanc/i],
     ["Submit", /submit|complet|ready/i]
   ];
-  const currentStage = String(run.stage || "");
+  const currentStage = String(run?.stage || "");
   let activeIdx = stages.findIndex(([, re]) => re.test(currentStage));
   if (activeIdx < 0) activeIdx = 0;
-  const headerName = [run.company, run.role].filter(Boolean).join(" — ");
-  const openTabBtn = (run.applicationId || run.url) && canUse("JOBIFY_WEB_OPEN_APP_TAB")
+  const headerName = [run?.company, run?.role].filter(Boolean).join(" — ") || `${plural(inFlightCount, "application")} in flight`;
+  const openTabBtn = (run?.applicationId || run?.url) && canUse("JOBIFY_WEB_OPEN_APP_TAB")
     ? `<button class="btn small" data-open-app-tab="${esc(run.applicationId || "")}" data-app-url="${esc(run.url || "")}">${icon("external", 13)}Live tab</button>`
     : "";
-  return `<section class="live-run" aria-live="polite"><span class="pulse ok" aria-hidden="true"></span><div><div class="live-run-top">${headerName ? `<strong>${esc(headerName)}</strong>` : ""}${pill("In Flight")}<span class="live-step-headline">${esc(run.stepLabel || "Working")}</span></div><p>${esc(run.detail || "")}</p><div class="live-stages" aria-label="Application steps">${stages.map(([label], idx) => `<span class="${idx < activeIdx ? "done" : idx === activeIdx ? "active" : ""}">${esc(label)}</span>`).join("")}</div></div><div class="live-run-actions">${openTabBtn}${canUse("JOBIFY_WEB_STOP_AUTO_APPLY") ? `<button class="btn small" data-action="stop">${icon("stop", 14)}Stop</button>` : ""}</div></section>`;
+  const trackerBtn = state.route !== "tracker"
+    ? `<a class="btn small" href="#/tracker" data-jump-inflight>${icon("tracker", 13)}Tracker (${inFlightCount || 1})</a>`
+    : "";
+  const rawStep = String(run?.stepLabel || "").trim();
+  const stepHeadline = rawStep && !/^idle$/i.test(rawStep) ? rawStep : "Application started · Preparing";
+  return `<section class="live-run" aria-live="polite"><span class="pulse ok" aria-hidden="true"></span><div><div class="live-run-top">${headerName ? `<strong>${esc(headerName)}</strong>` : ""}${pill("In Flight")}<span class="live-step-headline">${esc(stepHeadline)}</span></div><p>${esc(run?.detail || "Moved out of Browse jobs while Jobify prepares and checks every field.")}</p><div class="live-stages" aria-label="Application steps">${stages.map(([label], idx) => `<span class="${idx < activeIdx ? "done" : idx === activeIdx ? "active" : ""}">${esc(label)}</span>`).join("")}</div></div><div class="live-run-actions">${trackerBtn}${openTabBtn}${run?.running && canUse("JOBIFY_WEB_STOP_AUTO_APPLY") ? `<button class="btn small" data-action="stop">${icon("stop", 14)}Stop</button>` : ""}</div></section>`;
 }
 
 function jobsFilterSubtitle(jobs, hiddenAppliedCount) {
@@ -908,7 +940,11 @@ function jobsResultsHtml(jobs, hiddenAppliedCount) {
   const resetBtn = showFilteredReset
     ? `<button class="btn small" data-action="clear-filters">Show all ${(totalLoaded - hiddenAppliedCount).toLocaleString()} jobs</button>`
     : "";
-  return `<div class="result-head"><p class="result-count">${plural(jobs.length, "job")}${filteredNote}${hiddenAppliedCount ? ` · ${hiddenAppliedCount} applied or hidden not shown` : ""} · ${esc(sortLabel(state.filters.sortBy).toLowerCase())}${state.filters.sortBy === "pay" ? " (jobs without pay last)" : /^exp_/.test(state.filters.sortBy) ? " (years not listed last)" : ""}</p><div style="display:flex;gap:8px;align-items:center;">${resetBtn}${pullJobsButton("primary")}</div></div>
+  const inFlight = liveInFlightCount();
+  const inFlightPill = inFlight
+    ? `<a class="badge ok live-flight-pill" href="#/tracker" data-jump-inflight title="View in-flight applications in Tracker"><i class="spin-dot" aria-hidden="true"></i>${inFlight} in flight</a>`
+    : "";
+  return `<div class="result-head"><p class="result-count">${plural(jobs.length, "job")}${filteredNote}${hiddenAppliedCount ? ` · ${hiddenAppliedCount} applied or hidden not shown` : ""} · ${esc(sortLabel(state.filters.sortBy).toLowerCase())}${state.filters.sortBy === "pay" ? " (jobs without pay last)" : /^exp_/.test(state.filters.sortBy) ? " (years not listed last)" : ""}</p><div class="result-head-actions">${inFlightPill}${resetBtn}${pullJobsButton("primary")}</div></div>
     <div class="job-grid">${addLinkCard()}${visible.map((job) => jobCard(job)).join("") || (state.loading ? skeleton(5, "skeleton card") : "")}</div>
     ${!jobs.length && !state.loading ? emptyFilters() : ""}${jobs.length > visible.length ? `<div class="more-row" style="display:flex;gap:8px;justify-content:center;align-items:center;margin-top:14px;"><button class="btn" data-action="more" data-auto-more>Show ${Math.min(PAGE_SIZE, jobs.length - visible.length)} more (${visible.length.toLocaleString()} of ${jobs.length.toLocaleString()})</button><button class="btn" data-action="show-all">Show all ${jobs.length.toLocaleString()} jobs</button></div>` : ""}`;
 }
@@ -1668,15 +1704,19 @@ function applicationRow(app) {
 }
 
 function renderChrome() {
-  document.body.classList.toggle("is-busy", Boolean(state.loading || state.run?.running));
+  const inFlight = liveInFlightCount();
+  document.body.classList.toggle("is-busy", Boolean(state.loading || state.run?.running || inFlight > 0));
   const needs = apps().filter((app) => statusOf(app) === "Needs You").length;
   const dryRunOn = state.extension?.settings?.tailoringDryRun !== false;
   const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
   const dry = state.extension?.settings ? `<button type="button" class="badge ${dryRunOn ? "ok" : "warn"} dry-toggle-btn" data-action="toggle-dry-run" title="${dryRunOn ? "Dry run is ON (holds before submit) — click to turn OFF" : "Auto-submit is ON — click to turn Dry run ON"}">${dryRunOn ? "Dry run on" : "Dry run off"}</button>` : "";
+  const inFlightBadge = state.run?.running || inFlight > 0
+    ? `<a class="badge ok live-flight-pill" href="#/tracker" data-jump-inflight title="View in-flight applications in Tracker"><i class="spin-dot" aria-hidden="true"></i>${inFlight || 1} in flight</a>`
+    : "";
   $("#sidebar").innerHTML = "";
   $("#topbar").innerHTML = `<a class="brand" href="#/today"><span class="brand-mark">${icon("logo", 16)}</span><span>Jobify</span></a>
     <nav class="topnav" aria-label="Main">${NAV.map(([id, label]) => `<a href="#/${id}" ${state.route === id || (id === "tracker" && state.route === "inbox") ? 'aria-current="page"' : ""}>${label}${id === "tracker" && needs ? `<b class="count">${needs}</b>` : ""}</a>`).join("")}</nav>
-    <span class="top-right">${state.run?.running ? `<span class="badge ok"><i class="spin-dot"></i>In flight</span>` : ""}${dry}<button class="icon-btn" data-action="palette" aria-label="Search, shortcut Command K">${icon("search", 16)}</button>${UTIL.map(([id, label, name]) => `<a class="icon-btn" href="#/${id}" aria-label="${label}" ${state.route === id ? 'aria-current="page"' : ""}>${icon(name, 16)}</a>`).join("")}${(() => { const label = state.connected ? "Extension connected" : state.connecting ? "Connecting to the extension" : "Extension offline"; return `<span class="connection ${state.connected ? "on" : state.connecting ? "connecting" : ""}" title="${label}"><i></i><span class="sr-only">${label}</span></span>`; })()}<button class="icon-btn" data-action="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon", 16)}</button></span>`;
+    <span class="top-right">${inFlightBadge}${dry}<button class="icon-btn" data-action="palette" aria-label="Search, shortcut Command K">${icon("search", 16)}</button>${UTIL.map(([id, label, name]) => `<a class="icon-btn" href="#/${id}" aria-label="${label}" ${state.route === id ? 'aria-current="page"' : ""}>${icon(name, 16)}</a>`).join("")}${(() => { const label = state.connected ? "Extension connected" : state.connecting ? "Connecting to the extension" : "Extension offline"; return `<span class="connection ${state.connected ? "on" : state.connecting ? "connecting" : ""}" title="${label}"><i></i><span class="sr-only">${label}</span></span>`; })()}<button class="icon-btn" data-action="theme" aria-label="Switch to ${dark ? "light" : "dark"} theme">${icon(dark ? "sun" : "moon", 16)}</button></span>`;
 }
 
 let autoMoreObserver = null;
@@ -1699,6 +1739,8 @@ function bindAutoMoreObserver() {
 }
 
 function updateJobsPartial() {
+  const slot = $("#live-run-slot");
+  if (slot && (state.route === "jobs" || state.route === "today")) slot.innerHTML = liveRunCard();
   if (state.route === "today" && $(".top-row")) {
     const top = dashboardTop();
     $(".top-row").innerHTML = top.map((job) => topMatchCard(job)).join("") || topRowFallback();
@@ -1745,14 +1787,18 @@ function render({ preserveFocus = false } = {}) {
   }
 }
 
-function toast(message, undo) {
+function toast(message, action) {
   const node = document.createElement("div");
   node.className = "toast";
-  node.innerHTML = `<span>${esc(message)}</span>${undo ? '<button class="btn small">Undo</button>' : ""}`;
-  node.querySelector("button")?.addEventListener("click", () => {
-    undo();
-    node.remove();
-  });
+  const label = typeof action === "function" ? "Undo" : action?.label;
+  const onClick = typeof action === "function" ? action : action?.onClick;
+  node.innerHTML = `<span>${esc(message)}</span>${onClick && label ? `<button class="btn small">${esc(label)}</button>` : ""}`;
+  if (onClick && label) {
+    node.querySelector("button")?.addEventListener("click", () => {
+      onClick();
+      node.remove();
+    });
+  }
   $("#toasts").append(node);
   setTimeout(() => node.remove(), 5000);
 }
@@ -1989,13 +2035,23 @@ async function markAppliedJob(id) {
 async function hideJobById(id) {
   const job = findJob(id);
   const beforeHidden = new Set(state.hiddenIds);
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const cards = !reduced ? [...document.querySelectorAll(`[data-job="${CSS.escape(id)}"]`)] : [];
   state.hiddenIds.add(id);
   if (state.selectedId === id) {
     state.selectedId = null;
     state.mobileDetailOpen = false;
   }
-  await saveLists();
-  render();
+  const saved = saveLists();
+  if (cards.length && ($("#jobs-dynamic-area") || $(".top-row"))) {
+    cards.forEach((c) => c.classList.add("card-pass-out"));
+    await Promise.all([saved, new Promise((r) => setTimeout(r, 110))]);
+    updateJobsPartial();
+    renderChrome();
+  } else {
+    await saved;
+    render();
+  }
   toast(job ? `Hidden ${job.title}` : "Hidden job", async () => {
     state.hiddenIds = beforeHidden;
     await saveLists();
@@ -2305,6 +2361,72 @@ function bulkPreview(ids = [...state.checked]) {
   openModal(`<h2>Review ${plural(jobs.length, "job")}</h2><p>Eligible jobs run ${runsAtOnceText()}, each with the same verification, work auth, sponsorship, and consent checks.${autoNow ? " Dry run is OFF: verified jobs will submit." : " Dry run is ON: jobs will hold before final submit."}</p><h3>Ready</h3>${listItems(eligible.map((job) => `${job.title} · ${job.company}`), "No jobs can be queued.")}${held.length ? `<h3>Left out</h3>${listItems(held.map((job) => `${job.title}: ${job.match.blockers[0]}`), "", "bad")}` : ""}<div class="modal-actions"><button class="btn" data-close-modal>Cancel</button><button class="btn primary" data-queue="${eligible.map((job) => encodeURIComponent(job.id)).join(",")}" ${eligible.length && state.connected ? "" : "disabled"}>${autoNow ? `Auto-apply ${eligible.length}` : `Prepare ${eligible.length}`}</button></div>`);
 }
 
+const APPLY_SWIPE_HOLD_MS = 580;
+const APPLY_SWIPE_OUT_MS = 420;
+function clearApplyTimers(entry) {
+  for (const tid of entry?.timers || []) clearTimeout(tid);
+}
+function cancelApplySwipe(id) {
+  clearApplyTimers(state.exitingJobs.get(id));
+  state.exitingJobs.delete(id);
+  state.launching.delete(id);
+  state.sessionAppliedIds.delete(id);
+}
+function paintCardAsStarted(cardEl) {
+  if (!cardEl) return;
+  cardEl.classList.add("card-apply-started");
+  const container = cardEl.querySelector(".jcard-body, .tc-panel");
+  if (container && !container.querySelector(".apply-started-banner")) {
+    const banner = document.createElement("div");
+    banner.className = "apply-started-banner";
+    banner.setAttribute("role", "status");
+    const msg = cardEl.classList.contains("topcard") ? "Application started · In flight" : "Application started · Moving to In Flight";
+    banner.innerHTML = `${icon("check", 14)}<span>${msg}</span>`;
+    container.prepend(banner);
+  }
+  const cta = cardEl.querySelector("[data-prepare]");
+  if (cta) {
+    const badgeEl = document.createElement("span");
+    badgeEl.className = "btn small state-btn ok in-flight-btn";
+    badgeEl.innerHTML = `${icon("check", 14)}Started`;
+    cta.replaceWith(badgeEl);
+  }
+  const passBtn = cardEl.querySelector("[data-hide-job]");
+  if (passBtn) passBtn.disabled = true;
+}
+function startApplySwipe(jobIds = []) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const holdMs = reduced ? 20 : APPLY_SWIPE_HOLD_MS;
+  const totalMs = reduced ? 160 : APPLY_SWIPE_HOLD_MS + APPLY_SWIPE_OUT_MS;
+  if (state.selectedId && jobIds.includes(state.selectedId)) {
+    state.selectedId = null;
+    state.mobileDetailOpen = false;
+    const modal = $("#modal");
+    if (modal?.open && modal.classList.contains("drawer")) modal.close();
+  }
+  for (const id of jobIds) {
+    clearApplyTimers(state.exitingJobs.get(id));
+    const entry = { phase: "started", timers: [] };
+    state.exitingJobs.set(id, entry);
+    document.querySelectorAll(`[data-job="${CSS.escape(id)}"]`).forEach((cardEl) => paintCardAsStarted(cardEl));
+    entry.timers.push(setTimeout(() => {
+      const cur = state.exitingJobs.get(id);
+      if (!cur) return;
+      cur.phase = "swipe";
+      document.querySelectorAll(`[data-job="${CSS.escape(id)}"]`).forEach((cardEl) => cardEl.classList.add("card-swipe-out"));
+    }, holdMs));
+    entry.timers.push(setTimeout(() => {
+      if (!state.exitingJobs.has(id)) return;
+      state.exitingJobs.delete(id);
+      updateJobsPartial();
+      renderChrome();
+    }, totalMs));
+  }
+  renderChrome();
+  const slot = $("#live-run-slot");
+  if (slot && (state.route === "jobs" || state.route === "today")) slot.innerHTML = liveRunCard();
+}
+
 async function prepareJobs(ids) {
   const autoSubmit = canAutoSubmitNow();
   let queued = 0;
@@ -2317,7 +2439,7 @@ async function prepareJobs(ids) {
     jobsToRun.push(job);
   }
   if (jobsToRun.length) {
-    if ($("#jobs-dynamic-area")) updateJobsPartial();
+    if ($("#jobs-dynamic-area") || $(".top-row")) startApplySwipe(jobsToRun.map((j) => j.id));
     else render({ preserveFocus: true });
   }
   try {
@@ -2354,13 +2476,22 @@ async function prepareJobs(ids) {
       queued++;
     }
   } catch (err) {
-    for (const job of jobsToRun.slice(queued)) {
-      state.launching.delete(job.id);
-    }
+    for (const job of jobsToRun.slice(queued)) cancelApplySwipe(job.id);
     render({ preserveFocus: true });
     throw err;
   }
-  toast(`${plural(queued, "job")} queued ${autoSubmit ? "for auto-apply" : "for a dry run"}. They run in Jobify's background window; track them in Tracker.`);
+  const msg = queued === 1 && jobsToRun[0]
+    ? `Application started: ${jobsToRun[0].company} · ${jobsToRun[0].title}`
+    : `${plural(queued, "application")} started · ${autoSubmit ? "Auto-applying" : "Dry run"}`;
+  toast(msg, {
+    label: "View in Tracker →",
+    onClick: () => {
+      state.trackerTab = "In Flight";
+      state.appsPage = 1;
+      location.hash = "#/tracker";
+      render();
+    }
+  });
   state.checked.clear();
   await syncExtension();
 }
@@ -2941,7 +3072,13 @@ document.addEventListener("click", async (event) => {
     }
     if (d.queue !== undefined) { $("#modal").close(); await prepareJobs(d.queue.split(",").filter(Boolean).map(decodeURIComponent)); }
     if (d.command !== undefined) { $("#palette").results[d.command].run(); $("#palette").close(); }
+    if (d.jumpInflight !== undefined) {
+      state.trackerTab = "In Flight";
+      state.appsPage = 1;
+      if (location.hash === "#/tracker") render();
+    }
     const action = d.action;
+    if (action === "clear-search") { state.filters.query = ""; local.set("filters", state.filters); render(); $("#job-search")?.focus(); }
     if (action === "refresh") refreshFeed();
     if (action === "open-url-modal") openUrlModal();
     if (action === "open-log-app-modal") openLogAppModal();

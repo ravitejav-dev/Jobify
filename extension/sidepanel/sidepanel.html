@@ -22,20 +22,30 @@
     .sub { font-size: 11px; color: var(--jf-muted); }
     .btn {
       position: relative; overflow: hidden;
-      background: var(--jf-accent); color: var(--jf-on-accent); border: 1px solid var(--jf-accent);
-      border-radius: 9px; padding: 8px 11px; min-height: 36px; font-size: 12px; font-weight: 640; cursor: pointer;
+      background: linear-gradient(135deg, var(--jf-accent), color-mix(in srgb, var(--jf-accent) 72%, var(--jf-accent-2)));
+      color: var(--jf-on-accent); border: 1px solid var(--jf-accent);
+      border-radius: 9px; padding: 8px 11px; min-height: 36px; font-size: 12px; font-weight: 650; cursor: pointer;
       transition: background var(--jf-fast) var(--jf-ease), border-color var(--jf-fast) var(--jf-ease), transform var(--jf-fast) var(--jf-spring), box-shadow var(--jf-fast) var(--jf-ease);
     }
-    .btn:hover { background: var(--jf-accent-hover); box-shadow: 0 4px 14px var(--jf-glow-1); }
+    .btn:hover { filter: brightness(1.06); box-shadow: 0 4px 14px var(--jf-glow-1); }
     .btn:active { transform: translateY(1px); }
-    .btn:not(.sec):not(.hub)::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / 24%) 50%, transparent 70%); transform: translateX(-130%); transition: transform .55s var(--jf-spring); }
-    .btn:not(.sec):not(.hub):hover::after { transform: translateX(130%); }
+    .btn:not(.sec):not(.hub):not(.pill-copy)::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / 24%) 50%, transparent 70%); transform: translateX(-130%); transition: transform .55s var(--jf-spring); }
+    .btn:not(.sec):not(.hub):not(.pill-copy):hover::after { transform: translateX(130%); }
     .btn.sec { background: var(--jf-surface); color: var(--jf-ink); border-color: var(--jf-line-strong); box-shadow: none; }
     .btn.sec:hover { background: var(--jf-surface-2); box-shadow: none; }
     .btn.hub { background: var(--jf-accent-soft); color: var(--jf-accent); border-color: transparent; padding: 5px 10px; min-height: 30px; font-size: 11.5px; box-shadow: none; }
+    .btn.pill-copy { background: var(--jf-surface-2); color: var(--jf-accent); border-color: var(--jf-line-strong); padding: 3px 9px; min-height: 26px; font-size: 11px; border-radius: 99px; flex: none; box-shadow: none; }
+    .btn.pill-copy:hover { background: var(--jf-accent-soft); border-color: var(--jf-accent); }
     :focus-visible { outline: 2px solid var(--jf-focus); outline-offset: 2px; }
-    .section { background: var(--jf-surface); border: 1px solid var(--jf-line); border-radius: 12px; padding: 12px; margin-bottom: 11px; box-shadow: var(--jf-shadow-1); transition: border-color var(--jf-fast) var(--jf-ease), box-shadow var(--jf-fast) var(--jf-ease); }
+    .section { background: var(--jf-surface); border: 1px solid var(--jf-line); border-radius: 12px; padding: 12px; margin-bottom: 11px; box-shadow: var(--jf-shadow-1); transition: border-color var(--jf-fast) var(--jf-ease), box-shadow var(--jf-fast) var(--jf-ease), background var(--jf-fast) var(--jf-ease); }
     .section:hover { border-color: var(--jf-line-strong); }
+    .section[data-state="started"] { background: var(--jf-launch-bg); border-color: var(--jf-launch-border); box-shadow: 0 0 0 2px color-mix(in srgb, var(--jf-launch-border) 30%, transparent); }
+    .section[data-state="started"] .ctx-title, .section[data-state="started"] #sp-live-status { color: var(--jf-launch-ink); }
+    .section.inflight-card { border-color: color-mix(in srgb, var(--jf-launch-border) 60%, var(--jf-line)); background: color-mix(in srgb, var(--jf-launch-bg) 52%, var(--jf-surface)); }
+    .inflight-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--jf-bg); border: 1px solid var(--jf-line); margin-bottom: 6px; font-size: 11.5px; }
+    .inflight-item:last-child { margin-bottom: 0; }
+    .exp-head, .sa-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .exp-head > div, .sa-head > div { min-width: 0; flex: 1; }
     .sec-title { font-size: 10.5px; font-weight: 700; color: var(--jf-muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
     .ctx-badge { padding: 2px 7px; border-radius: 5px; background: var(--jf-accent-soft); color: var(--jf-accent); font-size: 10.5px; text-transform: none; letter-spacing: 0; }
     .ctx-title { font-weight: 660; font-size: 13px; color: var(--jf-ink); margin-bottom: 2px; overflow-wrap: anywhere; }
@@ -91,6 +101,11 @@
       </div>
       <div id="sp-live-status" role="status" aria-live="polite" style="font-size:11.5px;color:var(--jf-accent);font-weight:650;min-height:16px;"></div>
     </div>
+  </div>
+
+  <div class="section inflight-card" id="sp-inflight-section" hidden>
+    <div class="sec-title"><span>In Flight</span><button class="btn pill-copy" id="sp-tracker-btn">Tracker</button></div>
+    <div id="sp-inflight-list"></div>
   </div>
 
   <div class="section">
