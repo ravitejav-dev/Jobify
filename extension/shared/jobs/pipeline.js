@@ -65,7 +65,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Boards rate-limit per host, so requests to each shared host are capped and queued instead of
 // fired all at once while staying well within Chrome MV3's refresh window across 700+ boards.
-const HOST_LIMITS = { "boards-api.greenhouse.io": 5, "api.ashbyhq.com": 4, "myworkdayjobs.com": 2, eightfold: 1, "oraclecloud.com": 2, "api.rippling.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1, "hn.algolia.com": 1 };
+const HOST_LIMITS = { "boards-api.greenhouse.io": 5, "api.ashbyhq.com": 4, "api.lever.co": 4, "api.smartrecruiters.com": 3, "apply.workable.com": 1, "myworkdayjobs.com": 2, eightfold: 1, "oraclecloud.com": 2, "api.rippling.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1, "hn.algolia.com": 1 };
 const EIGHTFOLD_HOST_RE = /\.eightfold\.ai$|^(jobs\.nvidia\.com|apply\.careers\.microsoft\.com|careers\.qualcomm\.com|careers\.micron\.com|careers\.appliedmaterials\.com|explore\.jobs\.netflix\.net|jobs\.ericsson\.com|apply\.starbucks\.com)$/i;
 const hostGates = new Map();
 
@@ -486,7 +486,7 @@ export async function hydrateJob(job, { fetchImpl = fetch, now = () => new Date(
   if (job.descriptionStatus === "full") return job;
   let source = JOB_SOURCES.find((item) => item.id === job.sourceId);
   if (!source) {
-    const custom = String(job.sourceId || "").match(/^(greenhouse|ashby|lever|rippling):([a-zA-Z0-9._-]+)$/);
+    const custom = String(job.sourceId || "").match(/^(greenhouse|ashby|lever|smartrecruiters|workable|rippling):([a-zA-Z0-9._-]+)$/);
     if (!custom) return job;
     source = { id: job.sourceId, type: custom[1], slug: custom[2], company: job.company || custom[2] };
   }
@@ -778,7 +778,7 @@ export function explainEmptyQuery(feed, filters = {}) {
 const scoreCache = new Map();
 let scoreCacheOwner = "";
 // Scoring is cached per job and takes well under a millisecond, so the whole feed gets a score.
-const MAX_SCORED_PER_QUERY = 12000;
+const MAX_SCORED_PER_QUERY = 25000;
 
 function scoreOwner(profile, evidenceBank) {
   return JSON.stringify([

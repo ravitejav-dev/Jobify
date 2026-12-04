@@ -80,6 +80,7 @@ a.btn.state-btn { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .spin-dot { animation: none; } }
 .icon-btn { display: inline-grid; place-items: center; width: 38px; height: 38px; flex: none; text-decoration: none; }
 .icon-btn.small { width: 30px; height: 30px; border-radius: 7px; }
+.icon-btn.is-disabled { opacity: .45; cursor: not-allowed; pointer-events: none; color: var(--jf-muted); }
 .icon-btn[aria-pressed="true"] { color: var(--jf-accent); background: var(--jf-accent-soft); border-color: transparent; }
 .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 3px 11px; border-radius: 99px; font-size: .82rem; font-weight: 560; text-decoration: none; border-color: var(--jf-line); }
 .chip.active { background: var(--jf-accent); border-color: var(--jf-accent); color: var(--jf-on-accent); }

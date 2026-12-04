@@ -141,7 +141,9 @@ const state = {
   // instead of "not connected" while the extension's bridge is still loading.
   connecting: true,
   filters: loadFilters(),
-  agencyFilter: "all",
+  agencyFilter: "working",
+  sourcesFilter: "all",
+  sourcesQuery: "",
   filtersExpanded: false,
   savedFilters: local.get("savedFilters", []),
   savedJobs: local.get("savedJobs", []),
@@ -1086,13 +1088,17 @@ const views = {
     return `${pageHead("Networking", "People to reach at companies you applied to. Each link opens a LinkedIn people search.")}${connectNote()}<div class="table-tools"><label class="search compact">${icon("search", 16)}<span class="sr-only">Search companies</span><input id="network-search" value="${esc(state.networkQuery || "")}" placeholder="Search ${allCompanies.length} ${allCompanies.length === 1 ? "company" : "companies"}"></label></div><div class="card-grid">${companies.map((app) => `<section class="panel net"><div class="panel-head">${avatar(app.company, "sm")}<h2>${esc(app.company)}</h2>${pill(statusOf(app))}</div>${buildNetworkCopilotPathways(app.company, app.role, profile()).map((path) => `<a class="path" href="${esc(path.url)}" target="_blank" rel="noreferrer"><span><strong>${esc(path.label)}</strong><small>${esc(path.description)}</small></span>${icon("external", 14)}</a>`).join("")}</section>`).join("") || `<section class="panel">${empty("No companies yet", "Companies appear here once you apply.")}</section>`}</div>`;
   },
   agencies() {
-    const counts = { all: AGENCIES.length, live: 0, board_only: 0, unreachable: 0 };
-    AGENCIES.forEach((a) => { counts[a.feed] += 1; });
-    const rows = AGENCIES.filter((a) => state.agencyFilter === "all" || a.feed === state.agencyFilter);
-    const label = { live: ["Live jobs", "ok"], board_only: ["Board link only", "neutral"], unreachable: ["Link broken", "danger"] };
-    return `${pageHead("Staffing agencies", `${counts.live} of ${counts.all} agencies publish a public job feed, so their jobs appear in Browse jobs. Checked ${AGENCY_CHECKED_AT}.`)}
-      <div class="seg-tabs" role="tablist" aria-label="Agency feed status">${[["all", "All"], ["live", "Live jobs"], ["board_only", "Board only"], ["unreachable", "Broken link"]].map(([id, l]) => `<button role="tab" aria-selected="${state.agencyFilter === id}" data-agency-filter="${id}">${l}<span>${counts[id]}</span></button>`).join("")}</div>
-      <div class="agency-grid">${rows.map((a) => `<article class="agency">${avatar(a.name, "sm")}<div><strong>${esc(a.name)}</strong><small>${esc(a.reason)}</small></div>${badge(...label[a.feed])}<a class="icon-btn small" href="${esc(a.url)}" target="_blank" rel="noreferrer" aria-label="Open ${esc(a.name)} job board">${icon("external", 15)}</a></article>`).join("")}</div>`;
+    const counts = { all: AGENCIES.length, working: 0, live: 0, board_only: 0, unreachable: 0 };
+    AGENCIES.forEach((a) => {
+      counts[a.feed] += 1;
+      if (a.feed === "live" || a.feed === "board_only") counts.working += 1;
+    });
+    const activeTab = state.agencyFilter || "working";
+    const rows = AGENCIES.filter((a) => (activeTab === "working" ? a.feed === "live" || a.feed === "board_only" : activeTab === "all" || a.feed === activeTab));
+    const label = { live: ["Live jobs", "ok"], board_only: ["Board link only", "neutral"], unreachable: ["Unavailable", "danger"] };
+    return `${pageHead("Staffing agencies", `${counts.live} of ${counts.all} agencies publish a public job feed, and ${counts.working} have working career boards. Checked ${AGENCY_CHECKED_AT}.`)}
+      <div class="seg-tabs" role="tablist" aria-label="Agency feed status">${[["working", "Working"], ["live", "Live jobs"], ["board_only", "Board only"], ["unreachable", "Unavailable"]].map(([id, l]) => `<button role="tab" aria-selected="${activeTab === id}" data-agency-filter="${id}">${l}<span>${counts[id]}</span></button>`).join("")}</div>
+      <div class="agency-grid">${rows.map((a) => `<article class="agency">${avatar(a.name, "sm")}<div><strong>${esc(a.name)}</strong><small>${esc(a.reason)}</small></div>${badge(...label[a.feed])}${a.feed === "unreachable" ? `<span class="icon-btn small is-disabled" aria-hidden="true" title="Link unavailable">${icon("external", 15)}</span>` : `<a class="icon-btn small" href="${esc(a.url)}" target="_blank" rel="noreferrer" aria-label="Open ${esc(a.name)} job board">${icon("external", 15)}</a>`}</article>`).join("")}</div>`;
   },
   review(id) {
     const appById = id ? apps().find((item) => item.id === id) : null;
@@ -1405,6 +1411,20 @@ const views = {
   sources() {
     const health = state.feed?.health || [];
     const totalSources = JOB_SOURCES.length + (IN_EXTENSION ? state.customSources.length : 0);
+    const counts = {
+      all: health.length,
+      ok: health.filter((h) => h.status === "ok").length,
+      failed: health.filter((h) => h.status !== "ok" && h.status !== "empty" && h.status !== "disabled").length,
+      other: health.filter((h) => h.status === "empty" || h.status === "disabled").length
+    };
+    const sq = (state.sourcesQuery || "").trim().toLowerCase();
+    const visible = health.filter((item) => {
+      if (state.sourcesFilter === "ok" && item.status !== "ok") return false;
+      if (state.sourcesFilter === "failed" && (item.status === "ok" || item.status === "empty" || item.status === "disabled")) return false;
+      if (state.sourcesFilter === "other" && item.status !== "empty" && item.status !== "disabled") return false;
+      if (sq && !`${item.company} ${item.source} ${item.sourceId}`.toLowerCase().includes(sq)) return false;
+      return true;
+    });
     return `${pageHead("Source Health", `${feedSummary(state.feed).healthy} of ${totalSources} sources are healthy. Last checked ${when(state.feed?.fetchedAt)}.`, `<button class="btn primary" data-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh", 15)}Check again</button>`)}${progressBar()}
       ${IN_EXTENSION ? `<form class="quick-url" data-add-source>
         <label class="sr-only" for="custom-source-type">Board type</label>
@@ -1414,7 +1434,11 @@ const views = {
         <button class="btn small primary" type="submit">${icon("plus", 14)}Add company board</button>
       </form>` : ""}
       ${state.customSources.length && IN_EXTENSION ? `<div class="saved-row">${state.customSources.map((s) => `<button class="chip" data-remove-source="${esc(s.id)}">${esc(s.company)} (${esc(s.type)}) ×</button>`).join("")}</div>` : ""}
-      <div class="table-wrap" tabindex="0" aria-label="Source health table"><table><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Jobs</th><th>Latency</th><th>Last error</th></tr></thead><tbody>${health.map((item) => `<tr><td><span class="cell-co">${avatar(item.company, "sm")}<span><strong>${esc(item.company)}</strong><small>${esc(item.source)}</small></span></span></td><td>${pill(item.status === "ok" ? "Submitted" : item.status === "empty" || item.status === "disabled" || isBlocked(item) ? "Needs You" : "Failed").replace(/Submitted|Needs You|Failed/, item.status === "disabled" ? "off" : isBlocked(item) ? "blocked" : item.status)}</td><td>${esc(when(item.lastSuccessAt))}</td><td>${item.jobCount}</td><td>${(item.latencyMs / 1000).toFixed(1)}s</td><td>${esc(sourceErrorText(item))}</td></tr>`).join("")}</tbody></table>${health.length ? "" : skeleton()}</div>`;
+      <div class="table-tools">
+        <div class="seg-tabs" role="tablist" aria-label="Source status">${[["all", "All"], ["ok", "Healthy"], ["failed", "Failed"], ["other", "Off / Empty"]].map(([id, l]) => `<button role="tab" aria-selected="${state.sourcesFilter === id}" data-sources-filter="${id}">${l}<span>${counts[id]}</span></button>`).join("")}</div>
+        <label class="search compact">${icon("search", 16)}<span class="sr-only">Search job boards</span><input id="sources-search" value="${esc(state.sourcesQuery || "")}" placeholder="Filter ${health.length} boards..."></label>
+      </div>
+      <div class="table-wrap" tabindex="0" aria-label="Source health table"><table><thead><tr><th>Source</th><th>Status</th><th>Last success</th><th>Jobs</th><th>Latency</th><th>Last error</th></tr></thead><tbody>${visible.map((item) => `<tr><td><span class="cell-co">${avatar(item.company, "sm")}<span><strong>${esc(item.company)}</strong><small>${esc(item.source)}</small></span></span></td><td>${pill(item.status === "ok" ? "Submitted" : item.status === "empty" || item.status === "disabled" || isBlocked(item) ? "Needs You" : "Failed").replace(/Submitted|Needs You|Failed/, item.status === "disabled" ? "off" : isBlocked(item) ? "blocked" : item.status)}</td><td>${esc(when(item.lastSuccessAt))}</td><td>${item.jobCount}</td><td>${(item.latencyMs / 1000).toFixed(1)}s</td><td>${esc(sourceErrorText(item))}</td></tr>`).join("")}</tbody></table>${health.length ? (visible.length ? "" : empty("No matching job boards", "Try clearing your search or switching filters.")) : skeleton()}</div>`;
   },
   portals() {
     const head = pageHead("Connected portals", "Every company career site Jobify has applied through, and whether you're signed in there.");
@@ -3068,6 +3092,7 @@ document.addEventListener("click", async (event) => {
     if ("toggleVisa" in d) { state.filters.sponsorship = state.filters.sponsorship === "not_blocked" ? "ALL" : "not_blocked"; local.set("filters", state.filters); render(); }
     if (d.unexclude) { state.filters.exclude = (state.filters.exclude || []).filter((word) => word !== d.unexclude); local.set("filters", state.filters); render(); }
     if (d.agencyFilter) { state.agencyFilter = d.agencyFilter; render(); }
+    if (d.sourcesFilter) { state.sourcesFilter = d.sourcesFilter; render(); }
     if (d.preparePreview) bulkPreview([d.preparePreview]);
     if (d.save) toggleSaved(d.save);
     if (d.markApplied) await markAppliedJob(d.markApplied);
@@ -3500,6 +3525,10 @@ document.addEventListener("input", (event) => {
     state.networkQuery = event.target.value;
     render({ preserveFocus: true });
   }
+  if (event.target.id === "sources-search") {
+    state.sourcesQuery = event.target.value;
+    render({ preserveFocus: true });
+  }
   if (event.target.id === "cover-draft-editor") {
     state.coverDraft.text = event.target.value;
   }
@@ -3583,28 +3612,37 @@ document.addEventListener("submit", async (event) => {
       const fd = new FormData(form);
       let type = String(fd.get("type") || "greenhouse");
       let rawSlug = String(fd.get("slug") || "").trim();
+      const ghEmbedMatch = rawSlug.match(/greenhouse\.io\/embed\/job_board\?(?:[^#]*&)?for=([a-zA-Z0-9._-]+)/i);
       const ghMatch = rawSlug.match(/greenhouse\.io\/(?:v1\/boards\/)?([a-zA-Z0-9._-]+)/i);
       const ashbyMatch = rawSlug.match(/ashbyhq\.com\/(?:posting-api\/job-board\/)?([a-zA-Z0-9._-]+)/i);
       const leverMatch = rawSlug.match(/lever\.co\/(?:v0\/postings\/)?([a-zA-Z0-9._-]+)/i);
       const srMatch = rawSlug.match(/smartrecruiters\.com\/(?:v1\/companies\/)?([a-zA-Z0-9._-]+)/i);
       const workableMatch = rawSlug.match(/apply\.workable\.com\/(?:api\/v1\/widget\/accounts\/)?([a-zA-Z0-9._-]+)/i);
       const ripplingMatch = rawSlug.match(/(?:ats|api)\.rippling\.com\/(?:platform\/api\/ats\/v1\/board\/)?([a-zA-Z0-9._-]+)/i);
-      if (ghMatch) { type = "greenhouse"; rawSlug = ghMatch[1]; }
+      if (ghEmbedMatch) { type = "greenhouse"; rawSlug = ghEmbedMatch[1]; }
+      else if (ghMatch) { type = "greenhouse"; rawSlug = ghMatch[1]; }
       else if (ashbyMatch) { type = "ashby"; rawSlug = ashbyMatch[1]; }
       else if (leverMatch) { type = "lever"; rawSlug = leverMatch[1]; }
       else if (srMatch) { type = "smartrecruiters"; rawSlug = srMatch[1]; }
       else if (workableMatch && workableMatch[1].toLowerCase() !== "j") { type = "workable"; rawSlug = workableMatch[1]; }
       else if (ripplingMatch) { type = "rippling"; rawSlug = ripplingMatch[1]; }
       const slug = rawSlug.replace(/^https?:\/\/[^/]+\//, "").replace(/[/?#].*$/, "");
-      if (!slug) return;
-      const id = `${type}:${slug}`;
-      if (!state.customSources.some((s) => s.id === id) && !JOB_SOURCES.some((s) => s.id === id)) {
-        state.customSources = [...state.customSources, { id, type, slug, company: slug.charAt(0).toUpperCase() + slug.slice(1) }];
-        await saveLists();
-        toast(`Added ${slug} (${type}). Refreshing live jobs...`);
-        render();
-        refreshFeed();
+      if (!/^[a-zA-Z0-9._-]+$/.test(slug)) {
+        toast("Enter a valid board slug or career URL (e.g. linear or https://jobs.ashbyhq.com/clerk)");
+        return;
       }
+      const id = `${type}:${slug}`;
+      const idLower = id.toLowerCase();
+      if (state.customSources.some((s) => s.id.toLowerCase() === idLower) || JOB_SOURCES.some((s) => s.id.toLowerCase() === idLower)) {
+        toast(`${slug} (${type}) is already tracked in Jobify`);
+        return;
+      }
+      state.customSources = [...state.customSources, { id, type, slug, company: slug.charAt(0).toUpperCase() + slug.slice(1) }];
+      form.reset();
+      await saveLists();
+      toast(`Added ${slug} (${type}). Refreshing live jobs...`);
+      render();
+      refreshFeed();
     } else if (form.id === "tailor-resume-form") {
       const fd = new FormData(form);
       state.tailorDraft = { company: String(fd.get("company") || "").trim(), title: String(fd.get("title") || "").trim(), description: String(fd.get("description") || "").trim(), busy: true, result: null, error: "" };

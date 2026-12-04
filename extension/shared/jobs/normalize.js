@@ -42,7 +42,7 @@ export function locationScope(location = "", countryHint = "") {
   const hasUs = US_RE.test(text);
   if (hasUs) return "us";
   if (NON_US_RE.test(text)) return "non_us";
-  return /remote|anywhere|\blocations?\b/i.test(text) ? "unknown" : "non_us";
+  return /remote|anywhere|worldwide|global|home[- ]?based|\blocations?\b/i.test(text) ? "unknown" : "non_us";
 }
 
 export function inferWorkMode(location = "", explicit = "") {
@@ -207,7 +207,8 @@ export function withCompatibilityFields(job) {
 export function hasExactPostingUrl(job) {
   try {
     const url = new URL(job.url);
-    return url.protocol === "https:" && url.href.includes(String(job.sourceJobId).slice(0, 12));
+    const targetId = String(job.employerLinked && job.employerJobId ? job.employerJobId : job.sourceJobId || "");
+    return url.protocol === "https:" && targetId.length > 0 && url.href.includes(targetId.slice(0, 12));
   } catch {
     return false;
   }

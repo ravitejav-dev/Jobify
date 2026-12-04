@@ -99,7 +99,7 @@ async function findEmployerBoard(company, http) {
         type: board.type,
         label: board.label,
         slug,
-        postings: postings.slice(0, MAX_POSTINGS_KEPT).map((p) => ({ title: p.title, url: p.url }))
+        postings: postings.slice(0, MAX_POSTINGS_KEPT).map((p) => ({ title: p.title, url: p.url, sourceJobId: p.sourceJobId }))
       };
     }
   }
@@ -181,7 +181,7 @@ export async function linkAggregatorJobs(feed, { http, isAggregator, cache = {},
       continue;
     }
     seenUrls.add(posting.url);
-    out.push({ ...job, url: posting.url, ats: board.label, employerLinked: true, listedOn: { name: job.ats || job.source, url: job.url } });
+    out.push({ ...job, url: posting.url, ...(posting.sourceJobId ? { employerJobId: String(posting.sourceJobId) } : {}), ats: board.label, employerLinked: true, listedOn: { name: job.ats || job.source, url: job.url } });
   }
   return { ...feed, jobs: out, employerLinks: links };
 }
