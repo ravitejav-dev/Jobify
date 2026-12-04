@@ -4473,3 +4473,124 @@ test("60. Scoring falls back to profile when bank is empty, credits satisfied OR
   assert.equal(matchTargetRole("Solutions Engineer", ["Software Engineer"]).matched, false);
   assert.equal(matchTargetRole("Software Development Engineer in Test", ["Software Engineer"]).matched, false);
 });
+
+test("61. Manual Apply bypasses background daily & company caps while background lanes and duplicate/truth gates stay enforced", async () => {
+  const bank = makeSyntheticEvidenceBank();
+  const jobMeta = {
+    company: "CapTestCo",
+    title: "AI Engineer",
+    url: "https://boards.greenhouse.io/captest/jobs/6101",
+    description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines."
+  };
+  const analysis = analyzeJobPosting(jobMeta, bank, {});
+  const reqMap = mapRequirementsToEvidence(analysis, bank);
+  const now = new Date().toISOString();
+
+  const tenSubmittedToday = Array.from({ length: 10 }, (_, i) => ({
+    id: `sub_day_${i}`,
+    company: `OtherCo ${i}`,
+    role: "Software Engineer",
+    url: `https://boards.greenhouse.io/other${i}/jobs/${i}`,
+    status: "Applied",
+    pipelineStage: "submitted",
+    updatedAt: now,
+    createdAt: now
+  }));
+  const twoAtCapTestCo = Array.from({ length: 2 }, (_, i) => ({
+    id: `sub_co_${i}`,
+    company: "CapTestCo",
+    role: `Platform Engineer ${i}`,
+    url: `https://boards.greenhouse.io/captest/jobs/other_${i}`,
+    status: "Applied",
+    pipelineStage: "submitted",
+    updatedAt: now,
+    createdAt: now
+  }));
+
+  const autoDailyHold = evaluateEligibility(analysis, reqMap, { settings: {}, applications: tenSubmittedToday }, { url: jobMeta.url, manualApply: false });
+  assert.equal(autoDailyHold.eligible, false);
+  assert.equal(autoDailyHold.holdReason, "daily_cap_reached");
+
+  const manualDailyOk = evaluateEligibility(analysis, reqMap, { settings: {}, applications: tenSubmittedToday }, { url: jobMeta.url, manualApply: true });
+  assert.equal(manualDailyOk.eligible, true, JSON.stringify(manualDailyOk));
+
+  const autoCoSkip = evaluateEligibility(analysis, reqMap, { settings: {}, applications: twoAtCapTestCo }, { url: jobMeta.url, manualApply: false });
+  assert.equal(autoCoSkip.eligible, false);
+  assert.equal(autoCoSkip.holdReason, "company_30d_cap_reached");
+
+  const manualCoOk = evaluateEligibility(analysis, reqMap, { settings: {}, applications: twoAtCapTestCo }, { url: jobMeta.url, manualApply: true });
+  assert.equal(manualCoOk.eligible, true, JSON.stringify(manualCoOk));
+
+  // Duplicate guard still blocks even on manualApply
+  const dupBlocked = evaluateEligibility(
+    analysis,
+    reqMap,
+    { settings: {}, applications: [{ id: "dup1", company: "CapTestCo", role: "AI Engineer", url: jobMeta.url, status: "Applied", pipelineStage: "submitted", updatedAt: now }] },
+    { url: jobMeta.url, manualApply: true }
+  );
+  assert.equal(dupBlocked.eligible, false);
+  assert.equal(dupBlocked.holdReason, "duplicate_application");
+
+  // Service worker manual LAUNCH_TAB_AND_AUTO_APPLY succeeds with 15 submitted apps today (cap = 10)
+  const fifteenSubmitted = Array.from({ length: 15 }, (_, i) => ({
+    id: `sw_sub_${i}`,
+    company: `PriorCo ${i}`,
+    role: "Backend Engineer",
+    url: `https://boards.greenhouse.io/prior${i}/jobs/${6110 + i}`,
+    status: "Applied",
+    pipelineStage: "submitted",
+    updatedAt: now,
+    createdAt: now
+  }));
+  const url = "https://boards.greenhouse.io/captest/jobs/6199";
+  const dom = createDomEnvironment(url);
+  dom.doc.body.appendChild(dom.el("h1", { attrs: { "data-jobify-title": "" }, text: "AI Engineer" }));
+  dom.doc.body.appendChild(dom.el("div", { attrs: { "data-company-name": "CapTestCo" }, text: "CapTestCo" }));
+  dom.doc.body.appendChild(dom.el("div", { attrs: { "data-jobify-jd": "" }, text: jobMeta.description }));
+  const form = dom.el("form", { id: "application_form" });
+  form.appendChild(dom.el("input", { id: "first_name", name: "first_name", type: "text" }));
+  form.appendChild(dom.el("input", { id: "resume_file", name: "resume", type: "file" }));
+  const submitBtn = dom.el("button", { type: "submit", text: "Submit Application" });
+  submitBtn.addEventListener("click", () => {
+    dom.doc.body.appendChild(dom.el("h2", { text: "Thank you for applying" }));
+  });
+  form.appendChild(submitBtn);
+  dom.doc.body.appendChild(form);
+
+  let swRef = null;
+  const adapters = dom.loadAdapters({ runtime: { id: "test-ext", sendMessage: (msg) => swRef.sendMessage(msg) } });
+  const sw = await loadServiceWorkerRuntime({
+    syntheticBank: bank,
+    initialStorage: {
+      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tailoringDryRun: false, autoSubmitEnabled: true, dailyAutoSubmitCap: 10 },
+      [STORAGE_KEYS.APPLICATIONS]: fifteenSubmitted
+    },
+    onGetAdaptersForTab: () => adapters
+  });
+  swRef = sw;
+  try {
+    const res = await sw.sendMessage({
+      type: "LAUNCH_TAB_AND_AUTO_APPLY",
+      payload: {
+        url,
+        awaitCompletion: true,
+        options: { tailorResume: false, autoSubmit: true, jobMeta: { ...jobMeta, url } }
+      }
+    });
+    assert.equal(res?.ok, true, JSON.stringify(res));
+    assert.equal(res?.submitted, true, JSON.stringify(res));
+    assert.notEqual(res?.holdReason, "daily_cap_reached");
+
+    // SET_AUTO_APPLY_CONFIG supports dailyCap up to 200 and syncs dailyAutoSubmitCap in settings
+    const cfgRes = await sw.sendMessage({
+      type: "SET_AUTO_APPLY_CONFIG",
+      sender: { id: "test-ext", url: "chrome-extension://test-ext/hub/index.html" },
+      payload: { enabled: false, minScore: 70, dailyCap: 35, intervalMinutes: 60, lanes: [{ id: "l1", name: "Default", enabled: true, minScore: 70, filters: {} }], runHours: [] }
+    });
+    assert.equal(cfgRes?.ok, true, JSON.stringify(cfgRes));
+    assert.equal(cfgRes?.config?.dailyCap, 35);
+    assert.equal(sw.store[STORAGE_KEYS.SETTINGS]?.dailyAutoSubmitCap, 35);
+  } finally {
+    sw.restore();
+  }
+});

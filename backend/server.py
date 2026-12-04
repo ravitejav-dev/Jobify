@@ -4067,6 +4067,17 @@ class JobifyHandler(BaseHTTPRequestHandler):
                         parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
                         txt = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
                         if txt:
+                            if len(GEMINI_MODEL_COOLDOWN) > 250:
+                                stale = [
+                                    k for k, v in list(GEMINI_MODEL_COOLDOWN.items())
+                                    if (isinstance(v, dict) and now_s - v.get("ts", 0) >= 900)
+                                    or (isinstance(v, (int, float)) and v <= now_s)
+                                ]
+                                for k in stale:
+                                    GEMINI_MODEL_COOLDOWN.pop(k, None)
+                                if len(GEMINI_MODEL_COOLDOWN) > 250:
+                                    for k in list(GEMINI_MODEL_COOLDOWN.keys())[: len(GEMINI_MODEL_COOLDOWN) - 200]:
+                                        GEMINI_MODEL_COOLDOWN.pop(k, None)
                             GEMINI_MODEL_COOLDOWN[f"cache::{cache_key}"] = {
                                 "text": txt,
                                 "modelUsed": mdl,

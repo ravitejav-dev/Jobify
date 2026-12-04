@@ -751,6 +751,7 @@ export function mapRequirementsToEvidence(analysis = {}, evidenceBank = {}) {
 export function evaluateEligibility(analysis = {}, reqMap = {}, state = {}, options = {}) {
   const settings = state?.settings || {};
   const apps = Array.isArray(state?.applications) ? state.applications : [];
+  const isManualApply = Boolean(options.manualApply);
   const minCov = Number(settings.minMustHaveCoveragePct ?? DEFAULT_TAILORING_LIMITS.minMustHaveCoveragePct);
   const dailyCap = Number(settings.dailyAutoSubmitCap ?? DEFAULT_TAILORING_LIMITS.dailyAutoSubmitCap);
   const companyCap = Number(settings.company30DayCap ?? DEFAULT_TAILORING_LIMITS.company30DayCap);
@@ -795,7 +796,7 @@ export function evaluateEligibility(analysis = {}, reqMap = {}, state = {}, opti
 
     const now = Date.now();
     const submittedToday = submittedApps.filter((a) => now - Date.parse(a.updatedAt || a.createdAt || 0) < 24 * 3600 * 1000);
-    if (submittedToday.length >= dailyCap) {
+    if (!isManualApply && dailyCap > 0 && submittedToday.length >= dailyCap) {
       return {
         eligible: false,
         decision: "hold",
@@ -805,7 +806,7 @@ export function evaluateEligibility(analysis = {}, reqMap = {}, state = {}, opti
       };
     }
 
-    if (normComp) {
+    if (!isManualApply && normComp && companyCap > 0) {
       const comp30d = submittedApps.filter(
         (a) =>
           String(a.company || "").toLowerCase() === normComp &&
@@ -1239,7 +1240,8 @@ export async function runVerifiedTailoringPipeline(jobMeta = {}, state = {}, opt
   const requirementMap = mapRequirementsToEvidence(analysis, evidenceBank);
   const eligibility = evaluateEligibility(analysis, requirementMap, state, {
     url: jobMeta.url || options.url || "",
-    applicationId: options.applicationId || null
+    applicationId: options.applicationId || null,
+    manualApply: Boolean(options.manualApply)
   });
 
   const baseAudit = {
