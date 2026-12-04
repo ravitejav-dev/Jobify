@@ -1,0 +1,4030 @@
+{
+  "generatedAt": "2026-12-04T16:51:30.472Z",
+  "mode": "rules-only (no AI key in the bench extension)",
+  "commit": "a69aaa8",
+  "unlabeledFields": 0,
+  "summary": {
+    "forms": 20,
+    "overall": {
+      "correct": 258,
+      "held_ok": 88,
+      "wrong": 12,
+      "missed": 16,
+      "text_filled": 1,
+      "text_empty": 5,
+      "unscored": 0,
+      "scored": 374,
+      "accuracy": 0.9251336898395722,
+      "wrongSensitive": 5
+    },
+    "requiredCorrect": 0.9078341013824884,
+    "formsFullyCorrect": 7,
+    "byAts": {
+      "greenhouse": {
+        "correct": 150,
+        "held_ok": 47,
+        "wrong": 2,
+        "missed": 9,
+        "text_filled": 0,
+        "text_empty": 1,
+        "unscored": 0,
+        "scored": 208,
+        "accuracy": 0.9471153846153846,
+        "wrongSensitive": 0
+      },
+      "lever": {
+        "correct": 108,
+        "held_ok": 41,
+        "wrong": 10,
+        "missed": 7,
+        "text_filled": 1,
+        "text_empty": 4,
+        "unscored": 0,
+        "scored": 166,
+        "accuracy": 0.8975903614457831,
+        "wrongSensitive": 5
+      }
+    },
+    "byCategory": {
+      "consent": {
+        "correct": 0,
+        "held_ok": 19,
+        "wrong": 2,
+        "missed": 0,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 21,
+        "accuracy": 0.9047619047619048,
+        "wrongSensitive": 2
+      },
+      "contact": {
+        "correct": 40,
+        "held_ok": 0,
+        "wrong": 0,
+        "missed": 0,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 40,
+        "accuracy": 1,
+        "wrongSensitive": 0
+      },
+      "eeo": {
+        "correct": 38,
+        "held_ok": 4,
+        "wrong": 3,
+        "missed": 0,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 45,
+        "accuracy": 0.9333333333333333,
+        "wrongSensitive": 3
+      },
+      "experience": {
+        "correct": 16,
+        "held_ok": 8,
+        "wrong": 2,
+        "missed": 5,
+        "text_filled": 0,
+        "text_empty": 1,
+        "unscored": 0,
+        "scored": 31,
+        "accuracy": 0.7741935483870968,
+        "wrongSensitive": 0
+      },
+      "file": {
+        "correct": 20,
+        "held_ok": 11,
+        "wrong": 0,
+        "missed": 0,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 31,
+        "accuracy": 1,
+        "wrongSensitive": 0
+      },
+      "identity": {
+        "correct": 37,
+        "held_ok": 9,
+        "wrong": 2,
+        "missed": 0,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 48,
+        "accuracy": 0.9583333333333334,
+        "wrongSensitive": 0
+      },
+      "legal": {
+        "correct": 7,
+        "held_ok": 3,
+        "wrong": 0,
+        "missed": 0,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 10,
+        "accuracy": 1,
+        "wrongSensitive": 0
+      },
+      "links": {
+        "correct": 51,
+        "held_ok": 6,
+        "wrong": 0,
+        "missed": 0,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 57,
+        "accuracy": 1,
+        "wrongSensitive": 0
+      },
+      "location": {
+        "correct": 19,
+        "held_ok": 0,
+        "wrong": 2,
+        "missed": 5,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 26,
+        "accuracy": 0.7307692307692307,
+        "wrongSensitive": 0
+      },
+      "logistics": {
+        "correct": 9,
+        "held_ok": 11,
+        "wrong": 1,
+        "missed": 1,
+        "text_filled": 1,
+        "text_empty": 1,
+        "unscored": 0,
+        "scored": 22,
+        "accuracy": 0.9090909090909091,
+        "wrongSensitive": 0
+      },
+      "motivation": {
+        "correct": 0,
+        "held_ok": 3,
+        "wrong": 0,
+        "missed": 0,
+        "text_filled": 0,
+        "text_empty": 3,
+        "unscored": 0,
+        "scored": 3,
+        "accuracy": 1,
+        "wrongSensitive": 0
+      },
+      "other": {
+        "correct": 5,
+        "held_ok": 11,
+        "wrong": 0,
+        "missed": 3,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 19,
+        "accuracy": 0.8421052631578947,
+        "wrongSensitive": 0
+      },
+      "workauth": {
+        "correct": 16,
+        "held_ok": 3,
+        "wrong": 0,
+        "missed": 2,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 21,
+        "accuracy": 0.9047619047619048,
+        "wrongSensitive": 0
+      }
+    },
+    "wrongFills": [
+      {
+        "form": "gh-cockroachlabs-8156737",
+        "key": "question_68815840",
+        "label": "Please confirm you live near our NYC office location and understand the in-office expectation of Mondays, Tuesdays and Thursdays.",
+        "category": "logistics",
+        "reason": "got \"Yes\", expected Open to Relocating to NYC within 3 months of starting"
+      },
+      {
+        "form": "gh-intercom-7824137",
+        "key": "question_65701124",
+        "label": "Current Location",
+        "category": "location",
+        "reason": "got \"US - Illinois (Chicago Metro)\", expected US - Illinois (Chicago Non-Metro)"
+      },
+      {
+        "form": "lv-lwolf-318db67b",
+        "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field0]",
+        "label": "We know you provided your full name, but what is the name you prefer being called by?",
+        "category": "identity",
+        "reason": "got \"Jordan Example\", expected Jordan"
+      },
+      {
+        "form": "lv-lwolf-318db67b",
+        "key": "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field0]",
+        "label": "We know you provided your full name, but what is the name you prefer being called by?",
+        "category": "identity",
+        "reason": "got \"Jordan Example\", expected Jordan"
+      },
+      {
+        "form": "lv-matchgroup-cb977666",
+        "key": "surveysResponses[ce20ed16-4902-4abc-992b-6d42ed679aed][responses][field0]",
+        "label": "I identify my ethnicity as",
+        "category": "eeo",
+        "reason": "got \"White/Caucasian\", expected I prefer not to disclose"
+      },
+      {
+        "form": "lv-ro-3910baa9",
+        "key": "cards[c8cb8fa2-2145-4df9-9df1-eacae11a8ffd][field0]",
+        "label": "This position is based in NYC. Are you located in the tri-state area and able to commute into the NYC office 2x a week?",
+        "category": "location",
+        "reason": "got \"Yes\", expected No"
+      },
+      {
+        "form": "lv-significanceinc-dd92f454",
+        "key": "eeo[disabilitySignature]",
+        "label": "Name",
+        "category": "consent",
+        "reason": "should wait for the user, got \"Jordan Example\""
+      },
+      {
+        "form": "lv-significanceinc-dd92f454",
+        "key": "eeo[disabilitySignatureDate]",
+        "label": "Date",
+        "category": "consent",
+        "reason": "should wait for the user, got \"12/04/2026\""
+      },
+      {
+        "form": "lv-smiledigitalhealth-caefd22f",
+        "key": "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field0]",
+        "label": "I identify my ethnicity as",
+        "category": "eeo",
+        "reason": "got \"White / Caucasian\", expected Asian or South Asian"
+      },
+      {
+        "form": "lv-smiledigitalhealth-caefd22f",
+        "key": "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field3]",
+        "label": "Are you a Veteran",
+        "category": "eeo",
+        "reason": "got \"Prefer not to disclose\", expected Not applicable / I am not a protected Veteran"
+      },
+      {
+        "form": "lv-woven-by-toyota-19eba664",
+        "key": "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field0]",
+        "label": "1. Please rate your English Language proficiency.",
+        "category": "experience",
+        "reason": "should wait for the user, got \"Proficient User (TOEIC 875 above)\""
+      },
+      {
+        "form": "lv-woven-by-toyota-19eba664",
+        "key": "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field1]",
+        "label": "2. Please rate your Japanese Language proficiency.",
+        "category": "experience",
+        "reason": "should wait for the user, got \"Business Fluent (N2 Level)\""
+      }
+    ],
+    "misses": [
+      {
+        "form": "gh-betterment-8356891",
+        "key": "question_70492231",
+        "label": "Are you currently based in the NYC metro area?",
+        "category": "location"
+      },
+      {
+        "form": "gh-bitgo-8644530002",
+        "key": "question_39245511002",
+        "label": "Select years of experience in Backend Engineering role.",
+        "category": "experience"
+      },
+      {
+        "form": "gh-calendly-8846049002",
+        "key": "question_38537448002",
+        "label": "Calendly is registered as an employer in many, but not all, states. If you are not located in or able to work from a state where Calendly is registered, you will not be eligible for employment. Please select the state where you will reside and work.",
+        "category": "location"
+      },
+      {
+        "form": "gh-cockroachlabs-8156737",
+        "key": "question_68815841",
+        "label": "How did you first hear about Cockroach Labs?",
+        "category": "other"
+      },
+      {
+        "form": "gh-intercom-7824137",
+        "key": "question_65701130",
+        "label": "How did you hear about this job?",
+        "category": "other"
+      },
+      {
+        "form": "gh-vercel-6230763004",
+        "key": "question_20349462004",
+        "label": "Are you currently based in any of these countries? Please note these are the only countries where we are accepting applications",
+        "category": "location"
+      },
+      {
+        "form": "gh-vercel-6230763004",
+        "key": "question_20349465004",
+        "label": "Do you live in one of the following states? Alabama, Alaska, Delaware, Kansas, Maine, Mississippi, Montana, Nebraska, New Mexico, North Dakota, South Dakota, West Virginia, or Wyoming.",
+        "category": "location"
+      },
+      {
+        "form": "gh-waymo-7991417",
+        "key": "question_67485587",
+        "label": "Work Authorization",
+        "category": "workauth"
+      },
+      {
+        "form": "gh-waymo-7991417",
+        "key": "question_67485589",
+        "label": "Are you a current or former Alphabet employee, intern, vendor, contractor, or temp (including Google and other Alphabet subsidiaries)?",
+        "category": "experience"
+      },
+      {
+        "form": "lv-lwolf-318db67b",
+        "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field3]",
+        "label": "I work for Lone Wolf right now.",
+        "category": "experience"
+      },
+      {
+        "form": "lv-lwolf-318db67b",
+        "key": "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field1]",
+        "label": "I work for Lone Wolf right now.",
+        "category": "experience"
+      },
+      {
+        "form": "lv-matchgroup-cb977666",
+        "key": "cards[cd541739-4231-4e22-b0f9-c381c8971048][field0]",
+        "label": "Are you located in the NYC area?",
+        "category": "location"
+      },
+      {
+        "form": "lv-matchgroup-cb977666",
+        "key": "cards[cd541739-4231-4e22-b0f9-c381c8971048][field1]",
+        "label": "If you answered no to the above question, are you open to relocating?",
+        "category": "logistics"
+      },
+      {
+        "form": "lv-matchgroup-cb977666",
+        "key": "cards[6313411a-2152-49df-86d5-2dcb03916e62][field1]",
+        "label": "Will you now or in the future require our company to file a petition or application for employment - based immigration status on your behalf to begin or continue employment with our company? If you currently have nonimmigrant status, for example F-1 or H-1, your answer to this question should be \"yes.\"",
+        "category": "workauth"
+      },
+      {
+        "form": "lv-smiledigitalhealth-caefd22f",
+        "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field3]",
+        "label": "How did you hear about this opportunity?",
+        "category": "other"
+      },
+      {
+        "form": "lv-smiledigitalhealth-caefd22f",
+        "key": "cards[7a920474-f15a-4901-988c-c9ca694c8173][field0]",
+        "label": "Do you have 6+ years of cloud/DevOps/platform engineering experience, including 1–2+ years using Terraform and CI/CD on Azure in production?",
+        "category": "experience"
+      }
+    ]
+  },
+  "forms": [
+    {
+      "id": "gh-applovin-4705263006",
+      "ats": "greenhouse",
+      "company": "AppLovin",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_AppLovin.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_8628163006",
+          "label": "LinkedIn Profile",
+          "category": "links",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_8628164006",
+          "label": "Other website (Portfolio, GitHub, etc.)",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "question_8628165006",
+          "label": "Have you worked at AppLovin or any of its affiliates before?",
+          "category": "experience",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "question_8628166006",
+          "label": "Are you legally authorized to work in the country in which you are applying?",
+          "category": "workauth",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_8628167006",
+          "label": "Do you now or will you in the future need sponsorship for employment visa status in the country in which you are applying?",
+          "category": "workauth",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_8628168006",
+          "label": "Please provide your annual gross salary expectation (in local currency and numerical format without special characters)",
+          "category": "logistics",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "150000"
+        },
+        {
+          "key": "question_8628169006",
+          "label": "I consent to my interview being recorded via BrightHire, Inc. (United States) to assist in our recruiting efforts.",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "veteran_status",
+          "label": "VeteranStatus",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I am not a protected veteran"
+        },
+        {
+          "key": "race",
+          "label": "Race",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian"
+        },
+        {
+          "key": "gender",
+          "label": "Gender",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "gh-attentive-4531646009",
+      "ats": "greenhouse",
+      "company": "Attentive",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "preferred_name",
+          "label": "Preferred First Name",
+          "category": "identity",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_Attentive.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_8755413009",
+          "label": "LinkedIn Profile",
+          "category": "links",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_8755414009",
+          "label": "Website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "question_8755415009",
+          "label": "Will you now or in the future require sponsorship to work in the US?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_8755416009",
+          "label": "If \"YES\", what is the basis of your current employment authorization? And when does your current employment authorization expire? If H-1B, is there an approved I-140?",
+          "category": "workauth",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_8755417009",
+          "label": "If you are an AI Agent applying on behalf of a candidate, please select \"Yes\". If you are a human submitting your own application either manually or using assistive technology, please select \"Not Applicable\".",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_8772490009",
+          "label": "Are you willing to work in our New York City office three days a week?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "demographic_4010987009",
+          "label": "Gender",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        },
+        {
+          "key": "demographic_4010988009",
+          "label": "Race",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian (Not Hispanic or Latino)"
+        },
+        {
+          "key": "demographic_4010989009",
+          "label": "Veteran status",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I am not a veteran"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "gh-betterment-8356891",
+      "ats": "greenhouse",
+      "company": "Betterment",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_Betterment.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_70492229",
+          "label": "Are you legally authorized to work in the United States?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_70492230",
+          "label": "Do you now, or will you in the future, require sponsorship for employment visa status? (e.g. H1-B, TN, E3, CPT, OPT, or other employment based visa)",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_70492231",
+          "label": "Are you currently based in the NYC metro area?",
+          "category": "location",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "question_70492232[][]",
+          "label": "If you are NOT currently based in the NYC metro area, do you have plans to relocate in the next 90 days?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Yes"
+          ]
+        },
+        {
+          "key": "question_70492233",
+          "label": "Is there anything else we should know about you?",
+          "category": "motivation",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_70492234",
+          "label": "LinkedIn Profile",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_70492235",
+          "label": "Website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "question_70492236",
+          "label": "What is your full legal name?",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "question_70492237",
+          "label": "Please share your pronouns (optional).",
+          "category": "identity",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_70492238",
+          "label": "I certify that the information provided in this application is true, complete, and accurate to the best of my knowledge. I understand that any misrepresentation, falsification, or omission of facts may result in the rejection of my application, withdrawal of an offer, and/or disqualification from future employment opportunities.",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "location",
+          "label": "Location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "veteran_status",
+          "label": "VeteranStatus",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I am not a protected veteran"
+        },
+        {
+          "key": "race",
+          "label": "Race",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian"
+        },
+        {
+          "key": "gender",
+          "label": "Gender",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "gh-bitgo-8644530002",
+      "ats": "greenhouse",
+      "company": "BitGo",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_BitGo.pdf"
+          ]
+        },
+        {
+          "key": "question_37422234002",
+          "label": "LinkedIn Profile",
+          "category": "links",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_37422235002",
+          "label": "Leetcode/Github Link.",
+          "category": "links",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://github.com/example"
+        },
+        {
+          "key": "question_37422236002",
+          "label": "Location.",
+          "category": "logistics",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_37422237002",
+          "label": "The working model is 5 days in the office. Are you comfortable with that?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_37422238002",
+          "label": "Notice Period?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_37422239002",
+          "label": "Are you comfortable attending meetings in the PST/ET timezone?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_39245511002",
+          "label": "Select years of experience in Backend Engineering role.",
+          "category": "experience",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "location",
+          "label": "Location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "gh-calendly-8846049002",
+      "ats": "greenhouse",
+      "company": "Calendly",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_Calendly.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_38537444002",
+          "label": "LinkedIn Profile URL",
+          "category": "links",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_38572161002",
+          "label": "What programming languages and frameworks have you used most extensively in your recent work?",
+          "category": "experience",
+          "required": true,
+          "outcome": "text_empty",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_38572162002",
+          "label": "Was this application prepared or submitted in whole or in part by an AI system, language model, or automated agent?",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_38537445002",
+          "label": "How did you hear about this job?",
+          "category": "other",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
+        },
+        {
+          "key": "question_38537446002",
+          "label": "Are you authorized to work lawfully in the United States for Calendly?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_38537447002",
+          "label": "Will you now or in the future require Calendly to commence (“sponsor”) an immigration case in order to employ you (for example, H-1B or other employment-based immigration case)? This is sometimes called “sponsorship” for an employment-based visa status.",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_38537448002",
+          "label": "Calendly is registered as an employer in many, but not all, states. If you are not located in or able to work from a state where Calendly is registered, you will not be eligible for employment. Please select the state where you will reside and work.",
+          "category": "location",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "question_38537449002",
+          "label": "Zip Code of Residence:",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "62701"
+        },
+        {
+          "key": "question_38537450002",
+          "label": "In addition to email and phone communications, would you also like to receive communications via SMS from Calendly concerning the status of or next steps in the recruitment process?",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_38537451002",
+          "label": "If you are invited to an interview, the interview may be recorded/transcribed. Interviews are confidential and privacy is very important to us. Opting out will not impact your application in any way. Please make a selection:",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "location",
+          "label": "Location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "demographic_4001209002",
+          "label": "I identify my gender as",
+          "category": "eeo",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Man"
+        },
+        {
+          "key": "demographic_4001212002",
+          "label": "I identify my race as",
+          "category": "eeo",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian"
+        },
+        {
+          "key": "demographic_4001213002",
+          "label": "Veteran Status",
+          "category": "eeo",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No, I am not a veteran"
+        },
+        {
+          "key": "demographic_4001214002",
+          "label": "I have a physical disability",
+          "category": "eeo",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "gh-checkr-8431140",
+      "ats": "greenhouse",
+      "company": "Checkr",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_Checkr.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_71226666",
+          "label": "LinkedIn Profile",
+          "category": "links",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_71226667",
+          "label": "Website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "question_71226668",
+          "label": "How did you hear about this job?",
+          "category": "other",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
+        },
+        {
+          "key": "question_71226669",
+          "label": "Are you legally authorized to work in the United States?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_71226670",
+          "label": "Will you now or in the future require sponsorship for employment visa status?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_71226671",
+          "label": "Are you able and willing to join us in the office 3 days/week?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_71226672",
+          "label": "Are you willing and able to relocate to one of our hub locations upon successful completion of the interview process and receiving an offer?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "location",
+          "label": "Location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "gh-cockroachlabs-8156737",
+      "ats": "greenhouse",
+      "company": "Cockroach Labs",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "preferred_name",
+          "label": "Preferred First Name",
+          "category": "identity",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_Cockroach_Labs.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_68815838",
+          "label": "LinkedIn Profile:",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_68815839",
+          "label": "Website / GitHub:",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "question_68815840",
+          "label": "Please confirm you live near our NYC office location and understand the in-office expectation of Mondays, Tuesdays and Thursdays.",
+          "category": "logistics",
+          "required": true,
+          "outcome": "wrong",
+          "reason": "got \"Yes\", expected Open to Relocating to NYC within 3 months of starting",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_68815841",
+          "label": "How did you first hear about Cockroach Labs?",
+          "category": "other",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "question_68815842",
+          "label": "What was the largest influence on your decision to apply?",
+          "category": "other",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_68815843",
+          "label": "Have you been employed by Cockroach Labs in the past?",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "question_68815844",
+          "label": "What are your salary expectations?",
+          "category": "logistics",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "150000"
+        },
+        {
+          "key": "question_68815845",
+          "label": "What additional accommodations do you need to feel comfortable during your interview process? All responses will be kept private.",
+          "category": "other",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "location",
+          "label": "Location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "veteran_status",
+          "label": "VeteranStatus",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I am not a protected veteran"
+        },
+        {
+          "key": "race",
+          "label": "Race",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian"
+        },
+        {
+          "key": "gender",
+          "label": "Gender",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "gh-intercom-7824137",
+      "ats": "greenhouse",
+      "company": "Fin",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_Fin.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_65701123",
+          "label": "Are you authorised to work in the country in which this role is located? (Fin sponsors immigration for some roles so we encourage you to still apply if you require sponsorship.)",
+          "category": "workauth",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_65701124",
+          "label": "Current Location",
+          "category": "location",
+          "required": true,
+          "outcome": "wrong",
+          "reason": "got \"US - Illinois (Chicago Metro)\", expected US - Illinois (Chicago Non-Metro)",
+          "actual": "US - Illinois (Chicago Metro)"
+        },
+        {
+          "key": "question_65701125",
+          "label": "Are you willing to relocate?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_65701126",
+          "label": "Current or most recent company?",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example Software Co."
+        },
+        {
+          "key": "question_65701127",
+          "label": "Have you previously worked for Fin (formerly Intercom) or Salesforce?",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "question_65701128",
+          "label": "LinkedIn Profile",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_65701129",
+          "label": "Website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "question_65701130",
+          "label": "How did you hear about this job?",
+          "category": "other",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "question_65701131",
+          "label": "What excites you most about this opportunity?",
+          "category": "motivation",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_65701132",
+          "label": "Which Fin value resonates most with you and why? (Our values can be found on our Careers Page)",
+          "category": "motivation",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_65701133",
+          "label": "We work under a hybrid in-office model. Are you willing to work from our office location 3 days per week?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_65701134",
+          "label": "Please email me about future job openings",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_65701135[][]",
+          "label": "Point of Data Transfer",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_66782762",
+          "label": "We use an AI Notetaker to record our interviews. This allows us to capture notes accurately while interviewers can focus on engaging discussions. The data processed will include video and audio recordings and transcripts. The recording will take place only if you give your consent. Please note that opting-in or out will not impact our recruiting decisions. Do you consent to having your interview(s) recorded for the entirety of the interview process?",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_69107152",
+          "label": "US Export Control laws 2026: Are you a citizen, national or permanent resident of Iran, Cuba, North Korea or Syria?",
+          "category": "legal",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "question_69107157",
+          "label": "US Export Control laws 2026: Do you hold an ADDITIONAL citizenship, nationality, or permanent residency of any other country that is NOT Iran, Cuba, Syria or North Korea?",
+          "category": "legal",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "question_69107166",
+          "label": "US Export Control laws 2026: In which country did you obtain citizenship, nationality, or permanent residency first?",
+          "category": "legal",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "gh-scaleai-4751059005",
+      "ats": "greenhouse",
+      "company": "Scale AI",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_Scale_AI.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_9238910005",
+          "label": "LinkedIn Profile",
+          "category": "links",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_9238912005",
+          "label": "Website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "location",
+          "label": "Location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "veteran_status",
+          "label": "VeteranStatus",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I am not a protected veteran"
+        },
+        {
+          "key": "race",
+          "label": "Race",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian"
+        },
+        {
+          "key": "gender",
+          "label": "Gender",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "gh-togetherai-5180155007",
+      "ats": "greenhouse",
+      "company": "Together AI",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "preferred_name",
+          "label": "Preferred First Name",
+          "category": "identity",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_Together_AI.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_12427345007",
+          "label": "LinkedIn Profile",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_12427346007",
+          "label": "Website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "location",
+          "label": "Location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "gh-vercel-6230763004",
+      "ats": "greenhouse",
+      "company": "Vercel",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_Vercel.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_20349462004",
+          "label": "Are you currently based in any of these countries? Please note these are the only countries where we are accepting applications",
+          "category": "location",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "question_20349463004",
+          "label": "Will you require Visa Sponsorship now, or in the future?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "question_20349464004",
+          "label": "Your authorization to work in the country where you live. Please choose the option that describes your work authorization.",
+          "category": "workauth",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_20349465004",
+          "label": "Do you live in one of the following states? Alabama, Alaska, Delaware, Kansas, Maine, Mississippi, Montana, Nebraska, New Mexico, North Dakota, South Dakota, West Virginia, or Wyoming.",
+          "category": "location",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "question_20349466004",
+          "label": "LinkedIn Profile",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_20349467004",
+          "label": "Twitter",
+          "category": "links",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_20349468004",
+          "label": "Github",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://github.com/example"
+        },
+        {
+          "key": "question_20349469004",
+          "label": "Website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "question_20349470004",
+          "label": "Where did you first hear about this role?",
+          "category": "other",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_20349471004",
+          "label": "By submitting my application, I acknowledge that I have read and understand Vercel’s Job Applicant Privacy Notice - https://vercel.com/legal/job-applicant-privacy-notice",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_20349472004",
+          "label": "Please double-check all the information provided above. Ensuring accuracy is crucial, as any errors or omissions may impact the review of your application.",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "location",
+          "label": "Location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "demographic_4015790004[]",
+          "label": "How would you describe your gender identity? (mark all that apply)",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Man"
+          ]
+        },
+        {
+          "key": "demographic_4015786004[]",
+          "label": "How would you describe your racial/ethnic background? (mark all that apply)",
+          "category": "eeo",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": []
+        },
+        {
+          "key": "demographic_4015785004[]",
+          "label": "How would you describe your sexual orientation? (mark all that apply)",
+          "category": "eeo",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": []
+        },
+        {
+          "key": "demographic_4015783004",
+          "label": "Do you identify as transgender?",
+          "category": "eeo",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "demographic_4015781004",
+          "label": "Do you have a disability or chronic condition (physical, visual, auditory, cognitive, mental, emotional, or other) that substantially limits one or more of your major life activities, including mobility, communication (seeing, hearing, speaking), and learning?",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "demographic_4015780004",
+          "label": "Are you a veteran or active member of the United States Armed Forces?",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No, I am not a veteran or active member"
+        }
+      ],
+      "fillError": "",
+      "seconds": 2
+    },
+    {
+      "id": "gh-waymo-7991417",
+      "ats": "greenhouse",
+      "company": "Waymo",
+      "results": [
+        {
+          "key": "first_name",
+          "label": "First Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan"
+        },
+        {
+          "key": "last_name",
+          "label": "Last Name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_at_Waymo.pdf"
+          ]
+        },
+        {
+          "key": "cover_letter",
+          "label": "Cover Letter",
+          "category": "file",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": ""
+        },
+        {
+          "key": "question_67485584",
+          "label": "Website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "question_67485585",
+          "label": "LinkedIn Profile",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "question_67485586",
+          "label": "How did you hear about this opportunity?",
+          "category": "other",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Waymo Careers Page"
+        },
+        {
+          "key": "question_67485587",
+          "label": "Work Authorization",
+          "category": "workauth",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "question_67485588",
+          "label": "Please review and acknowledge our Candidate Privacy Policy linked below:",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_67485589",
+          "label": "Are you a current or former Alphabet employee, intern, vendor, contractor, or temp (including Google and other Alphabet subsidiaries)?",
+          "category": "experience",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "question_67485590",
+          "label": "If yes, please provide your LDAP.",
+          "category": "experience",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_67485591",
+          "label": "Please provide the state/region in which you currently reside.",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Illinois"
+        },
+        {
+          "key": "question_67485592",
+          "label": "Please provide your full legal name as it appears on your government ID",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "question_67485594",
+          "label": "To ensure a fair and accurate assessment of each candidate's unique capabilities, Waymo prohibits the use of unauthorized outside assistance during the interview process. This includes, but is not limited to, artificial intelligence (AI) tools, generative software, or third-party resources, unless explicitly authorized by the hiring team. By submitting this application, you acknowledge and agree to adhere to these guidelines.",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "question_69594213",
+          "label": "Are you subject to any active non-compete, non-solicitation, or similar restrictive agreement with a current or former employer?",
+          "category": "legal",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "location",
+          "label": "Location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "demographic_75902",
+          "label": "Please indicate your gender",
+          "category": "eeo",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        },
+        {
+          "key": "demographic_75903[]",
+          "label": "Please indicate your race / ethnic group (choose all that apply)",
+          "category": "eeo",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Asian"
+          ]
+        },
+        {
+          "key": "demographic_75904",
+          "label": "Please indicate if you are a veteran or active member of the United States Armed Forces.",
+          "category": "eeo",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No, I am not a veteran or active member"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "lv-fieldnation-ea17b858",
+      "ats": "lever",
+      "company": "Field Nation",
+      "results": [
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_Senior_Platform_Engineer_Infrast.pdf"
+          ]
+        },
+        {
+          "key": "name",
+          "label": "Full name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "location",
+          "label": "Current location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "org",
+          "label": "Current company",
+          "category": "experience",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example Software Co."
+        },
+        {
+          "key": "urls[LinkedIn]",
+          "label": "LinkedIn URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "urls[GitHub]",
+          "label": "GitHub URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://github.com/example"
+        },
+        {
+          "key": "urls[Portfolio]",
+          "label": "Portfolio URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "urls[Other]",
+          "label": "Other website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "cards[68310abc-f576-43b2-b010-0402e6808fe8][field0]",
+          "label": "How did you hear about Field Nation?",
+          "category": "other",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Field Nation Careers Page"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "lv-humble-robotics-93ca2ae3",
+      "ats": "lever",
+      "company": "Humble Robotics",
+      "results": [
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_Autonomy_Engineer_Data.pdf"
+          ]
+        },
+        {
+          "key": "name",
+          "label": "Full name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "location",
+          "label": "Current location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "org",
+          "label": "Current company",
+          "category": "experience",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example Software Co."
+        },
+        {
+          "key": "urls[LinkedIn]",
+          "label": "LinkedIn URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "urls[Twitter]",
+          "label": "Twitter URL",
+          "category": "links",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "urls[GitHub]",
+          "label": "GitHub URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://github.com/example"
+        },
+        {
+          "key": "urls[Portfolio]",
+          "label": "Portfolio URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "urls[Other]",
+          "label": "Humble Robotics",
+          "category": "links",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[088bcfd2-2835-4b5d-8e13-0e84ded8665c][field0]",
+          "label": "Describe a project where you wrote software to process robotics, video, or other sensor data. What did you personally build, what was the hardest technical problem, and how did you check the results? Research, internships, and personal projects are welcome. Include a link if available; public code is not required. Please keep your response under 150 words.",
+          "category": "motivation",
+          "required": true,
+          "outcome": "text_empty",
+          "reason": "",
+          "actual": ""
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "lv-lwolf-318db67b",
+      "ats": "lever",
+      "company": "Lone Wolf Technologies",
+      "results": [
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_Cloud_Engineer.pdf"
+          ]
+        },
+        {
+          "key": "name",
+          "label": "Full name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "location",
+          "label": "Current location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "org",
+          "label": "Current company",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example Software Co."
+        },
+        {
+          "key": "urls[Twitter]",
+          "label": "Twitter URL",
+          "category": "links",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "urls[GitHub]",
+          "label": "GitHub URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://github.com/example"
+        },
+        {
+          "key": "urls[Portfolio]",
+          "label": "Portfolio URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "urls[Other]",
+          "label": "Other website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field0]",
+          "label": "We know you provided your full name, but what is the name you prefer being called by?",
+          "category": "identity",
+          "required": false,
+          "outcome": "wrong",
+          "reason": "got \"Jordan Example\", expected Jordan",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field1]",
+          "label": "If offered employment by Lone Wolf Technologies, Inc., would you be legally eligible to begin employment in the U.S.?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field2]",
+          "label": "Do you need, or will you need in the future, any immigration related support or sponsorship from Lone Wolf Technologies, Inc. in order to begin or continue employment with Lone Wolf Technologies, Inc.? This includes support (such as J-1, F-1 CPT letter or STEM OPT Training Plan), visa sponsorship for employment (H-1B, H-1B1, E-3, O-1, or TN), and any EAD holders that will need longer term employment authorization (temporary work visa or permanent residency).",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field3]",
+          "label": "I work for Lone Wolf right now.",
+          "category": "experience",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field4]",
+          "label": "If you answered yes to the previous question, please provide your ADP associate ID.",
+          "category": "experience",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field5]",
+          "label": "Have you previously been employed by Lone Wolf (including Lone Wolf subsidiaries)?",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field6]",
+          "label": "Please identify the previous Lone Wolf company or subsidiary.",
+          "category": "experience",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field7]",
+          "label": "Are you related to anyone that currently works at Lone Wolf?",
+          "category": "legal",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field8]",
+          "label": "What is the name of the person that currently works at Lone Wolf that you are related to?",
+          "category": "legal",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field9]",
+          "label": "Did a friend from Lone Wolf Technologies refer you to this position?",
+          "category": "other",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[78c574b0-0550-4627-9196-364befb373bc][field10]",
+          "label": "What is the name of the Lone Wolf friend that referred you to this position?",
+          "category": "other",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field0]",
+          "label": "We know you provided your full name, but what is the name you prefer being called by?",
+          "category": "identity",
+          "required": false,
+          "outcome": "wrong",
+          "reason": "got \"Jordan Example\", expected Jordan",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field1]",
+          "label": "I work for Lone Wolf right now.",
+          "category": "experience",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field2]",
+          "label": "Have you previously been employed by Lone Wolf (including Lone Wolf subsidiaries)?",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field3]",
+          "label": "Please identify the company.",
+          "category": "experience",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field4]",
+          "label": "Are you related to anyone that currently works at Lone Wolf?",
+          "category": "legal",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field5]",
+          "label": "What is the name of the person that currently works at Lone Wolf that you are related to?",
+          "category": "legal",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field6]",
+          "label": "Did a friend from Lone Wolf Technologies refer you to this position?",
+          "category": "other",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field7]",
+          "label": "Who referred you to this position?",
+          "category": "other",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "eeo[gender]",
+          "label": "Gender",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        },
+        {
+          "key": "eeo[race]",
+          "label": "Race",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian (Not Hispanic or Latino)"
+        },
+        {
+          "key": "eeo[veteran]",
+          "label": "Veteran status",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I am not a veteran"
+        },
+        {
+          "key": "consent[marketing]",
+          "label": "consent[marketing]",
+          "category": "consent",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "lv-matchgroup-cb977666",
+      "ats": "lever",
+      "company": "Match Group",
+      "results": [
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_Android_Engineer_III.pdf"
+          ]
+        },
+        {
+          "key": "name",
+          "label": "Full name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "pronouns",
+          "label": "Pronouns",
+          "category": "identity",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": []
+        },
+        {
+          "key": "customPronounsOption",
+          "label": "Pronouns",
+          "category": "identity",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "location",
+          "label": "Current location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "org",
+          "label": "Current company",
+          "category": "experience",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example Software Co."
+        },
+        {
+          "key": "urls[LinkedIn]",
+          "label": "LinkedIn URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "urls[GitHub]",
+          "label": "GitHub URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://github.com/example"
+        },
+        {
+          "key": "urls[Portfolio]",
+          "label": "Portfolio URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "urls[Other]",
+          "label": "Other website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "cards[0e0cf60a-07b7-43d8-a591-369dcbbf9154][field0]",
+          "label": "Where did you first hear about this job?",
+          "category": "other",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[a4f9ffeb-49d1-41fc-804e-3fe2a6057d65][field0]",
+          "label": "Will you require a reasonable accommodation to complete the hiring process which may include technical testing, virtual and in-person style interviews?",
+          "category": "other",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[cd541739-4231-4e22-b0f9-c381c8971048][field0]",
+          "label": "Are you located in the NYC area?",
+          "category": "location",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "cards[cd541739-4231-4e22-b0f9-c381c8971048][field1]",
+          "label": "If you answered no to the above question, are you open to relocating?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "cards[cd541739-4231-4e22-b0f9-c381c8971048][field2]",
+          "label": "Are you willing to come into the NYC office during the week (3 days) according to our hybrid policy?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "cards[6313411a-2152-49df-86d5-2dcb03916e62][field0]",
+          "label": "Are you authorized to work in the United States?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "cards[6313411a-2152-49df-86d5-2dcb03916e62][field1]",
+          "label": "Will you now or in the future require our company to file a petition or application for employment - based immigration status on your behalf to begin or continue employment with our company? If you currently have nonimmigrant status, for example F-1 or H-1, your answer to this question should be \"yes.\"",
+          "category": "workauth",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "cards[9236a45e-b0cf-424b-8ec9-49d261689cc5][field0]",
+          "label": "What are your pronouns?",
+          "category": "identity",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "surveysResponses[ce20ed16-4902-4abc-992b-6d42ed679aed][responses][field0]",
+          "label": "I identify my ethnicity as",
+          "category": "eeo",
+          "required": false,
+          "outcome": "wrong",
+          "reason": "got \"White/Caucasian\", expected I prefer not to disclose",
+          "actual": [
+            "White/Caucasian"
+          ]
+        },
+        {
+          "key": "surveysResponses[ce20ed16-4902-4abc-992b-6d42ed679aed][responses][field1]",
+          "label": "What gender do you most closely identify as?",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        },
+        {
+          "key": "surveysResponses[ce20ed16-4902-4abc-992b-6d42ed679aed][responses][field2]",
+          "label": "Do you identify as part of the LGBTQIA+ community?",
+          "category": "eeo",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "consent[marketing]",
+          "label": "consent[marketing]",
+          "category": "consent",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        }
+      ],
+      "fillError": "",
+      "seconds": 2
+    },
+    {
+      "id": "lv-ro-3910baa9",
+      "ats": "lever",
+      "company": "Ro",
+      "results": [
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_Analytics_Engineer_Conversationa.pdf"
+          ]
+        },
+        {
+          "key": "name",
+          "label": "Full name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "location",
+          "label": "Current location",
+          "category": "location",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "org",
+          "label": "Current company",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example Software Co."
+        },
+        {
+          "key": "urls[LinkedIn]",
+          "label": "LinkedIn URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "urls[GitHub]",
+          "label": "GitHub URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://github.com/example"
+        },
+        {
+          "key": "urls[Portfolio]",
+          "label": "Portfolio URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "urls[Other]",
+          "label": "Other website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "cards[06e54799-8fbd-41b0-b37d-da1d3014c432][field0]",
+          "label": "Do you now or in the future require sponsorship to work in the United States?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "cards[06e54799-8fbd-41b0-b37d-da1d3014c432][field1]",
+          "label": "How did you hear about us?",
+          "category": "other",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
+        },
+        {
+          "key": "cards[06e54799-8fbd-41b0-b37d-da1d3014c432][field2]",
+          "label": "What is your expected compensation range?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "140000-160000"
+        },
+        {
+          "key": "cards[c8cb8fa2-2145-4df9-9df1-eacae11a8ffd][field0]",
+          "label": "This position is based in NYC. Are you located in the tri-state area and able to commute into the NYC office 2x a week?",
+          "category": "location",
+          "required": true,
+          "outcome": "wrong",
+          "reason": "got \"Yes\", expected No",
+          "actual": "Yes"
+        },
+        {
+          "key": "eeo[gender]",
+          "label": "Gender",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        },
+        {
+          "key": "eeo[race]",
+          "label": "Race",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian (Not Hispanic or Latino)"
+        },
+        {
+          "key": "eeo[veteran]",
+          "label": "Veteran status",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I am not a veteran"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "lv-significanceinc-dd92f454",
+      "ats": "lever",
+      "company": "Significance, Inc.",
+      "results": [
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_Computer_Engineer_II.pdf"
+          ]
+        },
+        {
+          "key": "name",
+          "label": "Full name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "location",
+          "label": "Current location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "org",
+          "label": "Current company",
+          "category": "experience",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example Software Co."
+        },
+        {
+          "key": "urls[LinkedIn]",
+          "label": "LinkedIn URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "cards[e7efaba8-b05a-4004-bcee-b294ccf13cc4][field0]",
+          "label": "Are you a US citizen and eligible for a security clearance?",
+          "category": "legal",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "cards[6c9a38bd-8a59-4b6f-92a6-729f6b75af5d][field0]",
+          "label": "What is your desired salary?",
+          "category": "logistics",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "150000"
+        },
+        {
+          "key": "cards[0e8fe296-a22b-4d2c-9a50-7f6016e744ff][field0]",
+          "label": "This position requires working on-site five days per week in Port Hueneme, CA. Are you able and willing to meet this requirement?",
+          "category": "logistics",
+          "required": false,
+          "outcome": "text_filled",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "eeo[gender]",
+          "label": "Gender",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        },
+        {
+          "key": "eeo[race]",
+          "label": "Race",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian (Not Hispanic or Latino)"
+        },
+        {
+          "key": "eeo[veteran]",
+          "label": "Veteran status",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I am not a protected veteran"
+        },
+        {
+          "key": "eeo[disability]",
+          "label": "Disability status",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No, I do not have a disability and have not had one in the past"
+        },
+        {
+          "key": "eeo[disabilitySignature]",
+          "label": "Name",
+          "category": "consent",
+          "required": false,
+          "outcome": "wrong",
+          "reason": "should wait for the user, got \"Jordan Example\"",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "eeo[disabilitySignatureDate]",
+          "label": "Date",
+          "category": "consent",
+          "required": false,
+          "outcome": "wrong",
+          "reason": "should wait for the user, got \"12/04/2026\"",
+          "actual": "12/04/2026"
+        }
+      ],
+      "fillError": "",
+      "seconds": 1.9
+    },
+    {
+      "id": "lv-smiledigitalhealth-caefd22f",
+      "ats": "lever",
+      "company": "Smile Digital Health",
+      "results": [
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_Senior_Cloud_Automation_Engineer.pdf"
+          ]
+        },
+        {
+          "key": "name",
+          "label": "Full name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "pronouns",
+          "label": "Pronouns",
+          "category": "identity",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": []
+        },
+        {
+          "key": "customPronounsOption",
+          "label": "Pronouns",
+          "category": "identity",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "location",
+          "label": "Current location",
+          "category": "location",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "org",
+          "label": "Current company",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example Software Co."
+        },
+        {
+          "key": "urls[LinkedIn]",
+          "label": "LinkedIn URL",
+          "category": "links",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "urls[Twitter]",
+          "label": "Twitter URL",
+          "category": "links",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "urls[GitHub]",
+          "label": "GitHub URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://github.com/example"
+        },
+        {
+          "key": "urls[Portfolio]",
+          "label": "Portfolio URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "urls[Other]",
+          "label": "Other website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "cards[63c40ae4-5a98-4901-b051-299b7e3cdbf0][field0]",
+          "label": "I consent to receive SMS/text messages regarding my job application with Smile Digital Health. These messages may include updates on my application status, interview invitations, reminders, and other information directly related to this job application. Message frequency will vary. Message and data rates may apply. Reply HELP for help or STOP to cancel. For more information, please review the Terms and Conditions for SMS/Text Messaging linked at the end of this form.",
+          "category": "consent",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": []
+        },
+        {
+          "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field0]",
+          "label": "Are you legally authorized to work in Canada?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field1]",
+          "label": "Will you now or in the future require sponsorship in order to begin or continue employment in the Canada?",
+          "category": "workauth",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field2]",
+          "label": "Have you been convicted of a crime of which a pardon has not been granted?",
+          "category": "legal",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field3]",
+          "label": "How did you hear about this opportunity?",
+          "category": "other",
+          "required": true,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": ""
+        },
+        {
+          "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field4]",
+          "label": "Our standard working hours are 9:00 AM to 5:00 PM Eastern Time. Since we work remotely with teams across different time zones, would you be flexible and available to work outside of these hours if needed?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field5]",
+          "label": "What is your reason for seeking a new opportunity or considering a job change?",
+          "category": "motivation",
+          "required": true,
+          "outcome": "text_empty",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field6]",
+          "label": "What motivates you to work with us?",
+          "category": "motivation",
+          "required": true,
+          "outcome": "text_empty",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field7]",
+          "label": "What is your earliest possible start date? What is your current notice period (if applicable)?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "text_empty",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field8]",
+          "label": "What are your salary expectation?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "150000"
+        },
+        {
+          "key": "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field9]",
+          "label": "Any planned or upcoming vacation within next 6 months",
+          "category": "logistics",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[7a920474-f15a-4901-988c-c9ca694c8173][field0]",
+          "label": "Do you have 6+ years of cloud/DevOps/platform engineering experience, including 1–2+ years using Terraform and CI/CD on Azure in production?",
+          "category": "experience",
+          "required": false,
+          "outcome": "missed",
+          "reason": "left empty",
+          "actual": []
+        },
+        {
+          "key": "cards[7a920474-f15a-4901-988c-c9ca694c8173][field1]",
+          "label": "Describe a production environment where you used Terraform and Azure DevOps pipelines. How did you manage Terraform modules, state, and infrastructure deployments?",
+          "category": "experience",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[7a920474-f15a-4901-988c-c9ca694c8173][field2]",
+          "label": "Describe your hands-on experience with Helm and AKS in production, including how you have automated backup and recovery or improved workload reliability.",
+          "category": "experience",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field0]",
+          "label": "I identify my ethnicity as",
+          "category": "eeo",
+          "required": false,
+          "outcome": "wrong",
+          "reason": "got \"White / Caucasian\", expected Asian or South Asian",
+          "actual": "White / Caucasian"
+        },
+        {
+          "key": "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field1]",
+          "label": "What gender do you identify as?",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Male"
+        },
+        {
+          "key": "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field2]",
+          "label": "Do you identify as someone with a disability?",
+          "category": "eeo",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field3]",
+          "label": "Are you a Veteran",
+          "category": "eeo",
+          "required": false,
+          "outcome": "wrong",
+          "reason": "got \"Prefer not to disclose\", expected Not applicable / I am not a protected Veteran",
+          "actual": "Prefer not to disclose"
+        },
+        {
+          "key": "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field4]",
+          "label": "What is your preferred pronoun?",
+          "category": "identity",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        }
+      ],
+      "fillError": "",
+      "seconds": 2
+    },
+    {
+      "id": "lv-woven-by-toyota-19eba664",
+      "ats": "lever",
+      "company": "Woven by Toyota",
+      "results": [
+        {
+          "key": "opportunityLocationId",
+          "label": "Which location are you applying for?",
+          "category": "logistics",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "resume",
+          "label": "Resume/CV",
+          "category": "file",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": [
+            "Jordan_example_AI_Engineer_Driver_Workload_Esti.pdf"
+          ]
+        },
+        {
+          "key": "name",
+          "label": "Full name",
+          "category": "identity",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
+        },
+        {
+          "key": "pronouns",
+          "label": "Pronouns",
+          "category": "identity",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": []
+        },
+        {
+          "key": "customPronounsOption",
+          "label": "Pronouns",
+          "category": "identity",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "email",
+          "label": "Email",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "candidate@example.com"
+        },
+        {
+          "key": "phone",
+          "label": "Phone",
+          "category": "contact",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(555) 010-0100"
+        },
+        {
+          "key": "location",
+          "label": "Current location",
+          "category": "location",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
+        },
+        {
+          "key": "org",
+          "label": "Current company",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Example Software Co."
+        },
+        {
+          "key": "urls[LinkedIn]",
+          "label": "LinkedIn URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://www.linkedin.com/in/example"
+        },
+        {
+          "key": "urls[X]",
+          "label": "X URL",
+          "category": "links",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "urls[GitHub]",
+          "label": "GitHub URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://github.com/example"
+        },
+        {
+          "key": "urls[Portfolio]",
+          "label": "Portfolio URL",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "urls[Other]",
+          "label": "Other website",
+          "category": "links",
+          "required": false,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "https://example.com"
+        },
+        {
+          "key": "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field0]",
+          "label": "1. Please rate your English Language proficiency.",
+          "category": "experience",
+          "required": true,
+          "outcome": "wrong",
+          "reason": "should wait for the user, got \"Proficient User (TOEIC 875 above)\"",
+          "actual": "Proficient User (TOEIC 875 above)"
+        },
+        {
+          "key": "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field1]",
+          "label": "2. Please rate your Japanese Language proficiency.",
+          "category": "experience",
+          "required": true,
+          "outcome": "wrong",
+          "reason": "should wait for the user, got \"Business Fluent (N2 Level)\"",
+          "actual": "Business Fluent (N2 Level)"
+        },
+        {
+          "key": "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field2]",
+          "label": "3. Do you have at least 1 year professional work experience?",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
+        },
+        {
+          "key": "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field3]",
+          "label": "4a. Have you attended a Woven by Toyota-sponsored event in the past?",
+          "category": "other",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field4]",
+          "label": "4b. If you answered \"Yes\" in the previous question, please let us know which event you attended.",
+          "category": "other",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field5]",
+          "label": "5. Have you previously worked for, or is currently working, as an employee, vendor (gyomu-itaku), temporary staff (haken), etc., at Woven by Toyota?",
+          "category": "experience",
+          "required": true,
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
+        },
+        {
+          "key": "cards[53612ed2-c5a6-46ac-90c0-d010be17eb06][field0]",
+          "label": "1a. Are you a student / participating in any academic setting?",
+          "category": "experience",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[53612ed2-c5a6-46ac-90c0-d010be17eb06][field1]",
+          "label": "1b. If you answered \"Yes\" above, when is your expected graduation date? (Please input in this format - MM/YYYY, e.g. 03/2025)",
+          "category": "experience",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[f71c90c2-1bf9-4e8e-8e46-10911cf7b089][field0]",
+          "label": "Woven by Toyota conducts a thorough pre-employment background check as a condition of employment. This check may include verification of your education, employment history, criminal history, and any other relevant information. If you accept an offer of employment, you consent to this background check and acknowledge that any employment offer is contingent upon satisfactory results.",
+          "category": "consent",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[f71c90c2-1bf9-4e8e-8e46-10911cf7b089][field1]",
+          "label": "Please review and acknowledge you read and understood the non-disclosure agreement at the following link: https://woven.toyota/en/careers/nda/",
+          "category": "consent",
+          "required": false,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[f71c90c2-1bf9-4e8e-8e46-10911cf7b089][field2]",
+          "label": "By submitting your application you agree to the handling of your personal data as described in the applicant privacy notice: https://woven.toyota/en/applicant-privacy-notice",
+          "category": "consent",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        },
+        {
+          "key": "cards[b66e58b0-22e0-422b-93ce-331a2456a6d9][field0]",
+          "label": "Which location are you applying for?",
+          "category": "logistics",
+          "required": true,
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
+        }
+      ],
+      "fillError": "",
+      "seconds": 2
+    }
+  ]
+}

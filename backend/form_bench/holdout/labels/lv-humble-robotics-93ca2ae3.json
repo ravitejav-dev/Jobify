@@ -1,0 +1,21 @@
+{
+  "urls[Other]": {
+    "category": "links",
+    "expect": {
+      "oneOf": [
+        "https://example.com",
+        "https://github.com/example",
+        "https://www.linkedin.com/in/example"
+      ],
+      "match": "url",
+      "allowHold": true
+    }
+  },
+  "cards[088bcfd2-2835-4b5d-8e13-0e84ded8665c][field0]": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  }
+}

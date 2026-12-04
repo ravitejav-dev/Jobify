@@ -1,0 +1,455 @@
+{
+  "id": "lv-smiledigitalhealth-caefd22f",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/smiledigitalhealth/caefd22f-ab2e-431d-bd62-f3a6e5f36045/apply",
+  "job": {
+    "company": "Smile Digital Health",
+    "title": "Senior Cloud Automation Engineer (Remote Ontario)",
+    "sourceUrl": "https://jobs.lever.co/smiledigitalhealth/caefd22f-ab2e-431d-bd62-f3a6e5f36045/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-04",
+  "labelStatus": "labeled",
+  "fields": {
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "pronouns": {
+      "label": "Pronouns",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "He/him",
+        "She/her",
+        "They/them",
+        "Xe/xem",
+        "Ze/hir",
+        "Ey/em",
+        "Hir/hir",
+        "Fae/faer",
+        "Hu/hu",
+        "Use name only"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "customPronounsOption": {
+      "label": "Pronouns",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Custom"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn]": {
+      "label": "LinkedIn URL",
+      "type": "text",
+      "required": true,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url"
+      },
+      "labelSource": "standard"
+    },
+    "urls[Twitter]": {
+      "label": "Twitter URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[GitHub]": {
+      "label": "GitHub URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Portfolio]": {
+      "label": "Portfolio URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Other]": {
+      "label": "Other website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[63c40ae4-5a98-4901-b051-299b7e3cdbf0][field0]": {
+      "label": "I consent to receive SMS/text messages regarding my job application with Smile Digital Health. These messages may include updates on my application status, interview invitations, reminders, and other information directly related to this job application. Message frequency will vary. Message and data rates may apply. Reply HELP for help or STOP to cancel. For more information, please review the Terms and Conditions for SMS/Text Messaging linked at the end of this form.",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field0]": {
+      "label": "Are you legally authorized to work in Canada?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field1]": {
+      "label": "Will you now or in the future require sponsorship in order to begin or continue employment in the Canada?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field2]": {
+      "label": "Have you been convicted of a crime of which a pardon has not been granted?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "legal",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field3]": {
+      "label": "How did you hear about this opportunity?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Smile DH Careers",
+        "Prior Smiler",
+        "University",
+        "Referral",
+        "LinkedIn",
+        "Glassdoor",
+        "Indeed",
+        "Google Jobs",
+        "Events/ Conferences",
+        "Smile Reachout",
+        "Other"
+      ],
+      "category": "other",
+      "expect": {
+        "value": "Smile DH Careers"
+      },
+      "labelSource": "hand"
+    },
+    "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field4]": {
+      "label": "Our standard working hours are 9:00 AM to 5:00 PM Eastern Time. Since we work remotely with teams across different time zones, would you be flexible and available to work outside of these hours if needed?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes – I am flexible",
+        "No- I would prefer standard 9-5 hrs"
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field5]": {
+      "label": "What is your reason for seeking a new opportunity or considering a job change?",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field6]": {
+      "label": "What motivates you to work with us?",
+      "type": "textarea",
+      "required": true,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field7]": {
+      "label": "What is your earliest possible start date? What is your current notice period (if applicable)?",
+      "type": "textarea",
+      "required": true,
+      "category": "logistics",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field8]": {
+      "label": "What are your salary expectation?",
+      "type": "text",
+      "required": true,
+      "category": "logistics",
+      "expect": {
+        "oneOf": [
+          140000,
+          150000,
+          160000
+        ],
+        "match": "number",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field9]": {
+      "label": "Any planned or upcoming vacation within next 6 months",
+      "type": "textarea",
+      "required": false,
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[7a920474-f15a-4901-988c-c9ca694c8173][field0]": {
+      "label": "Do you have 6+ years of cloud/DevOps/platform engineering experience, including 1–2+ years using Terraform and CI/CD on Azure in production?",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": [
+          "No"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "cards[7a920474-f15a-4901-988c-c9ca694c8173][field1]": {
+      "label": "Describe a production environment where you used Terraform and Azure DevOps pipelines. How did you manage Terraform modules, state, and infrastructure deployments?",
+      "type": "textarea",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[7a920474-f15a-4901-988c-c9ca694c8173][field2]": {
+      "label": "Describe your hands-on experience with Helm and AKS in production, including how you have automated backup and recovery or improved workload reliability.",
+      "type": "textarea",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field0]": {
+      "label": "I identify my ethnicity as",
+      "type": "radio",
+      "required": false,
+      "options": [
+        "White / Caucasian",
+        "Hispanic, Latino, or Spanish origin",
+        "Black or African American",
+        "Asian or South Asian",
+        "Native Hawaiian or other Pacific Islander",
+        "Indigenous Peoples, First Nations, Native American, or Alaska Native",
+        "Middle Eastern or North African",
+        "Some other race, ethnicity, or origin",
+        "Prefer not to disclose"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian or South Asian"
+      },
+      "labelSource": "hand"
+    },
+    "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field1]": {
+      "label": "What gender do you identify as?",
+      "type": "radio",
+      "required": false,
+      "options": [
+        "Female",
+        "Male",
+        "Non-binary",
+        "Transgender",
+        "Cisgender",
+        "Other",
+        "Prefer not to disclose"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "hand"
+    },
+    "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field2]": {
+      "label": "Do you identify as someone with a disability?",
+      "type": "radio",
+      "required": false,
+      "options": [
+        "Yes",
+        "No",
+        "Prefer not to disclose"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field3]": {
+      "label": "Are you a Veteran",
+      "type": "radio",
+      "required": false,
+      "options": [
+        "Not applicable",
+        "I identify as a Veteran, not protected",
+        "I am not a protected Veteran",
+        "I identify as one or more of the classification of protected Veterans",
+        "Prefer not to disclose"
+      ],
+      "category": "eeo",
+      "expect": {
+        "oneOf": [
+          "Not applicable",
+          "I am not a protected Veteran"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field4]": {
+      "label": "What is your preferred pronoun?",
+      "type": "radio",
+      "required": false,
+      "options": [
+        "They/Them",
+        "She/Her",
+        "He/Him",
+        "Other"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

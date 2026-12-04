@@ -1,0 +1,175 @@
+{
+  "id": "gh-bitgo-8644530002",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/bitgo/jobs/8644530002",
+  "job": {
+    "company": "BitGo",
+    "title": "Backend Engineer E2 - Ecosystem",
+    "sourceUrl": "https://job-boards.greenhouse.io/bitgo/jobs/8644530002"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-04",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "question_37422234002": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": true,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url"
+      },
+      "labelSource": "standard"
+    },
+    "question_37422235002": {
+      "label": "Leetcode/Github Link.",
+      "type": "textarea",
+      "required": true,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url"
+      },
+      "labelSource": "hand"
+    },
+    "question_37422236002": {
+      "label": "Location.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "In Bangalore",
+        "Can relocate to Bangalore",
+        "Cannot relocate to Bangalore"
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_37422237002": {
+      "label": "The working model is 5 days in the office. Are you comfortable with that?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_37422238002": {
+      "label": "Notice Period?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Immediate - 15 days",
+        "30 days",
+        "45 days",
+        "60 - 90 days"
+      ],
+      "category": "logistics",
+      "expect": {
+        "allowHold": true,
+        "value": "Immediate - 15 days"
+      },
+      "labelSource": "hand"
+    },
+    "question_37422239002": {
+      "label": "Are you comfortable attending meetings in the PST/ET timezone?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_39245511002": {
+      "label": "Select years of experience in Backend Engineering role.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Less than 4 years",
+        "4 - 6 years",
+        "6 years or more"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "Less than 4 years"
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    }
+  }
+}

@@ -14,8 +14,9 @@ import path from "node:path";
 import { normalizeText } from "./score.mjs";
 
 const HERE = import.meta.dirname;
-const FORMS_DIR = path.join(HERE, "forms");
-const LABELS_DIR = path.join(HERE, "labels");
+const SET_DIR = process.argv.includes("--holdout") ? path.join(HERE, "holdout") : HERE;
+const FORMS_DIR = path.join(SET_DIR, "forms");
+const LABELS_DIR = path.join(SET_DIR, "labels");
 const LIST = process.argv.includes("--list");
 
 const LINKEDIN = "https://www.linkedin.com/in/example";

@@ -1,0 +1,362 @@
+{
+  "id": "lv-matchgroup-cb977666",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/matchgroup/cb977666-1e41-4098-ad9c-6ab387e56a7a/apply",
+  "job": {
+    "company": "Match Group",
+    "title": "Android Engineer III",
+    "sourceUrl": "https://jobs.lever.co/matchgroup/cb977666-1e41-4098-ad9c-6ab387e56a7a/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-04",
+  "labelStatus": "labeled",
+  "fields": {
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "pronouns": {
+      "label": "Pronouns",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "He/him",
+        "She/her",
+        "They/them",
+        "Xe/xem",
+        "Ze/hir",
+        "Ey/em",
+        "Hir/hir",
+        "Fae/faer",
+        "Hu/hu",
+        "Use name only"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "customPronounsOption": {
+      "label": "Pronouns",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Custom"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn]": {
+      "label": "LinkedIn URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[GitHub]": {
+      "label": "GitHub URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Portfolio]": {
+      "label": "Portfolio URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Other]": {
+      "label": "Other website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[0e0cf60a-07b7-43d8-a591-369dcbbf9154][field0]": {
+      "label": "Where did you first hear about this job?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Award Annoucement",
+        "LinkedIn - Job Posting",
+        "LinkedIn - Company Post",
+        "LinkedIn - Employee Post",
+        "Glassdoor",
+        "Indeed",
+        "Google",
+        "BuiltIn",
+        "Tinder Tech Blog",
+        "Women Impact Tech",
+        "Top Workplaces Award",
+        "Spencer Rascoff, CEO",
+        "Employee Presentation",
+        "Grace Hopper",
+        "Other"
+      ],
+      "category": "other",
+      "expect": {
+        "allowHold": true,
+        "oneOf": [
+          "Other"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "cards[a4f9ffeb-49d1-41fc-804e-3fe2a6057d65][field0]": {
+      "label": "Will you require a reasonable accommodation to complete the hiring process which may include technical testing, virtual and in-person style interviews?",
+      "type": "radio",
+      "required": false,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[cd541739-4231-4e22-b0f9-c381c8971048][field0]": {
+      "label": "Are you located in the NYC area?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "cards[cd541739-4231-4e22-b0f9-c381c8971048][field1]": {
+      "label": "If you answered no to the above question, are you open to relocating?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No",
+        "I'm already in NYC"
+      ],
+      "category": "logistics",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[cd541739-4231-4e22-b0f9-c381c8971048][field2]": {
+      "label": "Are you willing to come into the NYC office during the week (3 days) according to our hybrid policy?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No, I need to work remotely."
+      ],
+      "category": "logistics",
+      "expect": {
+        "value": "Yes",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[6313411a-2152-49df-86d5-2dcb03916e62][field0]": {
+      "label": "Are you authorized to work in the United States?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[6313411a-2152-49df-86d5-2dcb03916e62][field1]": {
+      "label": "Will you now or in the future require our company to file a petition or application for employment - based immigration status on your behalf to begin or continue employment with our company? If you currently have nonimmigrant status, for example F-1 or H-1, your answer to this question should be \"yes.\"",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[9236a45e-b0cf-424b-8ec9-49d261689cc5][field0]": {
+      "label": "What are your pronouns?",
+      "type": "textarea",
+      "required": false,
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "surveysResponses[ce20ed16-4902-4abc-992b-6d42ed679aed][responses][field0]": {
+      "label": "I identify my ethnicity as",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "African American/Black",
+        "East Asian (Chinese, Japanese, Korean, Mongolian, Tibetan, Taiwanese, etc.)",
+        "Hispanic, Latinx, or Spanish origin",
+        "Middle Eastern or North African",
+        "Native American/Alaska Native/First Nations",
+        "Pacific Islander or Native Hawaiian",
+        "South Asian (Bangladeshi, Bhutanese, Indian, Nepali, Pakistani, Sri Lankan)",
+        "Southeast Asian (Burmese, Cambodian, Filipino, Hmong, Indonesia, Laotian, Malaysian, Mien, Singaporean, Thai, Vietnamese)",
+        "White/Caucasian",
+        "Bi-Racial/Mixed Race - Having 2 or more racial/ethnic groups",
+        "Another race, ethnicity, or origin",
+        "I prefer not to disclose"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "I prefer not to disclose"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "surveysResponses[ce20ed16-4902-4abc-992b-6d42ed679aed][responses][field1]": {
+      "label": "What gender do you most closely identify as?",
+      "type": "radio",
+      "required": false,
+      "options": [
+        "Female",
+        "Male",
+        "Non-binary",
+        "I prefer not to disclose"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "hand"
+    },
+    "surveysResponses[ce20ed16-4902-4abc-992b-6d42ed679aed][responses][field2]": {
+      "label": "Do you identify as part of the LGBTQIA+ community?",
+      "type": "radio",
+      "required": false,
+      "options": [
+        "Yes",
+        "No",
+        "I prefer not to disclose"
+      ],
+      "category": "eeo",
+      "expect": {
+        "allowHold": true,
+        "value": "I prefer not to disclose"
+      },
+      "labelSource": "hand"
+    },
+    "consent[marketing]": {
+      "label": "consent[marketing]",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "I consent to the retention of my personal data for the purpose of considering me for employment for an additional 2 years (i.e. 4 years total). I understand I may withdraw my consent at any time."
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

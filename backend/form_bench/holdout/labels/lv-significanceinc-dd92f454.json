@@ -1,0 +1,40 @@
+{
+  "cards[e7efaba8-b05a-4004-bcee-b294ccf13cc4][field0]": {
+    "category": "legal",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "cards[6c9a38bd-8a59-4b6f-92a6-729f6b75af5d][field0]": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        140000,
+        150000,
+        160000
+      ],
+      "match": "number",
+      "allowHold": true
+    }
+  },
+  "cards[0e8fe296-a22b-4d2c-9a50-7f6016e744ff][field0]": {
+    "category": "logistics",
+    "expect": {
+      "anyText": true,
+      "allowHold": true
+    }
+  },
+  "eeo[disabilitySignature]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "eeo[disabilitySignatureDate]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

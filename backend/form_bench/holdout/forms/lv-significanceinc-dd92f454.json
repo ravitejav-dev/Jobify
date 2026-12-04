@@ -1,0 +1,213 @@
+{
+  "id": "lv-significanceinc-dd92f454",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/significanceinc/dd92f454-4ed5-4120-9292-2b84e6b82b51/apply",
+  "job": {
+    "company": "Significance, Inc.",
+    "title": "Computer Engineer II",
+    "sourceUrl": "https://jobs.lever.co/significanceinc/dd92f454-4ed5-4120-9292-2b84e6b82b51/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-04",
+  "labelStatus": "labeled",
+  "fields": {
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn]": {
+      "label": "LinkedIn URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[e7efaba8-b05a-4004-bcee-b294ccf13cc4][field0]": {
+      "label": "Are you a US citizen and eligible for a security clearance?",
+      "type": "text",
+      "required": false,
+      "category": "legal",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[6c9a38bd-8a59-4b6f-92a6-729f6b75af5d][field0]": {
+      "label": "What is your desired salary?",
+      "type": "textarea",
+      "required": false,
+      "category": "logistics",
+      "expect": {
+        "oneOf": [
+          140000,
+          150000,
+          160000
+        ],
+        "match": "number",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[0e8fe296-a22b-4d2c-9a50-7f6016e744ff][field0]": {
+      "label": "This position requires working on-site five days per week in Port Hueneme, CA. Are you able and willing to meet this requirement?",
+      "type": "textarea",
+      "required": false,
+      "category": "logistics",
+      "expect": {
+        "anyText": true,
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "eeo[gender]": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Male",
+        "Female",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    },
+    "eeo[race]": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Hispanic or Latino",
+        "White (Not Hispanic or Latino)",
+        "Black or African American (Not Hispanic or Latino)",
+        "Native Hawaiian or Other Pacific Islander (Not Hispanic or Latino)",
+        "Asian (Not Hispanic or Latino)",
+        "American Indian or Alaska Native (Not Hispanic or Latino)",
+        "Two or More Races (Not Hispanic or Latino)",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian (Not Hispanic or Latino)"
+      },
+      "labelSource": "standard"
+    },
+    "eeo[veteran]": {
+      "label": "Veteran status",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I identify as one or more of the classifications of protected veteran listed above",
+        "I am not a protected veteran",
+        "I decline to self-identify for protected veteran status"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a protected veteran"
+      },
+      "labelSource": "standard"
+    },
+    "eeo[disability]": {
+      "label": "Disability status",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Yes, I have a disability, or have had one in the past",
+        "No, I do not have a disability and have not had one in the past",
+        "I do not want to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No, I do not have a disability and have not had one in the past"
+      },
+      "labelSource": "standard"
+    },
+    "eeo[disabilitySignature]": {
+      "label": "Name",
+      "type": "text",
+      "required": false,
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "eeo[disabilitySignatureDate]": {
+      "label": "Date",
+      "type": "text",
+      "required": false,
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

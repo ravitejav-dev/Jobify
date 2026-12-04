@@ -1,0 +1,375 @@
+{
+  "id": "gh-vercel-6230763004",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/vercel/jobs/6230763004",
+  "job": {
+    "company": "Vercel",
+    "title": "Customer Support Engineer",
+    "sourceUrl": "https://job-boards.greenhouse.io/vercel/jobs/6230763004"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-04",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_20349462004": {
+      "label": "Are you currently based in any of these countries? Please note these are the only countries where we are accepting applications",
+      "type": "select",
+      "required": true,
+      "options": [
+        "United States",
+        "Germany",
+        "United Kingdom",
+        "Argentina",
+        "Australia",
+        "Canada",
+        "India",
+        "Japan",
+        "Other"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "United States"
+      },
+      "labelSource": "hand"
+    },
+    "question_20349463004": {
+      "label": "Will you require Visa Sponsorship now, or in the future?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_20349464004": {
+      "label": "Your authorization to work in the country where you live. Please choose the option that describes your work authorization.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I am authorized to work in the country due to my nationality",
+        "I am authorized to work in the country based on a valid work permit and do not need a company to sponsor my visa",
+        "I am authorized to work in the country based on a valid work permit which needs to be sponsored by the company I work for",
+        "I am not authorized to work in the country and need visa support",
+        "Other"
+      ],
+      "category": "workauth",
+      "expect": {
+        "allowHold": true,
+        "value": "I am authorized to work in the country based on a valid work permit which needs to be sponsored by the company I work for"
+      },
+      "labelSource": "hand"
+    },
+    "question_20349465004": {
+      "label": "Do you live in one of the following states? Alabama, Alaska, Delaware, Kansas, Maine, Mississippi, Montana, Nebraska, New Mexico, North Dakota, South Dakota, West Virginia, or Wyoming.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_20349466004": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_20349467004": {
+      "label": "Twitter",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_20349468004": {
+      "label": "Github",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_20349469004": {
+      "label": "Website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_20349470004": {
+      "label": "Where did you first hear about this role?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Events",
+        "Built In",
+        "LinkedIn",
+        "Google Search",
+        "Advertisements",
+        "Other job boards",
+        "LLMs (ChatGPT, etc.)",
+        "I'm a Vercel customer",
+        "Referral from a Vercel customer",
+        "Referral from a Vercel team member",
+        "Social media (X, Instagram, YouTube, etc.)",
+        "Other Content (news articles, podcasts, blogs)",
+        "Developer communities (GitHub, Hacker News, Reddit, etc.)",
+        "Other"
+      ],
+      "category": "other",
+      "expect": {
+        "allowHold": true,
+        "oneOf": [
+          "Other"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "question_20349471004": {
+      "label": "By submitting my application, I acknowledge that I have read and understand Vercel’s Job Applicant Privacy Notice - https://vercel.com/legal/job-applicant-privacy-notice",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Acknowledge/Confirm"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_20349472004": {
+      "label": "Please double-check all the information provided above. Ensuring accuracy is crucial, as any errors or omissions may impact the review of your application.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I have reviewed and confirmed that all the information provided is accurate and complete."
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_4015790004[]": {
+      "label": "How would you describe your gender identity? (mark all that apply)",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Man",
+        "Non-binary",
+        "Woman",
+        "I prefer to self-describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "Man"
+        ]
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4015786004[]": {
+      "label": "How would you describe your racial/ethnic background? (mark all that apply)",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Black or of African descent",
+        "East Asian",
+        "Hispanic, Latinx or of Spanish Origin",
+        "Indigenous, American Indian or Alaska Native",
+        "Middle Eastern or North African",
+        "Native Hawaiian or Pacific Islander",
+        "South Asian",
+        "Southeast Asian",
+        "White or European",
+        "I prefer to self-describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "I don't wish to answer"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4015785004[]": {
+      "label": "How would you describe your sexual orientation? (mark all that apply)",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Asexual",
+        "Bisexual and/or pansexual",
+        "Gay",
+        "Heterosexual",
+        "Lesbian",
+        "Queer",
+        "I prefer to self-describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": [
+          "I don't wish to answer"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4015783004": {
+      "label": "Do you identify as transgender?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Yes",
+        "No",
+        "I prefer to self-describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "allowHold": true,
+        "value": "I don't wish to answer"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4015781004": {
+      "label": "Do you have a disability or chronic condition (physical, visual, auditory, cognitive, mental, emotional, or other) that substantially limits one or more of your major life activities, including mobility, communication (seeing, hearing, speaking), and learning?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Yes",
+        "No",
+        "I prefer to self-describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4015780004": {
+      "label": "Are you a veteran or active member of the United States Armed Forces?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Yes, I am a veteran or active member",
+        "No, I am not a veteran or active member",
+        "I prefer to self-describe",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No, I am not a veteran or active member"
+      },
+      "labelSource": "hand"
+    }
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "opportunityLocationId": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        "Tokyo",
+        "Susono, Shizuoka"
+      ],
+      "allowHold": true
+    }
+  },
+  "urls[X]": {
+    "category": "links",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field0]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field1]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field2]": {
+    "category": "experience",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field3]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field4]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field5]": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "cards[53612ed2-c5a6-46ac-90c0-d010be17eb06][field0]": {
+    "category": "experience",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "cards[53612ed2-c5a6-46ac-90c0-d010be17eb06][field1]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[f71c90c2-1bf9-4e8e-8e46-10911cf7b089][field0]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[f71c90c2-1bf9-4e8e-8e46-10911cf7b089][field1]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[f71c90c2-1bf9-4e8e-8e46-10911cf7b089][field2]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[b66e58b0-22e0-422b-93ce-331a2456a6d9][field0]": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        "Nihonbashi, Tokyo",
+        "Susono, Shizuoka"
+      ],
+      "allowHold": true
+    }
+  }
+}

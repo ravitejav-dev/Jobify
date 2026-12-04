@@ -1,0 +1,29 @@
+{
+  "question_8755415009": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_8755416009": {
+    "category": "workauth",
+    "expect": {
+      "value": "H-1B",
+      "match": "contains",
+      "allowHold": true
+    }
+  },
+  "question_8755417009": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_8772490009": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  }
+}

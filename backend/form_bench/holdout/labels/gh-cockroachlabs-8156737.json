@@ -1,0 +1,56 @@
+{
+  "question_68815839": {
+    "category": "links",
+    "expect": {
+      "oneOf": [
+        "https://example.com",
+        "https://github.com/example"
+      ],
+      "match": "url",
+      "allowHold": true
+    }
+  },
+  "question_68815840": {
+    "category": "logistics",
+    "expect": {
+      "pick": "^Open to Relocating",
+      "allowHold": true
+    }
+  },
+  "question_68815841": {
+    "category": "other",
+    "expect": {
+      "value": "Company Website"
+    }
+  },
+  "question_68815842": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_68815843": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_68815844": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        140000,
+        150000,
+        160000
+      ],
+      "match": "number",
+      "allowHold": true
+    }
+  },
+  "question_68815845": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  }
+}

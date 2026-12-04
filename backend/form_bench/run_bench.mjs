@@ -6,6 +6,7 @@
 //   node backend/form_bench/run_bench.mjs --inventory   list each form's fields into its .json
 //   node backend/form_bench/run_bench.mjs --only gh-stripe   run forms whose id starts with this
 //   node backend/form_bench/run_bench.mjs --save-baseline     also write reports/baseline.json
+//   node backend/form_bench/run_bench.mjs --holdout           the unseen set (holdout/), totals only
 //
 // Isolation: a throwaway headless Chrome profile, a copy of the extension without any
 // local_*.json (no real profile, no API keys), the fictional bench_profile.json, and a
@@ -22,7 +23,11 @@ import { scoreForm, summarize } from "./score.mjs";
 
 const HERE = import.meta.dirname;
 const ROOT = path.resolve(HERE, "../..");
-const FORMS_DIR = path.join(HERE, "forms");
+const HOLDOUT = process.argv.includes("--holdout");
+// --holdout runs the unseen set. Its report shows totals only: look at its details to
+// understand a regression, never to tune the engine to its questions.
+const FORMS_DIR = path.join(HERE, HOLDOUT ? "holdout/forms" : "forms");
+const REPORT_PREFIX = HOLDOUT ? "holdout-" : "";
 const REPORTS_DIR = path.join(HERE, "reports");
 const TMP = path.join(ROOT, ".tmp_form_bench");
 const EXT_COPY = path.join(TMP, "extension");
@@ -471,8 +476,8 @@ async function main() {
     forms: scores
   };
   fs.mkdirSync(REPORTS_DIR, { recursive: true });
-  fs.writeFileSync(path.join(REPORTS_DIR, "latest.json"), JSON.stringify(report, null, 2) + "\n");
-  if (SAVE_BASELINE) fs.writeFileSync(path.join(REPORTS_DIR, "baseline.json"), JSON.stringify(report, null, 2) + "\n");
+  fs.writeFileSync(path.join(REPORTS_DIR, `${REPORT_PREFIX}latest.json`), JSON.stringify(report, null, 2) + "\n");
+  if (SAVE_BASELINE) fs.writeFileSync(path.join(REPORTS_DIR, `${REPORT_PREFIX}baseline.json`), JSON.stringify(report, null, 2) + "\n");
 
   const o = summary.overall;
   const pct = (x) => (x == null ? "n/a" : `${(x * 100).toFixed(1)}%`);
@@ -483,7 +488,7 @@ async function main() {
   console.log("By category:");
   for (const [cat, t] of Object.entries(summary.byCategory)) if (t.scored) console.log(`  ${cat.padEnd(11)} ${pct(t.accuracy).padStart(6)}  wrong ${t.wrong}  missed ${t.missed}  (of ${t.scored})`);
   if (unlabeled) console.log(`\n${unlabeled} field(s) still have no expected answer and were not scored.`);
-  console.log(`\nReport: ${path.relative(ROOT, path.join(REPORTS_DIR, "latest.json"))}`);
+  console.log(`\nReport: ${path.relative(ROOT, path.join(REPORTS_DIR, `${REPORT_PREFIX}latest.json`))}`);
 }
 
 main().catch((err) => {

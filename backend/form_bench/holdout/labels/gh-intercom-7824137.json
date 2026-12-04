@@ -1,0 +1,100 @@
+{
+  "question_65701123": {
+    "category": "workauth",
+    "expect": {
+      "pick": "requires sponsorship",
+      "allowHold": true
+    }
+  },
+  "question_65701124": {
+    "category": "location",
+    "expect": {
+      "pick": "Chicago Non-Metro"
+    }
+  },
+  "question_65701125": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_65701126": {
+    "category": "experience",
+    "expect": {
+      "value": "Example Software Co."
+    }
+  },
+  "question_65701127": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_65701130": {
+    "category": "other",
+    "expect": {
+      "pick": "^Intercom Website$"
+    }
+  },
+  "question_65701131": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "allowHold": true
+    }
+  },
+  "question_65701132": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "allowHold": true
+    }
+  },
+  "question_65701133": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_65701134": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_65701135[][]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_66782762": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_69107152": {
+    "category": "legal",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_69107157": {
+    "category": "legal",
+    "expect": {
+      "oneOf": [
+        "N/A",
+        "No"
+      ],
+      "allowHold": true
+    }
+  },
+  "question_69107166": {
+    "category": "legal",
+    "expect": {
+      "value": "N/A",
+      "allowHold": true
+    }
+  }
+}

@@ -1,0 +1,256 @@
+{
+  "id": "gh-betterment-8356891",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/betterment/jobs/8356891",
+  "job": {
+    "company": "Betterment",
+    "title": "Mobile Engineer",
+    "sourceUrl": "https://www.betterment.com/careers/current-openings/job?gh_jid=8356891&gh_jid=8356891"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-04",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_70492229": {
+      "label": "Are you legally authorized to work in the United States?",
+      "type": "text",
+      "required": true,
+      "category": "workauth",
+      "expect": {
+        "value": "yes",
+        "match": "contains"
+      },
+      "labelSource": "hand"
+    },
+    "question_70492230": {
+      "label": "Do you now, or will you in the future, require sponsorship for employment visa status? (e.g. H1-B, TN, E3, CPT, OPT, or other employment based visa)",
+      "type": "text",
+      "required": true,
+      "category": "workauth",
+      "expect": {
+        "value": "yes",
+        "match": "contains"
+      },
+      "labelSource": "hand"
+    },
+    "question_70492231": {
+      "label": "Are you currently based in the NYC metro area?",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_70492232[][]": {
+      "label": "If you are NOT currently based in the NYC metro area, do you have plans to relocate in the next 90 days?",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "value": [
+          "Yes"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_70492233": {
+      "label": "Is there anything else we should know about you?",
+      "type": "textarea",
+      "required": false,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_70492234": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_70492235": {
+      "label": "Website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_70492236": {
+      "label": "What is your full legal name?",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "hand"
+    },
+    "question_70492237": {
+      "label": "Please share your pronouns (optional).",
+      "type": "text",
+      "required": false,
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_70492238": {
+      "label": "I certify that the information provided in this application is true, complete, and accurate to the best of my knowledge. I understand that any misrepresentation, falsification, or omission of facts may result in the rejection of my application, withdrawal of an offer, and/or disqualification from future employment opportunities.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "veteran_status": {
+      "label": "VeteranStatus",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I don't wish to answer",
+        "I identify as one or more of the classifications of a protected veteran",
+        "I am not a protected veteran"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a protected veteran"
+      },
+      "labelSource": "standard"
+    },
+    "race": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Two or More Races",
+        "Native Hawaiian or Other Pacific Islander",
+        "White",
+        "Hispanic or Latino",
+        "Black or African American",
+        "Asian",
+        "American Indian or Alaskan Native"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian"
+      },
+      "labelSource": "standard"
+    },
+    "gender": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Decline To Self Identify",
+        "Female",
+        "Male"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    }
+  }
+}

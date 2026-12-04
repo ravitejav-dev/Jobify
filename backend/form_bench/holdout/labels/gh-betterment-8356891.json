@@ -1,0 +1,56 @@
+{
+  "question_70492229": {
+    "category": "workauth",
+    "expect": {
+      "value": "yes",
+      "match": "contains"
+    }
+  },
+  "question_70492230": {
+    "category": "workauth",
+    "expect": {
+      "value": "yes",
+      "match": "contains"
+    }
+  },
+  "question_70492231": {
+    "category": "location",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_70492232[][]": {
+    "category": "logistics",
+    "expect": {
+      "value": [
+        "Yes"
+      ],
+      "allowHold": true
+    }
+  },
+  "question_70492233": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "allowHold": true
+    }
+  },
+  "question_70492236": {
+    "category": "identity",
+    "expect": {
+      "value": "Jordan Example"
+    }
+  },
+  "question_70492237": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_70492238": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

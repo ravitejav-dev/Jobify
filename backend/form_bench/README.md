@@ -10,6 +10,27 @@ node backend/test_form_bench_score.mjs                 # scorer unit tests
 
 Each run writes `reports/latest.json`. Compare it against `reports/baseline.json`, and use `--save-baseline` only when you mean to move the baseline.
 
+## The unseen set (`holdout/`)
+
+`holdout/` holds 20 more forms (12 Greenhouse, 8 Lever) from companies that are not in `forms/`. They measure how Jobify does on forms nobody has tuned it against, which is the number that predicts real applications.
+
+```bash
+node backend/form_bench/run_bench.mjs --holdout        # writes reports/holdout-latest.json
+node backend/form_bench/capture_forms.mjs --holdout    # how the set was captured
+node backend/form_bench/draft_labels.mjs --holdout     # apply holdout/labels/*.json
+```
+
+Rules for the unseen set:
+- **Never write a fix aimed at one of its questions.** Fixes come from the main set, from real failure reports, or from general rules. When a fix only moves the main-set score, it is probably memorizing.
+- Read its per-field details only to check that a label is right, or to see which *kind* of mistake grew after a change.
+- When the unseen set itself gets used for tuning, capture a fresh one and retire the old one into the main set.
+
+First unseen-set baseline (Dec 4, commit `a69aaa8`): **92.5%** field accuracy, **12 wrong fills (5 sensitive)**, 16 missed, 7 of 20 forms fully correct. The main set scored 99.7% on the same code, so the gap shows how much of the main-set score comes from tuning to those exact questions.
+
+## Your own name stays out
+
+Real forms carry long public lists, such as universities and employers, that can include your own school or past employer. `private_scrub.mjs` reads your private `local_profile.json` and `local_evidence.json` (using the same rules as privacy test 30 in `test_verified_tailoring.mjs`). Capture then drops any list entry that names you, and refuses to save a form where your details appear anywhere else. Your values are never printed.
+
 ## What the numbers mean
 
 | Outcome | Meaning |
