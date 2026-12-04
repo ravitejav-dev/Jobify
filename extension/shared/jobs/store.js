@@ -1,7 +1,7 @@
 // Stale-while-revalidate cache for the live feed. Extension pages and the service worker use
 // chrome.storage; other runtimes keep the feed in memory.
 import { noteIgnoredError } from "../diagnostics.js";
-import { explainEmptyQuery, FEED_FRESH_MS, queryJobs, refreshJobFeed } from "./pipeline.js";
+import { explainEmptyQuery, FEED_FRESH_MS, queryJobsAsync, refreshJobFeed } from "./pipeline.js";
 import { JOB_SOURCES } from "./registry.js";
 
 // Boards the user added in the Hub (Sources page). Every refresh includes them, so a background
@@ -9,7 +9,7 @@ import { JOB_SOURCES } from "./registry.js";
 const HUB_LISTS_KEY = "jobify_hub_user_lists_v1";
 export function customSourcesFrom(list) {
   return (Array.isArray(list) ? list : [])
-    .filter((s) => ["greenhouse", "ashby", "lever", "smartrecruiters", "workable"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
+    .filter((s) => ["greenhouse", "ashby", "lever", "smartrecruiters", "workable", "rippling"].includes(s?.type) && /^[a-zA-Z0-9._-]+$/.test(String(s?.slug || "")))
     .map((s) => ({ id: `${s.type}:${s.slug}`, type: s.type, slug: String(s.slug), company: String(s.company || s.slug).slice(0, 60) }));
 }
 
@@ -120,37 +120,51 @@ function startRefresh(options) {
   }
   activeRefreshSourceKey = incomingKey;
   refreshPromise ||= (async () => {
-    const previous = await readStoredFeed();
-    const credentials = options.credentials || (await readFeedCredentials());
-    const sources = options.sources || (await defaultSources());
-    activeRefreshSourceKey = sources.map((s) => s.id).join(",");
-    // On a first fill or when expanding source coverage, store partial feeds so pages show
-    // jobs as boards answer instead of waiting for all of them.
-    const prevCount = previous?.jobs?.length || 0;
-    const firstFill = !prevCount || previous.partial === true || (previous.health?.length || 0) < sources.length;
-    // A full feed runs to tens of MB, and every write is copied to each open tab's storage
-    // listener, so partial feeds are stored at most once per PARTIAL_STORE_EVERY_MS, never two
-    // at once, and the final write waits for the last partial one.
-    let lastPartialStoredAt = 0;
-    let partialWrite = null;
-    const onPartial = firstFill
-      ? (partial) => {
-          options.onPartial?.(partial);
-          if (prevCount && previous?.partial !== true && (partial?.jobs?.length || 0) <= prevCount) return;
-          const nowMs = Date.now();
-          if (partialWrite || (lastPartialStoredAt && nowMs - lastPartialStoredAt < PARTIAL_STORE_EVERY_MS)) return;
-          lastPartialStoredAt = nowMs;
-          partialWrite = storeFeed(partial)
-            .catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err))
-            .finally(() => {
-              partialWrite = null;
-            });
-        }
-      : options.onPartial || null;
-    const feed = await refreshJobFeed({ ...options, sources, previous, credentials, onPartial });
-    if (partialWrite) await partialWrite;
-    await storeFeed(feed);
-    return feed;
+    const keepAlive =
+      typeof chrome !== "undefined" && typeof chrome.runtime?.getPlatformInfo === "function"
+        ? setInterval(() => {
+            try {
+              chrome.runtime.getPlatformInfo(() => {});
+            } catch (err) {
+              noteIgnoredError("jobs:refreshKeepAlive", err);
+            }
+          }, 15000)
+        : null;
+    try {
+      const previous = await readStoredFeed();
+      const credentials = options.credentials || (await readFeedCredentials());
+      const sources = options.sources || (await defaultSources());
+      activeRefreshSourceKey = sources.map((s) => s.id).join(",");
+      // On a first fill or when expanding source coverage, store partial feeds so pages show
+      // jobs as boards answer instead of waiting for all of them.
+      const prevCount = previous?.jobs?.length || 0;
+      const firstFill = !prevCount || previous.partial === true || (previous.health?.length || 0) < sources.length;
+      // A full feed runs to tens of MB, and every write is copied to each open tab's storage
+      // listener, so partial feeds are stored at most once per PARTIAL_STORE_EVERY_MS, never two
+      // at once, and the final write waits for the last partial one.
+      let lastPartialStoredAt = 0;
+      let partialWrite = null;
+      const onPartial = firstFill
+        ? (partial) => {
+            options.onPartial?.(partial);
+            if (prevCount && previous?.partial !== true && (partial?.jobs?.length || 0) <= prevCount) return;
+            const nowMs = Date.now();
+            if (partialWrite || (lastPartialStoredAt && nowMs - lastPartialStoredAt < PARTIAL_STORE_EVERY_MS)) return;
+            lastPartialStoredAt = nowMs;
+            partialWrite = storeFeed(partial)
+              .catch((err) => console.warn("[Jobify] Partial feed not stored:", err?.message || err))
+              .finally(() => {
+                partialWrite = null;
+              });
+          }
+        : options.onPartial || null;
+      const feed = await refreshJobFeed({ ...options, sources, previous, credentials, onPartial });
+      if (partialWrite) await partialWrite;
+      await storeFeed(feed);
+      return feed;
+    } finally {
+      if (keepAlive) clearInterval(keepAlive);
+    }
   })().finally(() => {
     refreshPromise = null;
     activeRefreshSourceKey = "";
@@ -173,7 +187,7 @@ export async function getJobFeed({ forceRefresh = false, now = Date.now, ...opti
 
 export async function getRankedJobs(profile = {}, filters = {}, evidenceBank = null) {
   const { feed, stale, refreshing } = await getJobFeed({ forceRefresh: Boolean(filters.forceRefresh) });
-  const jobs = queryJobs(feed, filters, profile, evidenceBank);
+  const jobs = await queryJobsAsync(feed, filters, profile, evidenceBank);
   return { jobs, total: feed.jobs.length, emptyReasons: jobs.length ? [] : explainEmptyQuery(feed, filters), health: feed.health, fetchedAt: feed.fetchedAt, stale, refreshing };
 }
 

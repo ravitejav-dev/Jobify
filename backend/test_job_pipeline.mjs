@@ -2,9 +2,37 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 import { classifySponsorship, hasExactPostingUrl, htmlToText, locationScope, makePostedAt } from "../extension/shared/jobs/normalize.js";
-import { parseAmazonList, parseHnHiringThread, parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseHimalayasList, parseJobicyList, parseLeverList, parseRemoteOkList, parseRemotiveList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseUsaJobsList, parseWorkableDetail, parseWorkableList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
+import {
+  parseAmazonList,
+  parseAtlassianList,
+  parseHnHiringThread,
+  parseAshbyList,
+  parseEightfoldPcsxDetail,
+  parseEightfoldPcsxList,
+  parseEightfoldV2Detail,
+  parseEightfoldV2List,
+  parseGreenhouseDetail,
+  parseGreenhouseList,
+  parseHimalayasList,
+  parseJobicyList,
+  parseLeverList,
+  parseOracleHcmDetail,
+  parseOracleHcmList,
+  parseRemoteOkList,
+  parseRemotiveList,
+  parseRipplingDetail,
+  parseRipplingList,
+  parseSmartRecruitersDetail,
+  parseSmartRecruitersList,
+  parseUsaJobsList,
+  parseWorkableDetail,
+  parseWorkableList,
+  parseWorkdayDetail,
+  parseWorkdayList
+} from "../extension/shared/jobs/parsers.js";
 import { explainEmptyQuery, feedSummary, fetchJson, fetchSource, hydrateJob, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
 import { isAllowedSourceUrl, JOB_SOURCES, sourceListUrl } from "../extension/shared/jobs/registry.js";
@@ -1079,4 +1107,169 @@ test("hydrateJob hydrates custom Greenhouse boards missing from static JOB_SOURC
   const hydrated = await hydrateJob(customJob, { wait: noWait, now: () => NOW, fetchImpl });
   assert.equal(hydrated.descriptionStatus, "full");
   assert.match(hydrated.description, /Python and TypeScript/);
+});
+
+test("Eightfold, Oracle HCM, Atlassian, and Rippling parsers handle list/detail shapes, US scope, and exact URLs", () => {
+  const efSource = { id: "eightfold:nvidia", type: "eightfold", api: "pcsx", slug: "nvidia", company: "NVIDIA", host: "https://nvidia.eightfold.ai", domain: "nvidia.com" };
+  const [ef] = parseEightfoldPcsxList({
+    data: {
+      positions: [{
+        id: 893399093850,
+        name: "Applied AI Engineer",
+        standardizedLocations: ["Santa Clara, CA, US"],
+        postedTs: 1796256000,
+        workLocationOption: "hybrid",
+        positionUrl: "/careers/job/893399093850"
+      }]
+    }
+  }, efSource);
+  assert.equal(ef.sourceJobId, "893399093850");
+  assert.equal(ef.locationScope, "us");
+  assert.equal(ef.url, "https://nvidia.eightfold.ai/careers/job/893399093850");
+  assert.ok(hasExactPostingUrl({ url: ef.url, sourceJobId: ef.sourceJobId }));
+  const efDet = parseEightfoldPcsxDetail({ data: { jobDescription: `<p>${DESCRIPTION}</p>`, efcustomTextTimeType: "Full time" } });
+  assert.equal(efDet.employmentType, "Full time");
+  assert.match(efDet.descriptionText, /Python and TypeScript/);
+
+  const efV2Source = { id: "eightfold:netflix", type: "eightfold", api: "v2", slug: "netflix", company: "Netflix", host: "https://explore.jobs.netflix.net", domain: "netflix.com" };
+  const [nf] = parseEightfoldV2List({
+    positions: [{
+      id: 790319878697,
+      name: "Software Engineer (L5)",
+      locations: ["Remote, United States"],
+      canonicalPositionUrl: "https://explore.jobs.netflix.net/careers/job/790319878697?microsite=netflix.com",
+      t_create: 1796256000
+    }]
+  }, efV2Source);
+  assert.equal(nf.url, "https://explore.jobs.netflix.net/careers/job/790319878697");
+  assert.equal(nf.locationScope, "us");
+  assert.ok(hasExactPostingUrl({ url: nf.url, sourceJobId: nf.sourceJobId }));
+  assert.match(parseEightfoldV2Detail({ job_description: `<p>${DESCRIPTION}</p>` }).descriptionText, /Python and TypeScript/);
+
+  const oraSource = { id: "oraclehcm:oracle", type: "oraclehcm", slug: "oracle", company: "Oracle", host: "https://eeho.fa.us2.oraclecloud.com", site: "CX_45001" };
+  const [ora] = parseOracleHcmList({
+    items: [{
+      requisitionList: [{
+        Id: "352060",
+        Title: "Software Engineer",
+        PrimaryLocation: "Seattle, WA, United States",
+        PrimaryLocationCountry: "US",
+        PostedDate: "2026-12-04"
+      }]
+    }]
+  }, oraSource);
+  assert.equal(ora.url, "https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_45001/job/352060");
+  assert.equal(ora.locationScope, "us");
+  assert.ok(hasExactPostingUrl({ url: ora.url, sourceJobId: ora.sourceJobId }));
+  assert.match(parseOracleHcmDetail({ items: [{ ExternalDescriptionStr: `<p>${DESCRIPTION}</p>` }] }).descriptionText, /Python and TypeScript/);
+
+  const [atl] = parseAtlassianList([{
+    id: 25813,
+    title: "Software Engineer",
+    locations: ["Sydney - Australia", "San Francisco - United States - San Francisco, CA"],
+    overview: `<p>${DESCRIPTION}</p>`,
+    portalJobPost: { portalUrl: "https://campus-americas.icims.com/jobs/25813/software-engineer/job", updatedDate: "2026-12-03" }
+  }]);
+  assert.equal(atl.locationScope, "us");
+  assert.equal(atl.location, "San Francisco - United States - San Francisco, CA");
+  assert.ok(hasExactPostingUrl({ url: atl.url, sourceJobId: atl.sourceJobId }));
+
+  const ripSource = { id: "rippling:rippling", type: "rippling", slug: "rippling", company: "Rippling" };
+  const ripList = parseRipplingList([
+    { uuid: "96601a74-e7b6-469d-8c69-6fdfd1c83bc0", name: "Backend Software Engineer", url: "https://ats.rippling.com/rippling/jobs/96601a74-e7b6-469d-8c69-6fdfd1c83bc0", workLocation: { label: "San Francisco, CA" } },
+    { uuid: "96601a74-e7b6-469d-8c69-6fdfd1c83bc0", name: "Backend Software Engineer", url: "https://ats.rippling.com/rippling/jobs/96601a74-e7b6-469d-8c69-6fdfd1c83bc0", workLocation: { label: "New York, NY" } }
+  ], ripSource);
+  assert.equal(ripList.length, 1);
+  assert.equal(ripList[0].location, "San Francisco, CA • New York, NY");
+  assert.equal(ripList[0].locationScope, "us");
+  assert.ok(hasExactPostingUrl({ url: ripList[0].url, sourceJobId: ripList[0].sourceJobId }));
+  assert.match(parseRipplingDetail({ description: { role: `<p>${DESCRIPTION}</p>` }, employmentType: { id: "Full-time" } }).descriptionText, /Python and TypeScript/);
+});
+
+test("JS and Python source allowlists match for new board types, Eightfold shares host limit, and tightened filter drops off-target titles", async () => {
+  const allowedUrls = [
+    "https://nvidia.eightfold.ai/api/pcsx/search?domain=nvidia.com&query=software+engineer&start=0",
+    "https://nvidia.eightfold.ai/api/pcsx/position_details?position_id=123&domain=nvidia.com&hl=en",
+    "https://explore.jobs.netflix.net/api/apply/v2/jobs/790319878697?domain=netflix.com",
+    "https://eeho.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true",
+    "https://jpmc.fa.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all",
+    "https://www.atlassian.com/endpoint/careers/listings",
+    "https://api.rippling.com/platform/api/ats/v1/board/rippling/jobs/96601a74-e7b6-469d-8c69-6fdfd1c83bc0"
+  ];
+  const blockedUrls = [
+    "https://nvidia.eightfold.ai/api/internal/secret",
+    "https://unknown.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions",
+    "https://www.atlassian.com/other/endpoint",
+    "https://api.rippling.com/platform/api/ats/v1/board/other/jobs"
+  ];
+  for (const url of allowedUrls) assert.equal(isAllowedSourceUrl(url), true, url);
+  for (const url of blockedUrls) assert.equal(isAllowedSourceUrl(url), false, url);
+
+  const pyOut = execFileSync(
+    "python3",
+    [
+      "-c",
+      "import json, sys; sys.path.insert(0, 'backend'); from server import is_allowed_source_url; data = json.loads(sys.argv[1]); print(json.dumps([[is_allowed_source_url(u) for u in data['allow']], [is_allowed_source_url(u) for u in data['block']]]))",
+      JSON.stringify({ allow: allowedUrls, block: blockedUrls })
+    ],
+    { cwd: ROOT, encoding: "utf8" }
+  );
+  const [pyAllowed, pyBlocked] = JSON.parse(pyOut);
+  assert.ok(pyAllowed.every(Boolean), JSON.stringify(pyAllowed));
+  assert.ok(pyBlocked.every((x) => x === false), JSON.stringify(pyBlocked));
+
+  let activeEf = 0;
+  let maxEf = 0;
+  await Promise.all(
+    [
+      "https://nvidia.eightfold.ai/api/pcsx/search",
+      "https://apply.careers.microsoft.com/api/pcsx/search",
+      "https://careers.qualcomm.com/api/pcsx/search",
+      "https://explore.jobs.netflix.net/api/apply/v2/jobs"
+    ].map((url) =>
+      fetchJson(url, {
+        wait: noWait,
+        fetchImpl: async () => {
+          activeEf += 1;
+          maxEf = Math.max(maxEf, activeEf);
+          await new Promise((r) => setTimeout(r, 15));
+          activeEf -= 1;
+          return Response.json({ ok: true });
+        }
+      })
+    )
+  );
+  assert.ok(maxEf <= 1, `Eightfold portals must share limit=1, observed max=${maxEf}`);
+
+  const titles = [
+    "Software Engineer",
+    "AI Engineer",
+    "ML Platform Engineer",
+    "Backend Software Engineer",
+    "Solutions Engineer, Enterprise",
+    "Forward Deployed Enablement Engineer - Customer Success",
+    "Formal Verification Engineer",
+    "Software R&D Engineer, Static Timing Analysis",
+    "Risk & Compliance Engineer",
+    "Forward Deployed Software Engineer - Germany Forward Deployed",
+    "Software Development Engineer in Test (SDET)"
+  ];
+  const payload = {
+    jobs: titles.map((title, index) => ({
+      id: index + 1,
+      title,
+      absolute_url: `https://job-boards.greenhouse.io/acme/jobs/${index + 1}`,
+      location: { name: "San Francisco, CA" }
+    }))
+  };
+  const feed = await refreshJobFeed({
+    sources: [gh],
+    wait: noWait,
+    now: () => NOW,
+    fetchImpl: respond({ "/jobs?content=false": payload, "/jobs/": { content: DESCRIPTION } })
+  });
+  assert.deepEqual(
+    feed.jobs.map((j) => j.title).sort(),
+    ["AI Engineer", "Backend Software Engineer", "ML Platform Engineer", "Software Engineer"]
+  );
 });

@@ -389,6 +389,27 @@ function parseYearsToken(tok) {
 
 const NUM_TOKEN_SRC = "(?:\\d{1,2}|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)";
 const EXP_DOMAIN_WORDS_SRC = "(?:experience|exp\\b|software|engineering|development|industry|work|programming|coding)";
+const YEARS_RANGE_RE = new RegExp(
+  `\\b(${NUM_TOKEN_SRC})\\s*(?:-|–|—|to)\\s*(${NUM_TOKEN_SRC})\\+?\\s*(?:years?|yrs?)\\s+(?:(?:of|in|with)\\s+)?(?:[a-z0-9/+.#-]+\\s+){0,5}?${EXP_DOMAIN_WORDS_SRC}\\b`,
+  "gi"
+);
+const YEARS_SINGLE_RE = new RegExp(
+  `\\b(?:(?:at\\s+least|minimum(?:\\s+of)?|min\\.?|requires?|requiring|with|have|having|bring|possess)\\s+)?(${NUM_TOKEN_SRC})(?:\\+|\\s+or\\s+more|\\s+plus)?\\s*(?:years?|yrs?)\\s+(?:(?:of|in|with)\\s+)?(?:[a-z0-9/+.#-]+\\s+){0,5}?${EXP_DOMAIN_WORDS_SRC}\\b`,
+  "gi"
+);
+const NO_SPONSOR_PATTERNS = [
+  /\b(?:do\s+not|does\s+not|did\s+not|don'?t|doesn'?t|will\s+not|won'?t|can\s*not|cannot|can'?t|(?:are|is)\s+not\s+able\s+to|not\s+able\s+to|unable\s+to|not\s+willing\s+to)\s+sponsor\b/i,
+  /\b(?:do\s+not|does\s+not|did\s+not|don'?t|doesn'?t|will\s+not|won'?t|can\s*not|cannot|can'?t|(?:are|is)\s+not\s+able\s+to|not\s+able\s+to|unable\s+to|not\s+willing\s+to)\s+(?:offer|provide|support|transfer|sponsor|process|file|handle|accept)\s+(?:[a-z0-9-]+\s+){0,4}?(?:sponsorship|visas?|h-?1b(?:\s+visas?|\s+transfers?)?|transfers?|petitions?)\b/i,
+  /\b(?:visa\s+|immigration\s+|employer\s+|h-?1b\s+)?(?:sponsorship|transfers?)\b[^.?!;\n]{0,45}\b(?:is\s+|are\s+|will\s+be\s+)?(?:not\s+(?:available|offered|provided|supported|possible|permitted|considered)|unavailable)\b/i,
+  /\b(?:no\s+(?:visa\s+|work\s+|employer\s+|immigration\s+|h-?1b\s+)?(?:sponsorship|transfers?)|(?:must|should|may)\s+not\s+(?:require|need)\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship|not\s+(?:require|need)\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship\s+now\s+or\s+in\s+the\s+future|not\s+(?:be\s+)?eligible\s+for\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship)\b/i,
+  /(?:^|[^a-z])(?<!\bwith\s+or\s+)without\b[^.?!;\n]{0,35}\b(?:visa\s+|work\s+|employer\s+|immigration\s+|company\s+|current\s+or\s+future\s+)?sponsorship\b/i,
+  /\b(?:(?:u\.?s\.?a?\.?|united\s+states)\s+citizens?\s+only|green\s+card\s+holders?\s+only|permanent\s+residents?\s+only|green\s+card\s+or\s+(?:u\.?s\.?a?\.?|united\s+states)\s+citizens?\s+only|(?:must\s+be|applicants?\s+must\s+be|candidates?\s+must\s+be|requires?\s+(?:that\s+)?(?:applicants?|candidates?)\s+be|open\s+only\s+to)\s+(?:a\s+|an\s+)?(?:u\.?s\.?a?\.?|united\s+states)\s+(?:citizens?|nationals?|permanent\s+residents?|persons?)|(?:u\.?s\.?a?\.?|united\s+states)\s+citizenship\s+(?:is\s+)?required)\b/i
+];
+const AMBIGUOUS_SPONSOR_PATTERNS = [
+  /\bwith\s+or\s+without\s+(?:visa\s+|employer\s+)?sponsorship\b/i,
+  /\b(?:sponsorship\s+(?:is\s+|may\s+be\s+)?(?:considered\s+on\s+a\s+case[- ]by[- ]case|case[- ]by[- ]case|limited|selective|not\s+guaranteed|depends?\s+on|subject\s+to|evaluated\s+individually|available\s+only\s+for\s+select)|(?:limited|selective|case[- ]by[- ]case)\s+(?:visa\s+|h-?1b\s+)?sponsorship|sponsorship\s+may\s+be\s+(?:considered|available)|on\s+a\s+case[- ]by[- ]case\s+basis[^.?!;\n]{0,40}sponsorship)\b/i,
+  /\b(?:itar|ear\b\s+export(?:\s+control)?)\b/i
+];
 
 export function verifiedExperience(evidenceBank = {}) {
   const text = String(evidenceBank?.experienceSummary?.totalYearsText || "").trim();
@@ -436,11 +457,8 @@ export function extractMinimumYearsRequired(description = "") {
   if (!src) return [];
   const results = [];
 
-  const rangeRe = new RegExp(
-    `\\b(${NUM_TOKEN_SRC})\\s*(?:-|–|—|to)\\s*(${NUM_TOKEN_SRC})\\+?\\s*(?:years?|yrs?)\\s+(?:(?:of|in|with)\\s+)?(?:[a-z0-9/+.#-]+\\s+){0,5}?${EXP_DOMAIN_WORDS_SRC}\\b`,
-    "gi"
-  );
-  const remaining = src.replace(rangeRe, (full, lowTok, _highTok, offset) => {
+  YEARS_RANGE_RE.lastIndex = 0;
+  const remaining = src.replace(YEARS_RANGE_RE, (full, lowTok, _highTok, offset) => {
     const windowAfter = src.slice(offset, offset + full.length + 18);
     if (!/\b(?:of\s+age|years?\s+old|yrs?\s+old)\b/i.test(windowAfter)) {
       const yrs = parseYearsToken(lowTok);
@@ -449,11 +467,8 @@ export function extractMinimumYearsRequired(description = "") {
     return " ".repeat(full.length);
   });
 
-  const singleRe = new RegExp(
-    `\\b(?:(?:at\\s+least|minimum(?:\\s+of)?|min\\.?|requires?|requiring|with|have|having|bring|possess)\\s+)?(${NUM_TOKEN_SRC})(?:\\+|\\s+or\\s+more|\\s+plus)?\\s*(?:years?|yrs?)\\s+(?:(?:of|in|with)\\s+)?(?:[a-z0-9/+.#-]+\\s+){0,5}?${EXP_DOMAIN_WORDS_SRC}\\b`,
-    "gi"
-  );
-  for (const m of remaining.matchAll(singleRe)) {
+  YEARS_SINGLE_RE.lastIndex = 0;
+  for (const m of remaining.matchAll(YEARS_SINGLE_RE)) {
     const windowAfter = remaining.slice(m.index || 0, (m.index || 0) + m[0].length + 18);
     if (/\b(?:of\s+age|years?\s+old|yrs?\s+old)\b/i.test(windowAfter)) continue;
     const yrs = parseYearsToken(m[1]);
@@ -466,23 +481,8 @@ export function classifyJobSponsorshipAndWorkAuth(description = "", workAuthoriz
   const src = String(description || "");
   if (!src) return null;
 
-  const noSponsorPatterns = [
-    /\b(?:do\s+not|does\s+not|did\s+not|don'?t|doesn'?t|will\s+not|won'?t|can\s*not|cannot|can'?t|(?:are|is)\s+not\s+able\s+to|not\s+able\s+to|unable\s+to|not\s+willing\s+to)\s+sponsor\b/i,
-    /\b(?:do\s+not|does\s+not|did\s+not|don'?t|doesn'?t|will\s+not|won'?t|can\s*not|cannot|can'?t|(?:are|is)\s+not\s+able\s+to|not\s+able\s+to|unable\s+to|not\s+willing\s+to)\s+(?:offer|provide|support|transfer|sponsor|process|file|handle|accept)\s+(?:[a-z0-9-]+\s+){0,4}?(?:sponsorship|visas?|h-?1b(?:\s+visas?|\s+transfers?)?|transfers?|petitions?)\b/i,
-    /\b(?:visa\s+|immigration\s+|employer\s+|h-?1b\s+)?(?:sponsorship|transfers?)\b[^.?!;\n]{0,45}\b(?:is\s+|are\s+|will\s+be\s+)?(?:not\s+(?:available|offered|provided|supported|possible|permitted|considered)|unavailable)\b/i,
-    /\b(?:no\s+(?:visa\s+|work\s+|employer\s+|immigration\s+|h-?1b\s+)?(?:sponsorship|transfers?)|(?:must|should|may)\s+not\s+(?:require|need)\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship|not\s+(?:require|need)\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship\s+now\s+or\s+in\s+the\s+future|not\s+(?:be\s+)?eligible\s+for\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship)\b/i,
-    /(?:^|[^a-z])(?<!\bwith\s+or\s+)without\b[^.?!;\n]{0,35}\b(?:visa\s+|work\s+|employer\s+|immigration\s+|company\s+|current\s+or\s+future\s+)?sponsorship\b/i,
-    /\b(?:(?:u\.?s\.?a?\.?|united\s+states)\s+citizens?\s+only|green\s+card\s+holders?\s+only|permanent\s+residents?\s+only|green\s+card\s+or\s+(?:u\.?s\.?a?\.?|united\s+states)\s+citizens?\s+only|(?:must\s+be|applicants?\s+must\s+be|candidates?\s+must\s+be|requires?\s+(?:that\s+)?(?:applicants?|candidates?)\s+be|open\s+only\s+to)\s+(?:a\s+|an\s+)?(?:u\.?s\.?a?\.?|united\s+states)\s+(?:citizens?|nationals?|permanent\s+residents?|persons?)|(?:u\.?s\.?a?\.?|united\s+states)\s+citizenship\s+(?:is\s+)?required)\b/i
-  ];
-
-  const ambiguousPatterns = [
-    /\bwith\s+or\s+without\s+(?:visa\s+|employer\s+)?sponsorship\b/i,
-    /\b(?:sponsorship\s+(?:is\s+|may\s+be\s+)?(?:considered\s+on\s+a\s+case[- ]by[- ]case|case[- ]by[- ]case|limited|selective|not\s+guaranteed|depends?\s+on|subject\s+to|evaluated\s+individually|available\s+only\s+for\s+select)|(?:limited|selective|case[- ]by[- ]case)\s+(?:visa\s+|h-?1b\s+)?sponsorship|sponsorship\s+may\s+be\s+(?:considered|available)|on\s+a\s+case[- ]by[- ]case\s+basis[^.?!;\n]{0,40}sponsorship)\b/i,
-    /\b(?:itar|ear\b\s+export(?:\s+control)?)\b/i
-  ];
-
-  const isRestrictive = noSponsorPatterns.some((re) => re.test(src));
-  const isAmbiguous = ambiguousPatterns.some((re) => re.test(src));
+  const isRestrictive = NO_SPONSOR_PATTERNS.some((re) => re.test(src));
+  const isAmbiguous = AMBIGUOUS_SPONSOR_PATTERNS.some((re) => re.test(src));
   const workAuthStatus = workAuthorization?.status || "unconfirmed";
   const requiresSponsorship = Boolean(workAuthorization?.requiresSponsorship);
 

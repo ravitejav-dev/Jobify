@@ -12,6 +12,10 @@ export const TECH_KEYWORD_DICTIONARY = [
   { canonical: "Go", aliases: ["golang", " go "] },
   { canonical: "Rust", aliases: ["rust"] },
   { canonical: "Java", aliases: ["java"] },
+  { canonical: "Ruby", aliases: ["ruby", "ruby on rails"] },
+  { canonical: "Scala", aliases: ["scala"] },
+  { canonical: "Kotlin", aliases: ["kotlin"] },
+  { canonical: "Swift", aliases: ["swift"] },
   { canonical: "SQL", aliases: ["sql", "postgresql", "postgres", "mysql", "sqlite"] },
   { canonical: "Bash & Shell", aliases: ["bash", "shell scripting", "linux", "unix"] },
   { canonical: "HTML5 & CSS3", aliases: ["html5", "css3", "html", "css"] },
@@ -62,14 +66,18 @@ export const TECH_KEYWORD_DICTIONARY = [
   // ML, Deep Learning & Inference
   { canonical: "PyTorch", aliases: ["pytorch", "torch"] },
   { canonical: "TensorFlow", aliases: ["tensorflow"] },
+  { canonical: "JAX", aliases: ["jax"] },
   { canonical: "Hugging Face", aliases: ["hugging face", "huggingface", "transformers"] },
-  { canonical: "vLLM & Inference Serving", aliases: ["vllm", "tensorrt", "triton", "model serving", "llm serving", "inference optimization"] },
+  { canonical: "vLLM & Inference Serving", aliases: ["vllm", "tensorrt", "tensorrt-llm", "sglang", "triton", "model serving", "llm serving", "inference optimization"] },
   { canonical: "Ray", aliases: ["ray", "anyscale"] },
   { canonical: "CUDA & GPU Optimization", aliases: ["cuda", "gpu", "nccl"] },
   { canonical: "MLflow", aliases: ["mlflow", "weights & biases", "wandb", "experiment tracking"] },
   { canonical: "Multimodal AI", aliases: ["multimodal", "multi-modal", "video processing", "vision-language", "audio processing", "ocr"] },
   // Data, Storage & Vector DBs
   { canonical: "Vector Databases", aliases: ["vector database", "vector search", "embeddings", "pinecone", "weaviate", "pgvector", "milvus", "faiss", "qdrant", "chromadb"] },
+  { canonical: "ClickHouse", aliases: ["clickhouse"] },
+  { canonical: "Elasticsearch", aliases: ["elasticsearch", "opensearch"] },
+  { canonical: "dbt", aliases: ["dbt"] },
   { canonical: "PostgreSQL", aliases: ["postgresql", "postgres", "supabase", "relational database"] },
   { canonical: "Redis", aliases: ["redis", "caching", "in-memory cache"] },
   { canonical: "MongoDB", aliases: ["mongodb", "nosql", "dynamodb"] },
@@ -147,36 +155,131 @@ function buildResumeCorpus(profile, customResumeObj = null) {
   return ` ${parts.join(" ").toLowerCase()} `;
 }
 
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const ALIAS_RE_CACHE = new Map();
+
 function matchesAlias(haystack, alias) {
   if (alias.startsWith(" ") || alias.endsWith(" ")) {
     return haystack.includes(alias);
   }
-  const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i");
+  let re = ALIAS_RE_CACHE.get(alias);
+  if (!re) {
+    if (ALIAS_RE_CACHE.size >= 4000) ALIAS_RE_CACHE.clear();
+    re = new RegExp(`(^|[^a-z0-9])${escapeRegex(alias)}([^a-z0-9]|$)`, "i");
+    ALIAS_RE_CACHE.set(alias, re);
+  }
   return re.test(haystack);
 }
+
+const TECH_KEYWORD_MATCHERS = TECH_KEYWORD_DICTIONARY.map((item) => {
+  const canonicalLow = item.canonical.toLowerCase();
+  const canonicalPadded = canonicalLow.startsWith(" ") || canonicalLow.endsWith(" ");
+  return {
+    canonical: item.canonical,
+    canonicalLow,
+    canonicalPadded,
+    canonicalRe: canonicalPadded ? null : new RegExp(`(^|[^a-z0-9])${escapeRegex(canonicalLow)}([^a-z0-9]|$)`, "i"),
+    aliases: item.aliases.map((alias) => {
+      const padded = alias.startsWith(" ") || alias.endsWith(" ");
+      const trimmed = alias.trim();
+      return {
+        alias,
+        padded,
+        testRe: padded ? null : new RegExp(`(^|[^a-z0-9])${escapeRegex(alias)}([^a-z0-9]|$)`, "i"),
+        countRe: new RegExp(escapeRegex(trimmed), "gi")
+      };
+    })
+  };
+});
+
+function matchesPrebuiltItem(haystack, matcher) {
+  const hitCanonical = matcher.canonicalPadded
+    ? haystack.includes(matcher.canonicalLow)
+    : matcher.canonicalRe.test(haystack);
+  if (hitCanonical) return true;
+  return matcher.aliases.some((a) => (a.padded ? haystack.includes(a.alias) : a.testRe.test(haystack)));
+}
+
+const PADDED_ALIAS_ENTRIES = [];
+const NON_PADDED_TOKEN_SET = new Set();
+TECH_KEYWORD_MATCHERS.forEach((item, itemIndex) => {
+  for (const aliasObj of item.aliases) {
+    if (aliasObj.padded) PADDED_ALIAS_ENTRIES.push({ itemIndex, aliasObj });
+    else NON_PADDED_TOKEN_SET.add(aliasObj.alias.toLowerCase());
+  }
+});
+const NON_PADDED_TOKENS = [...NON_PADDED_TOKEN_SET].sort((a, b) => b.length - a.length);
+const TECH_KEYWORD_MASTER_RE = new RegExp(`(?<![a-z0-9])(${NON_PADDED_TOKENS.map(escapeRegex).join("|")})(?![a-z0-9])`, "g");
+const TOKEN_TO_ALIAS_ENTRIES = new Map();
+for (const tok of NON_PADDED_TOKENS) {
+  const sample = ` ${tok} `;
+  const list = [];
+  TECH_KEYWORD_MATCHERS.forEach((item, itemIndex) => {
+    for (const aliasObj of item.aliases) {
+      if (!aliasObj.padded && aliasObj.testRe.test(sample)) {
+        list.push({ itemIndex, aliasObj });
+      }
+    }
+  });
+  TOKEN_TO_ALIAS_ENTRIES.set(tok, list);
+}
+
+let lastResumeKwCache = { corpus: "", matchedSet: null };
 
 export function analyzeJobKeywords(jobDescription, profile, customResumeObj = null) {
   const jdLower = ` ${(jobDescription || "").toLowerCase()} `;
   const resumeLower = buildResumeCorpus(profile, customResumeObj);
+  let inResumeSet = lastResumeKwCache.corpus === resumeLower ? lastResumeKwCache.matchedSet : null;
+  if (!inResumeSet) {
+    inResumeSet = new Set();
+    for (const item of TECH_KEYWORD_MATCHERS) {
+      if (matchesPrebuiltItem(resumeLower, item)) inResumeSet.add(item.canonical);
+    }
+    lastResumeKwCache = { corpus: resumeLower, matchedSet: inResumeSet };
+  }
+
+  const hitAliasesByItem = new Map();
+  const addHit = (itemIndex, aliasObj) => {
+    let set = hitAliasesByItem.get(itemIndex);
+    if (!set) {
+      set = new Set();
+      hitAliasesByItem.set(itemIndex, set);
+    }
+    set.add(aliasObj);
+  };
+
+  TECH_KEYWORD_MASTER_RE.lastIndex = 0;
+  let m;
+  while ((m = TECH_KEYWORD_MASTER_RE.exec(jdLower)) !== null) {
+    const tok = m[1];
+    const entries = TOKEN_TO_ALIAS_ENTRIES.get(tok);
+    if (entries) {
+      for (const { itemIndex, aliasObj } of entries) addHit(itemIndex, aliasObj);
+    }
+    // Rewind past only the first word separator on multi-word hits so overlapping phrases
+    // (e.g. "generative ai agents", "synthetic data pipelines") are both detected.
+    const sep = tok.search(/[\s/-]/);
+    if (sep > 0) TECH_KEYWORD_MASTER_RE.lastIndex = m.index + sep + 1;
+  }
+  for (const { itemIndex, aliasObj } of PADDED_ALIAS_ENTRIES) {
+    if (jdLower.includes(aliasObj.alias)) addHit(itemIndex, aliasObj);
+  }
 
   const matched = [];
   const missing = [];
 
-  for (const item of TECH_KEYWORD_DICTIONARY) {
+  for (const [itemIndex, aliasSet] of hitAliasesByItem) {
+    const item = TECH_KEYWORD_MATCHERS[itemIndex];
     let jdHits = 0;
-    for (const alias of item.aliases) {
-      if (matchesAlias(jdLower, alias)) {
-        const escaped = alias.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const countMatches = jdLower.match(new RegExp(escaped, "gi"));
-        jdHits += countMatches ? countMatches.length : 1;
-      }
+    for (const aliasObj of aliasSet) {
+      const countMatches = jdLower.match(aliasObj.countRe);
+      jdHits += countMatches ? countMatches.length : 1;
     }
     if (jdHits > 0) {
-      const inResume =
-        matchesAlias(resumeLower, item.canonical.toLowerCase()) ||
-        item.aliases.some((alias) => matchesAlias(resumeLower, alias));
-      if (inResume) {
+      if (inResumeSet.has(item.canonical)) {
         matched.push({ keyword: item.canonical, mentions: jdHits });
       } else {
         missing.push({ keyword: item.canonical, mentions: jdHits, priority: jdHits >= 2 ? "High" : "Medium" });
@@ -198,35 +301,81 @@ export function analyzeJobKeywords(jobDescription, profile, customResumeObj = nu
   };
 }
 
+let lastFallbackCache = { key: "", bank: null };
+
 function buildEvidenceFromProfileFallback(profile = {}) {
-  const skills = (profile.allSkillsFlat || []).map((name) => ({
+  const cacheKey = JSON.stringify([
+    profile?.allSkillsFlat,
+    profile?.skillsCategories,
+    profile?.workExperience,
+    profile?.summary,
+    profile?.summaryShort,
+    profile?.projects,
+    profile?.personal?.totalYearsNumeric,
+    profile?.personal?.yearsOfExperienceRange,
+    profile?.workAuthAndEEO?.workAuthConfirmed,
+    profile?.workAuthAndEEO?.requireSponsorship
+  ]);
+  if (lastFallbackCache.key === cacheKey && lastFallbackCache.bank) {
+    return lastFallbackCache.bank;
+  }
+  const skillNames = [];
+  const seenSkills = new Set();
+  for (const raw of [
+    ...(Array.isArray(profile.allSkillsFlat) ? profile.allSkillsFlat : []),
+    ...Object.values(profile.skillsCategories || {}).flat()
+  ]) {
+    const name = String(raw || "").trim();
+    if (!name) continue;
+    const low = name.toLowerCase();
+    if (seenSkills.has(low)) continue;
+    seenSkills.add(low);
+    skillNames.push(name);
+  }
+  const skills = skillNames.map((name) => ({
     name,
     aliases: [],
     status: "confirmed"
   }));
+  const bulletText = (b) => String(typeof b === "string" ? b : b?.text || "").trim();
   const expTexts = (profile.workExperience || []).flatMap((w, wi) => [
-    ...(w.highlights || []).map((text, bi) => ({ id: `prof_${wi}_${bi}`, roleId: w.id || `role_${wi}`, text })),
+    ...(w.highlights || []).map((text, bi) => ({ id: `prof_${wi}_${bi}`, roleId: w.id || `role_${wi}`, text: bulletText(text) })),
     ...(w.subProjects || []).flatMap((sp, si) =>
-      (sp.bullets || []).map((text, bi) => ({ id: `prof_${wi}_${si}_${bi}`, roleId: w.id || `role_${wi}`, text }))
+      (sp.bullets || []).map((text, bi) => ({ id: `prof_${wi}_${si}_${bi}`, roleId: w.id || `role_${wi}`, text: bulletText(text) }))
+    ),
+    ...(w.subRoles || []).flatMap((sr, si) =>
+      (sr.bullets || []).map((text, bi) => ({ id: `prof_${wi}_sr${si}_${bi}`, roleId: w.id || `role_${wi}`, text: bulletText(text) }))
     )
   ]);
+  const summaryTexts = [profile.summary, profile.summaryShort]
+    .map((s) => String(s || "").trim())
+    .filter(Boolean)
+    .map((text, idx) => ({ id: `summary_${idx}`, roleId: "summary", text }));
   const projTexts = (profile.projects || []).flatMap((p, pi) =>
-    (p.bullets || []).map((text, bi) => ({ id: `proj_${pi}_${bi}`, roleId: "projects", text: `${text} ${p.stack || ""}` }))
+    (p.bullets || []).map((text, bi) => ({ id: `proj_${pi}_${bi}`, roleId: "projects", text: `${bulletText(text)} ${p.stack || ""}`.trim() }))
   );
-  const expEvidence = [...expTexts, ...projTexts].map((item) => ({
-    ...item,
-    tools: skills.filter((s) => matchesAlias(` ${item.text.toLowerCase()} `, s.name.toLowerCase())).map((s) => s.name),
-    keywords: [],
-    status: "confirmed"
-  }));
-  return {
+  const expEvidence = [...summaryTexts, ...expTexts, ...projTexts]
+    .filter((item) => item.text)
+    .map((item) => ({
+      ...item,
+      tools: skills.filter((s) => matchesAlias(` ${item.text.toLowerCase()} `, s.name.toLowerCase())).map((s) => s.name),
+      keywords: [],
+      status: "confirmed"
+    }));
+  const numYears = Number(profile?.personal?.totalYearsNumeric);
+  const totalYearsText = String(profile?.personal?.yearsOfExperienceRange || "").trim() ||
+    (Number.isFinite(numYears) ? `about ${numYears} years` : "");
+  const bank = {
     workAuthorization: {
       status: profile?.workAuthAndEEO?.workAuthConfirmed === true ? "confirmed" : "unconfirmed",
       requiresSponsorship: profile?.workAuthAndEEO?.requireSponsorship === "Yes"
     },
+    ...(totalYearsText ? { experienceSummary: { totalYearsText } } : {}),
     skills,
     evidence: expEvidence
   };
+  lastFallbackCache = { key: cacheKey, bank };
+  return bank;
 }
 
 export function scoreResumeATS(profile, jobDescription = "", tailoredResume = null, evidenceBank = null) {
@@ -340,6 +489,12 @@ const ROLE_NOUN_WORD = /^(engineer|engineering|developer|programmer|swe|sde|mts|
 
 function roleTokens(text = "") {
   const t = ` ${String(text).toLowerCase()} `
+    .replace(/\bfull[- ]?stack\b/g, " fullstack ")
+    .replace(/\bback[- ]?end\b/g, " backend ")
+    .replace(/\bfront[- ]?end\b/g, " frontend ")
+    .replace(/\bdev[- ]?ops\b/g, " devops ")
+    .replace(/\bml[- ]?ops\b/g, " mlops ")
+    .replace(/\bsite\s+reliability\b/g, " sre ")
     .replace(/artificial intelligence|machine learning|deep learning|fine[- ]?tuning|gen(?:erative)?[- ]?ai\b|\bllms?\b|\bnlp\b|\bml\b|\bagents?\b|\binference\b/g, " ai ")
     .replace(/[^a-z0-9+#]+/g, " ");
   return new Set(t.split(/\s+/).filter((w) => w && !ROLE_FILLER.has(w) && !ROLE_NOUN_WORD.test(w) && !/^\d+$/.test(w)));
@@ -355,6 +510,7 @@ function roleFamily(text = "") {
 // Support Engineer" is not a "Backend Software Engineer" just because both say "software".
 const OFF_TRACK_ROLE_WORDS = new Set(["support", "sales", "presales", "solutions", "solution", "customer", "success", "account", "consultant", "consulting", "recruiter", "recruiting", "writer", "documentation", "qa", "quality", "test", "tester", "testing", "sdet", "it", "helpdesk", "desk", "field", "implementation", "partner", "technician", "administrator", "admin", "operations", "network", "hardware", "mechanical", "electrical", "manufacturing"]);
 const offTrackWords = (tokens) => [...tokens].filter((w) => OFF_TRACK_ROLE_WORDS.has(w));
+const CORE_SWE_TOKENS = new Set(["backend", "frontend", "fullstack", "platform", "infrastructure", "infra", "systems", "distributed", "product", "cloud", "application", "applications", "core", "founding", "web", "mobile", "ios", "android", "api", "data", "sre", "devops", "ai"]);
 
 export function matchTargetRole(title = "", targetRoles = []) {
   const targets = (Array.isArray(targetRoles) ? targetRoles : []).map((r) => String(r || "").trim()).filter(Boolean);
@@ -362,15 +518,127 @@ export function matchTargetRole(title = "", targetRoles = []) {
   const family = roleFamily(title);
   const tokens = roleTokens(String(title).replace(/\bpre[- ]sales\b/gi, "presales"));
   const offTrack = offTrackWords(tokens);
+  const hasMts = /\b(member of technical staff|mts)\b/i.test(title);
   for (const target of targets) {
     const tFamily = roleFamily(target);
     if (tFamily && tFamily !== family) continue;
     const tTokens = roleTokens(String(target).replace(/\bpre[- ]sales\b/gi, "presales"));
     if (tTokens.has("ai") && !tokens.has("ai")) continue;
     if (offTrack.some((w) => !tTokens.has(w))) continue;
-    if (tTokens.size === 0 || [...tTokens].some((w) => tokens.has(w))) return { matched: true, role: target };
+    const matchesCoreSwe = tTokens.size === 1 && tTokens.has("software") && (hasMts || [...tokens].some((w) => CORE_SWE_TOKENS.has(w)));
+    if (tTokens.size === 0 || matchesCoreSwe || [...tTokens].some((w) => tokens.has(w))) return { matched: true, role: target };
   }
   return { matched: false, role: null };
+}
+
+const OR_ALTERNATIVE_GROUPS = [
+  ["Python", "TypeScript", "JavaScript", "C++", "C#", "Go", "Rust", "Java", "Ruby", "Scala", "Kotlin", "Swift"],
+  ["AWS", "GCP", "Azure", "AWS EC2", "AWS S3", "AWS ECS", "AWS Lambda", "Google Cloud Storage"],
+  ["React", "Angular", "Vue.js", "Next.js"],
+  ["FastAPI", "Django", "Flask"],
+  ["PostgreSQL", "SQL", "MongoDB", "Redis", "Snowflake", "BigQuery", "ClickHouse"],
+  ["PyTorch", "TensorFlow", "JAX"],
+  ["OpenTelemetry", "Observability & Telemetry"],
+  ["Airflow", "Dagster", "Prefect", "Temporal"],
+  ["LangGraph", "LangChain", "LlamaIndex", "AutoGen", "Autogen"]
+];
+
+const EXTRA_CANONICAL_ALIASES = {
+  "aws ec2": ["aws ec2", "ec2"],
+  "aws s3": ["aws s3", "s3"],
+  "aws ecs": ["aws ecs", "ecs"],
+  "aws lambda": ["aws lambda", "lambda"],
+  "google cloud storage": ["google cloud storage", "gcs"],
+  opentelemetry: ["opentelemetry", "datadog", "prometheus", "grafana", "observability"],
+  autogen: ["autogen", "crewai"]
+};
+
+const OR_ALIAS_BY_CANONICAL = (() => {
+  const map = new Map();
+  for (const item of TECH_KEYWORD_DICTIONARY) {
+    map.set(item.canonical.toLowerCase(), item.aliases);
+  }
+  for (const [key, aliases] of Object.entries(EXTRA_CANONICAL_ALIASES)) {
+    map.set(key, aliases);
+  }
+  return map;
+})();
+
+const SENTENCE_SPLIT_RE = /(?<=[.!?])(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\b[A-Z]\.)\s+|\n+/;
+const OR_CLAUSE_RE = /\bor\b|\/|\bsuch as\b|\be\.?g\.?\b|\bat least one\b|\bone or more\b|\bany of\b/i;
+const OR_GROUPS_LOW = OR_ALTERNATIVE_GROUPS.map((group) => group.map((s) => s.toLowerCase()));
+const OR_SKILL_REGEXES = (() => {
+  const map = new Map();
+  for (const group of OR_GROUPS_LOW) {
+    for (const low of group) {
+      if (map.has(low)) continue;
+      if (low === "go") {
+        map.set(low, [/\bgolang\b/i, /(?<![A-Za-z0-9_.+#-])Go(?![A-Za-z0-9_+#-])/]);
+      } else if (low === "java") {
+        map.set(low, [/(?<![A-Za-z0-9_.+#-])java(?![A-Za-z0-9_+#-])(?!script)/i]);
+      } else {
+        const aliases = OR_ALIAS_BY_CANONICAL.get(low) || [low];
+        map.set(
+          low,
+          aliases
+            .map((alias) => alias.trim())
+            .filter(Boolean)
+            .map((clean) => new RegExp(`(?<![A-Za-z0-9_.+#-])${escapeRegex(clean)}(?![A-Za-z0-9_+#-])`, "i"))
+        );
+      }
+    }
+  }
+  return map;
+})();
+
+function sentenceHasSkill(sentence, canonicalLow) {
+  const regexes = OR_SKILL_REGEXES.get(canonicalLow);
+  return regexes ? regexes.some((re) => re.test(sentence)) : false;
+}
+
+// Credits alternatives inside "Python, Go, or Rust" / "AWS, GCP, or Azure" OR-clauses when the
+// candidate already satisfies a sibling from that group, without excusing standalone/"and" requirements.
+function findSatisfiedOrAlternatives(description = "", matchedCanonicals = new Set(), gapCanonicals = null) {
+  const matched = new Set([...matchedCanonicals].map((x) => String(x).toLowerCase()));
+  if (matched.size === 0) return new Set();
+
+  const gaps = gapCanonicals
+    ? new Set([...gapCanonicals].map((x) => String(x).toLowerCase()).filter((x) => x && !matched.has(x)))
+    : null;
+  if (gaps && gaps.size === 0) return new Set();
+  if (!OR_CLAUSE_RE.test(description)) return new Set();
+
+  const relevantGroups = OR_GROUPS_LOW.map((group) => ({
+    groupMatched: group.filter((s) => matched.has(s)),
+    groupTargets: group.filter((s) => !matched.has(s) && (!gaps || gaps.has(s)))
+  })).filter((g) => g.groupMatched.length > 0 && g.groupTargets.length > 0);
+  if (!relevantGroups.length) return new Set();
+
+  const satisfiedInOr = new Set();
+  const requiredStandalone = new Set();
+  const sentences = String(description || "")
+    .split(SENTENCE_SPLIT_RE)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const sentence of sentences) {
+    let hasOrCue = null;
+    for (const { groupMatched, groupTargets } of relevantGroups) {
+      const presentTargets = groupTargets.filter((s) => sentenceHasSkill(sentence, s));
+      if (!presentTargets.length) continue;
+      if (hasOrCue === null) hasOrCue = OR_CLAUSE_RE.test(sentence);
+      if (hasOrCue && groupMatched.some((s) => sentenceHasSkill(sentence, s))) {
+        for (const s of presentTargets) satisfiedInOr.add(s);
+      } else {
+        for (const s of presentTargets) requiredStandalone.add(s);
+      }
+    }
+  }
+  const result = new Set();
+  for (const s of satisfiedInOr) {
+    if (!requiredStandalone.has(s)) result.add(s);
+  }
+  return result;
 }
 
 export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
@@ -378,7 +646,18 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   const jd = (jobMeta.description || "").toLowerCase();
   const loc = (jobMeta.location || "").toLowerCase();
 
-  const bank = evidenceBank || buildEvidenceFromProfileFallback(profile);
+  const hasEvidenceBankData = Boolean(
+    evidenceBank && ((Array.isArray(evidenceBank.skills) && evidenceBank.skills.length) || (Array.isArray(evidenceBank.evidence) && evidenceBank.evidence.length))
+  );
+  let bank = evidenceBank;
+  if (!hasEvidenceBankData) {
+    const fallback = buildEvidenceFromProfileFallback(profile);
+    bank = {
+      ...fallback,
+      ...(evidenceBank?.workAuthorization ? { workAuthorization: evidenceBank.workAuthorization } : {}),
+      ...(evidenceBank?.experienceSummary?.totalYearsText ? { experienceSummary: evidenceBank.experienceSummary } : {})
+    };
+  }
   const analysis = analyzeJobPosting(jobMeta, bank);
   const reqMap = mapRequirementsToEvidence(analysis, bank);
   const kw = analyzeJobKeywords(jobMeta.description || title, profile);
@@ -391,6 +670,8 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
       matchScore: 0,
       mustHaveCoveragePct: 0,
       keywordCoveragePct: 0,
+      mustHaveCount: 0,
+      niceToHaveCount: 0,
       gaps: reqMap.gaps,
       eligible: false,
       holdReason: badExtraction.code,
@@ -430,21 +711,29 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   }
 
   // Mostly evidence-backed must-have coverage, plus how much of the posting's wider skill list
-  // your profile covers. A posting with two must-haves you both have is a good match, not a
-  // perfect one, unless the rest of its skills are yours too.
-  //
-  // A posting that names only a few checkable requirements says little either way, so both parts
-  // are pulled toward a neutral 50% until the posting names about six (must-haves count double).
-  // Three matched skills out of three is a decent match, not a perfect one; 100 needs a long list
-  // that is nearly all yours. Without this, thin postings filled the top of the feed at 100%.
-  const PRIOR_WEIGHT = 6;
+  // your profile covers, without penalizing satisfied OR-choice alternatives ("Python, Go, or Rust").
+  const PRIOR_WEIGHT = 2;
   const smoothed = (got, total) => ((got + 0.5 * PRIOR_WEIGHT) / (total + PRIOR_WEIGHT)) * 100;
   const mustMaps = reqMap.mustHaveMappings || [];
   const niceMaps = reqMap.niceToHaveMappings || [];
-  const reqTotal = mustMaps.length * 2 + niceMaps.length;
-  const reqGot = mustMaps.reduce((sum, m) => sum + 2 * (Number(m.weight) || 0), 0) + niceMaps.reduce((sum, m) => sum + (Number(m.weight) || 0), 0);
+  const matchedCanonicals = new Set([
+    ...[...mustMaps, ...niceMaps].filter((m) => (Number(m.weight) || 0) > 0).map((m) => String(m.canonical || "").toLowerCase()),
+    ...(kw.matched || []).map((item) => String(item.keyword || "").toLowerCase())
+  ]);
+  const gapCanonicals = new Set([
+    ...[...mustMaps, ...niceMaps].filter((m) => m.label === "Gap").flatMap((m) => [m.canonical, m.requirement].filter(Boolean)),
+    ...(kw.missing || []).map((item) => item.keyword),
+    ...(reqMap.gaps || []).map((g) => g?.canonical || g?.requirement || String(g))
+  ]);
+  const satisfiedOrSet = findSatisfiedOrAlternatives(jobMeta.description || "", matchedCanonicals, gapCanonicals);
+  const keepMap = (m) => m.label !== "Gap" || !satisfiedOrSet.has(String(m.canonical || m.requirement || "").toLowerCase());
+  const effectiveMustMaps = mustMaps.filter(keepMap);
+  const effectiveNiceMaps = niceMaps.filter(keepMap);
+  const reqTotal = effectiveMustMaps.length * 2 + effectiveNiceMaps.length;
+  const reqGot = effectiveMustMaps.reduce((sum, m) => sum + 2 * (Number(m.weight) || 0), 0) + effectiveNiceMaps.reduce((sum, m) => sum + (Number(m.weight) || 0), 0);
   const evidencePct = reqTotal ? smoothed(reqGot, reqTotal) : reqMap.mustHaveCoveragePct;
-  const kwTotal = Number(kw.totalDetected) || 0;
+  const effectiveKwMissing = (kw.missing || []).filter((item) => !satisfiedOrSet.has(String(item.keyword || "").toLowerCase()));
+  const kwTotal = (kw.matched || []).length + effectiveKwMissing.length;
   const keywordPct = kwTotal ? smoothed((kw.matched || []).length, kwTotal) : evidencePct;
   let matchScore = 0.7 * evidencePct + 0.3 * keywordPct;
   if (kw.totalDetected === 0 && analysis.mustHaves.length === 0) {
@@ -464,6 +753,7 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
 
   const primaryHoldReason =
     analysis.knockouts?.[0]?.code || (reqMap.mustHaveCoveragePct < 75 ? "low_must_have_coverage" : null);
+  const visibleGaps = (reqMap.gaps || []).filter((g) => !satisfiedOrSet.has(String(g).toLowerCase()));
 
   return {
     matchScore: Math.min(100, Math.max(0, Math.round(matchScore))),
@@ -471,11 +761,13 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
     locationMatch,
     mustHaveCoveragePct: reqMap.mustHaveCoveragePct,
     keywordCoveragePct: kw.keywordCoveragePct,
-    gaps: reqMap.gaps,
+    mustHaveCount: mustMaps.length,
+    niceToHaveCount: niceMaps.length,
+    gaps: visibleGaps,
     eligible: dealbreakers.length === 0 && reqMap.mustHaveCoveragePct >= 75,
     holdReason: primaryHoldReason,
     extractedSalaryMax,
     dealbreakers,
-    keywords: kw
+    keywords: { ...kw, missing: effectiveKwMissing }
   };
 }

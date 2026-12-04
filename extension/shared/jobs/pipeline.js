@@ -1,20 +1,41 @@
 // Fetch, validate, merge and query live jobs. Network access is injected so the same code
 // runs in the extension, the local web app, the live checker and offline tests.
-import { HN_HIRING_SEARCH_URL, JOB_SOURCES, amazonSearchUrl, himalayasSearchUrl, hnItemUrl, isAggregatorJob, sourceListUrl, usaJobsSearchUrl } from "./registry.js";
+import {
+  ATLASSIAN_LIST_URL,
+  HN_HIRING_SEARCH_URL,
+  JOB_SOURCES,
+  amazonSearchUrl,
+  eightfoldSearchUrl,
+  himalayasSearchUrl,
+  hnItemUrl,
+  isAggregatorJob,
+  oracleHcmSearchUrl,
+  sourceListUrl,
+  usaJobsSearchUrl
+} from "./registry.js";
 import { linkAggregatorJobs } from "./employer_link.js";
 import { buildJob, withCompatibilityFields } from "./normalize.js";
 import {
   FeedError,
   parseAmazonList,
+  parseAtlassianList,
   parseHnHiringThread,
   parseAshbyList,
+  parseEightfoldPcsxDetail,
+  parseEightfoldPcsxList,
+  parseEightfoldV2Detail,
+  parseEightfoldV2List,
   parseGreenhouseDetail,
   parseGreenhouseList,
   parseHimalayasList,
   parseJobicyList,
   parseLeverList,
+  parseOracleHcmDetail,
+  parseOracleHcmList,
   parseRemoteOkList,
   parseRemotiveList,
+  parseRipplingDetail,
+  parseRipplingList,
   parseUsaJobsList,
   parseSmartRecruitersDetail,
   parseSmartRecruitersList,
@@ -27,9 +48,11 @@ import { evaluateJobMatch } from "../ats_analyzer.js";
 import { classifyRoleFit } from "../verified_tailor.js";
 
 export const FEED_FRESH_MS = 5 * 60 * 1000;
-const ENGINEERING_NOUN_RE = /\b(engineer|engineering|developer|scientist|swe|sde|sdet|mts|member of technical staff|architect|programmer|technologist)\b/i;
-const TITLE_RE = /\b(software|swe|sde|developer|front[- ]?end|back[- ]?end|full[- ]?stack|platform|systems|infra|infrastructure|cloud|devops|sre|site reliability|data engineer|data scientist|machine learning|ml engineer|ai engineer|llm|research scientist|research engineer|applied scientist|decision scientist|forward deployed|security engineer|product security|application security|firmware|embedded|mobile engineer|ios engineer|android engineer|web engineer|ui engineer|product engineer|application engineer|applications engineer|solutions engineer|production engineer|quality engineer|test engineer|qa engineer|sdet|automation engineer|analytics engineer|compiler engineer|distributed systems|database engineer|network engineer|storage engineer|graphics engineer|robotics engineer|autonomy engineer|computer vision|nlp engineer|deep learning|genai|member of technical staff|mts|architect|programmer|technologist)\b/i;
-const TITLE_EXCLUDE_RE = /(account executive|sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|\bit infrastructure\b|\bintern(?:ship)?\b|policy|student|part[- ]time|rf and technical surveillance|countermeasures|offensive security|physical security|firmware|silicon|\basic\b|\brtl\b|field response)/i;
+const ENGINEERING_NOUN_RE = /\b(engineer|engineering|developer|scientist|swe|sde|mts|member of technical staff|architect|programmer|technologist)\b/i;
+const TITLE_RE = /\b(software|swe|sde|developer|front[- ]?end|back[- ]?end|full[- ]?stack|platform|systems|infra|infrastructure|cloud|devops|sre|site reliability|data engineer|data scientist|machine learning|ml engineer|ai engineer|llm|research scientist|research engineer|applied scientist|decision scientist|forward deployed|security engineer|product security|application security|firmware|embedded|mobile engineer|ios engineer|android engineer|web engineer|ui engineer|product engineer|application engineer|applications engineer|production engineer|automation engineer|analytics engineer|compiler engineer|distributed systems|database engineer|storage engineer|graphics engineer|robotics engineer|autonomy engineer|computer vision|nlp engineer|deep learning|genai|member of technical staff|mts|architect|programmer|technologist)\b/i;
+const TITLE_EXCLUDE_RE = /(account executive|sales|pre[- ]?sales|business development|recruit|talent acquisition|marketing|counsel|attorney|finance|accountant|mechanical|electrical|civil|geotechnical|structural|construction|facilities|data center (?:operations|development)|hardware|manufacturing|developer relations|developer advocate|technician|solutions? consultant|solutions? engineer|solutions? architect|enterprise architect|customer success|enablement|support engineer|technical support|desktop support|helpdesk|partnerships|implementation engineer|onboarding engineer|partner engineer|field engineer|deployment strategist|risk (?:&|and) compliance|compliance engineer|\bgrc\b|\baudit\b|formal verification|\beda\b|static timing|physical design|\banalog\b|mixed[- ]?signal|\bpcb\b|verification engineer|\bdft\b|packaging engineer|process engineer|industrial engineer|chemical|metallurg|biomedical|aerospace|optical|photonics|thermal|battery|\bcontrols? engineer\b|\bplc\b|quality assurance|\bqa\b|\bsdet\b|test engineer|network engineer|\bnoc\b|broadcast|audio[- ]?visual|technical writer|documentation|product manager|program manager|project manager|scrum master|agile coach|co-?op|\bit infrastructure\b|\bintern(?:ship)?\b|policy|student|part[- ]?time|rf and technical surveillance|countermeasures|offensive security|physical security|firmware|silicon|\basic\b|\brtl\b|field response)/i;
+const NON_US_TITLE_RE = /\b(germany|uk|united kingdom|london|emea|apac|latam|india|bengaluru|bangalore|hyderabad|dublin|ireland|france|paris|berlin|munich|canada|toronto|vancouver|montreal|japan|tokyo|singapore|sydney|australia|israel|tel aviv|poland|warsaw|brazil|mexico|spain|madrid|italy|netherlands|amsterdam|switzerland|zurich|korea|seoul|taiwan|taipei|china|shanghai|beijing)\b/i;
+const US_IN_TITLE_RE = /\b(us|u\.?s\.?a?\.?|united states)\b/i;
 const MAX_PER_SOURCE = 250;
 const DETAILS_PER_SOURCE = 24;
 // The first read of a board fetches fewer descriptions so a fresh install fills quickly; later
@@ -40,9 +63,10 @@ const FIRST_FILL_DETAILS = 8;
 const REFRESH_NEW_DETAILS = 12;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Boards rate-limit per host (Greenhouse answers 429 when ~5 of its boards are read at
-// once), so requests to one host are capped and queued instead of fired together.
-const HOST_LIMITS = { "boards-api.greenhouse.io": 2, "api.ashbyhq.com": 2, "myworkdayjobs.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1, "hn.algolia.com": 1 };
+// Boards rate-limit per host, so requests to each shared host are capped and queued instead of
+// fired all at once while staying well within Chrome MV3's refresh window across 700+ boards.
+const HOST_LIMITS = { "boards-api.greenhouse.io": 5, "api.ashbyhq.com": 4, "myworkdayjobs.com": 2, eightfold: 1, "oraclecloud.com": 2, "api.rippling.com": 2, "remotive.com": 1, "remoteok.com": 1, "himalayas.app": 1, "jobicy.com": 1, "hn.algolia.com": 1 };
+const EIGHTFOLD_HOST_RE = /\.eightfold\.ai$|^(jobs\.nvidia\.com|apply\.careers\.microsoft\.com|careers\.qualcomm\.com|careers\.micron\.com|careers\.appliedmaterials\.com|explore\.jobs\.netflix\.net|jobs\.ericsson\.com|apply\.starbucks\.com)$/i;
 const hostGates = new Map();
 
 async function withHostSlot(url, task) {
@@ -52,7 +76,13 @@ async function withHostSlot(url, task) {
   } catch {
     return task();
   }
-  const gateHost = host.endsWith(".myworkdayjobs.com") ? "myworkdayjobs.com" : host;
+  const gateHost = host.endsWith(".myworkdayjobs.com")
+    ? "myworkdayjobs.com"
+    : host.endsWith(".oraclecloud.com")
+      ? "oraclecloud.com"
+      : EIGHTFOLD_HOST_RE.test(host)
+        ? "eightfold"
+        : host;
   const limit = HOST_LIMITS[gateHost] || 3;
   const gate = hostGates.get(gateHost) || { active: 0, queue: [] };
   hostGates.set(gateHost, gate);
@@ -136,6 +166,7 @@ async function mapLimit(items, limit, worker) {
 }
 
 function isRelevant(raw) {
+  if (NON_US_TITLE_RE.test(raw.title) && !US_IN_TITLE_RE.test(raw.title)) return false;
   return TITLE_RE.test(raw.title) && ENGINEERING_NOUN_RE.test(raw.title) && !TITLE_EXCLUDE_RE.test(raw.title) && raw.locationScope !== "non_us";
 }
 
@@ -162,7 +193,18 @@ async function listRaw(source, http, credentials = {}) {
   if (source.type === "jobicy") return parseJobicyList(await http(url));
   if (source.type === "amazon") {
     const pages = [];
-    for (const query of source.queries || ["software engineer"]) pages.push(...parseAmazonList(await http(amazonSearchUrl(query))));
+    const queries = source.queries || ["software engineer", "machine learning engineer", "ai engineer"];
+    for (let qi = 0; qi < queries.length; qi++) {
+      const batch = parseAmazonList(await http(amazonSearchUrl(queries[qi], 0)));
+      pages.push(...batch);
+      if (qi === 0 && batch.length >= 100) {
+        try {
+          pages.push(...parseAmazonList(await http(amazonSearchUrl(queries[qi], 100))));
+        } catch (err) {
+          console.warn("[Jobify] Secondary Amazon page skipped:", err?.message || err);
+        }
+      }
+    }
     return uniqueById(pages);
   }
   if (source.type === "himalayas") {
@@ -187,6 +229,57 @@ async function listRaw(source, http, credentials = {}) {
   if (source.type === "lever") return parseLeverList(await http(url));
   if (source.type === "smartrecruiters") return parseSmartRecruitersList(await http(url), source);
   if (source.type === "workable") return parseWorkableList(await http(url), source);
+  if (source.type === "atlassian") return parseAtlassianList(await http(url || ATLASSIAN_LIST_URL));
+  if (source.type === "rippling") return parseRipplingList(await http(url), source);
+  if (source.type === "eightfold") {
+    const seen = new Map();
+    const queries = source.queries || ["software engineer", "ai engineer"];
+    const maxPages = Number(source.pages) || 2;
+    const pageSize = source.api === "v2" ? 20 : 10;
+    const parse = source.api === "v2" ? parseEightfoldV2List : parseEightfoldPcsxList;
+    for (const query of queries) {
+      for (let pageIdx = 0; pageIdx < maxPages; pageIdx++) {
+        let batch = [];
+        try {
+          batch = parse(await http(eightfoldSearchUrl(source, query, pageIdx * pageSize)), source);
+        } catch (err) {
+          if (seen.size === 0) throw err;
+          console.warn(`[Jobify] Secondary Eightfold query skipped for ${source.company}:`, err?.message || err);
+          break;
+        }
+        let added = 0;
+        for (const item of batch) {
+          if (!seen.has(item.sourceJobId)) {
+            seen.set(item.sourceJobId, item);
+            added += 1;
+          }
+        }
+        if (batch.length < pageSize || added === 0) break;
+      }
+    }
+    return [...seen.values()];
+  }
+  if (source.type === "oraclehcm") {
+    const seen = new Map();
+    const queries = source.queries || ["software engineer", "machine learning engineer"];
+    for (const query of queries) {
+      for (const offset of [0, 25]) {
+        let batch = [];
+        try {
+          batch = parseOracleHcmList(await http(oracleHcmSearchUrl(source, query, offset)), source);
+        } catch (err) {
+          if (seen.size === 0) throw err;
+          console.warn(`[Jobify] Secondary Oracle HCM query skipped for ${source.company}:`, err?.message || err);
+          break;
+        }
+        for (const item of batch) {
+          if (!seen.has(item.sourceJobId)) seen.set(item.sourceJobId, item);
+        }
+        if (batch.length < 25) break;
+      }
+    }
+    return [...seen.values()];
+  }
   const seen = new Map();
   for (const offset of [0, 20]) {
     const payload = await http(url, {
@@ -224,6 +317,12 @@ async function addDetails(raw, source, http) {
     if (source.type === "smartrecruiters") detail = parseSmartRecruitersDetail(await http(raw.detailUrl));
     if (source.type === "workable") detail = parseWorkableDetail(await http(`https://apply.workable.com/api/v2/accounts/${source.slug}/jobs/${raw.sourceJobId}`));
     if (source.type === "workday") detail = parseWorkdayDetail(await http(raw.detailUrl, { headers: { Accept: "application/json" } }));
+    if (source.type === "eightfold") {
+      const payload = await http(raw.detailUrl);
+      detail = source.api === "v2" ? parseEightfoldV2Detail(payload) : parseEightfoldPcsxDetail(payload);
+    }
+    if (source.type === "oraclehcm") detail = parseOracleHcmDetail(await http(raw.detailUrl));
+    if (source.type === "rippling") detail = parseRipplingDetail(await http(raw.detailUrl));
     if (!detail) return raw;
     const merged = { ...raw, ...Object.fromEntries(Object.entries(detail).filter(([, value]) => value !== "" && value !== undefined)) };
     merged.posted = { ...raw.posted, ...detail.posted };
@@ -253,7 +352,7 @@ function reusableDetail(raw, source, previousById) {
     const prevStamp = stamp(prev.sourceUpdatedAt || prev.postedAt?.value);
     return rawStamp !== null && prevStamp === rawStamp ? prev : null;
   }
-  if (source.type === "workday") {
+  if (["workday", "eightfold", "oraclehcm", "rippling"].includes(source.type)) {
     return prev.title === raw.title ? prev : null;
   }
   return null;
@@ -278,18 +377,23 @@ export async function fetchSource(source, { fetchImpl = fetch, now = () => new D
       }
     };
   }
-  const effectiveTimeout = source.type === "workday" ? Math.max(timeoutMs, 15000) : timeoutMs;
+  const effectiveTimeout = ["workday", "oraclehcm", "eightfold"].includes(source.type) ? Math.max(timeoutMs, 15000) : timeoutMs;
   const http = (url, init = {}) => fetchJson(url, { fetchImpl, init, timeoutMs: effectiveTimeout, wait });
   const fetchedAt = new Date(now()).toISOString();
   try {
     const all = await listRaw(source, http, credentials);
     const relevant = all.filter(isRelevant).sort((a, b) => postedSortValue(b) - postedSortValue(a)).slice(0, Number(source.maxJobs) || MAX_PER_SOURCE);
     const previousById = new Map(previousJobs.map((job) => [String(job.sourceJobId), job]));
-    let detailBudget = previousJobs.length ? REFRESH_NEW_DETAILS : FIRST_FILL_DETAILS;
+    const maxDetails = Number(source.detailLimit) || DETAILS_PER_SOURCE;
+    let detailBudget = previousJobs.length
+      ? Math.max(REFRESH_NEW_DETAILS, Math.ceil(maxDetails / 2))
+      : source.detailLimit
+        ? Math.max(FIRST_FILL_DETAILS, Math.min(16, Math.ceil(maxDetails / 2)))
+        : FIRST_FILL_DETAILS;
     const planned = relevant.map((raw, index) => {
       const reuse = reusableDetail(raw, source, previousById);
       if (reuse) {
-        const extra = source.type === "workday" || source.type === "smartrecruiters"
+        const extra = ["workday", "smartrecruiters", "eightfold", "oraclehcm", "rippling"].includes(source.type)
           ? {
               url: reuse.url || raw.url,
               location: reuse.location || raw.location,
@@ -300,10 +404,11 @@ export async function fetchSource(source, { fetchImpl = fetch, now = () => new D
           : {};
         return { ...raw, ...extra, descriptionText: reuse.description, reuse };
       }
-      return { ...raw, fetchDetail: index < DETAILS_PER_SOURCE && detailBudget-- > 0 };
+      return { ...raw, fetchDetail: index < maxDetails && detailBudget-- > 0 };
     });
     let detailBotBlocked = false;
-    const enriched = await mapLimit(planned, source.type === "workday" ? 2 : 5, async ({ fetchDetail, ...raw }) => {
+    const detailConcurrency = ["workday", "eightfold", "oraclehcm"].includes(source.type) ? 2 : 5;
+    const enriched = await mapLimit(planned, detailConcurrency, async ({ fetchDetail, ...raw }) => {
       if (!fetchDetail || detailBotBlocked) return raw;
       const next = await addDetails(raw, source, http);
       if (next.detailError === "bot_check") detailBotBlocked = true;
@@ -381,12 +486,24 @@ export async function hydrateJob(job, { fetchImpl = fetch, now = () => new Date(
   if (job.descriptionStatus === "full") return job;
   let source = JOB_SOURCES.find((item) => item.id === job.sourceId);
   if (!source) {
-    const custom = String(job.sourceId || "").match(/^(greenhouse|ashby|lever):([a-zA-Z0-9._-]+)$/);
+    const custom = String(job.sourceId || "").match(/^(greenhouse|ashby|lever|rippling):([a-zA-Z0-9._-]+)$/);
     if (!custom) return job;
     source = { id: job.sourceId, type: custom[1], slug: custom[2], company: job.company || custom[2] };
   }
   const http = (url, init = {}) => fetchJson(url, { fetchImpl, init, wait });
   const path = source.type === "workday" ? new URL(job.url).pathname.replace(`/${source.site}`, "") : "";
+  const detailUrl =
+    source.type === "smartrecruiters"
+      ? `https://api.smartrecruiters.com/v1/companies/${source.slug}/postings/${job.sourceJobId}`
+      : source.type === "eightfold"
+        ? source.api === "v2"
+          ? `${source.host}/api/apply/v2/jobs/${encodeURIComponent(job.sourceJobId)}?domain=${encodeURIComponent(source.domain)}`
+          : `${source.host}/api/pcsx/position_details?position_id=${encodeURIComponent(job.sourceJobId)}&domain=${encodeURIComponent(source.domain)}&hl=en`
+        : source.type === "oraclehcm"
+          ? `${source.host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=%22${encodeURIComponent(job.sourceJobId)}%22,siteNumber=${encodeURIComponent(source.site)}`
+          : source.type === "rippling"
+            ? `https://api.rippling.com/platform/api/ats/v1/board/${source.slug}/jobs/${job.sourceJobId}`
+            : `${source.host}/wday/cxs/${source.tenant}/${source.site}${path}`;
   const raw = {
     sourceJobId: job.sourceJobId,
     title: job.title,
@@ -397,7 +514,7 @@ export async function hydrateJob(job, { fetchImpl = fetch, now = () => new Date(
     employmentType: job.employmentType,
     compensation: job.compensation?.text || "",
     posted: { published: job.postedAt.kind === "published" ? job.postedAt.value : null, updated: job.postedAt.kind === "updated" ? job.postedAt.value : null },
-    detailUrl: source.type === "smartrecruiters" ? `https://api.smartrecruiters.com/v1/companies/${source.slug}/postings/${job.sourceJobId}` : `${source.host}/wday/cxs/${source.tenant}/${source.site}${path}`,
+    detailUrl,
     descriptionText: ""
   };
   const detailed = await addDetails(raw, source, http);
@@ -483,7 +600,7 @@ export async function refreshJobFeed({ fetchImpl = fetch, sources = JOB_SOURCES,
     previousBySource.get(job.sourceId).push(job);
   }
   // Fetch in round-robin order across source types, so boards on other hosts run while one
-  // host's queue (Greenhouse allows 2 at a time) works through its boards. Output keeps list order.
+  // host's queue (e.g. Eightfold allows 1 at a time) works through its boards. Output keeps list order.
   const byType = new Map();
   sources.forEach((source, index) => {
     if (!byType.has(source.type)) byType.set(source.type, []);
@@ -664,7 +781,18 @@ let scoreCacheOwner = "";
 const MAX_SCORED_PER_QUERY = 12000;
 
 function scoreOwner(profile, evidenceBank) {
-  return JSON.stringify([profile?.skills, profile?.preferences, evidenceBank?.version, evidenceBank?.evidence?.length, evidenceBank?.skills]);
+  return JSON.stringify([
+    profile?.skills,
+    profile?.allSkillsFlat,
+    profile?.skillsCategories,
+    profile?.workExperience?.length,
+    profile?.personal?.totalYearsNumeric,
+    profile?.personal?.yearsOfExperienceRange,
+    profile?.preferences,
+    evidenceBank?.version,
+    evidenceBank?.evidence?.length,
+    evidenceBank?.skills
+  ]);
 }
 
 function cachedScore(job, profile, evidenceBank) {
@@ -710,8 +838,11 @@ export function scoreJob(job, profile = {}, evidenceBank = null) {
   }
   const result = evaluateJobMatch({ title: job.title, company: job.company, location: job.location, description: job.description }, profile, evidenceBank);
   const blockers = [...baseBlockers, ...(result.dealbreakers || [])];
-  const requirementCount = (result.keywords?.matched?.length || 0) + (result.keywords?.missing?.length || 0);
-  const hasMeaningfulSignals = (result.keywords?.matched?.length || 0) > 0 || (result.gaps?.length || 0) > 0;
+  const requirementCount = Math.max(
+    (result.keywords?.matched?.length || 0) + (result.keywords?.missing?.length || 0),
+    (result.mustHaveCount || 0) + (result.niceToHaveCount || 0)
+  );
+  const hasMeaningfulSignals = (result.keywords?.matched?.length || 0) > 0 || (result.gaps?.length || 0) > 0 || (result.mustHaveCount || 0) > 0;
   const scorable = requirementCount >= 3 && hasMeaningfulSignals;
   const fitNotes = [
     result.roleFit && !result.roleFit.matched ? "This title isn't one of the target roles in your profile, so the score is capped at 40." : "",
@@ -762,4 +893,28 @@ export function queryJobs(feed, filters = {}, profile = {}, evidenceBank = null)
     scored.sort((a, b) => Number(a.match.blockers.length > 0) - Number(b.match.blockers.length > 0) || (b.matchScore ?? -1) - (a.matchScore ?? -1) || newestFirst(a, b));
   }
   return scored.slice(0, limit);
+}
+
+export async function queryJobsAsync(feed, filters = {}, profile = {}, evidenceBank = null) {
+  if (!filters.skipScoring) {
+    const owner = scoreOwner(profile, evidenceBank);
+    if (owner !== scoreCacheOwner) {
+      scoreCache.clear();
+      scoreCacheOwner = owner;
+    }
+    const newestFirst = (a, b) => (a.postedAt.ageHours ?? 1e9) - (b.postedAt.ageHours ?? 1e9);
+    const filtered = (feed?.jobs || []).filter((job) => matchesFilters(job, filters)).sort(newestFirst);
+    const maxScore = Math.min(filtered.length, MAX_SCORED_PER_QUERY);
+    let computed = 0;
+    for (let i = 0; i < maxScore; i++) {
+      const job = filtered[i];
+      const key = `${job.id}:${job.description.length}:${job.sponsorship.status}`;
+      if (!scoreCache.has(key)) {
+        cachedScore(job, profile, evidenceBank);
+        computed += 1;
+        if (computed % 250 === 0) await sleep(0);
+      }
+    }
+  }
+  return queryJobs(feed, filters, profile, evidenceBank);
 }

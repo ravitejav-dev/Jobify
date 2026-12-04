@@ -94,7 +94,7 @@ export async function writeUserLists(lists) {
 
 export async function loadLiveFeed(previous, onProgress, customSources = [], onPartial = null) {
   const extra = IN_EXTENSION
-    ? (customSources || []).filter((s) => ["greenhouse", "ashby", "lever", "smartrecruiters", "workable"].includes(s?.type) && s?.slug)
+    ? (customSources || []).filter((s) => ["greenhouse", "ashby", "lever", "smartrecruiters", "workable", "rippling"].includes(s?.type) && s?.slug)
     : [];
   if (IN_EXTENSION) {
     let listener = null;

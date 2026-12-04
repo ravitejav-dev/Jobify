@@ -329,3 +329,195 @@ export function parseHnHiringThread(payload) {
     })
     .filter(Boolean);
 }
+
+const exactPostingHref = (candidateUrl, id, fallbackUrl) => {
+  const token = String(id).slice(0, 12);
+  return candidateUrl && String(candidateUrl).includes(token) ? candidateUrl : fallbackUrl;
+};
+
+const scopeFromList = (locs = [], countryHint = "") => {
+  if (locs.some((loc) => locationScope(loc) === "us")) return "us";
+  if (countryHint) return locationScope("", countryHint);
+  if (locs.some((loc) => locationScope(loc) === "non_us")) return "non_us";
+  return locs.length ? locationScope(locs.join(" • ")) : "unknown";
+};
+
+export function parseEightfoldPcsxList(payload, source) {
+  return expectArray(payload?.data?.positions, "Eightfold positions")
+    .filter((p) => p?.id && p?.name)
+    .map((p) => {
+      const id = String(p.id);
+      const locs = (Array.isArray(p.standardizedLocations) && p.standardizedLocations.length ? p.standardizedLocations : p.locations || []).filter(Boolean);
+      const fallbackUrl = `${source.host}/careers/job/${id}`;
+      let resolvedUrl = fallbackUrl;
+      if (p.positionUrl) {
+        try {
+          resolvedUrl = new URL(p.positionUrl, source.host).href;
+        } catch {
+          resolvedUrl = fallbackUrl;
+        }
+      }
+      const ts = p.postedTs || p.creationTs;
+      return {
+        sourceJobId: id,
+        title: decodeEntities(p.name),
+        url: exactPostingHref(resolvedUrl, id, fallbackUrl),
+        detailUrl: `${source.host}/api/pcsx/position_details?position_id=${encodeURIComponent(id)}&domain=${encodeURIComponent(source.domain)}&hl=en`,
+        location: locs.join(" • "),
+        locationScope: scopeFromList(locs),
+        workMode: p.workLocationOption || "",
+        posted: { published: ts ? Number(ts) * 1000 : null },
+        descriptionText: ""
+      };
+    });
+}
+
+export function parseEightfoldPcsxDetail(payload) {
+  const d = payload?.data || {};
+  return {
+    descriptionText: htmlToText(d.jobDescription || ""),
+    employmentType: d.efcustomTextTimeType || "",
+    workMode: d.workLocationOption || "",
+    posted: { published: d.postedTs ? Number(d.postedTs) * 1000 : null }
+  };
+}
+
+export function parseEightfoldV2List(payload, source) {
+  return expectArray(payload?.positions, "Eightfold v2 positions")
+    .filter((p) => p?.id && (p?.name || p?.posting_name))
+    .map((p) => {
+      const id = String(p.id);
+      const locs = (Array.isArray(p.locations) && p.locations.length ? p.locations : p.location ? [p.location] : []).filter(Boolean);
+      const fallbackUrl = `${source.host}/careers/job/${id}`;
+      const cleanCanonical = p.canonicalPositionUrl ? String(p.canonicalPositionUrl).split("?")[0] : "";
+      return {
+        sourceJobId: id,
+        title: decodeEntities(p.name || p.posting_name),
+        url: exactPostingHref(cleanCanonical, id, fallbackUrl),
+        detailUrl: `${source.host}/api/apply/v2/jobs/${encodeURIComponent(id)}?domain=${encodeURIComponent(source.domain)}`,
+        location: locs.join(" • "),
+        locationScope: scopeFromList(locs),
+        workMode: p.work_location_option || "",
+        posted: {
+          published: p.t_create ? Number(p.t_create) * 1000 : null,
+          updated: p.t_update ? Number(p.t_update) * 1000 : null
+        },
+        descriptionText: ""
+      };
+    });
+}
+
+export function parseEightfoldV2Detail(payload) {
+  return {
+    descriptionText: htmlToText(payload?.job_description || ""),
+    workMode: payload?.work_location_option || ""
+  };
+}
+
+export function parseOracleHcmList(payload, source) {
+  return expectArray(payload?.items?.[0]?.requisitionList, "Oracle HCM postings")
+    .filter((j) => j?.Id && j?.Title)
+    .map((j) => {
+      const id = String(j.Id);
+      const locs = [j.PrimaryLocation, ...(j.secondaryLocations || []).map((l) => l?.Name)].filter(Boolean);
+      return {
+        sourceJobId: id,
+        title: decodeEntities(j.Title),
+        url: `${source.host}/hcmUI/CandidateExperience/en/sites/${source.site}/job/${id}`,
+        detailUrl: `${source.host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=%22${encodeURIComponent(id)}%22,siteNumber=${encodeURIComponent(source.site)}`,
+        location: locs.join(" • "),
+        locationScope: scopeFromList(locs, j.PrimaryLocationCountry || ""),
+        workMode: j.WorkplaceType || "",
+        posted: { published: j.PostedDate || null },
+        descriptionText: ""
+      };
+    });
+}
+
+export function parseOracleHcmDetail(payload) {
+  const d = payload?.items?.[0];
+  if (!d) throw new FeedError("invalid_response", "Oracle HCM detail had no item");
+  const descriptionText = [d.ExternalDescriptionStr, d.ExternalResponsibilitiesStr, d.ExternalQualificationsStr]
+    .filter(Boolean)
+    .map((part) => htmlToText(part))
+    .join("\n\n");
+  return {
+    descriptionText,
+    workMode: d.WorkplaceType || "",
+    posted: { published: d.ExternalPostedStartDate || null }
+  };
+}
+
+export function parseAtlassianList(payload) {
+  return expectArray(payload, "Atlassian jobs")
+    .filter((j) => j?.id && j?.title)
+    .map((j) => {
+      const id = String(j.id);
+      const locs = (j.locations || []).map((l) => String(l || "").replace(/\s+/g, " ").trim()).filter(Boolean);
+      const usLocs = locs.filter((l) => locationScope(l) === "us");
+      const isUs = usLocs.length > 0;
+      const shownLocs = isUs ? usLocs : locs;
+      const fallbackUrl = `https://www.atlassian.com/company/careers/details/${id}`;
+      const rawUrl = j.portalJobPost?.portalUrl || j.applyUrl || fallbackUrl;
+      return {
+        sourceJobId: id,
+        title: decodeEntities(j.title),
+        url: exactPostingHref(rawUrl, id, fallbackUrl),
+        location: shownLocs.slice(0, 4).join(" • "),
+        locationScope: isUs ? "us" : locs.length ? "non_us" : "unknown",
+        workMode: locs.some((l) => /\bremote\b/i.test(l)) ? "Remote" : "",
+        posted: { updated: j.portalJobPost?.updatedDate || null },
+        descriptionText: [
+          j.overview,
+          j.responsibilities && `Responsibilities\n${j.responsibilities}`,
+          j.qualifications && `Qualifications\n${j.qualifications}`
+        ]
+          .filter(Boolean)
+          .map((part) => htmlToText(part))
+          .join("\n\n")
+      };
+    });
+}
+
+export function parseRipplingList(payload, source) {
+  const rows = expectArray(payload, "Rippling jobs").filter((j) => j?.uuid && j?.name);
+  const grouped = new Map();
+  for (const j of rows) {
+    const id = String(j.uuid);
+    const locLabel = String(j.workLocation?.label || "").trim();
+    const existing = grouped.get(id);
+    if (existing) {
+      if (locLabel && !existing.locs.includes(locLabel)) existing.locs.push(locLabel);
+      continue;
+    }
+    const fallbackUrl = `https://ats.rippling.com/${source.slug}/jobs/${id}`;
+    grouped.set(id, {
+      sourceJobId: id,
+      title: decodeEntities(j.name),
+      url: exactPostingHref(j.url, id, fallbackUrl),
+      detailUrl: `https://api.rippling.com/platform/api/ats/v1/board/${source.slug}/jobs/${id}`,
+      locs: locLabel ? [locLabel] : []
+    });
+  }
+  return [...grouped.values()].map(({ locs, ...rest }) => ({
+    ...rest,
+    location: locs.join(" • "),
+    locationScope: scopeFromList(locs),
+    descriptionText: ""
+  }));
+}
+
+export function parseRipplingDetail(payload) {
+  const descriptionText = [payload?.description?.role, payload?.description?.company]
+    .filter(Boolean)
+    .map((part) => htmlToText(part))
+    .join("\n\n");
+  const emp = payload?.employmentType;
+  const employmentType = typeof emp === "object" && emp !== null ? String(emp.id || emp.label || "") : String(emp || "");
+  return {
+    closed: Boolean(payload?.unlistedFromSearch),
+    descriptionText,
+    employmentType,
+    posted: { published: payload?.createdOn || null }
+  };
+}

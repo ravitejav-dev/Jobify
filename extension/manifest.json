@@ -81,6 +81,17 @@
     "https://jobicy.com/*",
     "https://hn.algolia.com/*",
     "https://data.usajobs.gov/*",
+    "https://jobs.nvidia.com/*",
+    "https://apply.careers.microsoft.com/*",
+    "https://careers.qualcomm.com/*",
+    "https://careers.micron.com/*",
+    "https://careers.appliedmaterials.com/*",
+    "https://explore.jobs.netflix.net/*",
+    "https://jobs.ericsson.com/*",
+    "https://apply.starbucks.com/*",
+    "https://*.oraclecloud.com/*",
+    "https://www.atlassian.com/*",
+    "https://api.rippling.com/*",
     "https://generativelanguage.googleapis.com/*"
   ],
   "content_scripts": [
