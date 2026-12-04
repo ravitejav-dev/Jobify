@@ -1,5 +1,5 @@
 import { icon } from "/shared/ui/icons.js";
-import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "/shared/jobs/applied_match.js";
+import { canonicalJobUrl, createExclusionIndex, findTrackedApplication, isJobExcluded } from "/shared/jobs/applied_match.js";
 import { isAggregatorJob, needsOwnSignIn } from "/shared/jobs/registry.js";
 import { bestMatchOrder } from "/shared/jobs/rank.js";
 import { parallelRunsFrom } from "/shared/run_recovery.js";
@@ -9,7 +9,7 @@ import { buildNetworkCopilotPathways } from "/shared/job_feeds.js";
 import AGENCIES, { AGENCY_CHECKED_AT } from "/shared/jobs/agency_status.js";
 import {
   IN_EXTENSION, canUse, clearCachedFeed, explainEmptyQuery, extensionRequest, externalSearchLinks,
-  feedSummary, isFeedFresh, JOB_SOURCES, loadJobDetail, loadLiveFeed, local, onExtensionEvent,
+  feedSummary, isFeedFresh, JOB_SOURCES, loadJobDetail, loadLiveFeed, local, matchesLocation, onExtensionEvent,
   queryJobs, readCachedFeed, readUserLists, writeCachedFeed, writeUserLists
 } from "./data.js";
 import { applyDraftClick, applyDraftInput, cleanedDraft, newEditor, renderImportReview, renderLists } from "./profile_editor.js";
@@ -21,6 +21,8 @@ import { MAX_PASTED_LINKS, parseJobLinks } from "/shared/job_links.js";
 const NAV = [["today", "Dashboard"], ["jobs", "Browse jobs"], ["queue", "Auto apply"], ["tracker", "Tracker"], ["network", "Networking"], ["profile", "Profile"], ["resume", "Resume & cover"], ["interview", "Interview"], ["agencies", "Agencies"]];
 const UTIL = [["portals", "Connected portals", "shield"], ["sources", "Sources", "sources"], ["settings", "Settings", "settings"]];
 const ROUTES = ["overview", "review", "inbox", ...NAV.map(([id]) => id), ...UTIL.map(([id]) => id)];
+const FEED_ROUTES = new Set(["today", "jobs", "overview", "review", "queue", "sources", "network"]);
+const SCORE_ROUTES = new Set(["today", "jobs", "overview", "review", "queue"]);
 const TITLES = Object.fromEntries([["overview", "Overview"], ["review", "Application"], ["inbox", "Inbox"], ...NAV, ...UTIL.map(([id, label]) => [id, label])]);
 const LOCATIONS = ["Remote", "Bay Area", "Seattle", "New York", "Austin", "Boston", "Los Angeles", "Chicago"];
 const ROLE_GROUPS = { Software: /software|full[- ]?stack|back[- ]?end|front[- ]?end|platform/i, "AI and ML": /\b(ai|ml|machine learning|llm|applied scientist|research engineer)\b/i, Data: /\bdata\b/i, Infrastructure: /infrastructure|sre|site reliability|devops|cloud|systems/i, Security: /security/i };
@@ -119,6 +121,7 @@ const state = {
   route: "jobs",
   arg: null,
   feed: null,
+  feedLoaded: false,
   loading: false,
   progress: null,
   feedError: "",
@@ -226,18 +229,20 @@ function extraFilters(job, f = {}) {
   if ((f.exclude || []).some((word) => text.includes(word.toLowerCase()))) return false;
   if ((f.companies || []).length && !f.companies.includes(job.company)) return false;
   if ((f.roles || []).length && !f.roles.some((role) => ROLE_GROUPS[role]?.test(job.title))) return false;
-  if ((f.locations || []).length && !f.locations.some((loc) => queryJobs({ jobs: [job] }, { location: loc, skipScoring: true }).length)) return false;
+  if ((f.locations || []).length && !f.locations.some((loc) => matchesLocation(job, loc))) return false;
   return true;
 }
 
 function rankWithStats(filters = {}, limit = 25000) {
+  const exclIdx = createExclusionIndex(exclusionCtx());
   const base = queryJobs(state.feed, { ...filters, query: "", limit, skipScoring: true }, profile() || {}, evidenceStub()).filter((job) => extraFilters(job, filters)).map((job) => {
     const match = state.scores.get(job.id);
     const merged = match ? { ...job, match: { ...match, blockers: [...new Set([...job.match.blockers, ...(match.blockers || [])])] }, matchScore: match.score } : job;
-    const excl = isJobExcluded(merged, exclusionCtx());
+    const excl = isJobExcluded(merged, exclIdx);
     return { ...merged, exclusion: excl };
   });
 
+  const savedSet = filters.onlySaved ? new Set(state.savedJobs) : null;
   let hiddenAppliedCount = 0;
   const filtered = base.filter((job) => {
     const isSessionActive = state.sessionAppliedIds.has(job.id) || state.launching.has(job.id);
@@ -253,7 +258,7 @@ function rankWithStats(filters = {}, limit = 25000) {
       }
     }
     if (filters.hideBlocked && job.match.blockers.length > 0) return false;
-    if (filters.onlySaved && !state.savedJobs.includes(job.id)) return false;
+    if (savedSet && !savedSet.has(job.id)) return false;
     if (filters.onlyNew && !state.newJobIds.has(job.id)) return false;
     return true;
   });
@@ -300,8 +305,29 @@ function topRowFallback() {
   const best = scored.length ? Math.max(...scored.map((job) => job.matchScore)) : null;
   return empty("No strong matches right now", `${plural(candidates.length, "job")} fit your filters${best !== null ? `, but the best scores ${best}%` : " but aren't scored yet"}. Strong matches are ${STRONG_MATCH}% or more.`, `<div class="detail-actions center"><a class="btn primary" href="#/jobs">Browse all jobs</a>${pullJobsButton()}</div>`);
 }
-const findJob = (id) => state.feed?.jobs.find((job) => job.id === id);
-const scoredJob = (job) => (job ? rankWithStats({ hideApplied: false }, 25000).jobs.find((item) => item.id === job.id) || { ...job, match: { score: null, matched: [], gaps: [], blockers: [] } } : null);
+let cachedFeedJobsRef = null;
+let cachedFeedIndex = { byId: new Map(), companies: [] };
+function feedIndex() {
+  const jobs = state.feed?.jobs || [];
+  if (jobs === cachedFeedJobsRef) return cachedFeedIndex;
+  const byId = new Map();
+  const companySet = new Set();
+  for (const job of jobs) {
+    if (job?.id) byId.set(job.id, job);
+    if (job?.company) companySet.add(job.company);
+  }
+  cachedFeedJobsRef = jobs;
+  cachedFeedIndex = { byId, companies: [...companySet].sort() };
+  return cachedFeedIndex;
+}
+const findJob = (id) => feedIndex().byId.get(id);
+function scoredJob(job) {
+  if (!job) return null;
+  const base = queryJobs({ jobs: [job] }, { limit: 1, skipScoring: true }, profile() || {}, evidenceStub())[0] || job;
+  const match = state.scores.get(base.id);
+  const merged = match ? { ...base, match: { ...match, blockers: [...new Set([...(base.match?.blockers || []), ...(match.blockers || [])])] }, matchScore: match.score } : base;
+  return { ...merged, exclusion: isJobExcluded(merged, exclusionCtx()) };
+}
 const appFor = (job) => findTrackedApplication(job, apps());
 
 function hue(text = "") {
@@ -884,7 +910,7 @@ function filtersDrawer() {
   const radios = (key, options) => options.map(([value, label]) => `<label class="opt"><input type="radio" name="${key}" value="${value}" data-chip-input ${String(f[key]) === value ? "checked" : ""}>${esc(label)}</label>`).join("");
   const checks = (key, options) => options.map((value) => `<label class="opt"><input type="checkbox" name="${key}" value="${esc(value)}" data-chip-input ${(f[key] || []).includes(value) ? "checked" : ""}>${esc(value)}</label>`).join("");
   const pick = (options, key) => (options.find(([v]) => String(v) === String(f[key])) || options[0])[1];
-  const companies = [...new Set((state.feed?.jobs || []).map((job) => job.company))].sort();
+  const companies = feedIndex().companies;
   const DATES = [["0", "Any time"], ["24", "Past 24 hours"], ["72", "Past 3 days"], ["168", "Past week"], ["720", "Past month"]];
   const MODES = [["ALL", "Any"], ["Remote", "Remote"], ["Hybrid", "Hybrid"], ["On-site", "On-site"]];
   const DEGREES = [["ALL", "Any"], ["Bachelor's", "Bachelor's"], ["Master's", "Master's"], ["PhD", "PhD"]];
@@ -1621,6 +1647,7 @@ function applicationRow(app) {
 }
 
 function renderChrome() {
+  document.body.classList.toggle("is-busy", Boolean(state.loading || state.run?.running));
   const needs = apps().filter((app) => statusOf(app) === "Needs You").length;
   const dryRunOn = state.extension?.settings?.tailoringDryRun !== false;
   const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -1709,16 +1736,32 @@ function toast(message, undo) {
   setTimeout(() => node.remove(), 5000);
 }
 
+let scoresFetchInFlight = null;
 async function fetchScoresFromExtension() {
   if (!state.connected) return;
-  try {
-    const resp = await extensionRequest("JOBIFY_WEB_GET_SCORES", {}, 15000);
-    if (resp?.ok && Array.isArray(resp.scores)) {
-      state.scores = new Map(resp.scores);
+  if (scoresFetchInFlight) return scoresFetchInFlight;
+  scoresFetchInFlight = (async () => {
+    try {
+      const resp = await extensionRequest("JOBIFY_WEB_GET_SCORES", {}, 15000);
+      if (resp?.ok && Array.isArray(resp.scores)) {
+        state.scores = new Map(resp.scores);
+      }
+    } catch (err) {
+      console.warn("Could not fetch job scores", err);
+    } finally {
+      scoresFetchInFlight = null;
     }
-  } catch (err) {
-    console.warn("Could not fetch job scores", err);
-  }
+  })();
+  return scoresFetchInFlight;
+}
+
+function refreshScoresInBackground() {
+  if (!state.connected || !SCORE_ROUTES.has(state.route)) return;
+  fetchScoresFromExtension().then(() => {
+    if (!SCORE_ROUTES.has(state.route)) return;
+    if ($("#jobs-dynamic-area") || $(".top-row")) updateJobsPartial();
+    else render({ preserveFocus: true });
+  });
 }
 
 // queueIfBusy: a change that needs a fresh read (a newly saved source key) runs another refresh
@@ -1762,14 +1805,19 @@ async function refreshFeed({ queueIfBusy = false, silent = false } = {}) {
       const curCount = state.feed?.jobs?.length || 0;
       if (curCount && !state.feed?.partial && (partial?.jobs?.length || 0) <= curCount) return;
       state.feed = partial;
-      render({ preserveFocus: true });
+      if (FEED_ROUTES.has(state.route)) {
+        if ($("#jobs-dynamic-area") || $(".top-row")) updateJobsPartial();
+        else render({ preserveFocus: true });
+      } else {
+        renderChrome();
+      }
     });
     state.feed = freshFeed;
     if (prevIds.size > 0) {
       state.newJobIds = new Set(freshFeed.jobs.filter((j) => !prevIds.has(j.id)).map((j) => j.id));
     }
     await writeCachedFeed(freshFeed);
-    await fetchScoresFromExtension();
+    if (SCORE_ROUTES.has(state.route)) await fetchScoresFromExtension();
     const summary = feedSummary(freshFeed);
     const newCount = state.newJobIds.size;
     if (prevIds.size > 0 && (!silent || newCount > 0)) {
@@ -1783,7 +1831,8 @@ async function refreshFeed({ queueIfBusy = false, silent = false } = {}) {
     state.feedError = err.message;
   } finally {
     state.loading = false;
-    render({ preserveFocus: true });
+    if (FEED_ROUTES.has(state.route)) render({ preserveFocus: true });
+    else renderChrome();
     if (state.refreshAgain) {
       state.refreshAgain = false;
       setTimeout(() => refreshFeed(), 0);
@@ -1828,8 +1877,17 @@ async function syncExtension() {
       const response = await extensionRequest("JOBIFY_WEB_GET_STATE");
       state.extension = response?.state || null;
       state.run = response?.autoApplyStatus || state.run;
-      await fetchScoresFromExtension();
-      if (!IN_EXTENSION && canUse("JOBIFY_WEB_GET_FEED")) {
+      render({ preserveFocus: true });
+      if (IN_EXTENSION) {
+        const [autoCfg, portals, diag] = await Promise.all([
+          extensionRequest("GET_AUTO_APPLY_CONFIG").catch(() => null),
+          extensionRequest("GET_PORTAL_ACCOUNTS").catch((err) => { console.warn("[Jobify] Connected portals unavailable", err); return null; }),
+          extensionRequest("GET_DIAGNOSTICS_LOG").catch(() => null)
+        ]);
+        if (autoCfg?.config) state.autoConfig = autoCfg.config;
+        if (portals?.ok) { state.portals = portals.portals; state.portalHasPassword = portals.hasPortalPassword; }
+        if (diag?.ok && Array.isArray(diag.entries)) state.diagnostics = diag.entries;
+      } else if (canUse("JOBIFY_WEB_GET_FEED")) {
         const extFeedResp = await extensionRequest("JOBIFY_WEB_GET_FEED", { force: false }, 2500).catch(() => null);
         const extFeed = extFeedResp?.ok ? extFeedResp.feed : null;
         if (extFeed?.jobs?.length && extFeed.jobs.length > (state.feed?.jobs?.length || 0)) {
@@ -1837,13 +1895,7 @@ async function syncExtension() {
           await writeCachedFeed(extFeed);
         }
       }
-      if (IN_EXTENSION) {
-        state.autoConfig = (await extensionRequest("GET_AUTO_APPLY_CONFIG").catch(() => null))?.config || state.autoConfig;
-        const portals = await extensionRequest("GET_PORTAL_ACCOUNTS").catch((err) => { console.warn("[Jobify] Connected portals unavailable", err); return null; });
-        if (portals?.ok) { state.portals = portals.portals; state.portalHasPassword = portals.hasPortalPassword; }
-        const diag = await extensionRequest("GET_DIAGNOSTICS_LOG").catch(() => null);
-        if (diag?.ok && Array.isArray(diag.entries)) state.diagnostics = diag.entries;
-      }
+      refreshScoresInBackground();
     }
   } catch {
     state.connected = false;
@@ -2616,17 +2668,35 @@ function openPalette() {
   const palette = $("#palette");
   palette.innerHTML = `<label class="search">${icon("search")}<span class="sr-only">Command</span><input id="palette-input" placeholder="Jump to a page, action, or job" autocomplete="off"></label><div id="palette-results" role="listbox" aria-label="Results"></div>`;
   const input = $("#palette-input");
+  const paintSelection = () => {
+    const buttons = $("#palette-results")?.querySelectorAll("button[data-command]") || [];
+    buttons.forEach((btn, idx) => {
+      const active = idx === palette.activeIndex;
+      btn.setAttribute("aria-selected", String(active));
+      if (active) btn.scrollIntoView({ block: "nearest" });
+    });
+  };
   const paint = () => {
     const q = input.value.trim().toLowerCase();
     const jobs = q ? (state.feed?.jobs || []).filter((job) => `${job.title} ${job.company}`.toLowerCase().includes(q)).slice(0, 5).map((job) => ({ label: `${job.title} · ${job.company}`, run: () => { location.hash = "#/jobs"; openJob(job.id); } })) : [];
     palette.results = [...COMMANDS.filter((command) => command.label.toLowerCase().includes(q)), ...jobs].slice(0, 9);
+    palette.activeIndex = 0;
     $("#palette-results").innerHTML = palette.results.map((item, index) => `<button role="option" aria-selected="${index === 0}" data-command="${index}">${esc(item.label)}</button>`).join("") || "<p class='caption'>No results</p>";
   };
   input.addEventListener("input", paint);
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
+    const count = palette.results?.length || 0;
+    if (event.key === "ArrowDown" && count > 0) {
       event.preventDefault();
-      palette.results[0]?.run();
+      palette.activeIndex = (palette.activeIndex + 1) % count;
+      paintSelection();
+    } else if (event.key === "ArrowUp" && count > 0) {
+      event.preventDefault();
+      palette.activeIndex = (palette.activeIndex - 1 + count) % count;
+      paintSelection();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      palette.results[palette.activeIndex || 0]?.run();
       palette.close();
     }
   });
@@ -3493,7 +3563,17 @@ document.addEventListener("toggle", (event) => {
   if (!key) return;
   if (event.target.open) state.filterGroupsOpen.add(key); else state.filterGroupsOpen.delete(key);
 }, true);
-addEventListener("hashchange", () => { render(); $("#main").focus({ preventScroll: true }); scrollTo(0, 0); });
+addEventListener("hashchange", () => {
+  render();
+  $("#main").focus({ preventScroll: true });
+  scrollTo(0, 0);
+  if (FEED_ROUTES.has(state.route) && state.feedLoaded && !state.loading && !isFeedFresh(state.feed, IN_EXTENSION ? state.customSources.length : 0)) {
+    refreshFeed({ silent: Boolean(state.feed?.jobs?.length) });
+  }
+  if (state.connected && SCORE_ROUTES.has(state.route) && state.scores.size === 0) {
+    refreshScoresInBackground();
+  }
+});
 onExtensionEvent((type, payload) => {
   if (type === "JOBIFY_EXT_READY") syncExtension();
   if (type === "JOBIFY_EXT_PROGRESS") {
@@ -3515,9 +3595,13 @@ onExtensionEvent((type, payload) => {
         for (const j of payload.jobs) if (!prevIds.has(j.id)) state.newJobIds.add(j.id);
       }
       state.feed = payload;
-      fetchScoresFromExtension();
-      if (state.route === "jobs" || state.route === "today") updateJobsPartial();
-      else render({ preserveFocus: true });
+      refreshScoresInBackground();
+      if (FEED_ROUTES.has(state.route)) {
+        if ($("#jobs-dynamic-area") || $(".top-row")) updateJobsPartial();
+        else render({ preserveFocus: true });
+      } else {
+        renderChrome();
+      }
     }
   }
   if (type === "JOBIFY_EXT_STATE_CHANGED" && state.extension) {
@@ -3537,9 +3621,25 @@ onExtensionEvent((type, payload) => {
   }
 });
 
-state.feed = await readCachedFeed();
 render();
 syncExtension();
+readCachedFeed().then((cached) => {
+  state.feedLoaded = true;
+  if (cached?.jobs?.length && (!state.feed?.jobs?.length || new Date(cached.fetchedAt || 0) >= new Date(state.feed.fetchedAt || 0))) {
+    state.feed = cached;
+    if (FEED_ROUTES.has(state.route)) {
+      if ($("#jobs-dynamic-area") || $(".top-row")) updateJobsPartial();
+      else render({ preserveFocus: true });
+    } else {
+      renderChrome();
+    }
+    refreshScoresInBackground();
+  }
+  const initialExtraCount = IN_EXTENSION ? state.customSources.length : 0;
+  if ((FEED_ROUTES.has(state.route) || !IN_EXTENSION) && !isFeedFresh(state.feed, initialExtraCount)) {
+    refreshFeed({ silent: Boolean(state.feed?.jobs?.length) });
+  }
+});
 // On the web app the extension's bridge script loads at "document idle", which can be well
 // after this first check, so keep asking for a while before showing it as not connected.
 if (!IN_EXTENSION) {
@@ -3552,17 +3652,36 @@ if (!IN_EXTENSION) {
   }, 21500);
   addEventListener("focus", () => { if (!state.connected) syncExtension(); });
 }
-const initialExtraCount = IN_EXTENSION ? state.customSources.length : 0;
-if (!isFeedFresh(state.feed, initialExtraCount)) {
-  refreshFeed({ silent: Boolean(state.feed?.jobs?.length) });
-}
 setInterval(() => {
-  if (document.visibilityState === "visible" && !state.loading && !isFeedFresh(state.feed, IN_EXTENSION ? state.customSources.length : 0)) {
+  if (document.visibilityState === "visible" && state.feedLoaded && !state.loading && (FEED_ROUTES.has(state.route) || !IN_EXTENSION) && !isFeedFresh(state.feed, IN_EXTENSION ? state.customSources.length : 0)) {
     refreshFeed({ silent: true });
   }
 }, 60 * 1000);
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && !state.loading && !isFeedFresh(state.feed, IN_EXTENSION ? state.customSources.length : 0)) {
+  if (document.visibilityState === "visible" && state.feedLoaded && !state.loading && (FEED_ROUTES.has(state.route) || !IN_EXTENSION) && !isFeedFresh(state.feed, IN_EXTENSION ? state.customSources.length : 0)) {
     refreshFeed({ silent: true });
   }
 });
+
+if (matchMedia("(hover: hover) and (pointer: fine)").matches && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  let spotlightTarget = null;
+  let spotlightRaf = 0;
+  let pointerX = 50;
+  let pointerY = 50;
+  document.addEventListener("pointermove", (ev) => {
+    const card = ev.target instanceof Element ? ev.target.closest(".jcard, .kpi, .product-panel, .decisions .decision") : null;
+    if (!card) return;
+    const rect = card.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    spotlightTarget = card;
+    pointerX = ((ev.clientX - rect.left) / rect.width) * 100;
+    pointerY = ((ev.clientY - rect.top) / rect.height) * 100;
+    if (spotlightRaf) return;
+    spotlightRaf = requestAnimationFrame(() => {
+      spotlightRaf = 0;
+      if (!spotlightTarget?.isConnected) return;
+      spotlightTarget.style.setProperty("--mx", `${pointerX.toFixed(1)}%`);
+      spotlightTarget.style.setProperty("--my", `${pointerY.toFixed(1)}%`);
+    });
+  }, { passive: true });
+}

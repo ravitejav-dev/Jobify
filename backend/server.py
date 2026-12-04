@@ -37,10 +37,15 @@ SANDBOX_CANDIDATE_EMAIL = "candidate@example.com"
 def load_local_candidate_email() -> str:
     """Read the candidate email from gitignored local files, in the extension's priority order."""
     shared = Path(__file__).resolve().parent.parent / "extension" / "shared"
-    for filename, read_email in (
-        ("local_secrets.json", lambda data: data.get("portalEmail")),
-        ("local_evidence.json", lambda data: (data.get("identity") or {}).get("email")),
-    ):
+    sources = (
+        (("local_evidence.json", lambda data: (data.get("identity") or {}).get("email")),)
+        if os.environ.get("JOBIFY_SKIP_LIVE") == "1"
+        else (
+            ("local_secrets.json", lambda data: data.get("portalEmail")),
+            ("local_evidence.json", lambda data: (data.get("identity") or {}).get("email")),
+        )
+    )
+    for filename, read_email in sources:
         try:
             value = str(read_email(json.loads((shared / filename).read_text(encoding="utf-8"))) or "").strip()
         except (OSError, ValueError, AttributeError):
@@ -2762,7 +2767,18 @@ _PROXY_POOL_MAX_IDLE = 8
 _PROXY_POOL_IDLE_SECONDS = 15  # boards may drop idle connections silently; never reuse old ones
 
 
-def _pooled_request(raw_url: str, body: bytes | None, headers: dict) -> tuple[int, bytes] | None:
+def _passthrough_proxy_headers(headers_obj) -> dict[str, str]:
+    if not headers_obj:
+        return {}
+    out: dict[str, str] = {}
+    for canonical, key in (("Cf-Mitigated", "cf-mitigated"), ("Retry-After", "retry-after")):
+        val = headers_obj.get(key)
+        if val:
+            out[canonical] = str(val).strip()
+    return out
+
+
+def _pooled_request(raw_url: str, body: bytes | None, headers: dict) -> tuple[int, bytes, dict[str, str]] | None:
     """Sends the request over a pooled connection. Returns None for a redirect, so the caller
     can let urllib follow it."""
     parts = urllib.parse.urlsplit(raw_url)
@@ -2787,7 +2803,7 @@ def _pooled_request(raw_url: str, body: bytes | None, headers: dict) -> tuple[in
             conn.request(method, target, body=body, headers=headers)
             response = conn.getresponse()
             data = response.read()
-        except (http.client.HTTPException, ConnectionError, OSError):
+        except (http.client.HTTPException, ConnectionError, TimeoutError, OSError):
             conn.close()
             if reused and attempt == 0:
                 continue  # the board closed an idle connection; try once on a fresh one
@@ -2803,23 +2819,28 @@ def _pooled_request(raw_url: str, body: bytes | None, headers: dict) -> tuple[in
                     conn.close()
         if 300 <= response.status < 400:
             return None
-        return response.status, data if response.status < 400 else data[:2000]
+        passthrough = _passthrough_proxy_headers(response.headers)
+        return response.status, data if response.status < 400 else data[:2000], passthrough
     return None
 
 
-def proxy_source_request(raw_url: str, body: bytes | None = None) -> tuple[int, bytes]:
+def proxy_source_request(raw_url: str, body: bytes | None = None) -> tuple[int, bytes, dict[str, str]]:
     headers = {"Accept": "application/json", "Cache-Control": "no-cache", "Pragma": "no-cache", "User-Agent": "JobifyLocal/2.0"}
     if body is not None:
         headers["Content-Type"] = "application/json"
-    pooled = _pooled_request(raw_url, body, headers)
-    if pooled is not None:
-        return pooled
-    request = urllib.request.Request(raw_url, data=body, headers=headers, method="POST" if body is not None else "GET")
     try:
+        pooled = _pooled_request(raw_url, body, headers)
+        if pooled is not None:
+            return pooled
+        request = urllib.request.Request(raw_url, data=body, headers=headers, method="POST" if body is not None else "GET")
         with urllib.request.urlopen(request, timeout=12) as response:
-            return response.status, response.read()
+            return response.status, response.read(), _passthrough_proxy_headers(response.headers)
     except urllib.error.HTTPError as err:
-        return err.code, err.read()[:2000]
+        return err.code, err.read()[:2000], _passthrough_proxy_headers(getattr(err, "headers", None))
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, OSError) as exc:
+        is_timeout = isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError)
+        code = 504 if is_timeout else 502
+        return code, json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}).encode("utf-8"), {}
 
 
 def filter_jobs_list(jobs: list, query_string: str) -> list:
@@ -3710,6 +3731,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Expose-Headers", "Cf-Mitigated, Retry-After")
 
     def do_OPTIONS(self):
         if self._reject_if_untrusted():
@@ -3718,6 +3740,12 @@ class JobifyHandler(BaseHTTPRequestHandler):
         self._send_cors()
         self.end_headers()
 
+    def _write_body(self, raw: bytes):
+        try:
+            self.wfile.write(raw)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _send_json(self, code: int, payload: dict):
         raw = json.dumps(payload).encode("utf-8")
         self.send_response(code)
@@ -3725,7 +3753,18 @@ class JobifyHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(raw)
+        self._write_body(raw)
+
+    def _send_proxy_response(self, code: int, raw: bytes, passthrough: dict[str, str]):
+        self.send_response(code)
+        self._send_cors()
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        for key, value in passthrough.items():
+            self.send_header(key, value)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self._write_body(raw)
 
     def _send_static(self, target: Path | None):
         if target is None or not target.is_file() or target.suffix not in STATIC_TYPES:
@@ -3737,7 +3776,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(raw)
+        self._write_body(raw)
 
     def _send_html(self, html: str):
         raw = personalize_sandbox_html(html).encode("utf-8")
@@ -3746,7 +3785,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(raw)
+        self._write_body(raw)
 
     def do_GET(self):
         if self._reject_if_untrusted():
@@ -3781,7 +3820,7 @@ class JobifyHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Disposition", f'{disp}; filename="{pdf_path.name}"')
             self.send_header("Content-Length", str(len(raw_pdf)))
             self.end_headers()
-            self.wfile.write(raw_pdf)
+            self._write_body(raw_pdf)
             return
         if path == "/api/jobs":
             all_jobs = development_seed_jobs()
@@ -3801,14 +3840,8 @@ class JobifyHandler(BaseHTTPRequestHandler):
             target = (urllib.parse.parse_qs(query).get("url") or [""])[0]
             if not is_allowed_source_url(target):
                 return self._send_json(403, {"ok": False, "error": "Source URL is not allowed"})
-            status, raw = proxy_source_request(target)
-            self.send_response(status)
-            self._send_cors()
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+            status, raw, passthrough = proxy_source_request(target)
+            self._send_proxy_response(status, raw, passthrough)
             return
         if path == "/api/staffing-agencies":
             params = urllib.parse.parse_qs(query)
@@ -3907,14 +3940,8 @@ class JobifyHandler(BaseHTTPRequestHandler):
             if not is_allowed_source_url(target) or "/wday/cxs/" not in target:
                 return self._send_json(403, {"ok": False, "error": "Source URL is not allowed"})
             length = min(int(self.headers.get("Content-Length") or 0), 4096)
-            status, raw = proxy_source_request(target, self.rfile.read(length))
-            self.send_response(status)
-            self._send_cors()
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+            status, raw, passthrough = proxy_source_request(target, self.rfile.read(length))
+            self._send_proxy_response(status, raw, passthrough)
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)

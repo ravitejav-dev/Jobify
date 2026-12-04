@@ -1,5 +1,6 @@
 // Stale-while-revalidate cache for the live feed. Extension pages and the service worker use
 // chrome.storage; other runtimes keep the feed in memory.
+import { noteIgnoredError } from "../diagnostics.js";
 import { explainEmptyQuery, FEED_FRESH_MS, queryJobs, refreshJobFeed } from "./pipeline.js";
 import { JOB_SOURCES } from "./registry.js";
 
@@ -63,8 +64,12 @@ async function readFeedCredentials() {
   try {
     if (hasStorage()) found = pick((await chrome.storage.local.get("jobify_settings"))?.jobify_settings);
     if ((!found.usajobsApiKey || !found.usajobsEmail) && typeof chrome !== "undefined" && chrome.runtime?.getURL) {
-      const res = await fetch(chrome.runtime.getURL("shared/local_secrets.json"));
-      if (res.ok) found = pick((await res.json()) || {});
+      try {
+        const res = await fetch(chrome.runtime.getURL("shared/local_secrets.json"));
+        if (res.ok) found = pick((await res.json()) || {});
+      } catch (err) {
+        noteIgnoredError("jobs:readFeedCredentials:local_secrets", err);
+      }
     }
   } catch (err) {
     console.warn("[Jobify] Feed credentials unavailable:", err?.message || err);

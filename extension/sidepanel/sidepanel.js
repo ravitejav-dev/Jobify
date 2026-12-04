@@ -1,3 +1,5 @@
+import { noteIgnoredError } from "../shared/diagnostics.js";
+
 function notifyCopied(label) {
   const t = document.getElementById("sp-toast");
   if (!t) return;
@@ -178,19 +180,30 @@ async function refreshTabContext() {
   }
 }
 
+function renderSafetyPill(state) {
+  const dryPill = document.getElementById("sp-safety-pill");
+  if (!dryPill) return;
+  dryPill.textContent = state?.settings?.tailoringDryRun === false ? "Dry run off" : "Dry run on · holds before submit";
+}
+
 async function initSidePanel() {
   const resp = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).catch(() => null);
   const state = resp?.state || {};
-  const dryPill = document.getElementById("sp-safety-pill");
-  if (dryPill) {
-    dryPill.textContent = state.settings?.tailoringDryRun === false ? "Dry run off" : "Dry run on · holds before submit";
-  }
+  renderSafetyPill(state);
   renderVaultContent(state);
   await refreshTabContext();
 
   if (resp?.autoApplyStatus?.stepLabel) {
     setLiveStatus(resp.autoApplyStatus.stepLabel);
   }
+
+  const ensureScriptsIfHttp = async (tab) => {
+    if (/^https?:/i.test(tab?.url || "")) {
+      await chrome.runtime
+        .sendMessage({ type: "ENSURE_CONTENT_SCRIPTS", payload: { tabId: tab.id } })
+        .catch((err) => noteIgnoredError("sidepanel:ensureScripts", err));
+    }
+  };
 
   document.getElementById("sp-hub")?.addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD" });
@@ -199,6 +212,7 @@ async function initSidePanel() {
   document.getElementById("sp-full-auto")?.addEventListener("click", async () => {
     const tab = await getActiveTab();
     if (!tab?.id) return setLiveStatus("Focus a job tab first.");
+    await ensureScriptsIfHttp(tab);
     const autoSub = currentState.settings?.autoSubmitEnabled !== false;
     setLiveStatus(autoSub ? "Tailoring, filling & auto-submitting..." : "Tailoring & filling for review...");
     const r = await chrome.runtime
@@ -213,6 +227,7 @@ async function initSidePanel() {
   document.getElementById("sp-fast-auto")?.addEventListener("click", async () => {
     const tab = await getActiveTab();
     if (!tab?.id) return setLiveStatus("Focus a job tab first.");
+    await ensureScriptsIfHttp(tab);
     const autoSub = currentState.settings?.autoSubmitEnabled !== false;
     setLiveStatus(autoSub ? "Fast filling & auto-submitting..." : "Fast filling for review...");
     const r = await chrome.runtime
@@ -227,6 +242,7 @@ async function initSidePanel() {
   document.getElementById("sp-fill-only")?.addEventListener("click", async () => {
     const tab = await getActiveTab();
     if (!tab?.id) return setLiveStatus("Focus a job tab first.");
+    await ensureScriptsIfHttp(tab);
     setLiveStatus("Filling current screen...");
     const r = await chrome.runtime
       .sendMessage({
@@ -239,11 +255,23 @@ async function initSidePanel() {
     );
   });
 
-  chrome.storage?.onChanged?.addListener(async (_changes, area) => {
+  chrome.tabs?.onActivated?.addListener(() => refreshTabContext());
+  chrome.tabs?.onUpdated?.addListener((_id, info, tab) => {
+    if (tab?.active && (info.status === "complete" || info.url)) refreshTabContext();
+  });
+
+  chrome.storage?.onChanged?.addListener(async (changes, area) => {
     if (area !== "local") return;
     const latest = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).catch(() => null);
-    if (latest?.state) renderVaultContent(latest.state);
-    if (latest?.autoApplyStatus?.stepLabel) setLiveStatus(latest.autoApplyStatus.stepLabel);
+    if (latest?.state) {
+      renderSafetyPill(latest.state);
+      renderVaultContent(latest.state);
+    }
+    if (changes.jobify_auto_apply_session) {
+      setLiveStatus(latest?.autoApplyStatus?.stepLabel || "");
+    } else if (latest?.autoApplyStatus?.stepLabel) {
+      setLiveStatus(latest.autoApplyStatus.stepLabel);
+    }
   });
 }
 

@@ -6,28 +6,36 @@
   <link rel="stylesheet" href="../shared/ui/tokens.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: var(--jf-font); }
-    html { background: var(--jf-bg); }
-    body { min-width: 0; overflow-x: hidden; background: var(--jf-bg); color: var(--jf-ink); padding: 14px; font-size: 13px; line-height: 1.45; }
-    .hdr { display: flex; justify-content: space-between; align-items: center; padding-bottom: 11px; margin-bottom: 12px; border-bottom: 1px solid var(--jf-line); gap: 8px; }
+    html { background: var(--jf-bg); overflow-x: clip; }
+    body { position: relative; isolation: isolate; min-width: 0; overflow-x: clip; background: var(--jf-bg); color: var(--jf-ink); padding: 14px; font-size: 13px; line-height: 1.45; }
+    body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background-image: radial-gradient(80% 38% at 12% -8%, var(--jf-glow-1), transparent 70%), radial-gradient(70% 36% at 95% 4%, var(--jf-glow-2), transparent 68%); }
+    .hdr { position: relative; display: flex; justify-content: space-between; align-items: center; padding-bottom: 11px; margin-bottom: 12px; border-bottom: 1px solid var(--jf-line); gap: 8px; }
+    .hdr::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1.5px; pointer-events: none; background: linear-gradient(90deg, var(--jf-accent), var(--jf-accent-2), transparent); opacity: .55; }
     .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
     .logo {
       width: 28px; height: 28px; border-radius: 8px; flex: none;
       background: var(--jf-accent); color: var(--jf-on-accent);
       font-weight: 760; font-size: 13.5px; display: grid; place-items: center;
+      box-shadow: 0 3px 10px var(--jf-glow-1), 0 0 0 1px var(--jf-border-glow);
     }
     .title { font-size: 14.5px; font-weight: 720; color: var(--jf-ink); font-family: var(--jf-font-display); }
     .sub { font-size: 11px; color: var(--jf-muted); }
     .btn {
+      position: relative; overflow: hidden;
       background: var(--jf-accent); color: var(--jf-on-accent); border: 1px solid var(--jf-accent);
       border-radius: 9px; padding: 8px 11px; min-height: 36px; font-size: 12px; font-weight: 640; cursor: pointer;
-      transition: background var(--jf-fast) var(--jf-ease);
+      transition: background var(--jf-fast) var(--jf-ease), border-color var(--jf-fast) var(--jf-ease), transform var(--jf-fast) var(--jf-spring), box-shadow var(--jf-fast) var(--jf-ease);
     }
-    .btn:hover { background: var(--jf-accent-hover); }
-    .btn.sec { background: var(--jf-surface); color: var(--jf-ink); border-color: var(--jf-line-strong); }
-    .btn.sec:hover { background: var(--jf-surface-2); }
-    .btn.hub { background: var(--jf-accent-soft); color: var(--jf-accent); border-color: transparent; padding: 5px 10px; min-height: 30px; font-size: 11.5px; }
+    .btn:hover { background: var(--jf-accent-hover); box-shadow: 0 4px 14px var(--jf-glow-1); }
+    .btn:active { transform: translateY(1px); }
+    .btn:not(.sec):not(.hub)::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / 24%) 50%, transparent 70%); transform: translateX(-130%); transition: transform .55s var(--jf-spring); }
+    .btn:not(.sec):not(.hub):hover::after { transform: translateX(130%); }
+    .btn.sec { background: var(--jf-surface); color: var(--jf-ink); border-color: var(--jf-line-strong); box-shadow: none; }
+    .btn.sec:hover { background: var(--jf-surface-2); box-shadow: none; }
+    .btn.hub { background: var(--jf-accent-soft); color: var(--jf-accent); border-color: transparent; padding: 5px 10px; min-height: 30px; font-size: 11.5px; box-shadow: none; }
     :focus-visible { outline: 2px solid var(--jf-focus); outline-offset: 2px; }
-    .section { background: var(--jf-surface); border: 1px solid var(--jf-line); border-radius: 12px; padding: 12px; margin-bottom: 11px; box-shadow: var(--jf-shadow-1); }
+    .section { background: var(--jf-surface); border: 1px solid var(--jf-line); border-radius: 12px; padding: 12px; margin-bottom: 11px; box-shadow: var(--jf-shadow-1); transition: border-color var(--jf-fast) var(--jf-ease), box-shadow var(--jf-fast) var(--jf-ease); }
+    .section:hover { border-color: var(--jf-line-strong); }
     .sec-title { font-size: 10.5px; font-weight: 700; color: var(--jf-muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
     .ctx-badge { padding: 2px 7px; border-radius: 5px; background: var(--jf-accent-soft); color: var(--jf-accent); font-size: 10.5px; text-transform: none; letter-spacing: 0; }
     .ctx-title { font-weight: 660; font-size: 13px; color: var(--jf-ink); margin-bottom: 2px; overflow-wrap: anywhere; }
@@ -36,9 +44,10 @@
     .copy-card {
       background: var(--jf-bg); border: 1px solid var(--jf-line); border-radius: 9px; padding: 8px 9px;
       text-align: left; color: var(--jf-ink); cursor: pointer; min-width: 0;
-      transition: border-color var(--jf-fast) var(--jf-ease), background var(--jf-fast) var(--jf-ease);
+      transition: border-color var(--jf-fast) var(--jf-ease), background var(--jf-fast) var(--jf-ease), transform var(--jf-fast) var(--jf-spring), box-shadow var(--jf-fast) var(--jf-ease);
     }
-    .copy-card:hover { border-color: var(--jf-accent); background: var(--jf-accent-soft); }
+    .copy-card:hover { border-color: var(--jf-accent); background: var(--jf-accent-soft); transform: translateY(-1px); box-shadow: 0 4px 12px var(--jf-glow-1); }
+    .copy-card:hover .k { color: var(--jf-ink-2); }
     .k { font-size: 9.5px; color: var(--jf-muted); font-weight: 700; text-transform: uppercase; display: block; letter-spacing: 0.03em; }
     .v { font-size: 12px; font-weight: 600; color: var(--jf-ink); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
     .exp-block, .sa-block {
@@ -47,7 +56,13 @@
     .toast {
       position: fixed; bottom: 12px; left: 12px; right: 12px; background: var(--jf-ink); color: var(--jf-bg);
       padding: 8px 12px; border-radius: 9px; font-size: 12px; font-weight: 650; display: none; text-align: center;
-      box-shadow: var(--jf-shadow-2);
+      box-shadow: var(--jf-shadow-2); animation: sp-toast-in .2s var(--jf-spring);
+    }
+    @keyframes sp-toast-in { from { opacity: 0.85; transform: translateY(6px); } }
+    @media (prefers-reduced-motion: reduce) {
+      .toast { animation: none !important; }
+      .btn:not(.sec):not(.hub)::after { display: none; }
+      .copy-card:hover { transform: none; }
     }
   </style>
 </head>

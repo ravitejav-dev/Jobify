@@ -56,9 +56,12 @@ def main() -> int:
         for name in names:
             print(f"{rel}: undefined name: {name}")
             failures += 1
-    js_files = subprocess.run(["git", "ls-files", "extension/*.js", "backend/web/*.js"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    js_files = subprocess.run(["git", "ls-files", "extension/*.js", "backend/web/*.js", "backend/*.mjs"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
     for rel in js_files:
-        result = subprocess.run(["node", "--experimental-default-type=module", "--check", rel], cwd=ROOT, capture_output=True, text=True)
+        result = subprocess.run(["node", "--check", rel], cwd=ROOT, capture_output=True, text=True)
+        if result.returncode and any(msg in (result.stderr or "") for msg in ("Cannot use import statement", "Unexpected token 'export'")):
+            # Fallback for older Node (<23) that still needs the explicit ESM check flag.
+            result = subprocess.run(["node", "--experimental-default-type=module", "--check", rel], cwd=ROOT, capture_output=True, text=True)
         if result.returncode:
             print(f"{rel}: module syntax error: {result.stderr.strip().splitlines()[-1] if result.stderr.strip() else 'unknown'}")
             failures += 1
