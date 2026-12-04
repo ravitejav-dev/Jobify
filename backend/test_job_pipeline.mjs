@@ -120,6 +120,7 @@ test("location scope keeps US roles and excludes explicit non-US roles", () => {
   assert.equal(locationScope("San Francisco, CA"), "us");
   assert.equal(locationScope("Remote - Germany"), "non_us");
   assert.equal(locationScope("Remote"), "unknown");
+  assert.equal(locationScope("Home based - Worldwide"), "unknown");
   assert.equal(locationScope("", "CA"), "non_us");
   assert.match(htmlToText("<ul><li>One</li></ul>"), /• One/);
 });
@@ -831,8 +832,10 @@ test("job-board listings are matched to the employer's own posting only by compa
   assert.deepEqual(byId["gh:1"].listedOn, { name: "Himalayas", url: "https://himalayas.app/companies/x/jobs/h1" });
   // Found on the employer's Ashby board: applied to there, like any other job.
   assert.equal(byId.h2.employerLinked, true);
+  assert.equal(byId.h2.employerJobId, "c0ach");
   assert.equal(byId.h2.ats, "Ashby");
   assert.match(byId.h2.url, /^https:\/\/jobs\.ashbyhq\.com\/leland\//);
+  assert.equal(hasExactPostingUrl(byId.h2), true);
   assert.equal(isAggregatorJob(byId.h2), false);
   // A different level is a different job.
   assert.equal(byId.h3.employerLinked, undefined);
@@ -1107,6 +1110,18 @@ test("hydrateJob hydrates custom Greenhouse boards missing from static JOB_SOURC
   const hydrated = await hydrateJob(customJob, { wait: noWait, now: () => NOW, fetchImpl });
   assert.equal(hydrated.descriptionStatus, "full");
   assert.match(hydrated.description, /Python and TypeScript/);
+
+  const customSr = await hydrateJob(
+    { ...customJob, id: "smartrecruiters:customsr:sr1", sourceId: "smartrecruiters:customsr", source: "smartrecruiters", sourceJobId: "sr1", url: "https://jobs.smartrecruiters.com/customsr/sr1-eng" },
+    { wait: noWait, now: () => NOW, fetchImpl: async () => Response.json({ active: true, postingUrl: "https://jobs.smartrecruiters.com/customsr/sr1-eng", jobAd: { sections: { jobDescription: { text: `<p>${DESCRIPTION}</p>` } } } }) }
+  );
+  assert.equal(customSr.descriptionStatus, "full");
+
+  const customWk = await hydrateJob(
+    { ...customJob, id: "workable:customwk:WK123", sourceId: "workable:customwk", source: "workable", sourceJobId: "WK123", url: "https://apply.workable.com/customwk/j/WK123/" },
+    { wait: noWait, now: () => NOW, fetchImpl: async () => Response.json({ state: "published", description: `<p>${DESCRIPTION}</p>` }) }
+  );
+  assert.equal(customWk.descriptionStatus, "full");
 });
 
 test("Eightfold, Oracle HCM, Atlassian, and Rippling parsers handle list/detail shapes, US scope, and exact URLs", () => {
@@ -1272,4 +1287,25 @@ test("JS and Python source allowlists match for new board types, Eightfold share
     feed.jobs.map((j) => j.title).sort(),
     ["AI Engineer", "Backend Software Engineer", "ML Platform Engineer", "Software Engineer"]
   );
+});
+
+test("expanded 850+ job registry has clean metadata and matching JS/Python allowlists", () => {
+  assert.ok(JOB_SOURCES.length >= 850, `expected >= 850 sources, got ${JOB_SOURCES.length}`);
+  assert.equal(new Set(JOB_SOURCES.map((s) => s.id.toLowerCase())).size, JOB_SOURCES.length, "source ids must be unique case-insensitively");
+  for (const s of JOB_SOURCES) {
+    assert.ok(s.company && s.company.trim() === s.company, `untrimmed or empty company on ${s.id}`);
+  }
+  const sampled = ["greenhouse", "ashby", "lever", "smartrecruiters", "workable", "rippling", "eightfold", "oraclehcm", "atlassian", "workday"]
+    .map((t) => JOB_SOURCES.find((s) => s.type === t && (t !== "eightfold" || s.id === "eightfold:citi")))
+    .filter(Boolean)
+    .map((s) => sourceListUrl(s));
+  for (const u of sampled) assert.equal(isAllowedSourceUrl(u), true, `JS allowlist rejected ${u}`);
+  const pyOut = execFileSync(
+    "python3",
+    ["-c", "import json, sys; sys.path.insert(0, 'backend'); from server import is_allowed_source_url, JOB_SOURCES; urls = json.loads(sys.argv[1]); print(json.dumps([len(JOB_SOURCES), [is_allowed_source_url(u) for u in urls]]))", JSON.stringify(sampled)],
+    { cwd: ROOT, encoding: "utf8" }
+  );
+  const [pyCount, pyAllowed] = JSON.parse(pyOut);
+  assert.equal(pyCount, JOB_SOURCES.length);
+  assert.ok(pyAllowed.every(Boolean), JSON.stringify(pyAllowed));
 });
