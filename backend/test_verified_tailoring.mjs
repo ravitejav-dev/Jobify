@@ -4200,3 +4200,203 @@ test("58. Ashby: the resume counts only once Ashby has stored it; the run waits 
   assert.match(sw, /!screen\.resumeUploading &&\s*\(screen\.resumeOnAshby \? screen\.resumeUploaded : /);
   assert.match(sw, /resumeOnAshby: valid\.some\(/);
 });
+
+test("59. End-to-end Ashby upload, Shadow DOM resume input, and transient retry submit cleanly without resume_upload_failed", async () => {
+  const bank = {
+    ...makeSyntheticEvidenceBank(),
+    workAuthorization: {
+      status: "confirmed",
+      authorizedToWorkInUS: true,
+      requiresSponsorship: true,
+      currentVisaStatus: "H-1B",
+      requiresH1BTransfer: true,
+      isUSCitizenOrPR: false
+    }
+  };
+
+  // Case 1: Ashby page with an optional "Autofill from resume" dropzone before _systemfield_resume,
+  // plus a slow upload that finishes asynchronously after runFrameAutofill returns.
+  {
+    const url = "https://jobs.ashbyhq.com/acme/3f6c2a10-0000-4000-8000-000000000059/application";
+    const dom = createDomEnvironment(url);
+    dom.doc.body.appendChild(dom.el("h1", { attrs: { "data-jobify-title": "" }, text: "AI Engineer" }));
+    dom.doc.body.appendChild(dom.el("div", { attrs: { "data-company-name": "Acme" }, text: "Acme" }));
+    dom.doc.body.appendChild(
+      dom.el("div", {
+        attrs: { "data-jobify-jd": "" },
+        text: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines."
+      })
+    );
+    const form = dom.el("form", { id: "ashby_form" });
+    form.appendChild(dom.el("label", { text: "First Name", attrs: { for: "_systemfield_name" } }));
+    form.appendChild(dom.el("input", { id: "_systemfield_name", name: "_systemfield_name", type: "text" }));
+
+    const autoBox = dom.el("div", { className: "ashby-application-form-input-file" });
+    autoBox.appendChild(dom.el("label", { text: "Autofill from resume", attrs: { for: "autofill_resume" } }));
+    autoBox.appendChild(dom.el("input", { id: "autofill_resume", name: "autofill_resume", type: "file" }));
+    form.appendChild(autoBox);
+
+    const box = dom.el("div", { className: "ashby-application-form-input-file" });
+    box.appendChild(dom.el("label", { text: "Resume", attrs: { for: "_systemfield_resume" } }));
+    const sysInput = dom.el("input", { id: "_systemfield_resume", name: "_systemfield_resume", type: "file" });
+    const replaceBtn = dom.el("button", { className: "ashby-application-form-input-file-dropzone-upload", text: "Upload File" });
+    box.appendChild(sysInput);
+    box.appendChild(replaceBtn);
+    form.appendChild(box);
+
+    let submitClicks = 0;
+    const submitBtn = dom.el("button", { type: "submit", text: "Submit Application" });
+    submitBtn.addEventListener("click", () => {
+      submitClicks++;
+      dom.doc.body.appendChild(dom.el("h2", { text: "Thank you for applying" }));
+    });
+    form.appendChild(submitBtn);
+    dom.doc.body.appendChild(form);
+
+    sysInput.addEventListener("change", () => {
+      const f = sysInput.files?.[0];
+      if (!f) return;
+      const item = dom.el("div", { className: "ashby-application-form-input-file-item" });
+      item.appendChild(dom.el("span", { className: "ashby-application-form-input-file-item-name", text: f.name }));
+      const spinner = dom.el("span", { className: "_loadingIcon_xyz" });
+      item.appendChild(spinner);
+      box.appendChild(item);
+      replaceBtn.disabled = true;
+      setTimeout(() => {
+        spinner.className = "_doneIcon_xyz";
+        replaceBtn.disabled = false;
+        item.appendChild(dom.el("button", { className: "ashby-application-form-input-file-item-delete", text: "Delete" }));
+      }, 650);
+    });
+
+    let swRef = null;
+    const adapters = dom.loadAdapters({ runtime: { id: "test-ext", sendMessage: (msg) => swRef.sendMessage(msg) } });
+    const sw = await loadServiceWorkerRuntime({
+      syntheticBank: bank,
+      initialStorage: { [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tailoringDryRun: false, autoSubmitEnabled: true } },
+      onGetAdaptersForTab: () => adapters
+    });
+    swRef = sw;
+    try {
+      const res = await sw.sendMessage({
+        type: "START_FULL_AUTO_APPLY",
+        payload: {
+          tabId: 5901,
+          awaitCompletion: true,
+          options: {
+            tailorResume: true,
+            autoSubmit: true,
+            jobMeta: { company: "Acme", title: "AI Engineer", ats: "Ashby", description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines." }
+          }
+        }
+      });
+      assert.equal(res.submitted, true, JSON.stringify(res));
+      assert.equal(res.application?.status, "Applied");
+      assert.equal(submitClicks, 1);
+    } finally {
+      sw.restore();
+    }
+  }
+
+  // Case 2: Shadow DOM resume file input inside an open shadowRoot is discovered and attached.
+  {
+    const dom = createDomEnvironment("https://boards.greenhouse.io/shadowco/jobs/5902");
+    const host = dom.el("div", { id: "shadow-upload-host" });
+    const shadow = dom.el("div", { id: "shadow-root" });
+    shadow.host = host;
+    host.shadowRoot = shadow;
+    const shadowForm = dom.el("form", { id: "shadow_form" });
+    const shadowLabel = dom.el("label", { text: "Resume/CV", attrs: { for: "shadow_resume" } });
+    const shadowInput = dom.el("input", { id: "shadow_resume", name: "resume", type: "file" });
+    shadowInput.getRootNode = () => shadow;
+    shadowLabel.getRootNode = () => shadow;
+    shadowForm.appendChild(shadowLabel);
+    shadowForm.appendChild(shadowInput);
+    shadow.appendChild(shadowForm);
+    dom.doc.body.appendChild(host);
+
+    const adapters = dom.loadAdapters({
+      runtime: {
+        id: "test-ext",
+        sendMessage: async (msg) => {
+          if (msg?.type === "GET_ALL_STATE") {
+            return { ok: true, state: { profile: DEFAULT_PROFILE, settings: { autoAttachResumePdf: true }, credentials: {}, savedAnswers: [], coverLetters: [] } };
+          }
+          return { ok: false };
+        }
+      }
+    });
+    const fillOut = await adapters.runFrameAutofill({
+      skipApplyGate: true,
+      fillOpenEndedWithAI: false,
+      resumePdfPayload: { fileName: "Jordan_Taylor_ShadowCo_Resume.pdf", base64: Buffer.from("%PDF-1.4 shadow").toString("base64") },
+      topJobMeta: { company: "ShadowCo", title: "Software Engineer" }
+    });
+    assert.equal(fillOut.attachedResume, true);
+    assert.equal(fillOut.resumeUploaded, true);
+    assert.equal(shadowInput.files.length, 1);
+    assert.equal(shadowInput.files[0].name, "Jordan_Taylor_ShadowCo_Resume.pdf");
+    const detected = adapters.detectResumeAttachmentState(dom.doc, "Jordan_Taylor_ShadowCo_Resume.pdf");
+    assert.equal(detected.resumeUploaded, true);
+  }
+
+  // Case 3: Transient file input clears the first change event; automatic retry attaches cleanly and submits.
+  {
+    const dom = createDomEnvironment("https://boards.greenhouse.io/retryco/jobs/5903");
+    dom.doc.body.appendChild(dom.el("h1", { attrs: { "data-jobify-title": "" }, text: "AI Engineer" }));
+    dom.doc.body.appendChild(dom.el("div", { attrs: { "data-company-name": "RetryCo" }, text: "RetryCo" }));
+    dom.doc.body.appendChild(
+      dom.el("div", {
+        attrs: { "data-jobify-jd": "" },
+        text: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines."
+      })
+    );
+    const form = dom.el("form", { id: "application_form" });
+    form.appendChild(dom.el("input", { id: "first_name", name: "first_name", type: "text" }));
+    const resInput = dom.el("input", { id: "resume_file", name: "resume", type: "file" });
+    let stored = [];
+    let changeAttempts = 0;
+    Object.defineProperty(resInput, "files", { configurable: true, get: () => stored, set: (v) => { stored = v; } });
+    resInput.addEventListener("change", () => {
+      changeAttempts++;
+      if (changeAttempts === 1) stored = [];
+    });
+    let submitClicks = 0;
+    const submitBtn = dom.el("button", { type: "submit", text: "Submit Application" });
+    submitBtn.addEventListener("click", () => {
+      submitClicks++;
+      dom.doc.body.appendChild(dom.el("h2", { text: "Thank you for applying" }));
+    });
+    form.appendChild(resInput);
+    form.appendChild(submitBtn);
+    dom.doc.body.appendChild(form);
+
+    let swRef = null;
+    const adapters = dom.loadAdapters({ runtime: { id: "test-ext", sendMessage: (msg) => swRef.sendMessage(msg) } });
+    const sw = await loadServiceWorkerRuntime({
+      syntheticBank: bank,
+      initialStorage: { [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tailoringDryRun: false, autoSubmitEnabled: true } },
+      onGetAdaptersForTab: () => adapters
+    });
+    swRef = sw;
+    try {
+      const res = await sw.sendMessage({
+        type: "START_FULL_AUTO_APPLY",
+        payload: {
+          tabId: 5903,
+          awaitCompletion: true,
+          options: {
+            tailorResume: true,
+            autoSubmit: true,
+            jobMeta: { company: "RetryCo", title: "AI Engineer", description: "Build Python, TypeScript, React, FastAPI, Docker, and Kubernetes LLM evaluation pipelines." }
+          }
+        }
+      });
+      assert.equal(changeAttempts >= 2, true);
+      assert.equal(res.submitted, true, JSON.stringify(res));
+      assert.equal(submitClicks, 1);
+    } finally {
+      sw.restore();
+    }
+  }
+});
