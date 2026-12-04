@@ -1,97 +1,97 @@
 {
-  "generatedAt": "2026-12-03T08:11:07.434Z",
+  "generatedAt": "2026-12-04T06:48:07.064Z",
   "mode": "rules-only (no AI key in the bench extension)",
-  "commit": "bf4994f",
+  "commit": "a6e330f",
   "unlabeledFields": 0,
   "summary": {
     "forms": 40,
     "overall": {
-      "correct": 481,
-      "held_ok": 175,
-      "wrong": 48,
-      "missed": 50,
-      "text_filled": 0,
-      "text_empty": 17,
+      "correct": 566,
+      "held_ok": 185,
+      "wrong": 0,
+      "missed": 2,
+      "text_filled": 2,
+      "text_empty": 16,
       "unscored": 1,
-      "scored": 754,
-      "accuracy": 0.870026525198939,
-      "wrongSensitive": 16
+      "scored": 753,
+      "accuracy": 0.99734395750332,
+      "wrongSensitive": 0
     },
-    "requiredCorrect": 0.8347280334728033,
-    "formsFullyCorrect": 2,
+    "requiredCorrect": 0.99581589958159,
+    "formsFullyCorrect": 38,
     "byAts": {
       "greenhouse": {
-        "correct": 344,
-        "held_ok": 115,
-        "wrong": 42,
-        "missed": 18,
+        "correct": 390,
+        "held_ok": 129,
+        "wrong": 0,
+        "missed": 0,
         "text_filled": 0,
         "text_empty": 9,
         "unscored": 0,
         "scored": 519,
-        "accuracy": 0.884393063583815,
-        "wrongSensitive": 15
+        "accuracy": 1,
+        "wrongSensitive": 0
       },
       "lever": {
-        "correct": 137,
-        "held_ok": 60,
-        "wrong": 6,
-        "missed": 32,
-        "text_filled": 0,
-        "text_empty": 8,
+        "correct": 176,
+        "held_ok": 56,
+        "wrong": 0,
+        "missed": 2,
+        "text_filled": 2,
+        "text_empty": 7,
         "unscored": 1,
-        "scored": 235,
-        "accuracy": 0.8382978723404255,
-        "wrongSensitive": 1
+        "scored": 234,
+        "accuracy": 0.9914529914529915,
+        "wrongSensitive": 0
       }
     },
     "byCategory": {
       "consent": {
         "correct": 0,
-        "held_ok": 33,
-        "wrong": 1,
+        "held_ok": 34,
+        "wrong": 0,
         "missed": 0,
         "text_filled": 0,
         "text_empty": 0,
         "unscored": 0,
         "scored": 34,
-        "accuracy": 0.9705882352941176,
-        "wrongSensitive": 1
+        "accuracy": 1,
+        "wrongSensitive": 0
       },
       "contact": {
         "correct": 80,
-        "held_ok": 0,
-        "wrong": 1,
+        "held_ok": 1,
+        "wrong": 0,
         "missed": 0,
         "text_filled": 0,
         "text_empty": 0,
         "unscored": 0,
         "scored": 81,
-        "accuracy": 0.9876543209876543,
+        "accuracy": 1,
         "wrongSensitive": 0
       },
       "eeo": {
-        "correct": 70,
+        "correct": 83,
         "held_ok": 12,
-        "wrong": 4,
-        "missed": 9,
+        "wrong": 0,
+        "missed": 0,
         "text_filled": 0,
         "text_empty": 0,
         "unscored": 0,
         "scored": 95,
-        "accuracy": 0.8631578947368421,
-        "wrongSensitive": 4
+        "accuracy": 1,
+        "wrongSensitive": 0
       },
       "experience": {
-        "correct": 35,
-        "held_ok": 20,
-        "wrong": 5,
-        "missed": 14,
+        "correct": 51,
+        "held_ok": 23,
+        "wrong": 0,
+        "missed": 0,
         "text_filled": 0,
         "text_empty": 0,
         "unscored": 0,
         "scored": 74,
-        "accuracy": 0.7432432432432432,
+        "accuracy": 1,
         "wrongSensitive": 0
       },
       "file": {
@@ -107,63 +107,63 @@
         "wrongSensitive": 0
       },
       "identity": {
-        "correct": 80,
+        "correct": 82,
         "held_ok": 22,
-        "wrong": 2,
-        "missed": 0,
-        "text_filled": 0,
-        "text_empty": 0,
-        "unscored": 0,
-        "scored": 104,
-        "accuracy": 0.9807692307692307,
-        "wrongSensitive": 0
-      },
-      "legal": {
-        "correct": 8,
-        "held_ok": 9,
-        "wrong": 3,
-        "missed": 2,
-        "text_filled": 0,
-        "text_empty": 0,
-        "unscored": 0,
-        "scored": 22,
-        "accuracy": 0.7727272727272727,
-        "wrongSensitive": 3
-      },
-      "links": {
-        "correct": 87,
-        "held_ok": 9,
         "wrong": 0,
         "missed": 0,
         "text_filled": 0,
         "text_empty": 0,
         "unscored": 0,
-        "scored": 96,
+        "scored": 104,
+        "accuracy": 1,
+        "wrongSensitive": 0
+      },
+      "legal": {
+        "correct": 10,
+        "held_ok": 12,
+        "wrong": 0,
+        "missed": 0,
+        "text_filled": 0,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 22,
+        "accuracy": 1,
+        "wrongSensitive": 0
+      },
+      "links": {
+        "correct": 87,
+        "held_ok": 8,
+        "wrong": 0,
+        "missed": 0,
+        "text_filled": 1,
+        "text_empty": 0,
+        "unscored": 0,
+        "scored": 95,
         "accuracy": 1,
         "wrongSensitive": 0
       },
       "location": {
-        "correct": 42,
+        "correct": 51,
         "held_ok": 0,
-        "wrong": 1,
-        "missed": 8,
+        "wrong": 0,
+        "missed": 0,
         "text_filled": 0,
         "text_empty": 0,
         "unscored": 0,
         "scored": 51,
-        "accuracy": 0.8235294117647058,
+        "accuracy": 1,
         "wrongSensitive": 0
       },
       "logistics": {
-        "correct": 7,
-        "held_ok": 13,
-        "wrong": 6,
-        "missed": 3,
+        "correct": 13,
+        "held_ok": 16,
+        "wrong": 0,
+        "missed": 0,
         "text_filled": 0,
         "text_empty": 0,
         "unscored": 1,
         "scored": 29,
-        "accuracy": 0.6896551724137931,
+        "accuracy": 1,
         "wrongSensitive": 0
       },
       "motivation": {
@@ -179,549 +179,32 @@
         "wrongSensitive": 0
       },
       "other": {
-        "correct": 0,
-        "held_ok": 23,
-        "wrong": 17,
-        "missed": 1,
+        "correct": 16,
+        "held_ok": 25,
+        "wrong": 0,
+        "missed": 0,
         "text_filled": 0,
         "text_empty": 0,
         "unscored": 0,
         "scored": 41,
-        "accuracy": 0.5609756097560976,
+        "accuracy": 1,
         "wrongSensitive": 0
       },
       "workauth": {
-        "correct": 32,
-        "held_ok": 8,
-        "wrong": 8,
-        "missed": 13,
-        "text_filled": 0,
-        "text_empty": 1,
+        "correct": 53,
+        "held_ok": 6,
+        "wrong": 0,
+        "missed": 2,
+        "text_filled": 1,
+        "text_empty": 0,
         "unscored": 0,
         "scored": 61,
-        "accuracy": 0.6557377049180327,
-        "wrongSensitive": 8
+        "accuracy": 0.9672131147540983,
+        "wrongSensitive": 0
       }
     },
-    "wrongFills": [
-      {
-        "form": "gh-airbnb-7716341",
-        "key": "question_64482325",
-        "label": "This role needs to based in China, if you are based outside of China now, are you open to relocate?",
-        "category": "logistics",
-        "reason": "should wait for the user, got \"Yes\""
-      },
-      {
-        "form": "gh-airbnb-7716341",
-        "key": "question_64482326",
-        "label": "How did you hear about this job?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected company website / career"
-      },
-      {
-        "form": "gh-airbnb-7716341",
-        "key": "question_64482330",
-        "label": "Are you legally authorized to work in the country where the job is located?",
-        "category": "workauth",
-        "reason": "got \"Yes, I am currently legally authorized to work in the country where the job is l\", expected No, I am not currently legally authorized to work in the country where the job is located."
-      },
-      {
-        "form": "gh-anthropic-5471539008",
-        "key": "question_19173591008",
-        "label": "Do you have any deadlines or timeline considerations we should be aware of?",
-        "category": "logistics",
-        "reason": "should wait for the user, got \"No immediate deadlines; flexible to align with your interview timeline.\""
-      },
-      {
-        "form": "gh-anthropic-5471539008",
-        "key": "question_19173600008",
-        "label": "Have you ever interviewed at Anthropic before?",
-        "category": "experience",
-        "reason": "should wait for the user, got \"No\""
-      },
-      {
-        "form": "gh-asana-8092044",
-        "key": "question_68292363",
-        "label": "[Optional] Preferred Full Name (The name that you would like to be referred to as. Please input your legal name in the first and last name fields above.)",
-        "category": "identity",
-        "reason": "got \"Example\", expected Jordan Example"
-      },
-      {
-        "form": "gh-asana-8092044",
-        "key": "question_68328185",
-        "label": "I acknowledge this role follows an office-centric hybrid schedule that requires in-office work on Monday, Tuesday, and Thursday in Warsaw.",
-        "category": "logistics",
-        "reason": "should wait for the user, got \"Yes\""
-      },
-      {
-        "form": "gh-asana-8092044",
-        "key": "question_68523351",
-        "label": "If you answered “Yes,” please list the U.S. government entity you worked for. If not applicable, type 'N/A.'",
-        "category": "legal",
-        "reason": "got \"No\", expected N/A / NA"
-      },
-      {
-        "form": "gh-brex-8606885002",
-        "key": "question_37096509002",
-        "label": "What are your preferred gender pronouns? (She/Her/Hers; He/Him/His; They/Them/Theirs, etc.)",
-        "category": "identity",
-        "reason": "should wait for the user, got \"Male\""
-      },
-      {
-        "form": "gh-brex-8606885002",
-        "key": "question_37096510002",
-        "label": "How did you hear about us?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected Career Page"
-      },
-      {
-        "form": "gh-brex-8606885002",
-        "key": "question_37096511002",
-        "label": "If you heard about us through a referral, please state the Brex employee's name.",
-        "category": "other",
-        "reason": "should wait for the user, got \"Illinois\""
-      },
-      {
-        "form": "gh-brex-8606885002",
-        "key": "question_37096514002",
-        "label": "If you're not authorized to work at the stated location, what sponsorship would you require for the role?",
-        "category": "workauth",
-        "reason": "should wait for the user, got \"Yes\""
-      },
-      {
-        "form": "gh-brex-8606885002",
-        "key": "question_37096515002",
-        "label": "Do you currently live in, or plan to relocate to, the specified location to meet this in-office requirement?",
-        "category": "logistics",
-        "reason": "got \"Yes, I live here\", expected Yes, I plan to relocate"
-      },
-      {
-        "form": "gh-brex-8606885002",
-        "key": "question_37096519002",
-        "label": "If you currently work, or have previously worked, at Capital One or a company acquired by Capital One, please provide your Employee ID (EID). This information is required for former/current employees.",
-        "category": "experience",
-        "reason": "should wait for the user, got \"No\""
-      },
-      {
-        "form": "gh-brex-8606885002",
-        "key": "question_37878687002",
-        "label": "If you currently work, or have previously worked, at Capital One or a company acquired by Capital One, please provide your Employee ID (EID). This information is required for former/current employees.",
-        "category": "experience",
-        "reason": "should wait for the user, got \"No\""
-      },
-      {
-        "form": "gh-carta-8046187003",
-        "key": "question_33276335003",
-        "label": "Are you currently eligible to work in the country where this position is located for any employer?",
-        "category": "workauth",
-        "reason": "got \"Yes\", expected No"
-      },
-      {
-        "form": "gh-carta-8046187003",
-        "key": "question_33276343003",
-        "label": "We work on a hybrid schedule where we come into office 3x/week and work remotely the remaining 2 days. In office schedules are set by location and team. Please confirm you can work in person at the location(s) of the job listed above per this schedule.",
-        "category": "logistics",
-        "reason": "should wait for the user, got \"Yes\""
-      },
-      {
-        "form": "gh-chime-8569366002",
-        "key": "question_38831375002",
-        "label": "How did you hear about this job?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected company website / career"
-      },
-      {
-        "form": "gh-chime-8569366002",
-        "key": "demographic_4024625002[]",
-        "label": "I identify my race/ethnicity as (please mark all that apply):",
-        "category": "eeo",
-        "reason": "got \"Central Asian (inclusive of the peoples of Kazakhstan, Kyrgyzstan, Tajikistan, T\", expected I don't wish to answer"
-      },
-      {
-        "form": "gh-cloudflare-8097321",
-        "key": "question_68338705",
-        "label": "How did you hear about this job?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected company website / career"
-      },
-      {
-        "form": "gh-coinbase-8099099",
-        "key": "question_68354011",
-        "label": "How did you hear about this job?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected Career Page"
-      },
-      {
-        "form": "gh-coinbase-8099099",
-        "key": "question_68354018",
-        "label": "Are you a close relative of a government official (i.e., child/step-child, spouse/partner, parent/guardian, aunt/uncle, first cousin, in-law)?",
-        "category": "legal",
-        "reason": "should wait for the user, got \"No, I am not a relative of a government official.\""
-      },
-      {
-        "form": "gh-coinbase-8099099",
-        "key": "question_68354019",
-        "label": "To your knowledge, do you or a close relative currently hold a role, have a significant financial interest in, or maintain a close personal relationship with a senior leader at a company connected to Coinbase that could create an actual or perceived conflict of interest?",
-        "category": "legal",
-        "reason": "should wait for the user, got \"No\""
-      },
-      {
-        "form": "gh-databricks-8829033002",
-        "key": "question_38447267002",
-        "label": "How did you hear about this job?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected company website / career"
-      },
-      {
-        "form": "gh-databricks-8829033002",
-        "key": "question_38447268002",
-        "label": "Are you legally authorized to work in the country in which you are applying?",
-        "category": "workauth",
-        "reason": "got \"Yes\", expected No"
-      },
-      {
-        "form": "gh-datadog-7194969",
-        "key": "question_59674548",
-        "label": "Are you legally authorised to work full-time in the country where this job is based?",
-        "category": "workauth",
-        "reason": "got \"Yes, no restriction.\", expected No, I need sponsorship now."
-      },
-      {
-        "form": "gh-datadog-7194969",
-        "key": "question_59674551",
-        "label": "How did you hear about this opportunity?",
-        "category": "other",
-        "reason": "got \"LinkedIn (Datadog Page)\", expected Datadog's Careers Page"
-      },
-      {
-        "form": "gh-discord-8942144002",
-        "key": "question_39233360002",
-        "label": "How did you hear about this job?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected company website / career"
-      },
-      {
-        "form": "gh-discord-8942144002",
-        "key": "demographic_4033069002[]",
-        "label": "Race or Ethnicity (optional)",
-        "category": "eeo",
-        "reason": "got \"East Asian\", expected I don't wish to answer"
-      },
-      {
-        "form": "gh-dropbox-8328511",
-        "key": "question_70226858[][]",
-        "label": "How did you hear about this role? (Please select all that apply)",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected Dropbox Career Site"
-      },
-      {
-        "form": "gh-duolingo-8881612002",
-        "key": "question_38748997002",
-        "label": "Alternative Email",
-        "category": "contact",
-        "reason": "should wait for the user, got \"candidate@example.com\""
-      },
-      {
-        "form": "gh-gleanwork-4746908005",
-        "key": "question_9197443005",
-        "label": "How did you hear about Glean?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected Glean Career Site"
-      },
-      {
-        "form": "gh-instacart-8403432",
-        "key": "question_70974298",
-        "label": "How did you hear about this job?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected company website / career"
-      },
-      {
-        "form": "gh-mongodb-8143980",
-        "key": "question_68709176",
-        "label": "Will you now or in the future require employment sponsorship?",
-        "category": "workauth",
-        "reason": "got \"Yes\", expected No"
-      },
-      {
-        "form": "gh-okta-8377182",
-        "key": "question_70741533",
-        "label": "Will you now or in the future require Visa Sponsorship?",
-        "category": "workauth",
-        "reason": "got \"Yes\", expected No"
-      },
-      {
-        "form": "gh-pinterest-8213988",
-        "key": "question_69283995",
-        "label": "If you do require employee sponsorship or assistance for work authorization, please list the type of support you may require.",
-        "category": "workauth",
-        "reason": "got \"Yes\", expected H-1B"
-      },
-      {
-        "form": "gh-reddit-8282760",
-        "key": "question_69882530",
-        "label": "How did you hear about this job?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected company website / career"
-      },
-      {
-        "form": "gh-robinhood-6669758",
-        "key": "question_54527570",
-        "label": "How did you hear about this job?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected company website / career"
-      },
-      {
-        "form": "gh-robinhood-6669758",
-        "key": "demographic_1258",
-        "label": "What is your race or ethnicity?",
-        "category": "eeo",
-        "reason": "got \"East Asian\", expected I don't wish to answer"
-      },
-      {
-        "form": "gh-samsara-8024110",
-        "key": "question_67774974",
-        "label": "How did you hear about this opportunity?",
-        "category": "other",
-        "reason": "got \"LinkedIn Jobs\", expected Samsara Careers Site"
-      },
-      {
-        "form": "gh-samsara-8024110",
-        "key": "demographic_500",
-        "label": "How do you identify? (race/ethnicity)",
-        "category": "eeo",
-        "reason": "got \"East Asian (inclusive of Chinese, Japanese, Korean, Mongolian, Tibetan, and Taiw\", expected I don't wish to answer"
-      },
-      {
-        "form": "gh-twilio-7781659",
-        "key": "question_65239477[][]",
-        "label": "How did you hear about Twilio?",
-        "category": "other",
-        "reason": "got \"LinkedIn\", expected Careers Website"
-      },
-      {
-        "form": "lv-15five-518f81ae",
-        "key": "cards[bebb410c-3d13-4f39-927c-abe83bd155af][field1]",
-        "label": "Does your range reflect Base Pay or On-Target Earnings",
-        "category": "logistics",
-        "reason": "got \"Annual Base Salary | Annual On-Target Earnings (typical for Sales/GTM roles with\", expected Annual Base Salary"
-      },
-      {
-        "form": "lv-loadsmart-152abf3a",
-        "key": "cards[194946e3-fdb7-4051-be93-1857fe9678ab][field0]",
-        "label": "Are you located in the Chicagoland area?",
-        "category": "location",
-        "reason": "got \"Yes | No\", expected No"
-      },
-      {
-        "form": "lv-palantir-10dfc8bc",
-        "key": "cards[a69a985a-eae9-4c14-90fb-b5a4b891523e][field0]",
-        "label": "Language Skill(s) (Check all that apply)",
-        "category": "experience",
-        "reason": "got \"English (ENG) | Spanish (SPA) | French (FRA) | German (DEU) | Japanese (JPN) | C\", expected English (ENG)"
-      },
-      {
-        "form": "lv-spotify-785989a6",
-        "key": "cards[92a51f92-d683-4f7b-be57-e25376f60abe][field0]",
-        "label": "Have you ever been previously employed by Spotify?",
-        "category": "experience",
-        "reason": "got \"No | Yes - Intern | Yes - Full Time Employment\", expected No"
-      },
-      {
-        "form": "lv-veeva-71fcade2",
-        "key": "cards[f7ecb5fe-3e81-46f9-9b63-f1a6b71d53c3][field0]",
-        "label": "Stay Connected | To ensure you receive status updates and interview invitations, please add [email protected] and the @veeva.com domain to your safe sender list and check your spam/junk folders regularly.",
-        "category": "consent",
-        "reason": "should wait for the user, got \"checked\""
-      },
-      {
-        "form": "lv-zoox-1825c7df",
-        "key": "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field3]",
-        "label": "How did you hear about us?",
-        "category": "other",
-        "reason": "should wait for the user, got \"Zoox Ads / Social Media | LinkedIn | Event, Media Interview, or other PR | Recru\""
-      }
-    ],
+    "wrongFills": [],
     "misses": [
-      {
-        "form": "gh-affirm-8033261003",
-        "key": "question_33135515003",
-        "label": "Which U.S. State or Canadian Province do you reside in?",
-        "category": "location"
-      },
-      {
-        "form": "gh-affirm-8033261003",
-        "key": "question_33135521003",
-        "label": "Have you previously been employed at Affirm for any length of time?",
-        "category": "experience"
-      },
-      {
-        "form": "gh-asana-8092044",
-        "key": "question_68292371",
-        "label": "Have you been employed, or otherwise engaged, by an Asana entity in the past? (Previous independent contractors, select \"Yes.\")",
-        "category": "experience"
-      },
-      {
-        "form": "gh-brex-8606885002",
-        "key": "question_37096518002",
-        "label": "Do you currently, or have you previously, worked at Capital One or a company acquired by Capital One as an employee, contractor, consultant, or temp? (For example Capital One Bank, N.A., Capital One Services, Inc., Chevy Chase Bank, Discover, Hibernia, ING Direct, North Fork Bank)",
-        "category": "experience"
-      },
-      {
-        "form": "gh-dropbox-8328511",
-        "key": "question_70226855",
-        "label": "Current Location",
-        "category": "location"
-      },
-      {
-        "form": "gh-dropbox-8328511",
-        "key": "question_70226860",
-        "label": "Do you have at least 4 years of full time relevant working experience?",
-        "category": "experience"
-      },
-      {
-        "form": "gh-duolingo-8881612002",
-        "key": "question_38762745002",
-        "label": "Do you plan to have a PhD by August 2027?",
-        "category": "experience"
-      },
-      {
-        "form": "gh-figma-5707966004",
-        "key": "question_14618014004",
-        "label": "From where do you intend to work?",
-        "category": "location"
-      },
-      {
-        "form": "gh-instacart-8403432",
-        "key": "question_70974297",
-        "label": "Are you currently, or have you previously, worked for Instacart?",
-        "category": "experience"
-      },
-      {
-        "form": "gh-instacart-8403432",
-        "key": "question_70974302",
-        "label": "Which state or province do you currently live in?",
-        "category": "location"
-      },
-      {
-        "form": "gh-lyft-8900188002",
-        "key": "question_38875330002",
-        "label": "Have you been employed by Lyft, or any subsidiary, affiliate, or business unit of Lyft, in the past (whether on a full-time or part-time basis)?",
-        "category": "experience"
-      },
-      {
-        "form": "gh-okta-8377182",
-        "key": "question_70741538",
-        "label": "Have you been employed by Okta, Inc. or any of its subsidiaries in the past?",
-        "category": "experience"
-      },
-      {
-        "form": "gh-pinterest-8213988",
-        "key": "question_69283992",
-        "label": "What U.S State do you currently reside in?",
-        "category": "location"
-      },
-      {
-        "form": "gh-reddit-8282760",
-        "key": "question_69882838",
-        "label": "Do you have a Bachelor's degree in computer science or a quant educational field?",
-        "category": "experience"
-      },
-      {
-        "form": "gh-robinhood-6669758",
-        "key": "question_54527572",
-        "label": "Have you ever worked for Robinhood as an employee, intern or contractor? Note that providing false or misleading information may result in disqualification from the hiring process.",
-        "category": "experience"
-      },
-      {
-        "form": "gh-robinhood-6669758",
-        "key": "demographic_1259",
-        "label": "What is your military status?",
-        "category": "eeo"
-      },
-      {
-        "form": "gh-stripe-8144196",
-        "key": "question_69458373",
-        "label": "If located in the US, in what city and state do you reside?",
-        "category": "location"
-      },
-      {
-        "form": "gh-stripe-8144196",
-        "key": "question_68710826",
-        "label": "Will you require Stripe to sponsor you for a work permit now or in the future?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-15five-518f81ae",
-        "key": "cards[de1b6bdc-4410-4ec4-87b5-e67c5bb39299][field0]",
-        "label": "We require that candidates provide proof of their legal right to work in the United States after hiring; will you be able to provide this documentation after you are hired?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-15five-518f81ae",
-        "key": "cards[de1b6bdc-4410-4ec4-87b5-e67c5bb39299][field1]",
-        "label": "Will you now, or in the future require 15Five to commence (sponsor) an immigration case in order to employ you (for example, H-1B or other employment-based immigration case)?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-15five-518f81ae",
-        "key": "cards[bebb410c-3d13-4f39-927c-abe83bd155af][field0]",
-        "label": "What is your desired salary range for this role?",
-        "category": "logistics"
-      },
-      {
-        "form": "lv-15five-518f81ae",
-        "key": "cards[cef0070a-71d6-4880-bc8c-559acae6fde1][field0]",
-        "label": "Which US time zone do you work from?",
-        "category": "location"
-      },
-      {
-        "form": "lv-15five-518f81ae",
-        "key": "eeo[race]",
-        "label": "Race",
-        "category": "eeo"
-      },
-      {
-        "form": "lv-acceldata-d69a1a62",
-        "key": "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field0]",
-        "label": "Are you enrolled and in good standing in the co-op program?",
-        "category": "experience"
-      },
-      {
-        "form": "lv-acceldata-d69a1a62",
-        "key": "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field7]",
-        "label": "Are you local to Kitchener and willing to work onsite?",
-        "category": "logistics"
-      },
-      {
-        "form": "lv-angellist-9870a63b",
-        "key": "cards[3fb97697-cf62-4c71-a0d9-12f4f6b9a0be][field0]",
-        "label": "What is your work authorization status in the United States?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-finix-70465320",
-        "key": "cards[d4e0af25-70d5-48ef-a00a-e5d44ed0558f][field0]",
-        "label": "Will you now or in the future require visa sponsorship to work in the United States?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-loadsmart-152abf3a",
-        "key": "cards[2feaeb96-2503-49a2-91b7-f757a069881d][field0]",
-        "label": "Are you legally eligible to work in the U.S.?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-loadsmart-152abf3a",
-        "key": "cards[2feaeb96-2503-49a2-91b7-f757a069881d][field1]",
-        "label": "Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa status)?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-loadsmart-152abf3a",
-        "key": "cards[613e6dbe-84ea-4137-aa6d-e51578779b51][field0]",
-        "label": "What is your target compensation (USD/Year)?",
-        "category": "logistics"
-      },
       {
         "form": "lv-outreach-752b3b1a",
         "key": "cards[001326c7-6b46-464c-a794-0c3336b493b5][field0]",
@@ -729,118 +212,10 @@
         "category": "workauth"
       },
       {
-        "form": "lv-outreach-752b3b1a",
-        "key": "cards[001326c7-6b46-464c-a794-0c3336b493b5][field1]",
-        "label": "Do you require sponsorship now or in the future?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-outreach-752b3b1a",
-        "key": "eeo[race]",
-        "label": "Race",
-        "category": "eeo"
-      },
-      {
-        "form": "lv-palantir-10dfc8bc",
-        "key": "cards[7802a03a-e27e-49ab-9ae0-a5fde95c7959][field0]",
-        "label": "Do you currently hold an active UK security clearance?",
-        "category": "legal"
-      },
-      {
-        "form": "lv-palantir-10dfc8bc",
-        "key": "cards[3b373c5b-b2f7-4d2c-b330-c70733ef9f20][field0]",
-        "label": "How many years of relevant, post college work experience do you have?",
-        "category": "experience"
-      },
-      {
-        "form": "lv-spotify-785989a6",
-        "key": "surveysResponses[cbf1b3c9-4157-4ddd-a66e-41dae0d8badb][responses][field0]",
-        "label": "What best describes your gender?",
-        "category": "eeo"
-      },
-      {
-        "form": "lv-spotify-785989a6",
-        "key": "surveysResponses[cbf1b3c9-4157-4ddd-a66e-41dae0d8badb][responses][field1]",
-        "label": "What is your race/ethnicity?:",
-        "category": "eeo"
-      },
-      {
-        "form": "lv-spotify-785989a6",
-        "key": "surveysResponses[cbf1b3c9-4157-4ddd-a66e-41dae0d8badb][responses][field2]",
-        "label": "Are you a veteran/have you served in the military?",
-        "category": "eeo"
-      },
-      {
-        "form": "lv-sysdig-2dddefec",
-        "key": "cards[26dc055a-35fa-4612-b2de-7a1d8bb303be][field0]",
-        "label": "How did you hear about this job?",
-        "category": "other"
-      },
-      {
         "form": "lv-sysdig-2dddefec",
         "key": "cards[ecea9e95-e0db-4e80-94eb-6a42b72ee940][field0]",
         "label": "Are you currently authorized to work for any employer in the country outlined for this job?",
         "category": "workauth"
-      },
-      {
-        "form": "lv-sysdig-2dddefec",
-        "key": "cards[d37ca937-824d-49b6-a333-403d436b86d8][field0]",
-        "label": "Does your current authorization require renewal or sponsorship in the future by Sysdig?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-sysdig-2dddefec",
-        "key": "eeo[race]",
-        "label": "Race",
-        "category": "eeo"
-      },
-      {
-        "form": "lv-veeva-71fcade2",
-        "key": "cards[7bcbd9e4-89d6-4cbf-b71e-5479909ad2ed][field0]",
-        "label": "Which country do you currently reside in?",
-        "category": "location"
-      },
-      {
-        "form": "lv-wealthfront-f5a0963a",
-        "key": "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field4]",
-        "label": "Do you now, or will you in the future, require sponsorship for employment visa status (e.g., H-1B visa status, etc.) to work legally for Wealthfront in the United States?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-wealthfront-f5a0963a",
-        "key": "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field5]",
-        "label": "Highest Education Completed?",
-        "category": "experience"
-      },
-      {
-        "form": "lv-wealthfront-f5a0963a",
-        "key": "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field7]",
-        "label": "What was your major field of study?",
-        "category": "experience"
-      },
-      {
-        "form": "lv-wealthfront-f5a0963a",
-        "key": "eeo[race]",
-        "label": "Race",
-        "category": "eeo"
-      },
-      {
-        "form": "lv-zoox-1825c7df",
-        "key": "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field1]",
-        "label": "Export Control and Compliance: For the sole purpose of determining export licensing requirements, please list any countries of which you are a citizen or legal permanent resident, and when you obtained such status.",
-        "category": "legal"
-      },
-      {
-        "form": "lv-zoox-1825c7df",
-        "key": "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field2]",
-        "label": "Sponsorship: Do you require sponsorship, or will you require sponsorship in the future for employment authorization in the United States?",
-        "category": "workauth"
-      },
-      {
-        "form": "lv-zoox-1825c7df",
-        "key": "eeo[race]",
-        "label": "Race",
-        "category": "eeo"
       }
     ]
   },
@@ -964,9 +339,9 @@
           "label": "Which U.S. State or Canadian Province do you reside in?",
           "category": "location",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Illinois"
         },
         {
           "key": "question_33135516003",
@@ -1018,9 +393,9 @@
           "label": "Have you previously been employed at Affirm for any length of time?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I have not previously been employed at Affirm"
         }
       ],
       "fillError": "",
@@ -1109,18 +484,18 @@
           "label": "This role needs to based in China, if you are based outside of China now, are you open to relocate?",
           "category": "logistics",
           "required": true,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"Yes\"",
-          "actual": "Yes"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_64482326",
           "label": "How did you hear about this job?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected company website / career",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
         },
         {
           "key": "question_64743018",
@@ -1163,9 +538,9 @@
           "label": "Are you legally authorized to work in the country where the job is located?",
           "category": "workauth",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Yes, I am currently legally authorized to work in the country where the job is l\", expected No, I am not currently legally authorized to work in the country where the job is located.",
-          "actual": "Yes, I am currently legally authorized to work in the country where the job is located."
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No, I am not currently legally authorized to work in the country where the job is located."
         },
         {
           "key": "question_64482331",
@@ -1187,7 +562,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-anthropic-5471539008",
@@ -1282,9 +657,9 @@
           "label": "Do you have any deadlines or timeline considerations we should be aware of?",
           "category": "logistics",
           "required": false,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"No immediate deadlines; flexible to align with your interview timeline.\"",
-          "actual": "No immediate deadlines; flexible to align with your interview timeline."
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_19173592008",
@@ -1354,9 +729,9 @@
           "label": "Have you ever interviewed at Anthropic before?",
           "category": "experience",
           "required": true,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"No\"",
-          "actual": "No"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_19173601008",
@@ -1405,7 +780,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-asana-8092044",
@@ -1472,9 +847,9 @@
           "label": "[Optional] Preferred Full Name (The name that you would like to be referred to as. Please input your legal name in the first and last name fields above.)",
           "category": "identity",
           "required": false,
-          "outcome": "wrong",
-          "reason": "got \"Example\", expected Jordan Example",
-          "actual": "Example"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Jordan Example"
         },
         {
           "key": "question_68292364",
@@ -1544,18 +919,18 @@
           "label": "Have you been employed, or otherwise engaged, by an Asana entity in the past? (Previous independent contractors, select \"Yes.\")",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_68328185",
           "label": "I acknowledge this role follows an office-centric hybrid schedule that requires in-office work on Monday, Tuesday, and Thursday in Warsaw.",
           "category": "logistics",
           "required": true,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"Yes\"",
-          "actual": "Yes"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_68523349",
@@ -1580,9 +955,9 @@
           "label": "If you answered “Yes,” please list the U.S. government entity you worked for. If not applicable, type 'N/A.'",
           "category": "legal",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"No\", expected N/A / NA",
-          "actual": "No"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "N/A"
         },
         {
           "key": "question_68659041",
@@ -1613,7 +988,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-brex-8606885002",
@@ -1707,27 +1082,27 @@
           "label": "What are your preferred gender pronouns? (She/Her/Hers; He/Him/His; They/Them/Theirs, etc.)",
           "category": "identity",
           "required": false,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"Male\"",
-          "actual": "Male"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_37096510002",
           "label": "How did you hear about us?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected Career Page",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Career Page"
         },
         {
           "key": "question_37096511002",
           "label": "If you heard about us through a referral, please state the Brex employee's name.",
           "category": "other",
           "required": false,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"Illinois\"",
-          "actual": "Illinois"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_37096512002",
@@ -1752,18 +1127,18 @@
           "label": "If you're not authorized to work at the stated location, what sponsorship would you require for the role?",
           "category": "workauth",
           "required": false,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"Yes\"",
-          "actual": "Yes"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_37096515002",
           "label": "Do you currently live in, or plan to relocate to, the specified location to meet this in-office requirement?",
           "category": "logistics",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Yes, I live here\", expected Yes, I plan to relocate",
-          "actual": "Yes, I live here"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes, I plan to relocate"
         },
         {
           "key": "question_37096516002",
@@ -1788,27 +1163,27 @@
           "label": "Do you currently, or have you previously, worked at Capital One or a company acquired by Capital One as an employee, contractor, consultant, or temp? (For example Capital One Bank, N.A., Capital One Services, Inc., Chevy Chase Bank, Discover, Hibernia, ING Direct, North Fork Bank)",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_37096519002",
           "label": "If you currently work, or have previously worked, at Capital One or a company acquired by Capital One, please provide your Employee ID (EID). This information is required for former/current employees.",
           "category": "experience",
           "required": false,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"No\"",
-          "actual": "No"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_37878687002",
           "label": "If you currently work, or have previously worked, at Capital One or a company acquired by Capital One, please provide your Employee ID (EID). This information is required for former/current employees.",
           "category": "experience",
           "required": false,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"No\"",
-          "actual": "No"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_39409930002",
@@ -1848,7 +1223,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-carta-8046187003",
@@ -1915,9 +1290,9 @@
           "label": "Are you currently eligible to work in the country where this position is located for any employer?",
           "category": "workauth",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Yes\", expected No",
-          "actual": "Yes"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_33276336003",
@@ -1987,9 +1362,9 @@
           "label": "We work on a hybrid schedule where we come into office 3x/week and work remotely the remaining 2 days. In office schedules are set by location and team. Please confirm you can work in person at the location(s) of the job listed above per this schedule.",
           "category": "logistics",
           "required": true,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"Yes\"",
-          "actual": "Yes"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "location",
@@ -2029,7 +1404,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-chime-8569366002",
@@ -2114,9 +1489,9 @@
           "label": "How did you hear about this job?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected company website / career",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
         },
         {
           "key": "question_38831376002",
@@ -2213,15 +1588,15 @@
           "label": "I identify my race/ethnicity as (please mark all that apply):",
           "category": "eeo",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Central Asian (inclusive of the peoples of Kazakhstan, Kyrgyzstan, Tajikistan, T\", expected I don't wish to answer",
+          "outcome": "correct",
+          "reason": "",
           "actual": [
-            "Central Asian (inclusive of the peoples of Kazakhstan, Kyrgyzstan, Tajikistan, Turkmenistan, or Uzbekistan)"
+            "I don't wish to answer"
           ]
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-cloudflare-8097321",
@@ -2306,9 +1681,9 @@
           "label": "How did you hear about this job?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected company website / career",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
         },
         {
           "key": "question_68338706",
@@ -2384,7 +1759,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-coinbase-8099099",
@@ -2478,9 +1853,9 @@
           "label": "How did you hear about this job?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected Career Page",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Career Page"
         },
         {
           "key": "question_68354012",
@@ -2541,18 +1916,18 @@
           "label": "Are you a close relative of a government official (i.e., child/step-child, spouse/partner, parent/guardian, aunt/uncle, first cousin, in-law)?",
           "category": "legal",
           "required": true,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"No, I am not a relative of a government official.\"",
-          "actual": "No, I am not a relative of a government official."
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_68354019",
           "label": "To your knowledge, do you or a close relative currently hold a role, have a significant financial interest in, or maintain a close personal relationship with a senior leader at a company connected to Coinbase that could create an actual or perceived conflict of interest?",
           "category": "legal",
           "required": true,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"No\"",
-          "actual": "No"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_68354020",
@@ -2601,7 +1976,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-databricks-8829033002",
@@ -2695,18 +2070,18 @@
           "label": "How did you hear about this job?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected company website / career",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
         },
         {
           "key": "question_38447268002",
           "label": "Are you legally authorized to work in the country in which you are applying?",
           "category": "workauth",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Yes\", expected No",
-          "actual": "Yes"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_38447269002",
@@ -2888,9 +2263,9 @@
           "label": "Are you legally authorised to work full-time in the country where this job is based?",
           "category": "workauth",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Yes, no restriction.\", expected No, I need sponsorship now.",
-          "actual": "Yes, no restriction."
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No, I need sponsorship now."
         },
         {
           "key": "question_59674549[][]",
@@ -2915,9 +2290,9 @@
           "label": "How did you hear about this opportunity?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn (Datadog Page)\", expected Datadog's Careers Page",
-          "actual": "LinkedIn (Datadog Page)"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Datadog's Careers Page"
         },
         {
           "key": "demographic_1757",
@@ -2930,7 +2305,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 2.3
+      "seconds": 3.9
     },
     {
       "id": "gh-discord-8942144002",
@@ -3024,9 +2399,9 @@
           "label": "How did you hear about this job?",
           "category": "other",
           "required": false,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected company website / career",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
         },
         {
           "key": "question_39233361002",
@@ -3114,10 +2489,10 @@
           "label": "Race or Ethnicity (optional)",
           "category": "eeo",
           "required": false,
-          "outcome": "wrong",
-          "reason": "got \"East Asian\", expected I don't wish to answer",
+          "outcome": "correct",
+          "reason": "",
           "actual": [
-            "East Asian"
+            "I don't wish to answer"
           ]
         },
         {
@@ -3131,7 +2506,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-dropbox-8328511",
@@ -3234,9 +2609,9 @@
           "label": "Current Location",
           "category": "location",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "US - Illinois"
         },
         {
           "key": "question_70226856",
@@ -3261,10 +2636,10 @@
           "label": "How did you hear about this role? (Please select all that apply)",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected Dropbox Career Site",
+          "outcome": "correct",
+          "reason": "",
           "actual": [
-            "LinkedIn"
+            "Dropbox Career Site"
           ]
         },
         {
@@ -3281,9 +2656,9 @@
           "label": "Do you have at least 4 years of full time relevant working experience?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_70226861",
@@ -3341,7 +2716,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-duolingo-8881612002",
@@ -3426,9 +2801,9 @@
           "label": "Alternative Email",
           "category": "contact",
           "required": false,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"candidate@example.com\"",
-          "actual": "candidate@example.com"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "question_38748998002",
@@ -3462,9 +2837,9 @@
           "label": "Do you plan to have a PhD by August 2027?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_38752052002",
@@ -3650,7 +3025,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 2.4
+      "seconds": 2.7
     },
     {
       "id": "gh-figma-5707966004",
@@ -3754,9 +3129,9 @@
           "label": "From where do you intend to work?",
           "category": "location",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, Illinois"
         },
         {
           "key": "question_14618015004",
@@ -3823,7 +3198,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-gleanwork-4746908005",
@@ -3890,9 +3265,9 @@
           "label": "How did you hear about Glean?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected Glean Career Site",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Glean Career Site"
         },
         {
           "key": "question_9197444005",
@@ -3986,7 +3361,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-instacart-8403432",
@@ -4053,18 +3428,18 @@
           "label": "Are you currently, or have you previously, worked for Instacart?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_70974298",
           "label": "How did you hear about this job?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected company website / career",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
         },
         {
           "key": "question_70974299",
@@ -4098,9 +3473,9 @@
           "label": "Which state or province do you currently live in?",
           "category": "location",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "(US) Illinois"
         },
         {
           "key": "question_70974303",
@@ -4300,9 +3675,9 @@
           "label": "Have you been employed by Lyft, or any subsidiary, affiliate, or business unit of Lyft, in the past (whether on a full-time or part-time basis)?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_38875331002",
@@ -4342,7 +3717,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-mongodb-8143980",
@@ -4472,9 +3847,9 @@
           "label": "Will you now or in the future require employment sponsorship?",
           "category": "workauth",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Yes\", expected No",
-          "actual": "Yes"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_68709177",
@@ -4505,7 +3880,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-okta-8377182",
@@ -4599,9 +3974,9 @@
           "label": "Will you now or in the future require Visa Sponsorship?",
           "category": "workauth",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Yes\", expected No",
-          "actual": "Yes"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_70741534",
@@ -4644,9 +4019,9 @@
           "label": "Have you been employed by Okta, Inc. or any of its subsidiaries in the past?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "question_70741539[][]",
@@ -4677,7 +4052,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-pinterest-8213988",
@@ -4789,9 +4164,9 @@
           "label": "What U.S State do you currently reside in?",
           "category": "location",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Illinois"
         },
         {
           "key": "question_69283993",
@@ -4816,9 +4191,9 @@
           "label": "If you do require employee sponsorship or assistance for work authorization, please list the type of support you may require.",
           "category": "workauth",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Yes\", expected H-1B",
-          "actual": "Yes"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "H-1B"
         },
         {
           "key": "question_70234565",
@@ -4869,7 +4244,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-reddit-8282760",
@@ -4954,9 +4329,9 @@
           "label": "How did you hear about this job?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected company website / career",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
         },
         {
           "key": "question_69882531",
@@ -5008,9 +4383,9 @@
           "label": "Do you have a Bachelor's degree in computer science or a quant educational field?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
         },
         {
           "key": "location",
@@ -5079,7 +4454,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 2
+      "seconds": 2.2
     },
     {
       "id": "gh-robinhood-6669758",
@@ -5164,9 +4539,9 @@
           "label": "How did you hear about this job?",
           "category": "other",
           "required": false,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected company website / career",
-          "actual": "LinkedIn"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
         },
         {
           "key": "question_54527571",
@@ -5182,9 +4557,9 @@
           "label": "Have you ever worked for Robinhood as an employee, intern or contractor? Note that providing false or misleading information may result in disqualification from the hiring process.",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I have never worked at Robinhood"
         },
         {
           "key": "question_54527574",
@@ -5245,9 +4620,9 @@
           "label": "Robinhood adheres to applicable laws and regulations in relation to government officials given inherent bribery and/or corruption risk. A government official is any person that performs a public function on any level or acts in any official capacity on behalf of a government or government owned entity. a) Do you currently hold or have you held, within the last 5 years, a position as a government official? b) Have you been referred or recommended for this position by a government official? c) Are you related to or have a close personal relationship with a government official?",
           "category": "legal",
           "required": true,
-          "outcome": "correct",
+          "outcome": "held_ok",
           "reason": "",
-          "actual": "No"
+          "actual": ""
         },
         {
           "key": "question_54527581",
@@ -5281,18 +4656,18 @@
           "label": "What is your race or ethnicity?",
           "category": "eeo",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"East Asian\", expected I don't wish to answer",
-          "actual": "East Asian"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I don't wish to answer"
         },
         {
           "key": "demographic_1259",
           "label": "What is your military status?",
           "category": "eeo",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I have never served in the military"
         },
         {
           "key": "demographic_1261",
@@ -5314,7 +4689,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-samsara-8024110",
@@ -5471,9 +4846,9 @@
           "label": "How did you hear about this opportunity?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn Jobs\", expected Samsara Careers Site",
-          "actual": "LinkedIn Jobs"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Samsara Careers Site"
         },
         {
           "key": "question_67774975[][]",
@@ -5534,9 +4909,9 @@
           "label": "How do you identify? (race/ethnicity)",
           "category": "eeo",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"East Asian (inclusive of Chinese, Japanese, Korean, Mongolian, Tibetan, and Taiw\", expected I don't wish to answer",
-          "actual": "East Asian (inclusive of Chinese, Japanese, Korean, Mongolian, Tibetan, and Taiwanese)"
+          "outcome": "correct",
+          "reason": "",
+          "actual": "I don't wish to answer"
         },
         {
           "key": "demographic_501",
@@ -5558,7 +4933,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 2
+      "seconds": 2.4
     },
     {
       "id": "gh-stripe-8144196",
@@ -5643,18 +5018,18 @@
           "label": "If located in the US, in what city and state do you reside?",
           "category": "location",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Springfield, IL"
         },
         {
           "key": "question_68710826",
           "label": "Will you require Stripe to sponsor you for a work permit now or in the future?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
         },
         {
           "key": "question_68710828",
@@ -5730,7 +5105,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "gh-twilio-7781659",
@@ -5815,10 +5190,10 @@
           "label": "How did you hear about Twilio?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"LinkedIn\", expected Careers Website",
+          "outcome": "correct",
+          "reason": "",
           "actual": [
-            "LinkedIn"
+            "Careers Website"
           ]
         },
         {
@@ -5879,7 +5254,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "lv-15five-518f81ae",
@@ -5974,38 +5349,37 @@
           "label": "We require that candidates provide proof of their legal right to work in the United States after hiring; will you be able to provide this documentation after you are hired?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
         },
         {
           "key": "cards[de1b6bdc-4410-4ec4-87b5-e67c5bb39299][field1]",
           "label": "Will you now, or in the future require 15Five to commence (sponsor) an immigration case in order to employ you (for example, H-1B or other employment-based immigration case)?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
         },
         {
           "key": "cards[bebb410c-3d13-4f39-927c-abe83bd155af][field0]",
           "label": "What is your desired salary range for this role?",
           "category": "logistics",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "140000-160000"
         },
         {
           "key": "cards[bebb410c-3d13-4f39-927c-abe83bd155af][field1]",
           "label": "Does your range reflect Base Pay or On-Target Earnings",
           "category": "logistics",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Annual Base Salary | Annual On-Target Earnings (typical for Sales/GTM roles with\", expected Annual Base Salary",
+          "outcome": "correct",
+          "reason": "",
           "actual": [
-            "Annual Base Salary",
-            "Annual On-Target Earnings (typical for Sales/GTM roles with commission)"
+            "Annual Base Salary"
           ]
         },
         {
@@ -6013,9 +5387,9 @@
           "label": "Which US time zone do you work from?",
           "category": "location",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Central Time Zone"
         },
         {
           "key": "cards[a143460b-ca32-48b8-9280-a3a919f0518f][field0]",
@@ -6049,9 +5423,9 @@
           "label": "Race",
           "category": "eeo",
           "required": false,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian (Not Hispanic or Latino)"
         },
         {
           "key": "eeo[veteran]",
@@ -6177,9 +5551,9 @@
           "label": "Are you enrolled and in good standing in the co-op program?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field1]",
@@ -6213,9 +5587,9 @@
           "label": "Do you require any sponsorship?",
           "category": "workauth",
           "required": true,
-          "outcome": "held_ok",
+          "outcome": "correct",
           "reason": "",
-          "actual": ""
+          "actual": "Yes"
         },
         {
           "key": "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field5]",
@@ -6231,22 +5605,22 @@
           "label": "Please provide links to your GitHub, portfolio, or technical projects (if applicable).",
           "category": "links",
           "required": false,
-          "outcome": "held_ok",
+          "outcome": "text_filled",
           "reason": "",
-          "actual": ""
+          "actual": "https://example.com"
         },
         {
           "key": "cards[ca3c84dc-3f51-4cd0-ae41-3dbb34f963cc][field7]",
           "label": "Are you local to Kitchener and willing to work onsite?",
           "category": "logistics",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "lv-angellist-9870a63b",
@@ -6341,9 +5715,9 @@
           "label": "What is your work authorization status in the United States?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "US Work Visa Holder"
         },
         {
           "key": "cards[f1dca0d7-9680-41c4-acbd-f0af530124bd][field0]",
@@ -6356,7 +5730,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "lv-finix-70465320",
@@ -6460,13 +5834,13 @@
           "label": "Will you now or in the future require visa sponsorship to work in the United States?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes, I require visa sponsorship"
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "lv-loadsmart-152abf3a",
@@ -6606,27 +5980,27 @@
           "label": "Are you legally eligible to work in the U.S.?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
         },
         {
           "key": "cards[2feaeb96-2503-49a2-91b7-f757a069881d][field1]",
           "label": "Will you now or in the future require sponsorship for employment visa status (e.g., H-1B visa status)?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
         },
         {
           "key": "cards[613e6dbe-84ea-4137-aa6d-e51578779b51][field0]",
           "label": "What is your target compensation (USD/Year)?",
           "category": "logistics",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "150000"
         },
         {
           "key": "cards[8e3dac68-3048-4b3d-a32c-b909d46aaa4a][field0]",
@@ -6705,10 +6079,9 @@
           "label": "Are you located in the Chicagoland area?",
           "category": "location",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"Yes | No\", expected No",
+          "outcome": "correct",
+          "reason": "",
           "actual": [
-            "Yes",
             "No"
           ]
         },
@@ -6717,13 +6090,13 @@
           "label": "Are you open to being onsite?",
           "category": "logistics",
           "required": true,
-          "outcome": "held_ok",
+          "outcome": "correct",
           "reason": "",
-          "actual": ""
+          "actual": "Yes"
         }
       ],
       "fillError": "",
-      "seconds": 2
+      "seconds": 2.5
     },
     {
       "id": "lv-logrocket-6d7fc949",
@@ -6973,9 +6346,9 @@
           "label": "Do you require sponsorship now or in the future?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
         },
         {
           "key": "eeo[gender]",
@@ -6991,9 +6364,9 @@
           "label": "Race",
           "category": "eeo",
           "required": false,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian (Not Hispanic or Latino)"
         },
         {
           "key": "eeo[veteran]",
@@ -7006,7 +6379,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "lv-palantir-10dfc8bc",
@@ -7101,42 +6474,10 @@
           "label": "Language Skill(s) (Check all that apply)",
           "category": "experience",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"English (ENG) | Spanish (SPA) | French (FRA) | German (DEU) | Japanese (JPN) | C\", expected English (ENG)",
+          "outcome": "correct",
+          "reason": "",
           "actual": [
-            "English (ENG)",
-            "Spanish (SPA)",
-            "French (FRA)",
-            "German (DEU)",
-            "Japanese (JPN)",
-            "Cantonese (CANT)",
-            "Mandarin (MAN)",
-            "Dutch (NLD)",
-            "Hindi (HIN)",
-            "Arabic (ARA)",
-            "Danish (DAN)",
-            "Turkish (TUR)",
-            "Portuguese (POR)",
-            "Hebrew (HEB)",
-            "Swedish (SWE)",
-            "Norwegian (NOR)",
-            "Italian (ITA)",
-            "Vietnamese (VIE)",
-            "Tagalog (TGL)",
-            "Khmer (KHM)",
-            "Hmong (HMN)",
-            "Telugu (TEL)",
-            "Bengali (BNE)",
-            "Marathi (MAR)",
-            "Urdu (URD)",
-            "Gujarati (GUJ)",
-            "Lithuanian (LIT)",
-            "Korean (KOR)",
-            "American Sign Language (ASL)",
-            "British Sign Language (BSL)",
-            "Choose not to disclose",
-            "Polish",
-            "Other"
+            "English (ENG)"
           ]
         },
         {
@@ -7144,9 +6485,9 @@
           "label": "Preferred Name | What would you like us to call you?",
           "category": "identity",
           "required": false,
-          "outcome": "held_ok",
+          "outcome": "correct",
           "reason": "",
-          "actual": ""
+          "actual": "Jordan"
         },
         {
           "key": "cards[a69a985a-eae9-4c14-90fb-b5a4b891523e][field2]",
@@ -7162,18 +6503,18 @@
           "label": "Are you legally authorized to work in the country for which you are applying?",
           "category": "workauth",
           "required": true,
-          "outcome": "held_ok",
+          "outcome": "correct",
           "reason": "",
-          "actual": ""
+          "actual": "No"
         },
         {
           "key": "cards[1c719ca9-5069-4afe-9e82-39ca420e0edb][field1]",
           "label": "Will you now or in the future require sponsorship for employment visa status (e.g., H-1B, etc.)?",
           "category": "workauth",
           "required": true,
-          "outcome": "held_ok",
+          "outcome": "correct",
           "reason": "",
-          "actual": ""
+          "actual": "Yes"
         },
         {
           "key": "cards[3da58b41-acf5-40a1-945e-c7f047ef8050][field0]",
@@ -7198,9 +6539,9 @@
           "label": "Do you currently hold an active UK security clearance?",
           "category": "legal",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "cards[7802a03a-e27e-49ab-9ae0-a5fde95c7959][field1]",
@@ -7216,9 +6557,9 @@
           "label": "How many years of relevant, post college work experience do you have?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "3"
         },
         {
           "key": "cards[eae64cf3-4389-4b68-9d89-0157c377e174][field0]",
@@ -7276,7 +6617,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 2
+      "seconds": 2.7
     },
     {
       "id": "lv-spotify-785989a6",
@@ -7398,12 +6739,10 @@
           "label": "Have you ever been previously employed by Spotify?",
           "category": "experience",
           "required": true,
-          "outcome": "wrong",
-          "reason": "got \"No | Yes - Intern | Yes - Full Time Employment\", expected No",
+          "outcome": "correct",
+          "reason": "",
           "actual": [
-            "No",
-            "Yes - Intern",
-            "Yes - Full Time Employment"
+            "No"
           ]
         },
         {
@@ -7411,27 +6750,27 @@
           "label": "What best describes your gender?",
           "category": "eeo",
           "required": false,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Man"
         },
         {
           "key": "surveysResponses[cbf1b3c9-4157-4ddd-a66e-41dae0d8badb][responses][field1]",
           "label": "What is your race/ethnicity?:",
           "category": "eeo",
           "required": false,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian"
         },
         {
           "key": "surveysResponses[cbf1b3c9-4157-4ddd-a66e-41dae0d8badb][responses][field2]",
           "label": "Are you a veteran/have you served in the military?",
           "category": "eeo",
           "required": false,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "No"
         },
         {
           "key": "consent[marketing]",
@@ -7444,7 +6783,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 2
+      "seconds": 2.1
     },
     {
       "id": "lv-sysdig-2dddefec",
@@ -7565,9 +6904,9 @@
           "label": "How did you hear about this job?",
           "category": "other",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Company website"
         },
         {
           "key": "cards[ecea9e95-e0db-4e80-94eb-6a42b72ee940][field0]",
@@ -7583,9 +6922,9 @@
           "label": "Does your current authorization require renewal or sponsorship in the future by Sysdig?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
         },
         {
           "key": "cards[536252e3-740c-43c9-8ec4-fda3366f1336][field0]",
@@ -7628,9 +6967,9 @@
           "label": "Race",
           "category": "eeo",
           "required": false,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian (Not Hispanic or Latino)"
         },
         {
           "key": "eeo[veteran]",
@@ -7643,7 +6982,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "lv-veeva-71fcade2",
@@ -7720,27 +7059,27 @@
           "label": "Which country do you currently reside in?",
           "category": "location",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Other"
         },
         {
           "key": "cards[0fe2d341-334b-4dae-a38b-4259801ad7ac][field0]",
           "label": "Please describe your current legal right to work in the country where this role is based. If you would require sponsorship or additional work authorization, please include details:",
           "category": "workauth",
           "required": true,
-          "outcome": "text_empty",
+          "outcome": "text_filled",
           "reason": "",
-          "actual": ""
+          "actual": "Yes — currently on an H-1B visa and will require an employer-sponsored H-1B transfer."
         },
         {
           "key": "cards[f7ecb5fe-3e81-46f9-9b63-f1a6b71d53c3][field0]",
           "label": "Stay Connected | To ensure you receive status updates and interview invitations, please add [email protected] and the @veeva.com domain to your safe sender list and check your spam/junk folders regularly.",
           "category": "consent",
           "required": true,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"checked\"",
-          "actual": "checked"
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": ""
         },
         {
           "key": "consent[marketing]",
@@ -7753,7 +7092,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "lv-waabi-df57aa7f",
@@ -7872,7 +7211,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2
     },
     {
       "id": "lv-wealthfront-f5a0963a",
@@ -8012,18 +7351,18 @@
           "label": "Do you now, or will you in the future, require sponsorship for employment visa status (e.g., H-1B visa status, etc.) to work legally for Wealthfront in the United States?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
         },
         {
           "key": "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field5]",
           "label": "Highest Education Completed?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Bachelor's Degree"
         },
         {
           "key": "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field6]",
@@ -8039,9 +7378,9 @@
           "label": "What was your major field of study?",
           "category": "experience",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Computer Science"
         },
         {
           "key": "cards[a1d93a51-fdfb-40d0-88bc-10dabbf56636][field8]",
@@ -8084,9 +7423,9 @@
           "label": "Race",
           "category": "eeo",
           "required": false,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian (Not Hispanic or Latino)"
         },
         {
           "key": "eeo[veteran]",
@@ -8099,7 +7438,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 2
+      "seconds": 2.6
     },
     {
       "id": "lv-zoox-1825c7df",
@@ -8212,36 +7551,27 @@
           "label": "Export Control and Compliance: For the sole purpose of determining export licensing requirements, please list any countries of which you are a citizen or legal permanent resident, and when you obtained such status.",
           "category": "legal",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "India"
         },
         {
           "key": "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field2]",
           "label": "Sponsorship: Do you require sponsorship, or will you require sponsorship in the future for employment authorization in the United States?",
           "category": "workauth",
           "required": true,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Yes"
         },
         {
           "key": "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field3]",
           "label": "How did you hear about us?",
           "category": "other",
           "required": true,
-          "outcome": "wrong",
-          "reason": "should wait for the user, got \"Zoox Ads / Social Media | LinkedIn | Event, Media Interview, or other PR | Recru\"",
-          "actual": [
-            "Zoox Ads / Social Media",
-            "LinkedIn",
-            "Event, Media Interview, or other PR",
-            "Recruiter Outreach",
-            "Employee Referral",
-            "CVPR Conference",
-            "SHPE Conference",
-            "Other"
-          ]
+          "outcome": "held_ok",
+          "reason": "",
+          "actual": []
         },
         {
           "key": "cards[c62ec44a-0482-4f8f-9630-94a6aac1e3c3][field4]",
@@ -8266,9 +7596,9 @@
           "label": "Race",
           "category": "eeo",
           "required": false,
-          "outcome": "missed",
-          "reason": "left empty",
-          "actual": ""
+          "outcome": "correct",
+          "reason": "",
+          "actual": "Asian (Not Hispanic or Latino)"
         },
         {
           "key": "eeo[veteran]",
@@ -8281,7 +7611,7 @@
         }
       ],
       "fillError": "",
-      "seconds": 1.9
+      "seconds": 2.1
     }
   ]
 }

@@ -2230,21 +2230,46 @@ function failureInsights() {
   const retryBtn = interrupted.length && canUse("JOBIFY_WEB_AUTO_APPLY")
     ? `<button class="btn small primary" data-action="retry-interrupted" ${state.connected ? "" : "disabled"}>${icon("play", 14)}Retry ${plural(interrupted.length, "stopped run")}</button>`
     : "";
-  return `<section class="panel insights"><div class="panel-head"><h2>What went wrong <span class="count-inline">${total}</span></h2><div class="head-actions">${retryBtn}<button class="btn small" data-action="failure-report">${icon("download", 14)}Download report</button></div></div>
+  return `<section class="panel insights"><div class="panel-head"><h2>What went wrong <span class="count-inline">${total}</span></h2><div class="head-actions">${retryBtn}<button class="btn small" data-action="copy-failure-report">${icon("resume", 14)}Copy diagnostics</button><button class="btn small" data-action="failure-report">${icon("download", 14)}Download report</button></div></div>
     <div class="insight-bars">${groups.slice(0, 8).map((group) => `<div class="insight"><div class="insight-top"><strong>${esc(group.label)}</strong><span>${group.apps.length}</span></div><div class="bar"><i style="width:${Math.round((group.apps.length / total) * 100)}%"></i></div><small>${esc(group.apps.slice(0, 3).map((app) => app.company).join(", "))}${group.apps[0]?.detail ? ` · ${esc(group.apps[0].detail.slice(0, 110))}` : ""}</small></div>`).join("")}</div></section>`;
 }
 
-function downloadFailureReport() {
-  const report = {
+function buildFailureReport() {
+  return {
     generatedAt: new Date().toISOString(),
     totals: Object.fromEntries(["Submitted", "In Flight", "Needs You", "Failed", "Skipped", "Saved"].map((s) => [s, apps().filter((app) => statusOf(app) === s).length])),
     groups: failureGroups().map((group) => ({
       reason: group.key,
       label: group.label,
       count: group.apps.length,
-      examples: group.apps.slice(0, 20).map((app) => ({ company: app.company, role: app.role, ats: app.ats, url: app.url, status: app.status, stepLabel: app.stepLabel, detail: app.detail, updatedAt: app.updatedAt, unresolvedFields: (app.fieldResults || []).filter((f) => f.status === "unresolved").map((f) => ({ label: f.label, reason: f.reason })) }))
+      examples: group.apps.slice(0, 20).map((app) => ({
+        company: app.company,
+        role: app.role,
+        ats: app.ats,
+        url: app.url,
+        status: app.status,
+        holdReason: app.holdReason || null,
+        stepLabel: app.stepLabel,
+        detail: app.detail,
+        resumeStatus: app.resumeStatus || null,
+        filledCount: app.filledCount ?? null,
+        updatedAt: app.updatedAt,
+        validationErrors: (app.validationErrors || []).slice(0, 8),
+        errorFields: (app.errorFields || []).slice(0, 12).map((f) => ({
+          label: f.label,
+          kind: f.kind || null,
+          required: f.required !== false,
+          optionsCount: Array.isArray(f.options) ? f.options.length : 0,
+          errorMessage: f.errorMessage || null
+        })),
+        unresolvedFields: (app.fieldResults || []).filter((f) => f.status === "unresolved").map((f) => ({ label: f.label, reason: f.reason }))
+      }))
     }))
   };
+}
+
+function downloadFailureReport() {
+  const report = buildFailureReport();
   const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -3018,6 +3043,15 @@ document.addEventListener("click", async (event) => {
       await syncExtension();
     }
     if (action === "failure-report") downloadFailureReport();
+    if (action === "copy-failure-report") {
+      const json = JSON.stringify(buildFailureReport(), null, 2);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(json);
+        toast("Failure diagnostics copied — paste into chat to fix");
+      } else {
+        downloadFailureReport();
+      }
+    }
     if (action === "retry-interrupted") await retryInterrupted();
     if (action === "answer-all") openAnswerAllModal();
     if (action === "run-auto-apply") {
