@@ -288,7 +288,8 @@ blockquote { margin: 8px 0 0; padding: 8px 12px; border-left: 3px solid var(--jf
 .board { display: grid; grid-template-columns: repeat(6, minmax(220px, 1fr)); gap: 12px; overflow-x: auto; padding-bottom: 8px; }
 .board-col { padding: 10px; border-radius: 14px; background: var(--jf-surface-2); min-height: 200px; }
 .board-col h3 { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.board-card { display: flex; gap: 10px; margin-bottom: 8px; padding: 10px; border: 1px solid var(--jf-line); border-radius: 12px; background: var(--jf-surface); }
+.board-card { display: flex; gap: 10px; margin-bottom: 8px; padding: 10px; border: 1px solid var(--jf-line); border-radius: 12px; background: var(--jf-surface); color: inherit; text-decoration: none; transition: border-color var(--jf-fast) var(--jf-ease), transform var(--jf-fast) var(--jf-ease), box-shadow var(--jf-fast) var(--jf-ease); }
+a.board-card:hover { border-color: var(--jf-border-glow); transform: translateY(-1px); box-shadow: var(--jf-shadow-1); }
 .board-card > div { display: grid; gap: 4px; min-width: 0; }
 .board-card strong { font-size: .86rem; overflow-wrap: anywhere; }
 
@@ -484,7 +485,9 @@ main { width: min(100%, 1560px); }
 .jcard.card-apply-started .jcard-body, .jcard.topcard.card-apply-started .tc-panel { background: var(--jf-launch-bg); border-color: color-mix(in srgb, var(--jf-launch-border) 35%, transparent); }
 .jcard.card-apply-started h3, .jcard.card-apply-started .jcard-meta .where, .jcard.topcard.card-apply-started h3 { color: var(--jf-launch-ink); }
 .apply-started-banner { display: flex; align-items: center; gap: 7px; padding: 7px 11px; border-radius: 10px; background: var(--jf-launch-accent); color: var(--jf-on-ok); font-size: .82rem; font-weight: 680; box-shadow: 0 4px 14px color-mix(in srgb, var(--jf-ok) 28%, transparent); animation: jf-pop 180ms var(--jf-spring); }
-.jcard.card-swipe-out, .jcard.topcard.card-swipe-out { transform: translate3d(76px, -6px, 0) scale(.94) !important; opacity: 0; pointer-events: none; transition: transform 420ms var(--jf-spring), opacity 320ms var(--jf-ease), border-color 180ms var(--jf-ease); }
+.jcard.card-swipe-out { transform: translate3d(68px, -8px, 0) scale(.94) !important; opacity: 0; pointer-events: none; transition: transform 420ms var(--jf-spring), opacity 320ms var(--jf-ease), border-color 180ms var(--jf-ease); }
+.jcard.topcard.card-swipe-out { transform: translate3d(0, -26px, 0) scale(.92) !important; opacity: 0; pointer-events: none; transition: transform 420ms var(--jf-spring), opacity 320ms var(--jf-ease), border-color 180ms var(--jf-ease); }
+.jcard.card-swiped-done, .jcard.topcard.card-swiped-done { opacity: 0; pointer-events: none; visibility: hidden; }
 .jcard.card-pass-out, .jcard.topcard.card-pass-out { transform: translate3d(-44px, 0, 0) scale(.96) !important; opacity: 0; pointer-events: none; transition: transform 105ms var(--jf-ease), opacity 100ms var(--jf-ease); }
 .live-step-inline { font-size: .8rem; font-weight: 560; color: var(--jf-ok); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .jcard:hover { transform: translateY(-3px); border-color: var(--jf-border-glow); box-shadow: var(--jf-shadow-2); }
@@ -848,6 +851,7 @@ textarea.full { width: 100%; }
 .row-menu > summary { list-style: none; display: inline-grid; place-items: center; width: 32px; height: 32px; font-weight: 700; cursor: pointer; }
 .row-menu > summary::-webkit-details-marker { display: none; }
 .row-menu .menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; display: grid; gap: 2px; min-width: 210px; padding: 6px; border: 1px solid var(--jf-line); border-radius: 12px; background: var(--jf-surface); box-shadow: var(--jf-shadow-2); }
+.fchip:not([open]) > .fpop, .row-menu:not([open]) > .menu, .fd-group:not([open]) > .fd-body { display: none; }
 .menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--jf-ink); font: inherit; font-size: .86rem; text-align: left; text-decoration: none; cursor: pointer; }
 .menu-item:hover { background: var(--jf-surface-2); }
 .menu-item.danger { color: var(--jf-danger); }

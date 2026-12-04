@@ -101,7 +101,9 @@ const HOLD_TEXT = {
   application_form_not_reached: "Couldn't reach the application form",
   run_stopped: "Run stopped early",
   captcha_blocked: "CAPTCHA on page",
-  work_authorization_unconfirmed: "Confirm work authorization"
+  work_authorization_unconfirmed: "Confirm work authorization",
+  daily_cap_reached: "Daily Auto Apply limit reached",
+  company_30d_cap_reached: "Company 30-day Auto Apply limit"
 };
 
 const PAGE_SIZE = 120;
@@ -153,6 +155,7 @@ const state = {
   launching: new Map(),
   exitingJobs: new Map(),
   sessionAppliedIds: new Set(),
+  batchApplying: false,
   selectedId: null,
   mobileDetailOpen: false,
   detailTab: "overview",
@@ -596,7 +599,9 @@ const HOLD_HELP = {
   captcha_blocked: "The page shows a CAPTCHA. Jobify never solves these. Solve it and submit in the tab yourself.",
   run_timed_out: "This run stopped making progress, and nothing was sent.",
   run_stopped: "This run ended early, and nothing was sent.",
-  interrupted_by_restart: "The browser restarted Jobify during this run, and nothing was sent."
+  interrupted_by_restart: "The browser restarted Jobify during this run, and nothing was sent.",
+  daily_cap_reached: "Background Auto Apply paused because it hit its daily limit. Click Run again to apply manually right away, or raise the Daily Auto Apply limit in Settings.",
+  company_30d_cap_reached: "Background Auto Apply skipped this because you already reached the 30-day same-company limit. Click Run again to apply manually if you want this role too."
 };
 
 function holdOptionsHtml(app) {
@@ -1049,7 +1054,7 @@ const views = {
     const top = dashboardTop();
     const autoNow = canAutoSubmitNow();
     return `<h1 class="sr-only">Dashboard</h1>${connectNote()}${todayPanel()}${filterBar()}${feedBanner()}${progressBar()}<div id="live-run-slot">${liveRunCard()}</div>
-      <section class="dash-block"><div class="section-head"><h2>Top job matches</h2><div class="head-actions">${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 14)}Add your own</button>` : ""}${pullJobsButton()}<a class="btn" href="#/jobs">${icon("jobs", 14)}Browse jobs</a><button class="btn dark" data-action="bulk-top" ${top.length && state.connected ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}${icon("arrow", 14)}</button></div></div>
+      <section class="dash-block"><div class="section-head"><h2>Top job matches</h2><div class="head-actions">${canUse("JOBIFY_WEB_AUTO_APPLY") ? `<button class="btn" data-action="open-url-modal">${icon("plus", 14)}Add your own</button>` : ""}${pullJobsButton()}<a class="btn" href="#/jobs">${icon("jobs", 14)}Browse jobs</a><button class="btn dark" data-action="bulk-top" ${top.length && state.connected && !state.batchApplying ? "" : "disabled"}>${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}${icon("arrow", 14)}</button></div></div>
       <div class="top-row">${top.map((job) => topMatchCard(job)).join("") || topRowFallback()}</div></section>
       <section class="dash-block"><div class="section-head"><h2>All applications</h2><div class="head-actions"><a class="btn" href="#/tracker">${icon("tracker", 14)}Open tracker</a></div></div>${applicationsTable({ perPage: state.dashPerPage })}</section>`;
   },
@@ -1161,7 +1166,7 @@ const views = {
     const submitNote = state.connected && (dryRunOn || autoSubmitOff || !workAuthConfirmed)
       ? `<div class="notice">${icon("shield")}<div>${dryRunOn ? `<strong>Dry run is on.</strong> Jobs are prepared and held in Needs you before final submit. <button class="link-btn" type="button" data-action="toggle-dry-run">Turn off Dry run &amp; enable Auto-submit</button> or edit in <a href="#/settings">Settings</a>.` : autoSubmitOff ? `<strong>Auto-submit is off.</strong> Turn it on in <a href="#/settings">Settings</a> to allow verified submissions.` : `<strong>Work authorization is not confirmed.</strong> Confirm it in <a href="#/profile">Profile</a> so sponsorship questions do not hold.`}</div></div>`
       : "";
-    const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${apps().filter((app) => statusOf(app) === status).length}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => { const act = appLiveActivity(app); return `<article class="board-card">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${act.stepLabel ? `<small class="reason ${status === "In Flight" ? "live-step-text" : ""}">${esc(act.stepLabel)}</small>` : app.holdReason ? badge(holdLabel(app), "warn") : ""}</div></article>`; }).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
+    const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${apps().filter((app) => statusOf(app) === status).length}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => { const act = appLiveActivity(app); return `<a class="board-card" href="#/review/${encodeURIComponent(app.id)}">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${act.stepLabel ? `<small class="reason ${status === "In Flight" ? "live-step-text" : ""}">${esc(act.stepLabel)}</small>` : app.holdReason ? badge(holdLabel(app), "warn") : ""}</div></a>`; }).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
     const headActions = `${canUse("CLEAR_APPLICATIONS") && apps().length ? `<button class="btn small ghosted" data-action="clear-apps">${icon("trash", 14)}Clear all</button>` : ""}${canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small" data-action="open-log-app-modal">${icon("plus", 14)}Log application</button><label class="btn small" title="Import applications from a CSV file">${icon("upload", 14)}Import CSV<input type="file" accept=".csv,text/csv" data-import-csv hidden></label>` : ""}${apps().length ? `<button class="btn small" data-action="export-csv">${icon("download", 14)}Export CSV</button>` : ""}<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">Table</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`;
     if (sectionId === "inbox") {
       const box = inboxSection();
@@ -1451,6 +1456,11 @@ const views = {
           <label class="toggle-row"><input type="checkbox" name="duplicateApplyGuard" ${settings.duplicateApplyGuard !== false ? "checked" : ""}><span><strong>Duplicate-application guard</strong><small>Skip jobs you already applied to (same posting, or same company and title within 90 days). Turn off only to re-apply on purpose.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="handsFreePortalAutoApply" ${settings.handsFreePortalAutoApply === true ? "checked" : ""}><span><strong>Hands-free on application forms</strong><small>When you open a job application form in Chrome, Jobify starts filling it right away instead of waiting for you to click. Dry run, Needs You holds and every submit check still apply.</small></span></label>
           <label class="stack-label"><span>Applications at once</span><select name="parallelRuns" aria-describedby="parallel-runs-help">${[1, 2, 3].map((n) => `<option value="${n}" ${parallelRunsFrom(settings) === n ? "selected" : ""}>${n === 1 ? "1 (one after another)" : `${n} at the same time`}</option>`).join("")}</select><small id="parallel-runs-help" class="caption">Each application runs in its own tab of Jobify's background window and passes every check on its own. More at once finishes a batch sooner but uses more of your computer.</small></label>
+          <div class="form-grid">
+            <label>Daily Auto Apply limit<input name="dailyAutoSubmitCap" type="number" min="1" max="200" value="${Number(settings.dailyAutoSubmitCap ?? 10)}"></label>
+            <label>Same-company 30-day limit<input name="company30DayCap" type="number" min="1" max="25" value="${Number(settings.company30DayCap ?? 2)}"></label>
+          </div>
+          <small class="caption">Limits apply only to scheduled background Auto Apply lanes. Clicking Apply yourself is never blocked by these limits.</small>
           <label class="stack-label"><span>Gemini API key (stored locally in Chrome)</span><input name="geminiApiKey" type="password" placeholder="${settings.geminiApiKey ? "Saved — enter new key to replace" : "AIza..."}" autocomplete="off"></label>
           <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save safety settings</button></div>
         </form>
@@ -1744,6 +1754,14 @@ function updateJobsPartial() {
   if (state.route === "today" && $(".top-row")) {
     const top = dashboardTop();
     $(".top-row").innerHTML = top.map((job) => topMatchCard(job)).join("") || topRowFallback();
+    const bulkBtn = $('[data-action="bulk-top"]');
+    if (bulkBtn) {
+      const autoNow = canAutoSubmitNow();
+      bulkBtn.disabled = !(top.length && state.connected && !state.batchApplying);
+      if (!state.batchApplying) {
+        bulkBtn.innerHTML = `${icon("play", 14)}${autoNow ? "Apply" : "Prepare"} all ${top.length}${icon("arrow", 14)}`;
+      }
+    }
     renderDrawer();
     return;
   }
@@ -1935,7 +1953,8 @@ function queueNeedsYouNotice(before, after) {
   }, 4000);
 }
 
-async function syncExtension() {
+async function syncExtension({ skipActiveGrid = false } = {}) {
+  const animBusy = () => (state.exitingJobs.size > 0 || state.batchApplying || skipActiveGrid) && Boolean($("#jobs-dynamic-area") || $(".top-row") || $(".product-panel"));
   try {
     const ping = await extensionRequest("JOBIFY_WEB_PING", {}, 900);
     state.connected = Boolean(ping?.connected);
@@ -1944,7 +1963,13 @@ async function syncExtension() {
       const response = await extensionRequest("JOBIFY_WEB_GET_STATE");
       state.extension = response?.state || null;
       state.run = response?.autoApplyStatus || state.run;
-      render({ preserveFocus: true });
+      if (animBusy()) {
+        renderChrome();
+        const slot = $("#live-run-slot");
+        if (slot && (state.route === "jobs" || state.route === "today")) slot.innerHTML = liveRunCard();
+      } else {
+        render({ preserveFocus: true });
+      }
       if (IN_EXTENSION) {
         const [autoCfg, portals, diag] = await Promise.all([
           extensionRequest("GET_AUTO_APPLY_CONFIG").catch(() => null),
@@ -1962,14 +1987,20 @@ async function syncExtension() {
           await writeCachedFeed(extFeed);
         }
       }
-      refreshScoresInBackground();
+      if (!animBusy()) refreshScoresInBackground();
     }
   } catch {
     state.connected = false;
     state.extension = null;
     if (IN_EXTENSION) state.connecting = false;
   }
-  render({ preserveFocus: true });
+  if (animBusy()) {
+    renderChrome();
+    const slot = $("#live-run-slot");
+    if (slot && (state.route === "jobs" || state.route === "today")) slot.innerHTML = liveRunCard();
+  } else {
+    render({ preserveFocus: true });
+  }
 }
 
 async function openJob(id) {
@@ -2106,7 +2137,7 @@ async function launchPastedLinks(text) {
   const skipped = [];
   for (const url of links) {
     try {
-      const resp = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url, options: { tailorResume: true, autoSubmit } }, 8000);
+      const resp = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", { url, options: { tailorResume: true, autoSubmit, manualApply: true } }, 8000);
       if (resp?.ok) queued.push(url);
       else skipped.push({ url, reason: resp?.error || (resp?.alreadyApplied ? "Already applied." : "Could not start.") });
     } catch (err) {
@@ -2257,7 +2288,7 @@ function autoApplyPanel() {
     <div class="form-grid">
       <label class="toggle-row span-2"><input type="checkbox" name="enabled" ${c.enabled ? "checked" : ""}><span><strong>Run Auto Apply on a schedule</strong><small>Skips blocked roles, jobs you already applied to, jobs below a lane's match score, and companies where you're already interviewing.</small></span></label>
       <label class="toggle-row span-2"><input type="checkbox" name="applyOnNewMatches" ${c.applyOnNewMatches ? "checked" : ""}><span><strong>Apply to new matches as they appear</strong><small>Jobify checks active boards every 5 minutes. When a new posting meets a lane, it's queued right away instead of at the next run time. The daily limit still applies.</small></span></label>
-      <label>Jobs per day (all lanes)<input name="dailyCap" type="number" min="1" max="50" value="${Number(c.dailyCap)}"></label>
+      <label>Jobs per day (all lanes)<input name="dailyCap" type="number" min="1" max="200" value="${Number(c.dailyCap)}"></label>
       <label>Check every<select name="intervalMinutes" ${runHours.length ? "disabled" : ""}>${[[30, "30 minutes"], [60, "hour"], [180, "3 hours"], [720, "12 hours"]].map(([v, l]) => `<option value="${v}" ${Number(c.intervalMinutes) === v ? "selected" : ""}>${l}</option>`).join("")}</select>${runHours.length ? `<small class="caption">Run times are set, so these are used instead.</small>` : ""}</label>
     </div>
     <div class="lanes"><div class="section-head"><h3>Lanes <span class="count-inline">${lanes.length}/${MAX_LANES}</span></h3>${lanes.length < MAX_LANES ? `<button class="btn small" type="button" data-action="add-lane">${icon("plus", 13)}Add lane from Browse filters</button>` : ""}</div>${laneRows}</div>
@@ -2394,6 +2425,23 @@ function paintCardAsStarted(cardEl) {
   const passBtn = cardEl.querySelector("[data-hide-job]");
   if (passBtn) passBtn.disabled = true;
 }
+function restoreCardFromStarted(id) {
+  const autoNow = canAutoSubmitNow();
+  document.querySelectorAll(`[data-job="${CSS.escape(id)}"]`).forEach((cardEl) => {
+    cardEl.classList.remove("card-apply-started", "card-swipe-out", "card-swiped-done");
+    cardEl.querySelector(".apply-started-banner")?.remove();
+    const passBtn = cardEl.querySelector("[data-hide-job]");
+    if (passBtn) passBtn.disabled = false;
+    const badgeEl = cardEl.querySelector(".in-flight-btn");
+    if (badgeEl) {
+      const btn = document.createElement("button");
+      btn.className = "btn small dark apply-cta";
+      btn.dataset.prepare = id;
+      btn.textContent = "Apply";
+      badgeEl.replaceWith(btn);
+    }
+  });
+}
 function startApplySwipe(jobIds = []) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const holdMs = reduced ? 20 : APPLY_SWIPE_HOLD_MS;
@@ -2418,6 +2466,13 @@ function startApplySwipe(jobIds = []) {
     entry.timers.push(setTimeout(() => {
       if (!state.exitingJobs.has(id)) return;
       state.exitingJobs.delete(id);
+      if (state.exitingJobs.size > 0 || state.batchApplying) {
+        document.querySelectorAll(`[data-job="${CSS.escape(id)}"]`).forEach((cardEl) => cardEl.classList.add("card-swiped-done"));
+        renderChrome();
+        const slot = $("#live-run-slot");
+        if (slot && (state.route === "jobs" || state.route === "today")) slot.innerHTML = liveRunCard();
+        return;
+      }
       updateJobsPartial();
       renderChrome();
     }, totalMs));
@@ -2429,61 +2484,130 @@ function startApplySwipe(jobIds = []) {
 
 async function prepareJobs(ids) {
   const autoSubmit = canAutoSubmitNow();
-  let queued = 0;
   const jobsToRun = [];
   for (const id of ids) {
     const job = scoredJob(findJob(id));
     if (!job || job.match.blockers.length || isAggregatorJob(job) || needsOwnSignIn(job)) continue;
-    state.launching.set(id, Date.now());
-    state.sessionAppliedIds.add(id);
+    if (jobsToRun.some((j) => j.id === job.id)) continue;
     jobsToRun.push(job);
   }
-  if (jobsToRun.length) {
-    if ($("#jobs-dynamic-area") || $(".top-row")) startApplySwipe(jobsToRun.map((j) => j.id));
-    else render({ preserveFocus: true });
-  }
-  try {
-    for (const job of jobsToRun) {
-      let description = job.description || "";
-      if (description.trim().length < 140 && job.descriptionStatus !== "full") {
-        const detailed = await loadJobDetail(job).catch(() => null);
-        if (detailed?.description) {
-          description = detailed.description;
-          if (state.feed?.jobs) state.feed.jobs = state.feed.jobs.map((item) => (item.id === job.id ? detailed : item));
-        }
+  if (!jobsToRun.length) return;
+
+  const launchOne = async (job) => {
+    let description = job.description || "";
+    if (description.trim().length < 140 && job.descriptionStatus !== "full") {
+      const detailed = await loadJobDetail(job).catch(() => null);
+      if (detailed?.description) {
+        description = detailed.description;
+        if (state.feed?.jobs) state.feed.jobs = state.feed.jobs.map((item) => (item.id === job.id ? detailed : item));
       }
-      const response = await extensionRequest(
-        "JOBIFY_WEB_AUTO_APPLY",
-        {
-          url: job.url,
-          options: {
-            tailorResume: true,
-            autoSubmit,
-            jobMeta: {
-              company: job.company,
-              title: job.title,
-              location: job.location,
-              ats: job.ats,
-              url: job.url,
-              description,
-              matchScore: job.matchScore ?? null
-            }
-          }
-        },
-        8000
-      );
-      if (!response?.ok) throw new Error(response?.error || "The extension could not start this job.");
-      queued++;
     }
-  } catch (err) {
-    for (const job of jobsToRun.slice(queued)) cancelApplySwipe(job.id);
-    render({ preserveFocus: true });
-    throw err;
+    const response = await extensionRequest(
+      "JOBIFY_WEB_AUTO_APPLY",
+      {
+        url: job.url,
+        options: {
+          tailorResume: true,
+          autoSubmit,
+          manualApply: true,
+          jobMeta: {
+            company: job.company,
+            title: job.title,
+            location: job.location,
+            ats: job.ats,
+            url: job.url,
+            description,
+            matchScore: job.matchScore ?? null
+          }
+        }
+      },
+      8000
+    );
+    if (!response?.ok) throw new Error(response?.error || "The extension could not start this job.");
+  };
+
+  if (jobsToRun.length === 1) {
+    const job = jobsToRun[0];
+    state.launching.set(job.id, Date.now());
+    state.sessionAppliedIds.add(job.id);
+    if (document.querySelector(`[data-job="${CSS.escape(job.id)}"]`)) startApplySwipe([job.id]);
+    else render({ preserveFocus: true });
+    try {
+      await launchOne(job);
+    } catch (err) {
+      cancelApplySwipe(job.id);
+      restoreCardFromStarted(job.id);
+      render({ preserveFocus: true });
+      throw err;
+    }
+    toast(`Application started: ${job.company} · ${job.title}`, {
+      label: "View in Tracker →",
+      onClick: () => {
+        state.trackerTab = "In Flight";
+        state.appsPage = 1;
+        location.hash = "#/tracker";
+        render();
+      }
+    });
+    state.checked.clear();
+    await syncExtension({ skipActiveGrid: state.exitingJobs.size > 0 });
+    return;
   }
-  const msg = queued === 1 && jobsToRun[0]
-    ? `Application started: ${jobsToRun[0].company} · ${jobsToRun[0].title}`
-    : `${plural(queued, "application")} started · ${autoSubmit ? "Auto-applying" : "Dry run"}`;
-  toast(msg, {
+
+  if (state.batchApplying) return;
+  state.batchApplying = true;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const stepGap = reduced ? 45 : 480;
+  let queued = 0;
+  const failed = [];
+  const bulkBtn = $('[data-action="bulk-top"]');
+  if (bulkBtn) bulkBtn.disabled = true;
+
+  try {
+    for (let i = 0; i < jobsToRun.length; i++) {
+      const tItem = Date.now();
+      const job = jobsToRun[i];
+      const liveBulkBtn = $('[data-action="bulk-top"]');
+      if (liveBulkBtn) {
+        liveBulkBtn.disabled = true;
+        liveBulkBtn.innerHTML = `${icon("play", 14)}Starting ${i + 1}/${jobsToRun.length}…`;
+      }
+      state.launching.set(job.id, Date.now());
+      state.sessionAppliedIds.add(job.id);
+      if (document.querySelector(`[data-job="${CSS.escape(job.id)}"]`)) {
+        startApplySwipe([job.id]);
+      } else {
+        renderChrome();
+      }
+      try {
+        await launchOne(job);
+        queued += 1;
+      } catch (err) {
+        cancelApplySwipe(job.id);
+        restoreCardFromStarted(job.id);
+        failed.push(`${job.company}: ${err?.message || err}`);
+      }
+      if (i < jobsToRun.length - 1) {
+        const wait = Math.max(0, stepGap - (Date.now() - tItem));
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  } finally {
+    state.batchApplying = false;
+    state.checked.clear();
+    await syncExtension({ skipActiveGrid: state.exitingJobs.size > 0 });
+    if (state.exitingJobs.size === 0) {
+      if ($("#jobs-dynamic-area") || $(".top-row") || $(".product-panel")) updateJobsPartial();
+      else render({ preserveFocus: true });
+      renderChrome();
+    }
+  }
+
+  if (!queued && failed.length) {
+    throw new Error(failed[0]);
+  }
+  const summary = `${plural(queued, "application")} started · ${autoSubmit ? "Auto-applying" : "Dry run"}${failed.length ? ` · ${failed.length} skipped` : ""}`;
+  toast(summary, {
     label: "View in Tracker →",
     onClick: () => {
       state.trackerTab = "In Flight";
@@ -2492,8 +2616,6 @@ async function prepareJobs(ids) {
       render();
     }
   });
-  state.checked.clear();
-  await syncExtension();
 }
 
 function interruptedApps() {
@@ -2528,6 +2650,7 @@ async function launchApplication(app) {
     options: {
       tailorResume: true,
       autoSubmit,
+      manualApply: true,
       jobMeta: { company: app.company, title: app.role, location: app.location, ats: app.ats, url: app.url, matchScore: app.matchScore ?? null }
     }
   }, 8000);
@@ -3159,7 +3282,11 @@ document.addEventListener("click", async (event) => {
     if (action === "palette") openPalette();
     if (action === "menu") document.body.classList.toggle("nav-open");
     if (action === "bulk") bulkPreview();
-    if (action === "bulk-top") await prepareJobs(rankWithStats({ ...state.filters, hideApplied: true, hideBlocked: true, excludeInProgress: true, sortBy: "match" }, 400).jobs.slice(0, 5).map((job) => job.id));
+    if (action === "bulk-top") {
+      const visibleIds = [...document.querySelectorAll(".top-row .jcard[data-job]")].map((el) => el.dataset.job).filter(Boolean);
+      const ids = visibleIds.length ? visibleIds : dashboardTop().map((job) => job.id);
+      await prepareJobs(ids);
+    }
     if (action === "toggle-dry-run") {
       const cur = state.extension?.settings || {};
       const nextDryRun = cur.tailoringDryRun === false;
@@ -3705,12 +3832,18 @@ document.addEventListener("submit", async (event) => {
         duplicateApplyGuard: fd.get("duplicateApplyGuard") === "on",
         notifyNeedsYou: fd.get("notifyNeedsYou") === "on",
         handsFreePortalAutoApply: fd.get("handsFreePortalAutoApply") === "on",
-        parallelRuns: parallelRunsFrom({ parallelRuns: fd.get("parallelRuns") })
+        parallelRuns: parallelRunsFrom({ parallelRuns: fd.get("parallelRuns") }),
+        dailyAutoSubmitCap: Math.min(200, Math.max(1, Number(fd.get("dailyAutoSubmitCap")) || Number(cur.dailyAutoSubmitCap) || 10)),
+        company30DayCap: Math.min(25, Math.max(1, Number(fd.get("company30DayCap")) || Number(cur.company30DayCap) || 2))
       };
       const key = String(fd.get("geminiApiKey") || "").trim();
       if (key) next.geminiApiKey = key;
       const resp = await extensionRequest("JOBIFY_WEB_UPDATE_SETTINGS", { settings: next });
       if (!resp?.ok) throw new Error(resp?.error || "Settings could not be saved.");
+      if (IN_EXTENSION && canUse("SET_AUTO_APPLY_CONFIG") && state.autoConfig && next.dailyAutoSubmitCap !== state.autoConfig.dailyCap) {
+        const cfgResp = await extensionRequest("SET_AUTO_APPLY_CONFIG", { ...state.autoConfig, dailyCap: next.dailyAutoSubmitCap }).catch(() => null);
+        if (cfgResp?.config) state.autoConfig = cfgResp.config;
+      }
       toast("Safety settings updated");
       await syncExtension();
     } else if (form.id === "settings-sources-form") {
@@ -3770,16 +3903,19 @@ addEventListener("hashchange", () => {
   }
 });
 onExtensionEvent((type, payload) => {
+  const animBusy = () => (state.exitingJobs.size > 0 || state.batchApplying) && Boolean($("#jobs-dynamic-area") || $(".top-row") || $(".product-panel"));
   if (type === "JOBIFY_EXT_READY") syncExtension();
   if (type === "JOBIFY_EXT_PROGRESS") {
     state.run = payload;
     const slot = $("#live-run-slot");
     if (slot && (state.route === "jobs" || state.route === "today")) {
       slot.innerHTML = liveRunCard();
-      updateJobsPartial();
+      if (!animBusy()) updateJobsPartial();
       renderChrome();
-    } else {
+    } else if (!animBusy()) {
       render({ preserveFocus: true });
+    } else {
+      renderChrome();
     }
   }
   if (type === "JOBIFY_EXT_FEED_UPDATED" && payload?.jobs?.length) {
@@ -3790,9 +3926,10 @@ onExtensionEvent((type, payload) => {
         for (const j of payload.jobs) if (!prevIds.has(j.id)) state.newJobIds.add(j.id);
       }
       state.feed = payload;
-      refreshScoresInBackground();
+      if (!animBusy()) refreshScoresInBackground();
       if (FEED_ROUTES.has(state.route)) {
-        if ($("#jobs-dynamic-area") || $(".top-row")) updateJobsPartial();
+        if (animBusy()) renderChrome();
+        else if ($("#jobs-dynamic-area") || $(".top-row")) updateJobsPartial();
         else render({ preserveFocus: true });
       } else {
         renderChrome();
@@ -3807,7 +3944,11 @@ onExtensionEvent((type, payload) => {
     if (payload.tailoredResumes) state.extension.tailoredResumes = payload.tailoredResumes;
     if (payload.profile) state.extension.profile = payload.profile;
     if (payload.settings) state.extension.settings = payload.settings;
-    if ((state.route === "jobs" || state.route === "today") && $("#jobs-dynamic-area")) {
+    if (animBusy()) {
+      renderChrome();
+      const slot = $("#live-run-slot");
+      if (slot && (state.route === "jobs" || state.route === "today")) slot.innerHTML = liveRunCard();
+    } else if ((state.route === "jobs" || state.route === "today") && $("#jobs-dynamic-area")) {
       renderChrome();
       updateJobsPartial();
     } else {

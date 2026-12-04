@@ -721,6 +721,7 @@ function launchJobInBackground(job, appId, resumeFocus = "") {
       const out = await runFullAutoApplyWorkflow(tab.id, {
         _fromQueue: true,
         silentBackground: true,
+        manualApply: false,
         applicationId: appId,
         resumeFocus,
         autoSubmit: latest.settings?.tailoringDryRun === false && latest.settings?.autoSubmitEnabled !== false,
@@ -1016,7 +1017,8 @@ async function buildAndSaveTailoredResume(jobMeta, state, preferredModel = null,
     callGeminiFn: extraOpts.callGeminiFn || callGemini,
     resumeFocus: extraOpts.resumeFocus || "",
     url: jobMeta.url || "",
-    applicationId: extraOpts.applicationId || null
+    applicationId: extraOpts.applicationId || null,
+    manualApply: Boolean(extraOpts.manualApply)
   });
 
   const savedAudit = await saveAuditRecord(result.auditRecord).catch(() => result.auditRecord);
@@ -1068,7 +1070,8 @@ async function prepareVerifiedStandardResumeRecord(jobMeta, state, evidenceBank,
   const requirementMap = mapRequirementsToEvidence(analysis, evidenceBank);
   const eligibility = evaluateEligibility(analysis, requirementMap, state, {
     url: jobMeta.url || "",
-    applicationId: extraOpts.applicationId || null
+    applicationId: extraOpts.applicationId || null,
+    manualApply: Boolean(extraOpts.manualApply)
   });
 
   const baseAudit = {
@@ -2751,7 +2754,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
         const trOut = await buildAndSaveTailoredResume(jobMeta, state, options.preferredModel || null, {
           applicationId: options.applicationId,
           resumeFocus: options.resumeFocus || "",
-          evidenceBank
+          evidenceBank,
+          manualApply: Boolean(options.manualApply)
         });
         tailoredResume = trOut.record;
         verificationRecord = { ...trOut.verificationResult, auditRecord: trOut.auditRecord || trOut.verificationResult?.auditRecord };
@@ -2818,7 +2822,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
       }
     } else {
       const stdOut = await prepareVerifiedStandardResumeRecord(jobMeta, state, evidenceBank, {
-        applicationId: options.applicationId
+        applicationId: options.applicationId,
+        manualApply: Boolean(options.manualApply)
       });
       if (!stdOut.ok || stdOut.decision !== "ready") {
         return await holdCurrentJob({
@@ -4239,6 +4244,7 @@ async function runAutopilotQueue() {
 
         const execResp = await runFullAutoApplyWorkflow(tab.id, {
           silentBackground: true,
+          manualApply: Boolean(item.manualApply),
           autoSubmit: state.settings.autopilotMode === "full_auto",
           tailorResume: item.tailorFirst !== false,
           jobMeta: {
@@ -4368,6 +4374,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const keyChanged =
           typeof nextSettings?.geminiApiKey === "string" &&
           nextSettings.geminiApiKey.trim() !== String(state.settings?.geminiApiKey || "").trim();
+        if (nextSettings && typeof nextSettings === "object") {
+          nextSettings = { ...nextSettings };
+          if (nextSettings.dailyAutoSubmitCap !== undefined) {
+            nextSettings.dailyAutoSubmitCap = Math.min(200, Math.max(1, Number(nextSettings.dailyAutoSubmitCap) || 10));
+          }
+          if (nextSettings.company30DayCap !== undefined) {
+            nextSettings.company30DayCap = Math.min(25, Math.max(1, Number(nextSettings.company30DayCap) || 2));
+          }
+        }
         const settings = await updateSettings(nextSettings);
         if (keyChanged) {
           // A new key gets checked right away so the Hub's warning clears (or appears) without
@@ -4454,7 +4469,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const out = await buildAndSaveTailoredResume(
             payload.jobMeta || {},
             state,
-            payload.preferredModel || null
+            payload.preferredModel || null,
+            { manualApply: true }
           );
           return { ok: true, ...out };
         } catch (err) {
@@ -4825,7 +4841,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "START_FULL_AUTO_APPLY": {
         const targetTabId = payload.tabId || sender?.tab?.id;
         if (!targetTabId) return { ok: false, error: "No active tab found." };
-        const mergedOptions = { ...payload, ...(payload.options || {}) };
+        const mergedOptions = {
+          ...payload,
+          ...(payload.options || {}),
+          manualApply: (payload.options?.manualApply ?? payload.manualApply) !== false && !payload.autoDiscovered && !payload.options?.autoDiscovered
+        };
         if (payload.awaitCompletion) {
           return await runFullAutoApplyWorkflow(targetTabId, mergedOptions);
         }
@@ -4901,8 +4921,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // If user explicitly requested foreground tab focus, create tab immediately; otherwise create when FIFO slot starts so background tabs never pile up!
         let preCreatedTab = shouldFocusTab ? await openJobTab(jobUrl, { focus: true }) : null;
 
+        const isManualApply = payload.options?.manualApply !== false && !payload.autoDiscovered;
         const queueId = queuedApp?.id || `queue_${Date.now()}`;
-        await runLedger.enqueue({ id: queueId, url: jobUrl, jobMeta: jbMeta, options: payload.options || {}, active: shouldFocusTab });
+        await runLedger.enqueue({ id: queueId, url: jobUrl, jobMeta: jbMeta, options: { ...(payload.options || {}), manualApply: isManualApply }, active: shouldFocusTab });
         const runTask = async () => {
           await runLedger.dequeue(queueId);
           const latestState = await getAllState();
@@ -4914,6 +4935,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               _fromQueue: true,
               silentBackground,
               allowReapply,
+              manualApply: isManualApply,
               applicationId: queuedApp?.id || null,
               autoSubmit:
                 payload.options?.autoSubmit !== undefined
@@ -5098,6 +5120,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await ensureTabScripts(newTab.id);
             await runFullAutoApplyWorkflow(newTab.id, {
               silentBackground: false,
+              manualApply: true,
               applicationId: app.id,
               autoSubmit: true,
               tailorResume: true,
@@ -5258,6 +5281,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             if (postRes.outcome === "otp" || postSubmit.otpChallenge?.detected) {
               runFullAutoApplyWorkflow(targetTabId, {
                 silentBackground: false,
+                manualApply: true,
                 applicationId: app?.id || null,
                 autoSubmit: true,
                 tailorResume: false,
@@ -5369,7 +5393,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           ...current,
           enabled: Boolean(payload.enabled),
           minScore: Math.min(100, Math.max(0, Number(payload.minScore ?? current.minScore))),
-          dailyCap: Math.min(50, Math.max(1, Number(payload.dailyCap ?? current.dailyCap))),
+          dailyCap: Math.min(200, Math.max(1, Number(payload.dailyCap ?? current.dailyCap))),
           intervalMinutes: Math.min(1440, Math.max(15, Number(payload.intervalMinutes ?? current.intervalMinutes))),
           filters: payload.filters && typeof payload.filters === "object" ? payload.filters : current.filters,
           lanes: Array.isArray(payload.lanes) ? payload.lanes : current.lanes,
@@ -5379,6 +5403,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const nextRun = await scheduleAutoApply(next);
         const saved = { ...next, nextRunAt: nextRun };
         await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: saved });
+        await updateSettings({ dailyAutoSubmitCap: saved.dailyCap });
         return { ok: true, config: saved };
       }
 
