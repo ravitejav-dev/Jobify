@@ -24,10 +24,16 @@ function safeHostname(url) {
 
 function renderStats(state) {
   const apps = state?.applications || [];
+  const inflightEl = document.getElementById("st-inflight");
   const savedEl = document.getElementById("st-saved");
   const appliedEl = document.getElementById("st-applied");
   const interviewEl = document.getElementById("st-interview");
   const needsEl = document.getElementById("st-needs");
+  const inflightCount = apps.filter((a) => /flight|queued|tailor|filling|filled|started/i.test(`${a.status || ""} ${a.pipelineStage || ""}`)).length;
+  if (inflightEl) {
+    inflightEl.textContent = inflightCount;
+    inflightEl.parentElement?.classList.toggle("stat-inflight", inflightCount > 0);
+  }
   if (needsEl) needsEl.textContent = apps.filter((a) => a.status === "Needs You").length;
   if (savedEl) savedEl.textContent = apps.filter((a) => a.status === "Bookmarked").length;
   if (appliedEl) appliedEl.textContent = apps.filter((a) => a.status === "Applied").length;
@@ -78,6 +84,7 @@ async function initPopup() {
   const paintDryRun = () => {
     if (dryRunEl) {
       dryRunEl.textContent = dryRunOn ? "On · click to unlock" : "Off · live submit allowed";
+      dryRunEl.classList.toggle("is-live", !dryRunOn);
       dryRunEl.style.cursor = "pointer";
       dryRunEl.title = "Click to toggle Dry run safety";
     }
@@ -229,8 +236,15 @@ async function initPopup() {
       })
       .catch(() => null);
     if (resp?.ok) {
-      setStatus("Running on active tab!");
-      setTimeout(() => window.close(), 650);
+      if (pageCard) pageCard.dataset.state = "started";
+      if (nextText) nextText.textContent = "Application started · Running in background";
+      const mainBtn = document.getElementById("btn-full-auto");
+      if (mainBtn) {
+        mainBtn.classList.add("is-started");
+        mainBtn.textContent = "✓ Application started";
+      }
+      setStatus("Application started!");
+      setTimeout(() => window.close(), 750);
     } else {
       setStatus(`${resp?.error || "Open a job posting first."}`);
     }

@@ -114,9 +114,13 @@ function renderVaultContent(state) {
     .map(
       (w, idx) => `
       <div class="exp-block">
-        <div style="font-size:12px;font-weight:800;color:var(--jf-ink);">${esc(w.company)}</div>
-        <div style="font-size:10.5px;color:var(--jf-muted);margin-bottom:6px;">${esc(w.title)} (${esc(w.startDateDisplay)} – ${esc(w.endDateDisplay)})</div>
-        <button class="btn sec sp-exp-copy" data-idx="${idx}" style="width:100%;">Copy Bullets</button>
+        <div class="exp-head">
+          <div>
+            <div style="font-size:12px;font-weight:750;color:var(--jf-ink);">${esc(w.company)}</div>
+            <div style="font-size:10.5px;color:var(--jf-muted);margin-top:2px;">${esc(w.title)} (${esc(w.startDateDisplay)} – ${esc(w.endDateDisplay)})</div>
+          </div>
+          <button class="btn pill-copy sp-exp-copy" data-idx="${idx}">Copy</button>
+        </div>
       </div>
     `
     )
@@ -135,9 +139,13 @@ function renderVaultContent(state) {
     .map(
       (sa, idx) => `
       <div class="sa-block">
-        <div style="font-size:11px;font-weight:800;color:var(--jf-accent);margin-bottom:3px;">${esc(sa.questionLabel)}</div>
-        <div style="font-size:11px;color:var(--jf-ink-2);margin-bottom:6px;line-height:1.4;">${esc(sa.answer)}</div>
-        <button class="btn sec sp-sa-copy" data-idx="${idx}" style="width:100%;">Copy Answer</button>
+        <div class="sa-head">
+          <div>
+            <div style="font-size:11px;font-weight:750;color:var(--jf-accent);margin-bottom:3px;">${esc(sa.questionLabel)}</div>
+            <div style="font-size:11px;color:var(--jf-ink-2);line-height:1.4;">${esc(sa.answer)}</div>
+          </div>
+          <button class="btn pill-copy sp-sa-copy" data-idx="${idx}">Copy</button>
+        </div>
       </div>
     `
     )
@@ -186,11 +194,37 @@ function renderSafetyPill(state) {
   dryPill.textContent = state?.settings?.tailoringDryRun === false ? "Dry run off" : "Dry run on · holds before submit";
 }
 
+function renderInFlightSection(state, status) {
+  const sec = document.getElementById("sp-inflight-section");
+  const list = document.getElementById("sp-inflight-list");
+  if (!sec || !list) return;
+  const active = (state?.applications || []).filter((a) => /flight|queued|tailor|filling|filled|started/i.test(`${a.status || ""} ${a.pipelineStage || ""}`));
+  if (!active.length && !status?.running) {
+    sec.hidden = true;
+    list.innerHTML = "";
+    return;
+  }
+  sec.hidden = false;
+  if (active.length) {
+    list.innerHTML = active.slice(0, 4).map((a) => `
+      <div class="inflight-item">
+        <div style="min-width:0;flex:1;">
+          <div style="font-weight:700;color:var(--jf-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.company || "Company")} · ${esc(a.role || "Role")}</div>
+          <div style="font-size:10.5px;color:var(--jf-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(a.stepLabel || "Preparing...")}</div>
+        </div>
+        <span class="ctx-badge">In flight</span>
+      </div>`).join("");
+  } else {
+    list.innerHTML = `<div class="inflight-item"><span>${esc(status?.stepLabel || "Application started...")}</span><span class="ctx-badge">Live</span></div>`;
+  }
+}
+
 async function initSidePanel() {
   const resp = await chrome.runtime.sendMessage({ type: "GET_ALL_STATE" }).catch(() => null);
   const state = resp?.state || {};
   renderSafetyPill(state);
   renderVaultContent(state);
+  renderInFlightSection(state, resp?.autoApplyStatus);
   await refreshTabContext();
 
   if (resp?.autoApplyStatus?.stepLabel) {
@@ -208,6 +242,9 @@ async function initSidePanel() {
   document.getElementById("sp-hub")?.addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD" });
   });
+  document.getElementById("sp-tracker-btn")?.addEventListener("click", () => {
+    chrome.runtime.sendMessage({ type: "OPEN_DASHBOARD", payload: { tab: "tracker" } });
+  });
 
   document.getElementById("sp-full-auto")?.addEventListener("click", async () => {
     const tab = await getActiveTab();
@@ -221,7 +258,16 @@ async function initSidePanel() {
         payload: { tabId: tab.id, options: { autoSubmit: autoSub, tailorResume: true } }
       })
       .catch(() => null);
-    setLiveStatus(r?.ok ? "Running on active tab!" : `${r?.error || "Failed"}`);
+    if (r?.ok) {
+      const ctxCard = document.getElementById("sp-page-context");
+      if (ctxCard) {
+        ctxCard.dataset.state = "started";
+        setTimeout(() => { delete ctxCard.dataset.state; }, 1600);
+      }
+      setLiveStatus("✓ Application started!");
+    } else {
+      setLiveStatus(`${r?.error || "Failed"}`);
+    }
   });
 
   document.getElementById("sp-fast-auto")?.addEventListener("click", async () => {
@@ -236,7 +282,16 @@ async function initSidePanel() {
         payload: { tabId: tab.id, options: { autoSubmit: autoSub, tailorResume: false } }
       })
       .catch(() => null);
-    setLiveStatus(r?.ok ? "Fast Apply running!" : `${r?.error || "Failed"}`);
+    if (r?.ok) {
+      const ctxCard = document.getElementById("sp-page-context");
+      if (ctxCard) {
+        ctxCard.dataset.state = "started";
+        setTimeout(() => { delete ctxCard.dataset.state; }, 1600);
+      }
+      setLiveStatus("✓ Application started!");
+    } else {
+      setLiveStatus(`${r?.error || "Failed"}`);
+    }
   });
 
   document.getElementById("sp-fill-only")?.addEventListener("click", async () => {
@@ -267,6 +322,7 @@ async function initSidePanel() {
       renderSafetyPill(latest.state);
       renderVaultContent(latest.state);
     }
+    renderInFlightSection(latest?.state, latest?.autoApplyStatus);
     if (changes.jobify_auto_apply_session) {
       setLiveStatus(latest?.autoApplyStatus?.stepLabel || "");
     } else if (latest?.autoApplyStatus?.stepLabel) {
