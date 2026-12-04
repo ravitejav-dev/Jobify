@@ -1,0 +1,40 @@
+{
+  "question_37422235002": {
+    "category": "links",
+    "expect": {
+      "value": "https://github.com/example",
+      "match": "url"
+    }
+  },
+  "question_37422236002": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_37422237002": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_37422238002": {
+    "category": "logistics",
+    "expect": {
+      "pick": "^Immediate",
+      "allowHold": true
+    }
+  },
+  "question_37422239002": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_39245511002": {
+    "category": "experience",
+    "expect": {
+      "pick": "^Less than 4"
+    }
+  }
+}

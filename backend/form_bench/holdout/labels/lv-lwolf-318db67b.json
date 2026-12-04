@@ -1,0 +1,126 @@
+{
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field0]": {
+    "category": "identity",
+    "expect": {
+      "value": "Jordan",
+      "allowHold": true
+    }
+  },
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field1]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field2]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field3]": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field4]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field5]": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field6]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field7]": {
+    "category": "legal",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field8]": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field9]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[78c574b0-0550-4627-9196-364befb373bc][field10]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field0]": {
+    "category": "identity",
+    "expect": {
+      "value": "Jordan",
+      "allowHold": true
+    }
+  },
+  "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field1]": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field2]": {
+    "category": "experience",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field3]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field4]": {
+    "category": "legal",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field5]": {
+    "category": "legal",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field6]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field7]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "consent[marketing]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

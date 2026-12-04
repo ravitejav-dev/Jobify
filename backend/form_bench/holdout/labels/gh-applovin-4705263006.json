@@ -1,0 +1,52 @@
+{
+  "question_8628164006": {
+    "category": "links",
+    "expect": {
+      "oneOf": [
+        "https://example.com",
+        "https://github.com/example"
+      ],
+      "match": "url",
+      "allowHold": true
+    }
+  },
+  "question_8628165006": {
+    "category": "experience",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "question_8628166006": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_8628167006": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_8628168006": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        140000,
+        150000,
+        160000
+      ],
+      "match": "number",
+      "allowHold": true
+    }
+  },
+  "question_8628169006": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

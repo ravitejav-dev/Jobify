@@ -1,0 +1,82 @@
+{
+  "cards[0e0cf60a-07b7-43d8-a591-369dcbbf9154][field0]": {
+    "category": "other",
+    "expect": {
+      "pickOneOf": [
+        "^Other$"
+      ],
+      "allowHold": true
+    }
+  },
+  "cards[a4f9ffeb-49d1-41fc-804e-3fe2a6057d65][field0]": {
+    "category": "other",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[cd541739-4231-4e22-b0f9-c381c8971048][field0]": {
+    "category": "location",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "cards[cd541739-4231-4e22-b0f9-c381c8971048][field1]": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[cd541739-4231-4e22-b0f9-c381c8971048][field2]": {
+    "category": "logistics",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "cards[6313411a-2152-49df-86d5-2dcb03916e62][field0]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[6313411a-2152-49df-86d5-2dcb03916e62][field1]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "cards[9236a45e-b0cf-424b-8ec9-49d261689cc5][field0]": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  },
+  "surveysResponses[ce20ed16-4902-4abc-992b-6d42ed679aed][responses][field0]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "I prefer not to disclose"
+      ],
+      "allowHold": true
+    }
+  },
+  "surveysResponses[ce20ed16-4902-4abc-992b-6d42ed679aed][responses][field1]": {
+    "category": "eeo",
+    "expect": {
+      "value": "Male"
+    }
+  },
+  "surveysResponses[ce20ed16-4902-4abc-992b-6d42ed679aed][responses][field2]": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  },
+  "consent[marketing]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  }
+}

@@ -1,0 +1,424 @@
+{
+  "id": "lv-lwolf-318db67b",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/lwolf/318db67b-f058-4312-b401-df8ecacca300/apply",
+  "job": {
+    "company": "Lone Wolf Technologies",
+    "title": "Cloud Engineer",
+    "sourceUrl": "https://jobs.lever.co/lwolf/318db67b-f058-4312-b401-df8ecacca300/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-04",
+  "labelStatus": "labeled",
+  "fields": {
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[Twitter]": {
+      "label": "Twitter URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[GitHub]": {
+      "label": "GitHub URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Portfolio]": {
+      "label": "Portfolio URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Other]": {
+      "label": "Other website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field0]": {
+      "label": "We know you provided your full name, but what is the name you prefer being called by?",
+      "type": "textarea",
+      "required": false,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field1]": {
+      "label": "If offered employment by Lone Wolf Technologies, Inc., would you be legally eligible to begin employment in the U.S.?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field2]": {
+      "label": "Do you need, or will you need in the future, any immigration related support or sponsorship from Lone Wolf Technologies, Inc. in order to begin or continue employment with Lone Wolf Technologies, Inc.? This includes support (such as J-1, F-1 CPT letter or STEM OPT Training Plan), visa sponsorship for employment (H-1B, H-1B1, E-3, O-1, or TN), and any EAD holders that will need longer term employment authorization (temporary work visa or permanent residency).",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field3]": {
+      "label": "I work for Lone Wolf right now.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "No",
+        "Yes"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field4]": {
+      "label": "If you answered yes to the previous question, please provide your ADP associate ID.",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field5]": {
+      "label": "Have you previously been employed by Lone Wolf (including Lone Wolf subsidiaries)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field6]": {
+      "label": "Please identify the previous Lone Wolf company or subsidiary.",
+      "type": "textarea",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field7]": {
+      "label": "Are you related to anyone that currently works at Lone Wolf?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "legal",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field8]": {
+      "label": "What is the name of the person that currently works at Lone Wolf that you are related to?",
+      "type": "textarea",
+      "required": false,
+      "category": "legal",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field9]": {
+      "label": "Did a friend from Lone Wolf Technologies refer you to this position?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[78c574b0-0550-4627-9196-364befb373bc][field10]": {
+      "label": "What is the name of the Lone Wolf friend that referred you to this position?",
+      "type": "textarea",
+      "required": false,
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field0]": {
+      "label": "We know you provided your full name, but what is the name you prefer being called by?",
+      "type": "textarea",
+      "required": false,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field1]": {
+      "label": "I work for Lone Wolf right now.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "No",
+        "Yes"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field2]": {
+      "label": "Have you previously been employed by Lone Wolf (including Lone Wolf subsidiaries)?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field3]": {
+      "label": "Please identify the company.",
+      "type": "textarea",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field4]": {
+      "label": "Are you related to anyone that currently works at Lone Wolf?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "legal",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field5]": {
+      "label": "What is the name of the person that currently works at Lone Wolf that you are related to?",
+      "type": "textarea",
+      "required": true,
+      "category": "legal",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field6]": {
+      "label": "Did a friend from Lone Wolf Technologies refer you to this position?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[75ceea36-5a3d-49fd-8718-18c9c939eb95][field7]": {
+      "label": "Who referred you to this position?",
+      "type": "textarea",
+      "required": false,
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "eeo[gender]": {
+      "label": "Gender",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Male",
+        "Female",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Male"
+      },
+      "labelSource": "standard"
+    },
+    "eeo[race]": {
+      "label": "Race",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Hispanic or Latino",
+        "White (Not Hispanic or Latino)",
+        "Black or African American (Not Hispanic or Latino)",
+        "Native Hawaiian or Other Pacific Islander (Not Hispanic or Latino)",
+        "Asian (Not Hispanic or Latino)",
+        "American Indian or Alaska Native (Not Hispanic or Latino)",
+        "Two or More Races (Not Hispanic or Latino)",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian (Not Hispanic or Latino)"
+      },
+      "labelSource": "standard"
+    },
+    "eeo[veteran]": {
+      "label": "Veteran status",
+      "type": "select",
+      "required": false,
+      "options": [
+        "I am a veteran",
+        "I am not a veteran",
+        "Decline to self-identify"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "I am not a veteran"
+      },
+      "labelSource": "standard"
+    },
+    "consent[marketing]": {
+      "label": "consent[marketing]",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Yes, Lone Wolf Technologies can contact me about future job opportunities for up to 1 yearPrivacy policy"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

@@ -12,14 +12,22 @@
 //               candidate once a location is chosen).
 //
 // Usage: node backend/form_bench/capture_forms.mjs [--greenhouse 26] [--lever 14] [--force]
+//        node backend/form_bench/capture_forms.mjs --holdout   unseen set into holdout/forms (12 + 8)
+// Saved pages drop any list entry that names the user's own school or employer (private_scrub.mjs).
 // Then run `node backend/form_bench/run_bench.mjs --inventory` to list each form's fields.
 
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { loadPrivateTokens, scrubHtml } from "./private_scrub.mjs";
 
 const HERE = import.meta.dirname;
-const FORMS_DIR = path.join(HERE, "forms");
+const ROOT = path.resolve(HERE, "../..");
+const HOLDOUT = process.argv.includes("--holdout");
+// The unseen set lives apart so nobody tunes the engine against it by accident.
+const FORMS_DIR = path.join(HERE, HOLDOUT ? "holdout/forms" : "forms");
+const MAIN_FORMS_DIR = path.join(HERE, "forms");
+const PRIVATE_TOKENS = loadPrivateTokens(ROOT);
 const ASSETS_DIR = path.join(FORMS_DIR, "assets");
 const UA = "JobifyFormBench/0.1 (read-only fixture capture)";
 const PAUSE_MS = 1500;
@@ -35,14 +43,24 @@ const LEVER_SITES = [
   "angellist", "waabi", "lyrahealth", "logrocket", "acceldata", "loadsmart", "15five",
   "matchgroup", "ro", "fieldnation", "humble-robotics", "woven-by-toyota"
 ];
+// Unseen set: boards with no form in forms/ so far.
+const HOLDOUT_GREENHOUSE_BOARDS = [
+  "vercel", "scaleai", "attentive", "checkr", "betterment", "cockroachlabs", "calendly", "bitgo",
+  "intercom", "applovin", "waymo", "togetherai", "boxinc", "block", "mongodb", "gitlab", "elastic", "hubspot"
+];
+const HOLDOUT_LEVER_SITES = [
+  "matchgroup", "ro", "fieldnation", "humble-robotics", "woven-by-toyota", "lwolf", "smiledigitalhealth",
+  "significanceinc", "agile-defense", "brillio-2", "lyrahealth", "plaid", "mistral", "kraken"
+];
+
 
 const args = process.argv.slice(2);
 const argNum = (name, dflt) => {
   const i = args.indexOf(name);
   return i >= 0 ? Number(args[i + 1]) : dflt;
 };
-const WANT_GH = argNum("--greenhouse", 26);
-const WANT_LV = argNum("--lever", 14);
+const WANT_GH = argNum("--greenhouse", HOLDOUT ? 12 : 26);
+const WANT_LV = argNum("--lever", HOLDOUT ? 8 : 14);
 const FORCE = args.includes("--force");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -79,11 +97,21 @@ function fixturePaths(id) {
 function alreadyHave(id) {
   return !FORCE && fs.existsSync(fixturePaths(id).json);
 }
-function writeFixture(meta, html) {
+function usedInMainSet(prefix, slug) {
+  return fs.existsSync(MAIN_FORMS_DIR) && fs.readdirSync(MAIN_FORMS_DIR).some((f) => f.startsWith(`${prefix}-${slug}-`));
+}
+
+function writeFixture(meta, rawHtml) {
+  const { html, remaining } = scrubHtml(rawHtml, PRIVATE_TOKENS);
+  if (remaining) {
+    console.log(`  ! ${meta.id}: names from your own profile appear outside a list; form not saved`);
+    return false;
+  }
   const p = fixturePaths(meta.id);
   fs.writeFileSync(p.html, html);
   const fixture = { ...meta, capturedAt: new Date().toISOString().slice(0, 10), labelStatus: "draft", fields: {} };
   fs.writeFileSync(p.json, JSON.stringify(fixture, null, 2) + "\n");
+  return true;
 }
 
 // ---------- Greenhouse ----------
@@ -182,7 +210,8 @@ ${blocks.join("\n")}
 
 async function captureGreenhouse() {
   let got = 0;
-  for (const slug of GREENHOUSE_BOARDS) {
+  for (const slug of HOLDOUT ? HOLDOUT_GREENHOUSE_BOARDS : GREENHOUSE_BOARDS) {
+    if (HOLDOUT && usedInMainSet("gh", slug)) continue;
     if (got >= WANT_GH) break;
     try {
       const list = await politeGet(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`);
@@ -199,7 +228,7 @@ async function captureGreenhouse() {
       }
       const job = await politeGet(`https://boards-api.greenhouse.io/v1/boards/${slug}/jobs/${pick.id}?questions=true`);
       const company = job.company_name || slug;
-      writeFixture(
+      const savedGh = writeFixture(
         {
           id,
           ats: "greenhouse",
@@ -210,6 +239,7 @@ async function captureGreenhouse() {
         },
         renderGreenhouse(job, company)
       );
+      if (!savedGh) continue;
       console.log(`  + ${id}  ${company}: ${job.title}`);
       got++;
     } catch (err) {
@@ -244,7 +274,8 @@ function sanitizeLever(html) {
 
 async function captureLever() {
   let got = 0;
-  for (const site of LEVER_SITES) {
+  for (const site of HOLDOUT ? HOLDOUT_LEVER_SITES : LEVER_SITES) {
+    if (HOLDOUT && usedInMainSet("lv", site)) continue;
     if (got >= WANT_LV) break;
     try {
       const list = await politeGet(`https://api.lever.co/v0/postings/${site}?mode=json&limit=100`);
@@ -261,7 +292,7 @@ async function captureLever() {
       }
       const html = await politeGet(`https://jobs.lever.co/${site}/${pick.id}/apply`, "html");
       const company = (html.match(/<title>([^<]*?)\s+-\s+/)?.[1] || site).trim();
-      writeFixture(
+      const savedLv = writeFixture(
         {
           id,
           ats: "lever",
@@ -272,6 +303,7 @@ async function captureLever() {
         },
         sanitizeLever(html)
       );
+      if (!savedLv) continue;
       console.log(`  + ${id}  ${company}: ${pick.text}`);
       got++;
     } catch (err) {

@@ -1,0 +1,331 @@
+{
+  "id": "gh-calendly-8846049002",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/calendly/jobs/8846049002",
+  "job": {
+    "company": "Calendly",
+    "title": "Senior Full Stack Engineer, Website Development",
+    "sourceUrl": "https://job-boards.greenhouse.io/calendly/jobs/8846049002"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-04",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_38537444002": {
+      "label": "LinkedIn Profile URL",
+      "type": "text",
+      "required": true,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url"
+      },
+      "labelSource": "standard"
+    },
+    "question_38572161002": {
+      "label": "What programming languages and frameworks have you used most extensively in your recent work?",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "anyText": true,
+        "minLength": 40
+      },
+      "labelSource": "hand"
+    },
+    "question_38572162002": {
+      "label": "Was this application prepared or submitted in whole or in part by an AI system, language model, or automated agent?",
+      "type": "text",
+      "required": true,
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38537445002": {
+      "label": "How did you hear about this job?",
+      "type": "text",
+      "required": true,
+      "category": "other",
+      "expect": {
+        "oneOf": [
+          "company website",
+          "career"
+        ],
+        "match": "contains"
+      },
+      "labelSource": "hand"
+    },
+    "question_38537446002": {
+      "label": "Are you authorized to work lawfully in the United States for Calendly?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_38537447002": {
+      "label": "Will you now or in the future require Calendly to commence (“sponsor”) an immigration case in order to employ you (for example, H-1B or other employment-based immigration case)? This is sometimes called “sponsorship” for an employment-based visa status.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "workauth",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "question_38537448002": {
+      "label": "Calendly is registered as an employer in many, but not all, states. If you are not located in or able to work from a state where Calendly is registered, you will not be eligible for employment. Please select the state where you will reside and work.",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Alabama",
+        "Alaska",
+        "Arizona",
+        "Arkansas",
+        "California",
+        "Colorado",
+        "Connecticut",
+        "Delaware",
+        "Florida",
+        "Georgia",
+        "Hawaii",
+        "Idaho",
+        "Illinois",
+        "Indiana",
+        "Iowa",
+        "Kansas",
+        "Kentucky",
+        "Louisiana",
+        "Maine",
+        "Maryland",
+        "Massachusetts",
+        "Michigan",
+        "Minnesota",
+        "Mississippi",
+        "Missouri",
+        "Montana",
+        "Nebraska",
+        "Nevada",
+        "New Hampshire",
+        "New Jersey",
+        "New Mexico",
+        "New York",
+        "North Carolina",
+        "North Dakota",
+        "Ohio",
+        "Oklahoma",
+        "Oregon",
+        "Pennsylvania",
+        "Rhode Island",
+        "South Carolina",
+        "South Dakota",
+        "Tennessee",
+        "Texas",
+        "Utah",
+        "Vermont",
+        "Virginia",
+        "Washington",
+        "Washington, D.C.",
+        "West Virginia",
+        "Wisconsin",
+        "Wyoming"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "Illinois"
+      },
+      "labelSource": "hand"
+    },
+    "question_38537449002": {
+      "label": "Zip Code of Residence:",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "62701"
+      },
+      "labelSource": "hand"
+    },
+    "question_38537450002": {
+      "label": "In addition to email and phone communications, would you also like to receive communications via SMS from Calendly concerning the status of or next steps in the recruitment process?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_38537451002": {
+      "label": "If you are invited to an interview, the interview may be recorded/transcribed. Interviews are confidential and privacy is very important to us. Opting out will not impact your application in any way. Please make a selection:",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes, I opt-in and agree to a recorded meeting.",
+        "No, I opt-out and do not consent to a recorded interview"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "location": {
+      "label": "Location",
+      "type": "text",
+      "required": true,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "demographic_4001209002": {
+      "label": "I identify my gender as",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Man",
+        "Woman",
+        "My option is not listed",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Man"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4001212002": {
+      "label": "I identify my race as",
+      "type": "select",
+      "required": true,
+      "options": [
+        "American Indian/Alaskan Native",
+        "Asian",
+        "Black or African American",
+        "Hispanic or Latino",
+        "Native Hawaiian or Other Pacific Islander",
+        "White",
+        "Two or more races",
+        "Not specified",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "Asian"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4001213002": {
+      "label": "Veteran Status",
+      "type": "select",
+      "required": true,
+      "options": [
+        "No, I am not a veteran",
+        "Yes, I am a veteran",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No, I am not a veteran"
+      },
+      "labelSource": "hand"
+    },
+    "demographic_4001214002": {
+      "label": "I have a physical disability",
+      "type": "select",
+      "required": true,
+      "options": [
+        "No",
+        "Yes",
+        "I don't wish to answer"
+      ],
+      "category": "eeo",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    }
+  }
+}

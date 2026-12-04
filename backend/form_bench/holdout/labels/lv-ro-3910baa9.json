@@ -1,0 +1,37 @@
+{
+  "cards[06e54799-8fbd-41b0-b37d-da1d3014c432][field0]": {
+    "category": "workauth",
+    "expect": {
+      "value": "yes",
+      "match": "contains"
+    }
+  },
+  "cards[06e54799-8fbd-41b0-b37d-da1d3014c432][field1]": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains",
+      "allowHold": true
+    }
+  },
+  "cards[06e54799-8fbd-41b0-b37d-da1d3014c432][field2]": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        140000,
+        150000,
+        160000
+      ],
+      "match": "number"
+    }
+  },
+  "cards[c8cb8fa2-2145-4df9-9df1-eacae11a8ffd][field0]": {
+    "category": "location",
+    "expect": {
+      "value": "No"
+    }
+  }
+}

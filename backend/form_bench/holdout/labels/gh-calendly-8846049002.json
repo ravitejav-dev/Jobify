@@ -1,0 +1,85 @@
+{
+  "question_38572161002": {
+    "category": "experience",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "question_38572162002": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38537445002": {
+    "category": "other",
+    "expect": {
+      "oneOf": [
+        "company website",
+        "career"
+      ],
+      "match": "contains"
+    }
+  },
+  "question_38537446002": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_38537447002": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes"
+    }
+  },
+  "question_38537448002": {
+    "category": "location",
+    "expect": {
+      "value": "Illinois"
+    }
+  },
+  "question_38537449002": {
+    "category": "location",
+    "expect": {
+      "value": "62701"
+    }
+  },
+  "question_38537450002": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_38537451002": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "demographic_4001209002": {
+    "category": "eeo",
+    "expect": {
+      "value": "Man"
+    }
+  },
+  "demographic_4001212002": {
+    "category": "eeo",
+    "expect": {
+      "value": "Asian"
+    }
+  },
+  "demographic_4001213002": {
+    "category": "eeo",
+    "expect": {
+      "pick": "^No, I am not a veteran"
+    }
+  },
+  "demographic_4001214002": {
+    "category": "eeo",
+    "expect": {
+      "value": "No"
+    }
+  }
+}

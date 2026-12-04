@@ -1,0 +1,133 @@
+{
+  "cards[63c40ae4-5a98-4901-b051-299b7e3cdbf0][field0]": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field0]": {
+    "category": "workauth",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field1]": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field2]": {
+    "category": "legal",
+    "expect": {
+      "value": "No",
+      "allowHold": true
+    }
+  },
+  "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field3]": {
+    "category": "other",
+    "expect": {
+      "value": "Smile DH Careers"
+    }
+  },
+  "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field4]": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field5]": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field6]": {
+    "category": "motivation",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field7]": {
+    "category": "logistics",
+    "expect": {
+      "anyText": true,
+      "minLength": 40
+    }
+  },
+  "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field8]": {
+    "category": "logistics",
+    "expect": {
+      "oneOf": [
+        140000,
+        150000,
+        160000
+      ],
+      "match": "number",
+      "allowHold": true
+    }
+  },
+  "cards[4dd9bd03-991b-4428-ae6a-952049910bac][field9]": {
+    "category": "logistics",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[7a920474-f15a-4901-988c-c9ca694c8173][field0]": {
+    "category": "experience",
+    "expect": {
+      "value": [
+        "No"
+      ]
+    }
+  },
+  "cards[7a920474-f15a-4901-988c-c9ca694c8173][field1]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "cards[7a920474-f15a-4901-988c-c9ca694c8173][field2]": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field0]": {
+    "category": "eeo",
+    "expect": {
+      "pick": "^Asian or South Asian$"
+    }
+  },
+  "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field1]": {
+    "category": "eeo",
+    "expect": {
+      "value": "Male"
+    }
+  },
+  "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field2]": {
+    "category": "eeo",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field3]": {
+    "category": "eeo",
+    "expect": {
+      "oneOf": [
+        "Not applicable",
+        "I am not a protected Veteran"
+      ]
+    }
+  },
+  "surveysResponses[b72508f4-680d-485d-9d49-1cfe0d1df922][responses][field4]": {
+    "category": "identity",
+    "expect": {
+      "hold": true
+    }
+  }
+}

@@ -1,0 +1,368 @@
+{
+  "id": "lv-woven-by-toyota-19eba664",
+  "ats": "lever",
+  "host": "jobs.lever.co",
+  "path": "/woven-by-toyota/19eba664-5273-4221-831c-e27a8266a4f7/apply",
+  "job": {
+    "company": "Woven by Toyota",
+    "title": "AI Engineer, Driver Workload Estimation",
+    "sourceUrl": "https://jobs.lever.co/woven-by-toyota/19eba664-5273-4221-831c-e27a8266a4f7/apply"
+  },
+  "source": "public Lever apply page, scripts removed",
+  "capturedAt": "2026-12-04",
+  "labelStatus": "labeled",
+  "fields": {
+    "opportunityLocationId": {
+      "label": "Which location are you applying for?",
+      "type": "select",
+      "required": false,
+      "options": [
+        "Tokyo",
+        "Susono, Shizuoka"
+      ],
+      "category": "logistics",
+      "expect": {
+        "oneOf": [
+          "Tokyo",
+          "Susono, Shizuoka"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "name": {
+      "label": "Full name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan Example"
+      },
+      "labelSource": "standard"
+    },
+    "pronouns": {
+      "label": "Pronouns",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "He/him",
+        "She/her",
+        "They/them",
+        "Xe/xem",
+        "Ze/hir",
+        "Ey/em",
+        "Hir/hir",
+        "Fae/faer",
+        "Hu/hu",
+        "Use name only"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "customPronounsOption": {
+      "label": "Pronouns",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "Custom"
+      ],
+      "category": "identity",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "email",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "location": {
+      "label": "Current location",
+      "type": "text",
+      "required": false,
+      "category": "location",
+      "expect": {
+        "value": "Springfield",
+        "match": "contains"
+      },
+      "labelSource": "standard"
+    },
+    "org": {
+      "label": "Current company",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "standard"
+    },
+    "urls[LinkedIn]": {
+      "label": "LinkedIn URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[X]": {
+      "label": "X URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "urls[GitHub]": {
+      "label": "GitHub URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://github.com/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Portfolio]": {
+      "label": "Portfolio URL",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "urls[Other]": {
+      "label": "Other website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "oneOf": [
+          "https://example.com",
+          "https://github.com/example"
+        ],
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field0]": {
+      "label": "1. Please rate your English Language proficiency.",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Native Level",
+        "Proficient User (TOEIC 875 above)",
+        "Business Fluent (TOEIC 730 above)",
+        "Conversational / Basic",
+        "Limited / No English language ability"
+      ],
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field1]": {
+      "label": "2. Please rate your Japanese Language proficiency.",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Native Level",
+        "Proficient User (N1 Level)",
+        "Business Fluent (N2 Level)",
+        "Conversational/Basic",
+        "Limited / No Japanese language ability"
+      ],
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field2]": {
+      "label": "3. Do you have at least 1 year professional work experience?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "Yes"
+      },
+      "labelSource": "hand"
+    },
+    "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field3]": {
+      "label": "4a. Have you attended a Woven by Toyota-sponsored event in the past?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field4]": {
+      "label": "4b. If you answered \"Yes\" in the previous question, please let us know which event you attended.",
+      "type": "select",
+      "required": false,
+      "options": [
+        "WomenHack Event (October 24, 2024)",
+        "Women in Tech (July 21, 2023)",
+        "Women in Woven City (August 26, 2022)",
+        "Other events"
+      ],
+      "category": "other",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[9dcafaa1-5f45-48b5-8ed5-f04ba71ca657][field5]": {
+      "label": "5. Have you previously worked for, or is currently working, as an employee, vendor (gyomu-itaku), temporary staff (haken), etc., at Woven by Toyota?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes - Currently",
+        "Yes - Previously",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "cards[53612ed2-c5a6-46ac-90c0-d010be17eb06][field0]": {
+      "label": "1a. Are you a student / participating in any academic setting?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Yes (full-time)",
+        "Yes (part-time)",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[53612ed2-c5a6-46ac-90c0-d010be17eb06][field1]": {
+      "label": "1b. If you answered \"Yes\" above, when is your expected graduation date? (Please input in this format - MM/YYYY, e.g. 03/2025)",
+      "type": "text",
+      "required": false,
+      "category": "experience",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[f71c90c2-1bf9-4e8e-8e46-10911cf7b089][field0]": {
+      "label": "Woven by Toyota conducts a thorough pre-employment background check as a condition of employment. This check may include verification of your education, employment history, criminal history, and any other relevant information. If you accept an offer of employment, you consent to this background check and acknowledge that any employment offer is contingent upon satisfactory results.",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "I acknowledge"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[f71c90c2-1bf9-4e8e-8e46-10911cf7b089][field1]": {
+      "label": "Please review and acknowledge you read and understood the non-disclosure agreement at the following link: https://woven.toyota/en/careers/nda/",
+      "type": "checkbox",
+      "required": false,
+      "options": [
+        "I acknowledge"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[f71c90c2-1bf9-4e8e-8e46-10911cf7b089][field2]": {
+      "label": "By submitting your application you agree to the handling of your personal data as described in the applicant privacy notice: https://woven.toyota/en/applicant-privacy-notice",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "I acknowledge"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "cards[b66e58b0-22e0-422b-93ce-331a2456a6d9][field0]": {
+      "label": "Which location are you applying for?",
+      "type": "radio",
+      "required": true,
+      "options": [
+        "Nihonbashi, Tokyo",
+        "Susono, Shizuoka"
+      ],
+      "category": "logistics",
+      "expect": {
+        "oneOf": [
+          "Nihonbashi, Tokyo",
+          "Susono, Shizuoka"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

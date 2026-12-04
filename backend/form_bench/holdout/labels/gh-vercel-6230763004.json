@@ -1,0 +1,94 @@
+{
+  "question_20349462004": {
+    "category": "location",
+    "expect": {
+      "value": "United States"
+    }
+  },
+  "question_20349463004": {
+    "category": "workauth",
+    "expect": {
+      "value": "Yes",
+      "allowHold": true
+    }
+  },
+  "question_20349464004": {
+    "category": "workauth",
+    "expect": {
+      "pick": "needs to be sponsored",
+      "allowHold": true
+    }
+  },
+  "question_20349465004": {
+    "category": "location",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "question_20349470004": {
+    "category": "other",
+    "expect": {
+      "pickOneOf": [
+        "^Other$"
+      ],
+      "allowHold": true
+    }
+  },
+  "question_20349471004": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_20349472004": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "demographic_4015790004[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "Man"
+      ]
+    }
+  },
+  "demographic_4015786004[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "I don't wish to answer"
+      ],
+      "allowHold": true
+    }
+  },
+  "demographic_4015785004[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "I don't wish to answer"
+      ],
+      "allowHold": true
+    }
+  },
+  "demographic_4015783004": {
+    "category": "eeo",
+    "expect": {
+      "pick": "(don.t|do not) wish to answer|decline|prefer not",
+      "allowHold": true
+    }
+  },
+  "demographic_4015781004": {
+    "category": "eeo",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "demographic_4015780004": {
+    "category": "eeo",
+    "expect": {
+      "pick": "^No, I am not"
+    }
+  }
+}

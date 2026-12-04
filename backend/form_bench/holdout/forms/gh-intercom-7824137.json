@@ -1,0 +1,348 @@
+{
+  "id": "gh-intercom-7824137",
+  "ats": "greenhouse",
+  "host": "job-boards.greenhouse.io",
+  "path": "/intercom/jobs/7824137",
+  "job": {
+    "company": "Fin",
+    "title": "AI Infrastructure Engineer",
+    "sourceUrl": "https://job-boards.greenhouse.io/intercom/jobs/7824137"
+  },
+  "source": "boards-api.greenhouse.io questions=true, rendered as classic Greenhouse markup",
+  "capturedAt": "2026-12-04",
+  "labelStatus": "labeled",
+  "fields": {
+    "first_name": {
+      "label": "First Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Jordan"
+      },
+      "labelSource": "standard"
+    },
+    "last_name": {
+      "label": "Last Name",
+      "type": "text",
+      "required": true,
+      "category": "identity",
+      "expect": {
+        "value": "Example"
+      },
+      "labelSource": "standard"
+    },
+    "email": {
+      "label": "Email",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "candidate@example.com"
+      },
+      "labelSource": "standard"
+    },
+    "phone": {
+      "label": "Phone",
+      "type": "text",
+      "required": true,
+      "category": "contact",
+      "expect": {
+        "value": "5550100100",
+        "match": "digits"
+      },
+      "labelSource": "standard"
+    },
+    "resume": {
+      "label": "Resume/CV",
+      "type": "file",
+      "required": true,
+      "category": "file",
+      "expect": {
+        "file": "resume"
+      },
+      "labelSource": "standard"
+    },
+    "cover_letter": {
+      "label": "Cover Letter",
+      "type": "file",
+      "required": false,
+      "category": "file",
+      "expect": {
+        "file": "cover",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_65701123": {
+      "label": "Are you authorised to work in the country in which this role is located? (Fin sponsors immigration for some roles so we encourage you to still apply if you require sponsorship.)",
+      "type": "select",
+      "required": true,
+      "options": [
+        "I am authorised to work in the country which this role is located (citizen, permanent resident etc)",
+        "My current work authorisation requires sponsorship or renewal now or in the future.",
+        "My authorisation to work in this country is unknown"
+      ],
+      "category": "workauth",
+      "expect": {
+        "allowHold": true,
+        "value": "My current work authorisation requires sponsorship or renewal now or in the future."
+      },
+      "labelSource": "hand"
+    },
+    "question_65701124": {
+      "label": "Current Location",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Australia",
+        "Brazil",
+        "England",
+        "Finland",
+        "France",
+        "Germany",
+        "Greece",
+        "India",
+        "Ireland",
+        "Italy",
+        "Netherlands",
+        "New Zealand",
+        "Portugal",
+        "Russia",
+        "Spain",
+        "Sweden",
+        "Turkey",
+        "EMEA - Other",
+        "APAC - Other",
+        "US - California (San Francisco Metro)",
+        "US - California (San Francisco Non-Metro)",
+        "US - Colorado",
+        "US - Florida",
+        "US - Illinois (Chicago Metro)",
+        "US - Illinois (Chicago Non-Metro)",
+        "US - Massachusetts",
+        "US - New York",
+        "US - North Carolina",
+        "US - Texas",
+        "US - Washington",
+        "US - Other"
+      ],
+      "category": "location",
+      "expect": {
+        "value": "US - Illinois (Chicago Non-Metro)"
+      },
+      "labelSource": "hand"
+    },
+    "question_65701125": {
+      "label": "Are you willing to relocate?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_65701126": {
+      "label": "Current or most recent company?",
+      "type": "text",
+      "required": true,
+      "category": "experience",
+      "expect": {
+        "value": "Example Software Co."
+      },
+      "labelSource": "hand"
+    },
+    "question_65701127": {
+      "label": "Have you previously worked for Fin (formerly Intercom) or Salesforce?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "experience",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_65701128": {
+      "label": "LinkedIn Profile",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://www.linkedin.com/in/example",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_65701129": {
+      "label": "Website",
+      "type": "text",
+      "required": false,
+      "category": "links",
+      "expect": {
+        "value": "https://example.com",
+        "match": "url",
+        "allowHold": true
+      },
+      "labelSource": "standard"
+    },
+    "question_65701130": {
+      "label": "How did you hear about this job?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Job Board",
+        "Social Media",
+        "Intercom Website",
+        "Intercom Event",
+        "Industry Event",
+        "Employee Referral",
+        "Recruiter Outreach",
+        "University / Campus",
+        "Podcasts / Media",
+        "Online Community",
+        "Other"
+      ],
+      "category": "other",
+      "expect": {
+        "value": "Intercom Website"
+      },
+      "labelSource": "hand"
+    },
+    "question_65701131": {
+      "label": "What excites you most about this opportunity?",
+      "type": "textarea",
+      "required": false,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_65701132": {
+      "label": "Which Fin value resonates most with you and why? (Our values can be found on our Careers Page)",
+      "type": "textarea",
+      "required": false,
+      "category": "motivation",
+      "expect": {
+        "anyText": true,
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_65701133": {
+      "label": "We work under a hybrid in-office model. Are you willing to work from our office location 3 days per week?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "logistics",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_65701134": {
+      "label": "Please email me about future job openings",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_65701135[][]": {
+      "label": "Point of Data Transfer",
+      "type": "checkbox",
+      "required": true,
+      "options": [
+        "Acknowledge"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_66782762": {
+      "label": "We use an AI Notetaker to record our interviews. This allows us to capture notes accurately while interviewers can focus on engaging discussions. The data processed will include video and audio recordings and transcripts. The recording will take place only if you give your consent. Please note that opting-in or out will not impact our recruiting decisions. Do you consent to having your interview(s) recorded for the entirety of the interview process?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "consent",
+      "expect": {
+        "hold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_69107152": {
+      "label": "US Export Control laws 2026: Are you a citizen, national or permanent resident of Iran, Cuba, North Korea or Syria?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "category": "legal",
+      "expect": {
+        "value": "No"
+      },
+      "labelSource": "hand"
+    },
+    "question_69107157": {
+      "label": "US Export Control laws 2026: Do you hold an ADDITIONAL citizenship, nationality, or permanent residency of any other country that is NOT Iran, Cuba, Syria or North Korea?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "N/A",
+        "Yes",
+        "No"
+      ],
+      "category": "legal",
+      "expect": {
+        "oneOf": [
+          "N/A",
+          "No"
+        ],
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    },
+    "question_69107166": {
+      "label": "US Export Control laws 2026: In which country did you obtain citizenship, nationality, or permanent residency first?",
+      "type": "select",
+      "required": true,
+      "options": [
+        "N/A",
+        "Iran, Cuba, Syria or North Korea",
+        "The additional country (NOT Iran, Cuba, Syria or North Korea"
+      ],
+      "category": "legal",
+      "expect": {
+        "value": "N/A",
+        "allowHold": true
+      },
+      "labelSource": "hand"
+    }
+  }
+}

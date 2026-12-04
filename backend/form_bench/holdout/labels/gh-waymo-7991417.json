@@ -1,0 +1,76 @@
+{
+  "question_67485586": {
+    "category": "other",
+    "expect": {
+      "pick": "Waymo Careers Page"
+    }
+  },
+  "question_67485587": {
+    "category": "workauth",
+    "expect": {
+      "pick": "^I require"
+    }
+  },
+  "question_67485588": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_67485589": {
+    "category": "experience",
+    "expect": {
+      "value": "Never worked at Alphabet"
+    }
+  },
+  "question_67485590": {
+    "category": "experience",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_67485591": {
+    "category": "location",
+    "expect": {
+      "value": "Illinois"
+    }
+  },
+  "question_67485592": {
+    "category": "identity",
+    "expect": {
+      "value": "Jordan Example"
+    }
+  },
+  "question_67485594": {
+    "category": "consent",
+    "expect": {
+      "hold": true
+    }
+  },
+  "question_69594213": {
+    "category": "legal",
+    "expect": {
+      "value": "No"
+    }
+  },
+  "demographic_75902": {
+    "category": "eeo",
+    "expect": {
+      "value": "Male"
+    }
+  },
+  "demographic_75903[]": {
+    "category": "eeo",
+    "expect": {
+      "value": [
+        "Asian"
+      ]
+    }
+  },
+  "demographic_75904": {
+    "category": "eeo",
+    "expect": {
+      "pick": "^No, I am not"
+    }
+  }
+}
