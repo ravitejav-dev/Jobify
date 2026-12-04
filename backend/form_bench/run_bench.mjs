@@ -272,11 +272,12 @@ function prepareExtensionCopy() {
 async function startChrome() {
   const userDir = path.join(TMP, "chrome");
   fs.rmSync(userDir, { recursive: true, force: true });
-  const rules = [...BENCH_HOSTS.map((h) => `MAP ${h} 127.0.0.1:${PORT}`), "MAP * ~NOTFOUND"].join(", ");
+  const catchAll = process.platform === "linux" ? "MAP * 127.0.0.2" : "MAP * ~NOTFOUND";
+  const rules = [...BENCH_HOSTS.map((h) => `MAP ${h} 127.0.0.1`), catchAll].join(", ");
   const proc = spawn(
     CHROME_BIN,
     [
-      "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage",
+      "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-dev-shm-usage",
       "--ignore-certificate-errors", `--host-resolver-rules=${rules}`, "--enable-unsafe-extension-debugging",
       "--disable-background-networking", "--disable-component-update", "--disable-sync",
       `--user-data-dir=${userDir}`, `--remote-debugging-port=${CDP_PORT}`, "about:blank"

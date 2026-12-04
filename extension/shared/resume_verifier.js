@@ -1385,12 +1385,58 @@ export function verifyCoverLetter(coverLetterPayload, evidenceBank, options = {}
  * Single shared classifier for work authorization, sponsorship, visa status, citizenship,
  * and employer-restriction screening questions across QA generation, verification, and form autofill.
  */
-export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, { hasOptions = true } = {}) {
+export function detectJobCountry(locationText = "", questionText = "", citizenship = "") {
+  const q = String(questionText || "").toLowerCase();
+  if (/\b(?:in|for|within)\s+the\s+(?:u\.?s\.?a?\.?|united\s+states(?:\s+of\s+america)?)\b|\bu\.?s\.?\s+work\s+authori[sz]/i.test(q)) {
+    return "us";
+  }
+  const citLow = String(citizenship || "").trim().toLowerCase();
+  if (
+    citLow &&
+    (new RegExp(`\\b(?:in|based\\s+in|relocate\\s+to)\\s+${escapeRegex(citLow)}\\b`, "i").test(q) ||
+      (citLow === "india" && /\b(?:in|based\s+in|relocate\s+to)\s+(?:india|bengaluru|bangalore|hyderabad|mumbai|pune|chennai)\b/i.test(q)))
+  ) {
+    return "citizenship";
+  }
+  if (
+    /\b(?:in|based\s+in|relocate\s+to|living\s+in)\s+(?:china|beijing|shanghai|shenzhen|warsaw|poland|london|england|the\s+uk|united\s+kingdom|costa\s+rica|paris|france|stockholm|sweden|barcelona|spain|madrid|kitchener|canada|toronto|vancouver|montreal|germany|berlin|munich|ireland|dublin|netherlands|amsterdam|switzerland|zurich|singapore|japan|tokyo|australia|sydney|israel|tel\s+aviv)\b/i.test(
+      q
+    )
+  ) {
+    return "other_foreign";
+  }
+  const loc = String(locationText || "").trim();
+  if (!loc) return "unknown";
+  const locLow = loc.toLowerCase();
+  const hasUsLoc =
+    /\b(united\s+states|u\.?s\.?a?\.?|us,\s*remote|remote\s*[-,]\s*us|san\s+francisco|palo\s+alto|foster\s+city|menlo\s+park|mountain\s+view|sunnyvale|santa\s+clara|san\s+jose|chicago|seattle|bellevue|new\s+york|nyc|austin|boston|los\s+angeles|pittsburgh|atlanta|denver|dallas|houston|miami|raleigh|durham|portland|phoenix|california|washington|illinois|texas|massachusetts|virginia|colorado|georgia)\b/i.test(
+      loc
+    ) ||
+    /,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b/.test(
+      loc
+    );
+  const hasCitLoc =
+    Boolean(citLow) &&
+    (locLow.includes(citLow) ||
+      (citLow === "india" &&
+        /\b(india|bengaluru|bangalore|hyderabad|mumbai|pune|chennai|gurgaon|gurugram|noida|new\s+delhi)\b/i.test(locLow)));
+  const hasForeignLoc =
+    /\b(china|beijing|shanghai|shenzhen|warsaw|poland|london|england|united\s+kingdom|\buk\b|costa\s+rica|paris|france|stockholm|sweden|barcelona|spain|madrid|kitchener|toronto|vancouver|montreal|canada|berlin|munich|germany|dublin|ireland|amsterdam|netherlands|zurich|switzerland|singapore|tokyo|japan|sydney|australia|tel\s+aviv|israel|mexico|brazil)\b/i.test(
+      locLow
+    );
+  if (hasForeignLoc && !hasUsLoc) return "other_foreign";
+  if (hasCitLoc && !hasUsLoc) return "citizenship";
+  if (hasUsLoc) return "us";
+  return "unknown";
+}
+
+export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, opts = {}) {
+  const { hasOptions = true, isTextInput = false, jobLocation = "" } = opts || {};
   const label = normalizeWhitespace(labelRaw || "");
   if (!label) return { matched: false };
 
   const isQuestion =
-    /\b(work\s*authori[sz]\w*|(?:legally|lawfully)\s*(?:authori[sz]\w*|permitted|eligible|allowed|able)|(?:authorized|eligible|able|permitted)\s+to\s+work|allowed\s+to\s+work\s+in\b|authori[sz]ation\s+to\s+work|(?:can|could|may)\s+you\s+(?:legally|lawfully)\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\s+(?:visa|authori[sz]ation))\w*|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+    /\b(work\s*authori[sz]\w*|(?:legally|lawfully)\s*(?:authori[sz]\w*|permitted|eligible|allowed|able)|(?:authorized|eligible|able|permitted)\s+to\s+work|allowed\s+to\s+work\s+in\b|authori[sz]ation\s+to\s+work|(?:can|could|may)\s+you\s+(?:legally|lawfully)\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\b[^?.;]{0,40}\b(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\b)|commence\s*(?:\(\s*sponsor\s*\)|sponsorship)|\brequire\s+(?:renewal\s+or\s+)?sponsorship\b|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
       label
     );
   if (!isQuestion) return { matched: false };
@@ -1417,6 +1463,17 @@ export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, { has
     isH1b;
   const authorizedUS = wa.authorizedToWorkInUS === true || wa.authorizedUS === "Yes" || isH1b;
   const citizenship = String(wa.citizenship || "India").trim();
+  const jobCountry = detectJobCountry(jobLocation, label, citizenship);
+
+  if (/(?:list|specify|indicate|provide)\s+(?:any\s+)?countries\s+of\s+which\s+you\s+are\s+a\s+citizen/i.test(label)) {
+    return {
+      matched: true,
+      action: "answer",
+      category: "citizenship_country",
+      answer: citizenship || "India",
+      candidates: [citizenship || "India", "India", "Indian"]
+    };
+  }
 
   // Finding 2: Employer-restricted / unrestricted work authorization -> HOLD on H-1B
   if (
@@ -1425,6 +1482,15 @@ export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, { has
       label
     )
   ) {
+    if (jobCountry === "other_foreign") {
+      return {
+        matched: true,
+        action: "answer",
+        category: "work_authorized",
+        answer: "No",
+        candidates: ["No"]
+      };
+    }
     return {
       matched: true,
       action: "hold",
@@ -1433,6 +1499,32 @@ export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, { has
       candidates: null,
       detail: `Employer-unrestricted work authorization is held for "${label}" because H-1B status is tied to the sponsoring employer.`
     };
+  }
+
+  if (
+    isTextInput &&
+    !/^(yes|no)\b/i.test(label) &&
+    (/\bif\s+(?:you'?re|you\s+are)\s+not\s+(?:legally\s+)?authori[sz]ed\b/i.test(label) ||
+      /\b(?:list|specify|describe|what)\s+(?:the\s+)?(?:type\s+of\s+)?(?:support|sponsorship|visa)\b|\bwhat\s+sponsorship\b/i.test(label))
+  ) {
+    const condNotAuth = /\bif\s+(?:you'?re|you\s+are)\s+not\s+(?:legally\s+)?authori[sz]ed\b/i.test(label);
+    const authorizedHere = jobCountry === "citizenship" || (jobCountry !== "other_foreign" && authorizedUS);
+    if (condNotAuth && authorizedHere) {
+      return { matched: true, action: "skip", answer: null, candidates: null };
+    }
+    if (jobCountry === "citizenship") {
+      return { matched: true, action: "skip", answer: null, candidates: null };
+    }
+    if (requiresSponsorship) {
+      const v = visaStatus || "H-1B";
+      return {
+        matched: true,
+        action: "answer",
+        category: "visa_status",
+        answer: v,
+        candidates: [v, "H-1B", "H-1B Transfer"]
+      };
+    }
   }
 
   // Finding 1: Any "without sponsorship" wording or US Citizen / PR / Green Card / US Person -> "No"
@@ -1471,7 +1563,7 @@ export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, { has
 
   // Current visa type / status
   if (
-    /\b(what\s*is\s*your\s*(?:current\s*)?(?:u\.?s\.?\s*)?(?:visa|immigration|work\s*authorization)\s*(?:type|status|classification|category)|current\s*(?:u\.?s\.?\s*)?visa|visa\s*(?:type|category|classification|status)|select\s*your\s*(?:current\s*)?visa|immigration\s*status)\b/i.test(
+    /\b(what\s*is\s*your\s*(?:current\s*)?(?:u\.?s\.?\s*)?(?:visa|immigration|work\s*authorization)\s*(?:type|status|classification|category)|current\s*(?:u\.?s\.?\s*)?visa|visa\s*(?:type|category|classification|status)|select\s*your\s*(?:current\s*)?visa|immigration\s*status|work\s+authorization\s+status\s+in\s+the\s+united\s+states)\b/i.test(
       label
     ) &&
     !/\b(sponsorship|require|need|future|will\s*you)\b/i.test(label)
@@ -1482,26 +1574,49 @@ export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, { has
       action: "answer",
       category: "visa_status",
       answer: v,
-      candidates: [v, "H-1B", "H1B", "H-1B Visa", "H-1B Specialty Occupation"]
+      candidates: [
+        v,
+        "H-1B",
+        "H1B",
+        "H-1B Visa",
+        "H-1B Specialty Occupation",
+        ...(requiresSponsorship || isH1b ? ["US Work Visa Holder", "Work Visa Holder", "Visa Holder"] : [])
+      ]
     };
   }
 
   // Sponsorship / H-1B transfer requirement
-  if (/\b(sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work|employment)\w*|immigration\s+(?:case|petition|sponsorship|benefit)|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status)\b/i.test(label)) {
+  if (
+    /\b(sponsorship|sponsor\b[^?.;]{0,40}\b(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\b)|commence\s*(?:\(\s*sponsor\s*\)|sponsorship)|\brequire\s+(?:renewal\s+or\s+)?sponsorship\b|immigration\s+(?:case|petition|sponsorship|benefit)|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status)\b/i.test(
+      label
+    )
+  ) {
+    if (jobCountry === "citizenship") {
+      return {
+        matched: true,
+        action: "answer",
+        category: "requires_sponsorship",
+        answer: "No",
+        candidates: ["No"]
+      };
+    }
     const wantsProse =
       !hasOptions &&
-      /\b(describe|explain|detail|elaborate|please\s+provide|current\s+visa\s+status\s+and\s+sponsorship)\b/i.test(label);
-    const ans = requiresSponsorship
-      ? wantsProse
-        ? "Yes — currently on an H-1B visa and will require an H-1B transfer sponsored by the employer."
-        : "Yes"
-      : "No";
+      /\b(describe|explain|detail|elaborate|please\s+(?:provide|indicate|specify)|if\s+so\b|what\s+(?:is\s+your\s+)?(?:current\s+)?(?:status|sponsorship|visa)|current\s+visa\s+status\s+and\s+sponsorship)\b/i.test(
+        label
+      );
+    const proseAns = `Yes — currently on an ${visaStatus || "H-1B"} visa and will require an employer-sponsored H-1B transfer.`;
+    const ans = requiresSponsorship ? (wantsProse ? proseAns : "Yes") : "No";
     return {
       matched: true,
       action: "answer",
       category: "requires_sponsorship",
       answer: ans,
-      candidates: requiresSponsorship ? ["Yes", visaStatus || "H-1B"] : ["No"]
+      candidates: requiresSponsorship
+        ? wantsProse
+          ? [proseAns, visaStatus || "H-1B", "Yes"]
+          : ["Yes", visaStatus || "H-1B"]
+        : ["No"]
     };
   }
 
@@ -1511,6 +1626,24 @@ export function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, { has
       label
     )
   ) {
+    if (jobCountry === "other_foreign") {
+      return {
+        matched: true,
+        action: "answer",
+        category: "work_authorized",
+        answer: "No",
+        candidates: ["No, I need sponsorship now.", "No, I am not currently legally authorized", "No"]
+      };
+    }
+    if (jobCountry === "citizenship") {
+      return {
+        matched: true,
+        action: "answer",
+        category: "work_authorized",
+        answer: "Yes",
+        candidates: ["Yes"]
+      };
+    }
     const ans = authorizedUS ? "Yes" : "No";
     return {
       matched: true,

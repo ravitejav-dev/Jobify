@@ -63,7 +63,18 @@
     if (u.includes("ultipro.com") || u.includes("recruiting.ultipro") || u.includes("ukg.net")) return "UKG";
     if (u.includes("dayforcehcm.com") || u.includes("ceridian.com")) return "Dayforce";
     if (u.includes("workforcenow.adp.com") || u.includes("myjobs.adp.com")) return "ADP";
-    if (u.includes("eightfold.ai") || doc.querySelector("[data-test-id*='eightfold' i], [class*='eightfold']")) return "Eightfold AI";
+    if (
+      u.includes("eightfold.ai") ||
+      u.includes("jobs.nvidia.com") ||
+      u.includes("apply.careers.microsoft.com") ||
+      u.includes("careers.qualcomm.com") ||
+      u.includes("careers.micron.com") ||
+      u.includes("careers.appliedmaterials.com") ||
+      u.includes("explore.jobs.netflix.net") ||
+      u.includes("jobs.ericsson.com") ||
+      u.includes("apply.starbucks.com") ||
+      doc.querySelector("[data-test-id*='eightfold' i], [class*='eightfold']")
+    ) return "Eightfold AI";
     if (u.includes("phenompeople.com") || doc.querySelector("meta[name*='phenom' i], [data-ph-at-id]")) return "Phenom";
     if (u.includes("avature.net")) return "Avature";
     if (u.includes("applytojob.com") || u.includes("jazzhr.com")) return "JazzHR";
@@ -234,7 +245,7 @@
   }
 
   function isMarketingOptIn(text = "") {
-    return /marketing|newsletter|promotional|job alerts?|text messages?|\bsms\b|future (?:roles|opportunities)/i.test(text);
+    return /marketing|newsletter|promotional|job alerts?|text messages?|\bsms\b|future (?:roles|opportunities)|stay\s+connected|status\s+updates|safe\s+sender|receive\s+(?:email|status|updates|alerts|notifications)/i.test(text);
   }
 
   function isConsentText(text = "") {
@@ -1278,6 +1289,40 @@
     return true;
   }
 
+  function extractOwnLabelText(node) {
+    if (!node) return "";
+    if (!node.querySelector?.("select, option, textarea, script, style, svg, [role='listbox'], .application-field, .eeo-expandable-description, .application-dropdown")) {
+      return String(node.innerText || node.textContent || "").replace(/\s+/g, " ").trim();
+    }
+    const parts = [];
+    const walk = (cur) => {
+      if (!cur) return;
+      if (cur.nodeType === 3) {
+        parts.push(cur.textContent || "");
+        return;
+      }
+      if (cur.nodeType !== 1) return;
+      const tag = String(cur.tagName || "").toUpperCase();
+      if (["SELECT", "OPTION", "TEXTAREA", "SCRIPT", "STYLE", "SVG"].includes(tag)) return;
+      if (cur.getAttribute?.("role") === "listbox") return;
+      if (
+        cur.classList?.contains?.("application-field") ||
+        cur.classList?.contains?.("eeo-expandable-description") ||
+        cur.classList?.contains?.("application-dropdown")
+      ) {
+        return;
+      }
+      const children = cur.childNodes;
+      if (children && children.length) {
+        for (const ch of children) walk(ch);
+      } else {
+        parts.push(cur.innerText || cur.textContent || "");
+      }
+    };
+    walk(node);
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+
   // Extract structured { primaryLabel, helperText, fullLabel } so helper prose or radio "Yes"/"No" option labels never hijack primary label intent
   function getFieldContext(el) {
     if (!el) return { primaryLabel: "", helperText: "", fullLabel: "" };
@@ -1293,10 +1338,10 @@
         const explicitLabel =
           rootNode.querySelector?.(`label[for="${CSS.escape(el.id)}"]`) ||
           document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-        if (explicitLabel) primaryParts.push(explicitLabel.innerText || explicitLabel.textContent);
+        if (explicitLabel) primaryParts.push(extractOwnLabelText(explicitLabel));
       }
       const parentLabel = el.closest("label") || shadowHost?.closest?.("label");
-      if (parentLabel) primaryParts.push(parentLabel.innerText || parentLabel.textContent);
+      if (parentLabel) primaryParts.push(extractOwnLabelText(parentLabel));
     }
 
     const ariaLabelledBy = el.getAttribute("aria-labelledby") || shadowHost?.getAttribute?.("aria-labelledby");
@@ -1335,10 +1380,10 @@
         primaryParts.push(groupAriaLbl);
       }
 
-      // Prioritise group/question prompt elements (legend, formLabel, Workday richText, question titles) over option <label>s!
+      // Prioritise group/question prompt elements (legend, application-label, formLabel, Workday richText, question titles) over option <label>s!
       const promptCandidates = Array.from(
         fieldContainer.querySelectorAll(
-          "legend, [data-automation-id='formLabel'], [data-automation-id='richText'], .ashby-application-form-question-title, .field-label, .question-label, h3, h4, label"
+          "legend, .application-label, [data-automation-id='formLabel'], [data-automation-id='richText'], .ashby-application-form-question-title, .field-label, .question-label, h3, h4, label"
         )
       );
       for (const cand of promptCandidates) {
@@ -1356,7 +1401,7 @@
             if (targetInput && targetInput.type === "radio") continue;
           }
         }
-        const cTxt = String(cand.innerText || cand.textContent || "").replace(/\s+/g, " ").trim();
+        const cTxt = extractOwnLabelText(cand);
         if (!cTxt || PLACEHOLDER_LABEL_RE.test(cTxt)) continue;
         if (isRadioChoice && /^(yes|no|true|false)$/i.test(cTxt)) continue;
         primaryParts.push(cTxt);
@@ -1460,10 +1505,10 @@
       if (!t) return "blank";
       if (NONE_OPTION_RE.test(t)) return "none";
       if (DECLINE_OPTION_RE.test(t)) return "decline";
-      const hit = IDENTITY_CATEGORIES.find(([, re]) => re.test(t));
+      const hit = IDENTITY_CATEGORIES.find(([key, re]) => !(key === "hispanicOrLatino" && /\bnot\s+hispanic/i.test(t)) && re.test(t));
       return hit ? hit[0] : "other";
     });
-    const categoryCount = kinds.filter((k) => IDENTITY_CATEGORIES.some(([key]) => key === k)).length;
+    const categoryCount = new Set(kinds.filter((k) => IDENTITY_CATEGORIES.some(([key]) => key === k))).size;
     const hasNone = kinds.includes("none");
     if (categoryCount < 2 && !(categoryCount >= 1 && hasNone)) return null;
     // An option Jobify has no saved answer for ("First-generation student", "Woman") would be
@@ -1491,11 +1536,16 @@
     if (optionEls.length === 0 || candidates.length === 0) return null;
 
     const norm = (s) => String(s || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const ASIAN_SUBGROUP_RE = /\b(?:east|south|southeast|south\s*east|central|west)\s+asian\b/i;
+    const asianAllowed = (cLow, txt) => cLow !== "asian" || !ASIAN_SUBGROUP_RE.test(txt);
 
     // Pass 1: Exact case-insensitive match
     for (const cand of candidates) {
       const cLow = norm(cand);
-      const exact = optionEls.find((o) => norm(o.innerText || o.textContent || o.text) === cLow);
+      const exact = optionEls.find((o) => {
+        const txt = norm(o.innerText || o.textContent || o.text);
+        return asianAllowed(cLow, txt) && txt === cLow;
+      });
       if (exact) return exact;
     }
 
@@ -1508,6 +1558,7 @@
       // A phrase never matches inside an option that negates it ("protected veteran" vs "I am not a protected veteran").
       const wbMatch = optionEls.find((o) => {
         const txt = norm(o.innerText || o.textContent || o.text);
+        if (!asianAllowed(cLow, txt)) return false;
         if (cLow.length >= 5 && isNegatedChoiceText(txt) !== isNegatedChoiceText(cLow)) return false;
         return wordRe.test(txt);
       });
@@ -1522,6 +1573,7 @@
       if (cLow.length < 5) continue;
       const sub = optionEls.find((o) => {
         const txt = norm(o.innerText || o.textContent || o.text);
+        if (!asianAllowed(cLow, txt)) return false;
         if (isNegatedChoiceText(txt) !== isNegatedChoiceText(cLow)) return false;
         return txt.includes(cLow) || (txt.length >= 5 && cLow.includes(txt));
       });
@@ -1709,7 +1761,7 @@
     { keys: ["securityClearance", "governmentOrClearance"], re: /security\s*clearanc|active\s*clearanc|hold.*clearance/i },
     { keys: ["governmentOrClearance"], re: /government\s*(employee|official|agency|employment|service|entity)|public\s*official|worked\s*for\s*(the\s*)?(u\.?s\.?\s*|federal\s*|state\s*|foreign\s*)?government|revolving\s*door|current\s*or\s*former.*?(auditor|deloitte|pwc|pricewaterhouse|ernst\s*(&|and)\s*young|\bey\b|kpmg)|employed\s+by.*?(deloitte|pwc|ernst|kpmg)/i },
     { keys: ["over18"], re: /18\s*\+?\s*(?:years|yrs)|\b18\s*\+|eighteen|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i },
-    { keys: ["previouslyEmployedAtCompany"], re: /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently,?\s+or\s+have\s+you\s+previously,?\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+(?:ever\s+|previously\s+)?been\s+employed\b|current\s+or\s+former\s+(employee|worker|contractor)/i }
+    { keys: ["previouslyEmployedAtCompany"], re: /previously\s*(?:been\s+)?(worked|employed|applied|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed)|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently,?\s+or\s+have\s+you\s+previously,?\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+(?:ever\s+|previously\s+)?been\s+employed\b|been\s+employed,?\s+or\s+otherwise\s+engaged,?\s+by|employed\s+by\b[^?.;]{0,80}\bsubsidiar|current\s+or\s+former\s+(employee|worker|contractor)/i }
   ];
 
   // Returns { matched: false } when the question isn't one of these, else { matched: true, answer }
@@ -1717,10 +1769,21 @@
   function screeningQuestionAnswer(text, eeo = {}, onlyKey = "") {
     const rule = SCREENING_RULES.find((r) => (!onlyKey || r.keys[0] === onlyKey) && r.re.test(text));
     if (!rule) return { matched: false };
+    if (rule.keys[0] === "relativesAtCompany" && /government\s+official|senior\s+leader|significant\s+financial\s+interest/i.test(text)) {
+      return { matched: true, answer: null };
+    }
+    if (rule.keys[0] === "securityClearance" && /(?:eligible|able|willing|qualify)\s+to\s+(?:obtain|get|receive|undergo|apply\s+for)\b/i.test(text)) {
+      return { matched: true, answer: null };
+    }
     for (const key of rule.keys) {
       const v = String(eeo?.[key] || "").trim();
       if (/^yes$/i.test(v)) return { matched: true, answer: ["Yes"] };
-      if (/^no$/i.test(v)) return { matched: true, answer: ["No", "None"] };
+      if (/^no$/i.test(v)) {
+        if (key === "previouslyEmployedAtCompany") {
+          return { matched: true, answer: ["No", "I have not", "Not previously", "I have never worked", "Never worked", "None"] };
+        }
+        return { matched: true, answer: ["No", "None"] };
+      }
     }
     return { matched: true, answer: null };
   }
@@ -1731,15 +1794,62 @@
     if (anchorEl || !UNRESOLVED_YESNO_ANCHORS.has(cleanLabel)) UNRESOLVED_YESNO_ANCHORS.set(cleanLabel, anchorEl || null);
   }
 
+  function detectJobCountry(locationText = "", questionText = "", citizenship = "") {
+    const q = String(questionText || "").toLowerCase();
+    if (/\b(?:in|for|within)\s+the\s+(?:u\.?s\.?a?\.?|united\s+states(?:\s+of\s+america)?)\b|\bu\.?s\.?\s+work\s+authori[sz]/i.test(q)) {
+      return "us";
+    }
+    const citLow = String(citizenship || "").trim().toLowerCase();
+    const escCit = citLow.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (
+      citLow &&
+      (new RegExp(`\\b(?:in|based\\s+in|relocate\\s+to)\\s+${escCit}\\b`, "i").test(q) ||
+        (citLow === "india" && /\b(?:in|based\s+in|relocate\s+to)\s+(?:india|bengaluru|bangalore|hyderabad|mumbai|pune|chennai)\b/i.test(q)))
+    ) {
+      return "citizenship";
+    }
+    if (
+      /\b(?:in|based\s+in|relocate\s+to|living\s+in)\s+(?:china|beijing|shanghai|shenzhen|warsaw|poland|london|england|the\s+uk|united\s+kingdom|costa\s+rica|paris|france|stockholm|sweden|barcelona|spain|madrid|kitchener|canada|toronto|vancouver|montreal|germany|berlin|munich|ireland|dublin|netherlands|amsterdam|switzerland|zurich|singapore|japan|tokyo|australia|sydney|israel|tel\s+aviv)\b/i.test(
+        q
+      )
+    ) {
+      return "other_foreign";
+    }
+    const loc = String(locationText || "").trim();
+    if (!loc) return "unknown";
+    const locLow = loc.toLowerCase();
+    const hasUsLoc =
+      /\b(united\s+states|u\.?s\.?a?\.?|us,\s*remote|remote\s*[-,]\s*us|san\s+francisco|palo\s+alto|foster\s+city|menlo\s+park|mountain\s+view|sunnyvale|santa\s+clara|san\s+jose|chicago|seattle|bellevue|new\s+york|nyc|austin|boston|los\s+angeles|pittsburgh|atlanta|denver|dallas|houston|miami|raleigh|durham|portland|phoenix|california|washington|illinois|texas|massachusetts|virginia|colorado|georgia)\b/i.test(
+        loc
+      ) ||
+      /,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b/.test(
+        loc
+      );
+    const hasCitLoc =
+      Boolean(citLow) &&
+      (locLow.includes(citLow) ||
+        (citLow === "india" &&
+          /\b(india|bengaluru|bangalore|hyderabad|mumbai|pune|chennai|gurgaon|gurugram|noida|new\s+delhi)\b/i.test(locLow)));
+    const hasForeignLoc =
+      /\b(china|beijing|shanghai|shenzhen|warsaw|poland|london|england|united\s+kingdom|\buk\b|costa\s+rica|paris|france|stockholm|sweden|barcelona|spain|madrid|kitchener|toronto|vancouver|montreal|canada|berlin|munich|germany|dublin|ireland|amsterdam|netherlands|zurich|switzerland|singapore|tokyo|japan|sydney|australia|tel\s+aviv|israel|mexico|brazil)\b/i.test(
+        locLow
+      );
+    if (hasForeignLoc && !hasUsLoc) return "other_foreign";
+    if (hasCitLoc && !hasUsLoc) return "citizenship";
+    if (hasUsLoc) return "us";
+    return "unknown";
+  }
+
   function classifyWorkAuthorizationQuestion(labelRaw, workAuth = {}, opts = {}) {
     if (typeof window !== "undefined" && typeof window.__JOBIFY_WORK_AUTH_CLASSIFIER__ === "function") {
       return window.__JOBIFY_WORK_AUTH_CLASSIFIER__(labelRaw, workAuth, opts);
     }
+    const { hasOptions = true, isTextInput = false, jobLocation = "" } = opts || {};
     const label = String(labelRaw || "").replace(/\s+/g, " ").trim();
     if (!label) return { matched: false };
 
     const isQuestion =
-      /\b(work\s*authori[sz]\w*|(?:legally|lawfully)\s*(?:authori[sz]\w*|permitted|eligible|allowed|able)|(?:authorized|eligible|able|permitted)\s+to\s+work|allowed\s+to\s+work\s+in\b|authori[sz]ation\s+to\s+work|(?:can|could|may)\s+you\s+(?:legally|lawfully)\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\s+(?:visa|authori[sz]ation))\w*|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
+      /\b(work\s*authori[sz]\w*|(?:legally|lawfully)\s*(?:authori[sz]\w*|permitted|eligible|allowed|able)|(?:authorized|eligible|able|permitted)\s+to\s+work|allowed\s+to\s+work\s+in\b|authori[sz]ation\s+to\s+work|(?:can|could|may)\s+you\s+(?:legally|lawfully)\s+work|(?:can|will)\s+you\s+(?:be\s+able\s+to\s+)?work\b[^?.;]{0,60}\b(?:without\s+.*sponsorship|in\s+the\s+(?:u\.?s\.?|united\s+states))|without\b[^?.;]{0,60}\b(?:sponsorship|visa\s+sponsorship|employer\s+sponsorship)|sponsorship|sponsor\b[^?.;]{0,40}\b(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\b)|commence\s*(?:\(\s*sponsor\s*\)|sponsorship)|\brequire\s+(?:renewal\s+or\s+)?sponsorship\b|immigration\s+(?:case|petition|sponsorship|benefit)|visa|h-?1b|opt|cpt|green\s*card|citizenship|citizen|permanent\s*resident|\bu\.?s\.?\s*person\b|export\s+control[^?.;]{0,40}(?:citizen|permanent\s*resident|asylee|refugee)|right\s*to\s*work|unrestricted\s+(?:u\.?s\.?\s*)?work\s*authori[sz]\w*|work\s+for\s+any\s+employer|without\s+employer\s+restriction)\b/i.test(
         label
       );
     if (!isQuestion) return { matched: false };
@@ -1752,7 +1862,8 @@
         action: "hold",
         holdReason: "work_authorization_unconfirmed",
         answer: null,
-        candidates: null
+        candidates: null,
+        detail: `Work authorization / sponsorship status is unconfirmed ([ASK]) for "${label}".`
       };
     }
 
@@ -1765,6 +1876,17 @@
       isH1b;
     const authorizedUS = wa.authorizedToWorkInUS === true || wa.authorizedUS === "Yes" || isH1b;
     const citizenship = String(wa.citizenship || "India").trim();
+    const jobCountry = detectJobCountry(jobLocation, label, citizenship);
+
+    if (/(?:list|specify|indicate|provide)\s+(?:any\s+)?countries\s+of\s+which\s+you\s+are\s+a\s+citizen/i.test(label)) {
+      return {
+        matched: true,
+        action: "answer",
+        category: "citizenship_country",
+        answer: citizenship || "India",
+        candidates: [citizenship || "India", "India", "Indian"]
+      };
+    }
 
     if (
       requiresSponsorship &&
@@ -1772,13 +1894,49 @@
         label
       )
     ) {
+      if (jobCountry === "other_foreign") {
+        return {
+          matched: true,
+          action: "answer",
+          category: "work_authorized",
+          answer: "No",
+          candidates: ["No"]
+        };
+      }
       return {
         matched: true,
         action: "hold",
         holdReason: "employer_restricted_work_authorization",
         answer: null,
-        candidates: null
+        candidates: null,
+        detail: `Employer-unrestricted work authorization is held for "${label}" because H-1B status is tied to the sponsoring employer.`
       };
+    }
+
+    if (
+      isTextInput &&
+      !/^(yes|no)\b/i.test(label) &&
+      (/\bif\s+(?:you'?re|you\s+are)\s+not\s+(?:legally\s+)?authori[sz]ed\b/i.test(label) ||
+        /\b(?:list|specify|describe|what)\s+(?:the\s+)?(?:type\s+of\s+)?(?:support|sponsorship|visa)\b|\bwhat\s+sponsorship\b/i.test(label))
+    ) {
+      const condNotAuth = /\bif\s+(?:you'?re|you\s+are)\s+not\s+(?:legally\s+)?authori[sz]ed\b/i.test(label);
+      const authorizedHere = jobCountry === "citizenship" || (jobCountry !== "other_foreign" && authorizedUS);
+      if (condNotAuth && authorizedHere) {
+        return { matched: true, action: "skip", answer: null, candidates: null };
+      }
+      if (jobCountry === "citizenship") {
+        return { matched: true, action: "skip", answer: null, candidates: null };
+      }
+      if (requiresSponsorship) {
+        const v = visaStatus || "H-1B";
+        return {
+          matched: true,
+          action: "answer",
+          category: "visa_status",
+          answer: v,
+          candidates: [v, "H-1B", "H-1B Transfer"]
+        };
+      }
     }
 
     if (
@@ -1808,7 +1966,7 @@
     }
 
     if (
-      /\b(what\s*is\s*your\s*(?:current\s*)?(?:u\.?s\.?\s*)?(?:visa|immigration|work\s*authorization)\s*(?:type|status|classification|category)|current\s*(?:u\.?s\.?\s*)?visa|visa\s*(?:type|category|classification|status)|select\s*your\s*(?:current\s*)?visa|immigration\s*status)\b/i.test(
+      /\b(what\s*is\s*your\s*(?:current\s*)?(?:u\.?s\.?\s*)?(?:visa|immigration|work\s*authorization)\s*(?:type|status|classification|category)|current\s*(?:u\.?s\.?\s*)?visa|visa\s*(?:type|category|classification|status)|select\s*your\s*(?:current\s*)?visa|immigration\s*status|work\s+authorization\s+status\s+in\s+the\s+united\s+states)\b/i.test(
         label
       ) &&
       !/\b(sponsorship|require|need|future|will\s*you)\b/i.test(label)
@@ -1819,18 +1977,48 @@
         action: "answer",
         category: "visa_status",
         answer: v,
-        candidates: [v, "H-1B", "H1B", "H-1B Visa", "H-1B Specialty Occupation"]
+        candidates: [
+          v,
+          "H-1B",
+          "H1B",
+          "H-1B Visa",
+          "H-1B Specialty Occupation",
+          ...(requiresSponsorship || isH1b ? ["US Work Visa Holder", "Work Visa Holder", "Visa Holder"] : [])
+        ]
       };
     }
 
-    if (/\b(sponsorship|sponsor\s+(?:an?\s+|your\s+)?(?:immigration|visa|work|employment)\w*|immigration\s+(?:case|petition|sponsorship|benefit)|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status)\b/i.test(label)) {
-      const ans = requiresSponsorship ? "Yes" : "No";
+    if (
+      /\b(sponsorship|sponsor\b[^?.;]{0,40}\b(?:immigration|visa|work\s+(?:visa|permit|authori[sz]ation)|employment\b)|commence\s*(?:\(\s*sponsor\s*\)|sponsorship)|\brequire\s+(?:renewal\s+or\s+)?sponsorship\b|immigration\s+(?:case|petition|sponsorship|benefit)|require.*visa|need.*visa|future.*visa|immigration\s*support|employer\s*petition|h-?1b\s*transfer|opt\s*status)\b/i.test(
+        label
+      )
+    ) {
+      if (jobCountry === "citizenship") {
+        return {
+          matched: true,
+          action: "answer",
+          category: "requires_sponsorship",
+          answer: "No",
+          candidates: ["No"]
+        };
+      }
+      const wantsProse =
+        !hasOptions &&
+        /\b(describe|explain|detail|elaborate|please\s+(?:provide|indicate|specify)|if\s+so\b|what\s+(?:is\s+your\s+)?(?:current\s+)?(?:status|sponsorship|visa)|current\s+visa\s+status\s+and\s+sponsorship)\b/i.test(
+          label
+        );
+      const proseAns = `Yes — currently on an ${visaStatus || "H-1B"} visa and will require an employer-sponsored H-1B transfer.`;
+      const ans = requiresSponsorship ? (wantsProse ? proseAns : "Yes") : "No";
       return {
         matched: true,
         action: "answer",
         category: "requires_sponsorship",
         answer: ans,
-        candidates: requiresSponsorship ? ["Yes", visaStatus || "H-1B"] : ["No"]
+        candidates: requiresSponsorship
+          ? wantsProse
+            ? [proseAns, visaStatus || "H-1B", "Yes"]
+            : ["Yes", visaStatus || "H-1B"]
+          : ["No"]
       };
     }
 
@@ -1839,11 +2027,36 @@
         label
       )
     ) {
+      if (jobCountry === "other_foreign") {
+        return {
+          matched: true,
+          action: "answer",
+          category: "work_authorized",
+          answer: "No",
+          candidates: ["No, I need sponsorship now.", "No, I am not currently legally authorized", "No"]
+        };
+      }
+      if (jobCountry === "citizenship") {
+        return {
+          matched: true,
+          action: "answer",
+          category: "work_authorized",
+          answer: "Yes",
+          candidates: ["Yes"]
+        };
+      }
       const ans = authorizedUS ? "Yes" : "No";
       return { matched: true, action: "answer", category: "work_authorized", answer: ans, candidates: [ans] };
     }
 
-    return { matched: true, action: "hold", holdReason: "ambiguous_work_authorization_question", answer: null, candidates: null };
+    return {
+      matched: true,
+      action: "hold",
+      holdReason: "ambiguous_work_authorization_question",
+      answer: null,
+      candidates: null,
+      detail: `Ambiguous work-authorization question "${label}" held for manual review.`
+    };
   }
 
   // Saved answers are reused when a new question asks the same thing in other words.
@@ -1979,11 +2192,22 @@
     const listSaved = savedAnswers?.length ? savedAnswers : profile?.savedAnswers || [];
     if (!q) return null;
 
+    if (/\b(?:located\s+in\s+the\s+chicagoland|chicagoland\s+area|local\s+to\s+kitchener)\b/i.test(q)) {
+      const city = String(profile?.personal?.city || "").toLowerCase();
+      if (/chicagoland/i.test(q) && !/chicago/.test(city)) return ["No"];
+      if (/kitchener/i.test(q) && !/kitchener/.test(city)) return ["No"];
+    }
     // In-office / anchor-day attendance: answer only from the saved work arrangement.
     if (
       !/sponsor|visa|authori[sz]|citizen|immigration|h-?1b|green\s*card|legally/i.test(q) &&
       /\banchor\s+days?\b|work\s+from\s+(?:our|the)\s+offices?|in[- ]?office|on[- ]?site|come\s+(?:in)?to\s+the\s+office|days?\s+(?:per|a)\s+week\s+in|\bhybrid\b/i.test(q)
     ) {
+      if (detectJobCountry(jobMeta?.location || "", cleanLabel || q, eeo.citizenship || "") === "other_foreign") {
+        const userAns = findUserConfirmedSavedAnswer(cleanLabel || q, listSaved);
+        if (userAns) return [userAns];
+        noteUnresolvedYesNo(cleanLabel, anchorEl);
+        return null;
+      }
       const arr = String(eeo.workArrangement || "").toLowerCase();
       if (/hybrid|on-?site|in-?office|office|flexible|any/.test(arr)) return ["Yes"];
       if (/^remote(?:\s+only)?$/.test(arr)) return ["No"];
@@ -1992,12 +2216,16 @@
       noteUnresolvedYesNo(cleanLabel, anchorEl);
       return null;
     }
-    const waClass = classifyWorkAuthorizationQuestion(cleanLabel || labelRaw, eeo, { hasOptions: true });
+    const waClass = classifyWorkAuthorizationQuestion(cleanLabel || labelRaw, eeo, {
+      hasOptions: true,
+      jobLocation: jobMeta?.location || ""
+    });
     if (waClass.matched) {
       if (waClass.action === "hold") {
         noteUnresolvedYesNo(cleanLabel, anchorEl);
         return null;
       }
+      if (waClass.action === "skip") return null;
       return waClass.candidates || (waClass.answer ? [waClass.answer] : null);
     }
 
@@ -2034,10 +2262,7 @@
       return null;
     }
     if (
-      /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i.test(
-        q
-      ) ||
-      /relatives|family\s*member|conflict\s*of\s*interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s*by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor/i.test(
+      /interviewed\s*(at|with|before)|\bever\s+interviewed\b|relatives|family\s*member|conflict\s*of\s*interest|government\s+official|senior\s+leader|significant\s+financial\s+interest|non[- ]?compet|non[- ]?solicit|restrictive\s*covenant|bound\s+by|prevent.*working|government\s*(official|employee|agency)|public\s*official|security\s*clearanc|active\s*clearanc|deloitte|pwc|pricewaterhouse|kpmg|ernst|auditor/i.test(
         q
       )
     ) {
@@ -2120,6 +2345,27 @@
     );
   }
 
+  function resolveCountryCandidates(el, p = {}) {
+    let countryOptTexts = [];
+    if (el?.tagName === "SELECT") {
+      countryOptTexts = Array.from(el.options || []).map((o) => String(o.innerText || o.textContent || o.text || "").trim());
+    } else if (el?.type === "radio") {
+      const scope = el.getRootNode?.() || document;
+      const radios = el.name
+        ? Array.from(scope.querySelectorAll(`input[type='radio'][name="${CSS.escape(el.name)}"]`))
+        : [el];
+      countryOptTexts = radios.map((r) => getChoiceOptionLabel(r) || String(r.value || "").trim());
+    }
+    if (
+      countryOptTexts.length > 0 &&
+      countryOptTexts.some((t) => /^other$/i.test(t)) &&
+      !countryOptTexts.some((t) => /united\s+states|\bu\.?s\.?a?\b/i.test(t))
+    ) {
+      return ["Other"];
+    }
+    return [p.country || "United States", "United States of America", "United States +1", "USA", "US"];
+  }
+
   // Order-safe label resolver verified against real Greenhouse, Ashby, Workday & Lever questions
   function resolveDesiredValueForField(ctxOrLabel, profile, el = null, jobMeta = null, savedAnswers = []) {
     const ctx =
@@ -2128,6 +2374,7 @@
         : ctxOrLabel;
 
     const pLow = (ctx.primaryLabel || "").toLowerCase();
+    const pNoParen = pLow.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
     const hLow = (ctx.helperText || "").toLowerCase();
     const idNameLow = `${el?.id || ""} ${el?.name || ""} ${el?.dataset?.automationId || ""} ${el?.autocomplete || ""}`.toLowerCase();
     const combinedLow = `${pLow} | ${idNameLow}`;
@@ -2149,7 +2396,19 @@
       return { skip: true };
     }
     if (/exercise\s*submission|take[- ]?home|coding\s*challenge/i.test(pLow)) return null;
-    if (/^if\s+(yes|no|other|applicable|so|you\s+selected|you\s+answered)\b/i.test(pLow.trim()) && !isFieldRequired(el, ctx)) {
+    if (/\breferral\b.*employee'?s?\s+name|employee'?s?\s+name.*\breferral\b|referred\s+by.*name/i.test(pLow)) {
+      return { skip: true };
+    }
+    if (/\bemployee\s*id\b|\beid\b|employeeid/i.test(combinedLow)) {
+      return { skip: true };
+    }
+    if (/^if\s+you\s+answered\b/i.test(pLow.trim()) && /type\s+['"“]?n\/?a['"”]?/i.test(pLow)) {
+      return ["N/A"];
+    }
+    if (
+      /^if\s+(?:you\s+(?:currently|previously|answered|selected)|yes|no|other|applicable|so)\b/i.test(pLow.trim()) &&
+      !/sponsorship|work\s+authori|visa|city\s+and\s+state/i.test(pLow)
+    ) {
       return { skip: true };
     }
     if (/publications?,?\s*papers?\s*or\s*research|google\s*scholar/i.test(pLow) && !isFieldRequired(el, ctx)) {
@@ -2281,16 +2540,26 @@
 
     // 2. Work Authorization, Visa Status, Citizenship, Sponsorship (via single shared classifier)
     const waLabel = /citizenship|nationality/i.test(idNameLow) && !pLow ? idNameLow : ctx.primaryLabel || idNameLow;
-    const waClass = classifyWorkAuthorizationQuestion(waLabel, eeo, { hasOptions: true });
+    const isTextInput = Boolean(
+      el &&
+        ((el.tagName === "INPUT" && (!el.type || /^(text|search)$/i.test(el.type)) && !isComboboxInput(el)) ||
+          el.tagName === "TEXTAREA")
+    );
+    const waClass = classifyWorkAuthorizationQuestion(waLabel, eeo, {
+      hasOptions: !isTextInput,
+      isTextInput,
+      jobLocation: jobMeta?.location || ""
+    });
     if (waClass.matched) {
       if (waClass.action === "hold") {
         if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
         return { skip: true };
       }
+      if (waClass.action === "skip") return { skip: true };
       return waClass.candidates || (waClass.answer ? [waClass.answer] : { skip: true });
     }
     if (
-      /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i.test(
+      /previously\s*(?:been\s+)?(worked|employed|applied|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed)|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently,?\s+or\s+have\s+you\s+previously,?\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+(?:ever\s+|previously\s+)?been\s+employed\b|been\s+employed,?\s+or\s+otherwise\s+engaged,?\s+by|employed\s+by\b[^?.;]{0,80}\bsubsidiar|current\s+or\s+former\s+(employee|worker|contractor)/i.test(
         pLow
       )
     ) {
@@ -2303,6 +2572,12 @@
         return { skip: true };
       }
     }
+    if (/\binterviewed\b.*\b(at|with|for|before)\b|\bever\s+interviewed\b/i.test(pLow)) {
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
+    }
     if (/address\s*from\s*which\s*you\s*plan|working\s*address|home\s*address|mailing\s*address|full\s*address/i.test(pLow)) {
       return [
         p.streetAddress
@@ -2310,8 +2585,27 @@
           : `${p.city}, ${p.stateCode} ${p.postalCode}, ${p.country}`
       ];
     }
+    if (/\b(?:located\s+in\s+the\s+chicagoland|chicagoland\s+area|local\s+to\s+kitchener)\b/i.test(pLow)) {
+      const cityLow = String(p.city || "").toLowerCase();
+      if (/chicagoland/i.test(pLow) && !/chicago/.test(cityLow)) return ["No"];
+      if (/kitchener/i.test(pLow) && !/kitchener/.test(cityLow)) return ["No"];
+    }
     if (/\brelocat(e|ing|ion)\b/i.test(pLow)) {
-      if (eeo.willingToRelocate) return [eeo.willingToRelocate];
+      if (detectJobCountry(jobMeta?.location || "", ctx.primaryLabel || pLow, eeo.citizenship || "") === "other_foreign") {
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
+      if (eeo.willingToRelocate) {
+        if (/^yes$/i.test(eeo.willingToRelocate) && /live\s+in,?\s+or\s+plan\s+to\s+relocate\s+to/i.test(pLow)) {
+          const jobLocLow = String(jobMeta?.location || "").toLowerCase();
+          const cityLow = String(p.city || "").trim().toLowerCase();
+          const isLocal = Boolean(cityLow && jobLocLow.includes(cityLow));
+          if (!isLocal) return ["Yes, I plan to relocate", "Plan to relocate", "Yes"];
+        }
+        return [eeo.willingToRelocate];
+      }
       // Not saved: ask the user instead of inventing an answer.
       if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
       return { skip: true };
@@ -2321,6 +2615,12 @@
         pLow
       )
     ) {
+      if (detectJobCountry(jobMeta?.location || "", ctx.primaryLabel || pLow, eeo.citizenship || "") === "other_foreign") {
+        const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+        if (userAns) return [userAns];
+        if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+        return { skip: true };
+      }
       const arr = String(eeo.workArrangement || "").trim();
       if (arr) {
         if (/^remote(?:\s+only)?$/i.test(arr)) return ["No", "Remote"];
@@ -2337,8 +2637,9 @@
       if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
       return { skip: true };
     }
-    if (/deadlines?\s+or\s+timeline|timeline\s+considerations/i.test(pLow)) {
-      return ["No immediate deadlines; flexible to align with your interview timeline."];
+
+    if (/base\s+pay\s+or\s+on[- ]?target\s+earnings/i.test(pLow)) {
+      return ["Annual Base Salary", "Base Salary", "Base Pay"];
     }
 
     // Smart Compensation / Salary / Hourly Rate Resolver (JD-Aware Priority -> User Fallback)
@@ -2398,7 +2699,23 @@
     }
 
     if ((/how\s*did\s*you\s*hear|referral\s*source|\bsource\b/i.test(pLow)) && !/open[- ]?source/i.test(pLow)) {
-      return [...new Set([...(eeo.howDidYouHear ? [eeo.howDidYouHear] : []), "Company Website", "LinkedIn", "Job Board"])];
+      const heard = String(eeo.howDidYouHear || "").trim();
+      if (/website|career/i.test(heard)) {
+        return [
+          ...new Set([
+            heard,
+            "Company Website",
+            "Careers Website",
+            "Career Site",
+            "Careers Site",
+            "Career Page",
+            "Careers Page",
+            "Company Career"
+          ])
+        ];
+      }
+      if (heard) return [heard];
+      return ["Company Website", "LinkedIn", "Job Board"];
     }
 
     // 3a. Workday / OFCCP Form CC-305 Signature Date, Name & Employee ID (must run BEFORE EEO 'disability'/'veteran' container ID checks because Workday prefixes IDs with 'selfIdentifiedDisabilityData--'!)
@@ -2442,8 +2759,16 @@
       if (eeo.raceEthnicity) {
         const r = String(eeo.raceEthnicity).trim();
         const aliases = [];
-        if (/^asian$/i.test(r)) aliases.push("Asian (Not Hispanic or Latino)");
-        else if (/^asian\s*\(/i.test(r)) aliases.push("Asian");
+        if (/^asian$/i.test(r)) {
+          aliases.push(
+            "Asian (Not Hispanic or Latino)",
+            "I don't wish to answer",
+            "Decline to Self Identify",
+            "Decline to self-identify",
+            "Prefer not to say",
+            "Prefer not to answer"
+          );
+        } else if (/^asian\s*\(/i.test(r)) aliases.push("Asian");
         else if (/^white$/i.test(r)) aliases.push("White (Not Hispanic or Latino)");
         else if (/^white\s*\(/i.test(r)) aliases.push("White");
         else if (/^black/i.test(r)) aliases.push("Black or African American (Not Hispanic or Latino)", "Black or African American", "Black");
@@ -2481,6 +2806,20 @@
       if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
       return { skip: true };
     }
+    if (/pronounc(?:e|iation)|pronunciat/i.test(`${pLow} ${hLow}`)) {
+      if (p.pronunciation) return [p.pronunciation];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
+    }
+    if (/\bpronouns?\b/i.test(`${pLow} ${hLow}`)) {
+      if (p.pronouns) return [p.pronouns];
+      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
+      if (userAns) return [userAns];
+      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+      return { skip: true };
+    }
     if (/\bgender\b|\bsex\b/i.test(combinedLow)) {
       if (eeo.gender) return [eeo.gender, ...( /^male$/i.test(eeo.gender) ? ["Man"] : /^female$/i.test(eeo.gender) ? ["Woman"] : [] )];
       const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
@@ -2489,13 +2828,15 @@
       return { skip: true };
     }
     if (
-      /veteran/i.test(combinedLow) &&
+      /veteran|\bmilitary\s+status\b|served\s+in\s+the\s+military/i.test(combinedLow) &&
       !/^\s*(name|mm|dd|yyyy|month|day|year|date|employee\s*id)\s*\*?\s*$/i.test(pLow)
     ) {
       if (eeo.veteranStatus) {
         return [
           eeo.veteranStatus,
-          ...( /^no\b|not a/i.test(eeo.veteranStatus) ? ["I am not a protected veteran", "I am not a veteran", "No"] : [] )
+          ...( /^no\b|not a/i.test(eeo.veteranStatus)
+            ? ["I am not a protected veteran", "I am not a veteran", "I have never served in the military", "No"]
+            : [] )
         ];
       }
       const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
@@ -2520,41 +2861,39 @@
     }
 
     // 4. Name, Pronouns, Pronunciation, Contact & Location
-    if (/pronounc(?:e|iation)|pronunciat/i.test(`${pLow} ${hLow}`)) {
-      if (p.pronunciation) return [p.pronunciation];
-      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
-      if (userAns) return [userAns];
-      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
+    if (
+      /(?:do\s+not\s+need\s+to\s+respond|leave\s+(?:it\s+)?blank\s+if\s+same|only\s+if\s+different|if\s+different\s+from\s+(?:your\s+)?legal)/i.test(
+        pLow
+      ) &&
+      !(p.preferredName && String(p.preferredName).trim().toLowerCase() !== String(p.firstName || "").trim().toLowerCase())
+    ) {
       return { skip: true };
     }
-    if (/\bpronouns?\b/i.test(`${pLow} ${hLow}`)) {
-      if (p.pronouns) return [p.pronouns];
-      const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
-      if (userAns) return [userAns];
-      if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
-      return { skip: true };
+    if (/preferred\s+full\s+name/i.test(pNoParen)) {
+      return [p.fullName];
     }
-    if (/preferred\s*(first\s*)?name|\bnickname\b|preferred_name/i.test(combinedLow)) {
+    if (/preferred\s*(first\s*)?name|\bnickname\b|preferred_name/i.test(`${pNoParen} | ${idNameLow}`)) {
       return [p.firstName || p.preferredName];
     }
-    if (/first\s*name|given\s*name|legalname.*firstname|\bfname\b|first_name/i.test(combinedLow)) {
+    if (/first\s*name|given\s*name|legalname.*firstname|\bfname\b|first_name/i.test(`${pNoParen} | ${idNameLow}`)) {
       return [p.firstName];
     }
-    if (/middle\s*name|\bmname\b|middle_name/i.test(combinedLow)) {
+    if (/middle\s*name|\bmname\b|middle_name/i.test(`${pNoParen} | ${idNameLow}`)) {
       return p.middleName ? [p.middleName] : null;
     }
-    if (/last\s*name|family\s*name|surname|legalname.*lastname|\blname\b|last_name/i.test(combinedLow)) {
+    if (/last\s*name|family\s*name|surname|legalname.*lastname|\blname\b|last_name/i.test(`${pNoParen} | ${idNameLow}`)) {
       return [p.lastName];
     }
     if (
       (/full\s*(legal\s*)?name|legal\s*name|^name\s*\*?$|_systemfield_name|\byour\s*name\b|applicant\s*name|candidate\s*name|signature/i.test(
-        combinedLow
+        `${pNoParen} | ${idNameLow}`
       )) &&
-      !/company|school|employer|reference|pronounc/i.test(combinedLow)
+      !/company|school|employer|reference|pronounc/i.test(pNoParen)
     ) {
       return [p.fullName];
     }
 
+    if (/(?:alternative|secondary|other|backup)\s+e-?mail/i.test(pLow)) return { skip: true };
     if (/e-?mail/i.test(combinedLow)) return [p.email];
     if (/phone\s*type|device\s*type/i.test(combinedLow)) return ["Mobile", "Cellular", "Cell", "Personal", "Home"];
     if (/country\s*phone\s*code|phone.*country/i.test(combinedLow) || (el?.id === "country" && isComboboxInput(el))) {
@@ -2564,6 +2903,26 @@
       return [p.phone, p.phoneDigits, `+1${p.phoneDigits}`];
     }
 
+    if (/\b(?:u\.?s\.?\s+)?time\s*zone\b/i.test(pLow)) {
+      const sc = String(p.stateCode || "").toUpperCase();
+      if (["IL", "TX", "MN", "WI", "MO", "IA", "KS", "NE", "OK", "AR", "LA", "MS", "AL", "TN", "ND", "SD"].includes(sc)) {
+        return ["Central Time Zone", "Central", "CST", "CDT"];
+      }
+      if (["CO", "AZ", "UT", "NM", "WY", "MT", "ID"].includes(sc)) {
+        return ["Mountain Time Zone", "Mountain", "MST", "MDT"];
+      }
+      if (["CA", "WA", "OR", "NV", "AK", "HI"].includes(sc)) {
+        return ["Pacific Time Zone", "Pacific", "PST", "PDT"];
+      }
+      return ["Eastern Time Zone", "Eastern", "EST", "EDT"];
+    }
+    if (/\bcity\s+and\s+state\b/i.test(pLow)) {
+      return [`${p.city}, ${p.stateCode}`, `${p.city}, ${p.state}`];
+    }
+    if (/where\s+do\s+you\s+intend\s+to\s+work/i.test(pLow)) {
+      return [`${p.city}, ${p.state}`, `${p.city}, ${p.stateCode}`];
+    }
+
     // Candidate Location / City Autocomplete ("Newark, California" first so geocode proxies resolve exact US state!)
     if (
       /candidate[_ -]?location|current\s*location|location\s*\(city\)|where\s*are\s*you\s*(currently\s*)?(based|located)|^location\s*\*?$/i.test(
@@ -2571,7 +2930,12 @@
       ) ||
       /^\s*(?:current\s+)?location\s*\*?\s*$/i.test(pLow)
     ) {
-      return [`${p.city}, ${p.state}`, p.locationDisplay, `${p.city}, ${p.stateCode}`];
+      return [
+        `${p.city}, ${p.state}`,
+        p.locationDisplay,
+        `${p.city}, ${p.stateCode}`,
+        ...(el?.tagName === "SELECT" && p.state ? [`US - ${p.state}`, `United States - ${p.state}`, p.state] : [])
+      ].filter(Boolean);
     }
     if (/street|address\s*line\s*1|addresssection_addressline1|address1|^address\s*\*?$/i.test(combinedLow)) {
       return p.streetAddress ? [p.streetAddress] : null;
@@ -2581,16 +2945,20 @@
     }
     // Check primary label for Country BEFORE countryRegion (Workday uses addressSection_countryRegion for State!)
     if ((/\bcountry\b|what\s+country\s+are\s+you\s+located/i.test(pLow)) && !/state|province|phone\s*code/i.test(pLow)) {
-      return [p.country || "United States", "United States of America", "United States +1", "USA", "US"];
+      return resolveCountryCandidates(el, p);
     }
-    if (((/\bstate\b|\bprovince\b|countryregion/i.test(combinedLow)) && !/\?|united states|authorized|status|statement/i.test(pLow)) || /(?:which|what)\s+(?:u\.?s\.?\s+)?(?:state|province)\b.*(?:reside|live|located|based)/i.test(pLow)) {
+    if (
+      !(/\bplease\s+state\b|\bstate\s+(?:the|your|any|whether|if)\b/i.test(pLow)) &&
+      (((/\bstate\b|\bprovince\b|countryregion/i.test(combinedLow)) && !/\?|united states|authorized|status|statement/i.test(pLow)) ||
+        /(?:which|what)\s+(?:u\.?s\.?\s+)?(?:state|province)\b.*(?:reside|live|located|based)/i.test(pLow))
+    ) {
       return [p.state, p.stateCode];
     }
     if (/\bzip\b|postal\s*code|postalcode/i.test(combinedLow)) {
       return [p.postalCode];
     }
     if (/\bcountry\b|what\s+country\s+are\s+you\s+located/i.test(combinedLow)) {
-      return [p.country || "United States", "United States +1", "United States of America", "USA", "US"];
+      return resolveCountryCandidates(el, p);
     }
 
     // 5. Links, Current Employment, Experience & Education
@@ -2607,6 +2975,13 @@
     if (/(current|most\s*recent|more\s*recent|present|latest).*?(job\s*)?title|^job\s*title|^current\s*role/i.test(combinedLow)) {
       return [exp0.title || p.currentTitle];
     }
+    const atLeastYrs = pLow.match(/\b(?:at\s+least|minimum\s+(?:of\s+)?)\s*(\d+(?:\.\d+)?)\s*\+?\s*years?\b.*\bexperience\b/i);
+    if (atLeastYrs) {
+      const yrsNum = Number(p.totalYearsNumeric ?? p.yearsOfExperience ?? exp0?.years ?? "");
+      if (Number.isFinite(yrsNum) && !Number.isNaN(yrsNum)) {
+        return [yrsNum >= Number(atLeastYrs[1]) ? "Yes" : "No"];
+      }
+    }
     if (/years?\s*of\s*.*experience|how\s*many\s*years|total\s*experience/i.test(combinedLow)) {
       const isDropdown = el?.tagName === "SELECT" || isComboboxInput(el);
       const isIntegerOnly =
@@ -2615,14 +2990,16 @@
         /whole\s*number|integer/i.test(`${pLow} ${hLow}`);
       if (isDropdown) {
         return [
-          p.yearsOfExperienceRange || p.yearsOfExperience || "",
+          p.yearsOfExperience,
+          p.yearsOfExperienceInt,
+          p.yearsOfExperienceRange,
           "3-4 years",
           "3 - 4 years",
           "2-4 years",
           "2-5 years",
           "3+ years",
           "3"
-        ];
+        ].filter(Boolean);
       }
       if (isIntegerOnly) {
         return [p.yearsOfExperienceInt || "3", "3"];
@@ -2632,13 +3009,46 @@
     if ((/\bschool\b|university|college|institution|alma\s*mater/i.test(pLow)) && !/\?/i.test(pLow)) {
       return [edu0.school];
     }
-    if (/highest\s*(level\s*of\s*)?education|education\s*level/i.test(combinedLow)) {
-      return ["Master's Degree", "Master's", "Master of Science", "Graduate Degree", edu0.degree, "Bachelor's Degree"];
+    if (/highest\s*(?:level\s*of\s*)?education|education\s*(?:level|completed)/i.test(combinedLow)) {
+      const deg = String(p.highestDegree || profile?.highestDegree || edu0.degree || "").trim();
+      if (/ph\.?d|doctor/i.test(deg)) {
+        return [deg, "Doctorate", "PhD", "Ph.D.", "Doctoral Degree"];
+      }
+      if (/master|m\.?s\.?\b|m\.?eng|mba/i.test(deg)) {
+        return [deg, "Master's Degree", "Master's", "Master of Science", "Graduate Degree", edu0.degree].filter(Boolean);
+      }
+      if (/bachelor|b\.?s\.?\b|b\.?a\.?\b|undergrad/i.test(deg)) {
+        return [deg, "Bachelor's Degree", "Bachelor's", "Bachelor of Science", "Undergraduate Degree", edu0.degree].filter(Boolean);
+      }
+      return [deg || edu0.degree, "Bachelor's Degree", "Master's Degree"].filter(Boolean);
+    }
+    if (/\b(?:plan\s+to\s+have|currently\s+hold|do\s+you\s+have)\b[^?.]{0,30}\bph\.?d\b/i.test(pLow)) {
+      const allDegs = [p.highestDegree, profile?.highestDegree, ...(profile?.education || []).map((e) => e?.degree)].filter(Boolean).join(" ");
+      return [/\bph\.?d|doctor/i.test(allDegs) ? "Yes" : "No"];
+    }
+    if (/\bdo\s+you\s+(?:have|hold)\s+a\s+bachelor'?s\s+degree\b/i.test(pLow)) {
+      const allEdu = [
+        p.highestDegree,
+        profile?.highestDegree,
+        ...(profile?.education || []).map((e) => `${e?.degree || ""} ${e?.fieldOfStudy || ""}`)
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (/\b(bachelor|b\.?s\.?|b\.?a\.?|master|m\.?s\.?|ph\.?d|doctor)\b/i.test(allEdu)) {
+        if (/computer\s+science|quant/i.test(pLow) && /computer|\bcs\b|software|math|stat|physics|data|engineering/i.test(allEdu)) {
+          return ["Yes"];
+        }
+        if (!/computer\s+science|quant/i.test(pLow)) return ["Yes"];
+      }
     }
     if ((/\bdegree\b/i.test(pLow)) && !/\?/i.test(pLow)) {
-      return [edu0.degree, "Master's Degree", "Master of Science", "M.S.", "Masters"];
+      return [p.highestDegree || edu0.degree, "Bachelor's Degree", "Master's Degree", "Master of Science", "M.S.", "Masters"].filter(Boolean);
     }
-    if ((/field\s*of\s*study|\bmajor\b|\bdiscipline\b/i.test(pLow)) && !/\?/i.test(pLow)) {
+    if (
+      (/field\s*of\s*study|\bmajor\b|\bdiscipline\b/i.test(pLow)) &&
+      (!/\?/i.test(pLow) || /what\s+(?:was|is)\s+your\s+(?:major|field\s*of\s*study)/i.test(pLow))
+    ) {
       return [edu0.fieldOfStudy, "Computer Science"];
     }
     if (/\bgpa\b|grade\s*point/i.test(pLow)) {
@@ -2655,10 +3065,13 @@
       ].filter(Boolean);
       return topSkills.length > 0 ? topSkills.slice(0, 5) : ["Python", "TypeScript", "React", "Kubernetes", "PyTorch"];
     }
+    if (/\blanguage\s+skill(?:\(s\)|s)?\b/i.test(pLow)) {
+      return [...new Set([...(profile?.spokenLanguages || []), "English (ENG)", "English"])];
+    }
     if (/english\s*(proficiency|fluency|level|skill)|language\s*proficiency/i.test(combinedLow)) {
       return ["Fluent", "Native or Bilingual", "Full Professional Proficiency", "Professional Working", "Advanced", "Yes"];
     }
-    if (/currently\s*enrolled.*student|are\s+you\s+currently\s+a\s+(full[- ]time\s+)?student/i.test(combinedLow)) {
+    if (/currently\s*enrolled.*student|are\s+you\s+currently\s+a\s+(full[- ]time\s+)?student|enrolled\b[^?.]{0,50}\bco-?op\s+program/i.test(combinedLow)) {
       return ["No", "False"];
     }
 
@@ -5080,12 +5493,25 @@
       const checkboxes = Array.from(
         doc.querySelectorAll(`input[type='checkbox'][name="${CSS.escape(el.name)}"]`)
       ).filter((cb) => !isTrapOrSystemInput(cb) && !cb.disabled);
-      const container = el.closest("fieldset, .ashby-application-form-field-entry, [class*='fieldEntry'], .checkbox, .field, .form-group") || el;
+      const container = el.closest("fieldset, .application-question, [role='group'], .ashby-application-form-field-entry, [class*='fieldEntry'], .checkbox, .field, .form-group") || el;
       return {
         groupKey: `name:${el.name}`,
         checkboxes,
         groupCtx: getFieldContext(container)
       };
+    }
+    if (el.name) {
+      const checkboxes = Array.from(
+        doc.querySelectorAll(`input[type='checkbox'][name="${CSS.escape(el.name)}"]`)
+      ).filter((cb) => !isTrapOrSystemInput(cb) && !cb.disabled);
+      if (checkboxes.length >= 2) {
+        const container = el.closest("fieldset, .application-question, [role='group'], .ashby-application-form-field-entry, [class*='fieldEntry'], .checkbox, .field, .form-group") || el;
+        return {
+          groupKey: `name:${el.name}`,
+          checkboxes,
+          groupCtx: getFieldContext(container)
+        };
+      }
     }
     if (el.id && el.id.includes("[]-labeled-checkbox-")) {
       const prefix = el.id.split("[]-labeled-checkbox-")[0];
@@ -5100,7 +5526,7 @@
       };
     }
     const groupContainer = el.closest(
-      "fieldset, .ashby-application-form-field-entry, [class*='fieldEntry'], [data-automation-id*='formField'], .checkbox-group"
+      "fieldset, .application-question, [role='group'], .ashby-application-form-field-entry, [class*='fieldEntry'], [data-automation-id*='formField'], .checkbox-group"
     );
     if (groupContainer) {
       const checkboxes = Array.from(groupContainer.querySelectorAll("input[type='checkbox']")).filter(
@@ -5383,9 +5809,8 @@
       if (!forceOverwrite && isCustomOptionSelected(cb)) continue;
       const ctx = getFieldContext(cb);
       const optTxt = `${getChoiceOptionLabel(cb)} ${ctx.fullLabel}`;
-      const req = isFieldRequired(cb, ctx);
-      if (!mayAutoCheckControl(cb, optTxt)) continue;
-      if (!NEGATIVE_CHECKBOX_REGEX.test(optTxt) && (CONSENT_CHECKBOX_REGEX.test(optTxt) || req)) {
+      if (!mayAutoCheckControl(cb, optTxt) || isMarketingOptIn(optTxt)) continue;
+      if (!NEGATIVE_CHECKBOX_REGEX.test(optTxt) && CONSENT_CHECKBOX_REGEX.test(optTxt)) {
         dispatchRealClick(cb);
         highlightFilledElement(cb);
         filled++;
@@ -7079,8 +7504,9 @@
           if (
             !el.checked &&
             !NEGATIVE_CHECKBOX_REGEX.test(optionText) &&
+            !isMarketingOptIn(optionText) &&
             mayAutoCheckControl(el, optionText) &&
-            (CONSENT_CHECKBOX_REGEX.test(optionText) || req)
+            CONSENT_CHECKBOX_REGEX.test(optionText)
           ) {
             if (clickCheckboxOrRadioReliably(el)) {
               highlightFilledElement(el);

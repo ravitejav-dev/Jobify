@@ -115,8 +115,11 @@ export function scoreField(field, actual) {
   }
 
   const shown = Array.isArray(actual.value) ? actual.value.join(" | ") : String(actual.value);
-  const bad = PLACEHOLDER_TEXT.find((re) => re.test(shown));
-  if (bad) return { outcome: "wrong", reason: `placeholder text: "${shown.slice(0, 80)}"` };
+  const candidates = exp.oneOf ? exp.oneOf : exp.value !== undefined ? [exp.value] : [];
+  if (!(candidates.length && candidates.some((c) => matchesOne(actual.value, c, exp.match)))) {
+    const bad = PLACEHOLDER_TEXT.find((re) => re.test(shown));
+    if (bad) return { outcome: "wrong", reason: `placeholder text: "${shown.slice(0, 80)}"` };
+  }
 
   if (exp.hold) return { outcome: "wrong", reason: `should wait for the user, got "${shown.slice(0, 80)}"` };
   if (exp.anyText) {
@@ -126,7 +129,6 @@ export function scoreField(field, actual) {
     return { outcome: "text_filled" };
   }
 
-  const candidates = exp.oneOf ? exp.oneOf : [exp.value];
   const ok = candidates.some((c) => matchesOne(actual.value, c, exp.match));
   if (ok) return { outcome: "correct" };
   const want = candidates.map((c) => (Array.isArray(c) ? c.join(" + ") : c)).join(" / ");
