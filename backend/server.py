@@ -2731,6 +2731,7 @@ def is_allowed_source_url(raw_url: str) -> bool:
         "amazon": ("www.amazon.jobs", "/en/search.json"),
         "himalayas": ("himalayas.app", "/jobs/api/search"),
         "usajobs": ("data.usajobs.gov", "/api/search"),
+        "atlassian": ("www.atlassian.com", "/endpoint/careers/listings"),
     }
     for source in JOB_SOURCES:
         kind, slug = source["type"], source.get("slug", "")
@@ -2755,6 +2756,21 @@ def is_allowed_source_url(raw_url: str) -> bool:
         ):
             return True
         if kind == "workday" and f"https://{parsed.netloc}" == source["host"] and parsed.path.startswith(f"/wday/cxs/{source['tenant']}/{source['site']}/"):
+            return True
+        if kind == "eightfold" and f"https://{parsed.netloc}" == source["host"] and (
+            parsed.path in {"/api/pcsx/search", "/api/pcsx/position_details", "/api/apply/v2/jobs"}
+            or re.fullmatch(r"/api/apply/v2/jobs/\d+", parsed.path)
+        ):
+            return True
+        if kind == "oraclehcm" and f"https://{parsed.netloc}" == source["host"] and parsed.path in {
+            "/hcmRestApi/resources/latest/recruitingCEJobRequisitions",
+            "/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails",
+        }:
+            return True
+        if kind == "rippling" and parsed.netloc == "api.rippling.com" and (
+            parsed.path == f"/platform/api/ats/v1/board/{slug}/jobs"
+            or parsed.path.startswith(f"/platform/api/ats/v1/board/{slug}/jobs/")
+        ):
             return True
     return False
 

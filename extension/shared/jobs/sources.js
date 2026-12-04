@@ -301,13 +301,20 @@ export default [
     "company": "ServiceNow"
   },
   {
-    "id": "workday:nvidia",
-    "type": "workday",
+    "id": "eightfold:nvidia",
+    "type": "eightfold",
+    "api": "pcsx",
     "slug": "nvidia",
     "company": "NVIDIA",
-    "host": "https://nvidia.wd5.myworkdayjobs.com",
-    "tenant": "nvidia",
-    "site": "NVIDIAExternalCareerSite"
+    "host": "https://nvidia.eightfold.ai",
+    "domain": "nvidia.com",
+    "queries": [
+      "software engineer",
+      "ai engineer",
+      "machine learning engineer"
+    ],
+    "pages": 5,
+    "detailLimit": 40
   },
   {
     "id": "workday:salesforce",
@@ -984,12 +991,14 @@ export default [
     "company": "Capital One"
   },
   {
-    "id": "workday:paypal",
-    "type": "workday",
-    "host": "https://paypal.wd1.myworkdayjobs.com",
-    "tenant": "paypal",
-    "site": "jobs",
-    "company": "PayPal"
+    "id": "eightfold:paypal",
+    "type": "eightfold",
+    "api": "pcsx",
+    "slug": "paypal",
+    "company": "PayPal",
+    "host": "https://paypal.eightfold.ai",
+    "domain": "paypal.com",
+    "pages": 3
   },
   {
     "id": "workday:workday",
@@ -1077,7 +1086,8 @@ export default [
     "company": "Amazon",
     "queries": [
       "software engineer",
-      "machine learning engineer"
+      "machine learning engineer",
+      "ai engineer"
     ]
   },
   {
@@ -3996,5 +4006,411 @@ export default [
     "type": "lever",
     "slug": "fieldnation",
     "company": "Field Nation"
+  },
+  {
+    "id": "eightfold:microsoft",
+    "type": "eightfold",
+    "api": "pcsx",
+    "slug": "microsoft",
+    "company": "Microsoft",
+    "host": "https://apply.careers.microsoft.com",
+    "domain": "microsoft.com",
+    "queries": [
+      "software engineer",
+      "ai engineer"
+    ],
+    "pages": 4,
+    "detailLimit": 32
+  },
+  {
+    "id": "eightfold:qualcomm",
+    "type": "eightfold",
+    "api": "pcsx",
+    "slug": "qualcomm",
+    "company": "Qualcomm",
+    "host": "https://careers.qualcomm.com",
+    "domain": "qualcomm.com",
+    "queries": [
+      "software engineer",
+      "ai engineer"
+    ],
+    "pages": 4,
+    "detailLimit": 32
+  },
+  {
+    "id": "eightfold:netflix",
+    "type": "eightfold",
+    "api": "v2",
+    "slug": "netflix",
+    "company": "Netflix",
+    "host": "https://explore.jobs.netflix.net",
+    "domain": "netflix.com",
+    "queries": [
+      "software engineer",
+      "machine learning"
+    ],
+    "pages": 3,
+    "detailLimit": 24
+  },
+  {
+    "id": "eightfold:micron",
+    "type": "eightfold",
+    "api": "pcsx",
+    "slug": "micron",
+    "company": "Micron",
+    "host": "https://careers.micron.com",
+    "domain": "micron.com",
+    "pages": 3
+  },
+  {
+    "id": "eightfold:morganstanley",
+    "type": "eightfold",
+    "api": "pcsx",
+    "slug": "morganstanley",
+    "company": "Morgan Stanley",
+    "host": "https://morganstanley.eightfold.ai",
+    "domain": "morganstanley.com",
+    "pages": 3
+  },
+  {
+    "id": "eightfold:appliedmaterials",
+    "type": "eightfold",
+    "api": "pcsx",
+    "slug": "appliedmaterials",
+    "company": "Applied Materials",
+    "host": "https://careers.appliedmaterials.com",
+    "domain": "appliedmaterials.com",
+    "pages": 2
+  },
+  {
+    "id": "eightfold:ericsson",
+    "type": "eightfold",
+    "api": "pcsx",
+    "slug": "ericsson",
+    "company": "Ericsson",
+    "host": "https://jobs.ericsson.com",
+    "domain": "ericsson.com",
+    "pages": 2
+  },
+  {
+    "id": "eightfold:starbucks",
+    "type": "eightfold",
+    "api": "pcsx",
+    "slug": "starbucks",
+    "company": "Starbucks",
+    "host": "https://apply.starbucks.com",
+    "domain": "starbucks.com",
+    "pages": 2
+  },
+  {
+    "id": "oraclehcm:oracle",
+    "type": "oraclehcm",
+    "slug": "oracle",
+    "company": "Oracle",
+    "host": "https://eeho.fa.us2.oraclecloud.com",
+    "site": "CX_45001",
+    "locationId": "300000000149325",
+    "detailLimit": 32
+  },
+  {
+    "id": "oraclehcm:jpmorgan",
+    "type": "oraclehcm",
+    "slug": "jpmorgan",
+    "company": "JPMorgan Chase",
+    "host": "https://jpmc.fa.oraclecloud.com",
+    "site": "CX_1001",
+    "locationId": "300000000289738",
+    "detailLimit": 32
+  },
+  {
+    "id": "oraclehcm:goldmansachs",
+    "type": "oraclehcm",
+    "slug": "goldmansachs",
+    "company": "Goldman Sachs",
+    "host": "https://hdpc.fa.us2.oraclecloud.com",
+    "site": "CX_2",
+    "locationText": "United States",
+    "detailLimit": 24
+  },
+  {
+    "id": "atlassian:careers",
+    "type": "atlassian",
+    "company": "Atlassian"
+  },
+  {
+    "id": "rippling:rippling",
+    "type": "rippling",
+    "slug": "rippling",
+    "company": "Rippling"
+  },
+  {
+    "id": "greenhouse:spacex",
+    "type": "greenhouse",
+    "slug": "spacex",
+    "company": "SpaceX"
+  },
+  {
+    "id": "greenhouse:asteralabs",
+    "type": "greenhouse",
+    "slug": "asteralabs",
+    "company": "Astera Labs"
+  },
+  {
+    "id": "greenhouse:optiverus",
+    "type": "greenhouse",
+    "slug": "optiverus",
+    "company": "Optiver"
+  },
+  {
+    "id": "greenhouse:canonical",
+    "type": "greenhouse",
+    "slug": "canonical",
+    "company": "Canonical"
+  },
+  {
+    "id": "greenhouse:hubspotjobs",
+    "type": "greenhouse",
+    "slug": "hubspotjobs",
+    "company": "HubSpot"
+  },
+  {
+    "id": "greenhouse:contentful",
+    "type": "greenhouse",
+    "slug": "contentful",
+    "company": "Contentful"
+  },
+  {
+    "id": "greenhouse:wing",
+    "type": "greenhouse",
+    "slug": "wing",
+    "company": "Wing"
+  },
+  {
+    "id": "greenhouse:newrelic",
+    "type": "greenhouse",
+    "slug": "newrelic",
+    "company": "New Relic"
+  },
+  {
+    "id": "greenhouse:isomorphiclabs",
+    "type": "greenhouse",
+    "slug": "isomorphiclabs",
+    "company": "Isomorphic Labs"
+  },
+  {
+    "id": "greenhouse:coursera",
+    "type": "greenhouse",
+    "slug": "coursera",
+    "company": "Coursera"
+  },
+  {
+    "id": "greenhouse:algolia",
+    "type": "greenhouse",
+    "slug": "algolia",
+    "company": "Algolia"
+  },
+  {
+    "id": "greenhouse:wise",
+    "type": "greenhouse",
+    "slug": "wise",
+    "company": "Wise"
+  },
+  {
+    "id": "greenhouse:wikimedia",
+    "type": "greenhouse",
+    "slug": "wikimedia",
+    "company": "Wikimedia"
+  },
+  {
+    "id": "greenhouse:consensys",
+    "type": "greenhouse",
+    "slug": "consensys",
+    "company": "Consensys"
+  },
+  {
+    "id": "greenhouse:aptoslabs",
+    "type": "greenhouse",
+    "slug": "aptoslabs",
+    "company": "Aptos Labs"
+  },
+  {
+    "id": "greenhouse:public",
+    "type": "greenhouse",
+    "slug": "public",
+    "company": "Public"
+  },
+  {
+    "id": "greenhouse:khanacademy",
+    "type": "greenhouse",
+    "slug": "khanacademy",
+    "company": "Khan Academy"
+  },
+  {
+    "id": "greenhouse:stabilityai",
+    "type": "greenhouse",
+    "slug": "stabilityai",
+    "company": "Stability AI"
+  },
+  {
+    "id": "greenhouse:lattice",
+    "type": "greenhouse",
+    "slug": "lattice",
+    "company": "Lattice"
+  },
+  {
+    "id": "ashby:fluidstack",
+    "type": "ashby",
+    "slug": "fluidstack",
+    "company": "Fluidstack"
+  },
+  {
+    "id": "ashby:tensorwave",
+    "type": "ashby",
+    "slug": "tensorwave",
+    "company": "TensorWave"
+  },
+  {
+    "id": "ashby:sunday",
+    "type": "ashby",
+    "slug": "sunday",
+    "company": "Sunday Robotics"
+  },
+  {
+    "id": "ashby:omni",
+    "type": "ashby",
+    "slug": "omni",
+    "company": "Omni"
+  },
+  {
+    "id": "ashby:wealthsimple",
+    "type": "ashby",
+    "slug": "wealthsimple",
+    "company": "Wealthsimple"
+  },
+  {
+    "id": "ashby:coder",
+    "type": "ashby",
+    "slug": "coder",
+    "company": "Coder"
+  },
+  {
+    "id": "ashby:socket",
+    "type": "ashby",
+    "slug": "socket",
+    "company": "Socket"
+  },
+  {
+    "id": "ashby:attio",
+    "type": "ashby",
+    "slug": "attio",
+    "company": "Attio"
+  },
+  {
+    "id": "ashby:synthesia",
+    "type": "ashby",
+    "slug": "synthesia",
+    "company": "Synthesia"
+  },
+  {
+    "id": "ashby:granola",
+    "type": "ashby",
+    "slug": "granola",
+    "company": "Granola"
+  },
+  {
+    "id": "ashby:phantom",
+    "type": "ashby",
+    "slug": "phantom",
+    "company": "Phantom"
+  },
+  {
+    "id": "ashby:middesk",
+    "type": "ashby",
+    "slug": "middesk",
+    "company": "Middesk"
+  },
+  {
+    "id": "ashby:primer",
+    "type": "ashby",
+    "slug": "primer",
+    "company": "Primer"
+  },
+  {
+    "id": "ashby:semgrep",
+    "type": "ashby",
+    "slug": "semgrep",
+    "company": "Semgrep"
+  },
+  {
+    "id": "ashby:unify",
+    "type": "ashby",
+    "slug": "unify",
+    "company": "Unify"
+  },
+  {
+    "id": "ashby:firecrawl",
+    "type": "ashby",
+    "slug": "firecrawl",
+    "company": "Firecrawl"
+  },
+  {
+    "id": "ashby:deliveroo",
+    "type": "ashby",
+    "slug": "deliveroo",
+    "company": "Deliveroo"
+  },
+  {
+    "id": "ashby:capchase",
+    "type": "ashby",
+    "slug": "capchase",
+    "company": "Capchase"
+  },
+  {
+    "id": "ashby:nabla",
+    "type": "ashby",
+    "slug": "nabla",
+    "company": "Nabla"
+  },
+  {
+    "id": "ashby:uniswap",
+    "type": "ashby",
+    "slug": "uniswap",
+    "company": "Uniswap Labs"
+  },
+  {
+    "id": "ashby:paradigm",
+    "type": "ashby",
+    "slug": "paradigm",
+    "company": "Paradigm"
+  },
+  {
+    "id": "ashby:llamaindex",
+    "type": "ashby",
+    "slug": "llamaindex",
+    "company": "LlamaIndex"
+  },
+  {
+    "id": "ashby:poolside",
+    "type": "ashby",
+    "slug": "poolside",
+    "company": "Poolside"
+  },
+  {
+    "id": "ashby:reka",
+    "type": "ashby",
+    "slug": "reka",
+    "company": "Reka AI"
+  },
+  {
+    "id": "lever:rigetti",
+    "type": "lever",
+    "slug": "rigetti",
+    "company": "Rigetti"
+  },
+  {
+    "id": "smartrecruiters:Experian",
+    "type": "smartrecruiters",
+    "slug": "Experian",
+    "company": "Experian"
   }
 ];

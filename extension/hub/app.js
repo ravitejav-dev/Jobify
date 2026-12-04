@@ -51,6 +51,8 @@ const DEFAULT_FILTERS = {
   sortBy: "match",
   hideApplied: true,
   hideBlocked: false,
+  relevantOnly: true,
+  minMatch: "0",
   onlySaved: false,
   onlyNew: false,
   scope: "title",
@@ -112,6 +114,11 @@ function loadFilters() {
   if (!local.get("sortDefaultV2", false)) {
     if (saved.sortBy === "newest") delete saved.sortBy;
     local.set("sortDefaultV2", true);
+    local.set("filters", saved);
+  }
+  if (!local.get("relevantDefaultV1", false)) {
+    saved.relevantOnly = true;
+    local.set("relevantDefaultV1", true);
     local.set("filters", saved);
   }
   return { ...DEFAULT_FILTERS, ...saved };
@@ -233,6 +240,12 @@ function extraFilters(job, f = {}) {
   return true;
 }
 
+const IRRELEVANT_BLOCKER_RE = /above the verified experience level|not an engineering role|student, intern|does not sponsor|citizenship or clearance|security clearance|requires a PhD|requires \d+\+ years|speaker, and your profile doesn't list|Dealbreaker detected/i;
+function isIrrelevantJob(job) {
+  if (job?.match?.roleFit?.matched === false) return true;
+  return (job?.match?.blockers || []).some((b) => IRRELEVANT_BLOCKER_RE.test(String(b || "")));
+}
+
 function rankWithStats(filters = {}, limit = 25000) {
   const exclIdx = createExclusionIndex(exclusionCtx());
   const base = queryJobs(state.feed, { ...filters, query: "", limit, skipScoring: true }, profile() || {}, evidenceStub()).filter((job) => extraFilters(job, filters)).map((job) => {
@@ -258,6 +271,8 @@ function rankWithStats(filters = {}, limit = 25000) {
       }
     }
     if (filters.hideBlocked && job.match.blockers.length > 0) return false;
+    if (filters.relevantOnly !== false && isIrrelevantJob(job)) return false;
+    if (Number(filters.minMatch) > 0 && (!Number.isFinite(job.matchScore) || job.matchScore < Number(filters.minMatch))) return false;
     if (savedSet && !savedSet.has(job.id)) return false;
     if (filters.onlyNew && !state.newJobIds.has(job.id)) return false;
     return true;
@@ -736,7 +751,7 @@ function filterBar() {
   const radios = (key, options) => options.map(([value, label]) => `<label class="opt"><input type="radio" name="${key}" value="${value}" data-chip-input ${String(f[key]) === value ? "checked" : ""}>${esc(label)}</label>`).join("");
   const checks = (key, options) => options.map((value) => `<label class="opt"><input type="checkbox" name="${key}" value="${esc(value)}" data-chip-input ${(f[key] || []).includes(value) ? "checked" : ""}>${esc(value)}</label>`).join("");
   const changed = (key) => (Array.isArray(DEFAULT_FILTERS[key]) ? (f[key] || []).length > 0 : String(f[key]) !== String(DEFAULT_FILTERS[key]));
-  const anyActive = ["maxHoursAgo", "workMode", "sponsorship", "platform", "experienceRange", "degreeLevel", "exclude", "locations", "companies", "roles", "query"].some(changed);
+  const anyActive = ["maxHoursAgo", "workMode", "sponsorship", "platform", "experienceRange", "degreeLevel", "minMatch", "exclude", "locations", "companies", "roles", "query"].some(changed) || f.relevantOnly === false;
   // Like Tsenta's bar: one search box, then the filters people change most. Everything else
   // (companies, role, source, excluded words, saved, other boards) lives in All filters.
   return `<div class="filterbar">
@@ -747,6 +762,7 @@ function filterBar() {
       ${chip("experienceRange", "Experience", changed("experienceRange"), radios("experienceRange", [["ALL", "Any"], ["0-1", "Up to 1 year"], ["2-3", "Up to 3 years"], ["4-6", "Up to 6 years"]]))}
       ${chip("degreeLevel", "Degree", changed("degreeLevel"), radios("degreeLevel", [["ALL", "Any"], ["Bachelor's", "Bachelor's"], ["Master's", "Master's"], ["PhD", "PhD"]]))}
       ${chip("maxHoursAgo", "Date posted", changed("maxHoursAgo"), radios("maxHoursAgo", [["0", "Any time"], ["24", "Past 24 hours"], ["72", "Past 3 days"], ["168", "Past week"], ["720", "Past month"]]))}
+      <button class="fchip toggle ${f.relevantOnly !== false ? "on" : ""}" data-quick="relevantOnly" aria-pressed="${f.relevantOnly !== false}" title="Hide off-target roles and seniority, sponsorship, clearance, or dealbreaker blockers">${f.relevantOnly !== false ? icon("check", 13) : ""}Relevant only</button>
       <button class="fchip toggle ${f.sponsorship === "not_blocked" ? "on" : ""}" data-toggle-visa aria-pressed="${f.sponsorship === "not_blocked"}">${f.sponsorship === "not_blocked" ? icon("check", 13) : ""}Open to visa holders</button>
       <button class="fchip toggle all-filters ${activeFilterCount() ? "on" : ""}" data-action="all-filters" aria-haspopup="dialog">${icon("sliders", 14)}All filters${activeFilterCount() ? `<b>${activeFilterCount()}</b>` : ""}</button>
       ${anyActive ? `<button class="link-btn" data-action="clear-filters">Clear all</button>` : ""}
@@ -876,7 +892,8 @@ function pullJobsButton(extraClass = "") {
 
 function hasActiveUserFilters(f = state.filters) {
   const changed = (key) => (Array.isArray(DEFAULT_FILTERS[key]) ? (f[key] || []).length > 0 : String(f[key]) !== String(DEFAULT_FILTERS[key]));
-  return ["maxHoursAgo", "workMode", "sponsorship", "platform", "experienceRange", "degreeLevel", "exclude", "locations", "companies", "roles", "query"].some(changed)
+  return ["maxHoursAgo", "workMode", "sponsorship", "platform", "experienceRange", "degreeLevel", "minMatch", "exclude", "locations", "companies", "roles", "query"].some(changed)
+    || f.relevantOnly === false
     || Boolean(f.hideBlocked || f.onlySaved || f.onlyNew);
 }
 
@@ -898,8 +915,9 @@ function jobsResultsHtml(jobs, hiddenAppliedCount) {
 
 function activeFilterCount(f = state.filters) {
   const changed = (key) => (Array.isArray(DEFAULT_FILTERS[key]) ? (f[key] || []).length > 0 : String(f[key]) !== String(DEFAULT_FILTERS[key]));
-  return ["maxHoursAgo", "workMode", "sponsorship", "platform", "experienceRange", "degreeLevel", "exclude", "locations", "companies", "roles"].filter(changed).length
-    + ["hideBlocked", "onlySaved", "onlyNew"].filter((key) => f[key]).length;
+  return ["maxHoursAgo", "workMode", "sponsorship", "platform", "experienceRange", "degreeLevel", "minMatch", "exclude", "locations", "companies", "roles"].filter(changed).length
+    + ["hideBlocked", "onlySaved", "onlyNew"].filter((key) => f[key]).length
+    + (f.relevantOnly === false ? 1 : 0);
 }
 
 // Right-side panel with every filter in one place, grouped like the filter bar. It re-renders with
@@ -915,7 +933,8 @@ function filtersDrawer() {
   const MODES = [["ALL", "Any"], ["Remote", "Remote"], ["Hybrid", "Hybrid"], ["On-site", "On-site"]];
   const DEGREES = [["ALL", "Any"], ["Bachelor's", "Bachelor's"], ["Master's", "Master's"], ["PhD", "PhD"]];
   const EXPERIENCE = [["ALL", "Any"], ["0-1", "Up to 1 year"], ["2-3", "Up to 3 years"], ["4-6", "Up to 6 years"]];
-  const SOURCES = [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workable", "Workable"], ["workday", "Workday"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"], ["hn", "HN Who's Hiring"]];
+  const MIN_MATCHES = [["0", "Any"], ["50", "50%+"], ["65", "65%+"], ["75", "75%+"]];
+  const SOURCES = [["ALL", "Any"], ["greenhouse", "Greenhouse"], ["ashby", "Ashby"], ["lever", "Lever"], ["smartrecruiters", "SmartRecruiters"], ["workable", "Workable"], ["workday", "Workday"], ["eightfold", "Eightfold"], ["oraclehcm", "Oracle HCM"], ["atlassian", "Atlassian"], ["rippling", "Rippling"], ["amazon", "Amazon"], ["remotive", "Remotive"], ["remoteok", "Remote OK"], ["himalayas", "Himalayas"], ["jobicy", "Jobicy"], ["usajobs", "USAJobs"], ["hn", "HN Who's Hiring"]];
   const list = (values) => (values.length ? values.slice(0, 2).join(", ") + (values.length > 2 ? ` +${values.length - 2}` : "") : "Any");
   const group = (key, label, value, body) => `<details class="fd-group" data-fd-group="${key}" ${state.filterGroupsOpen.has(key) ? "open" : ""}><summary><span>${esc(label)}</span><small>${esc(value)}</small></summary><div class="fd-body">${body}</div></details>`;
   const quick = (attr, on, label) => `<button class="fd-quick ${on ? "on" : ""}" ${attr} aria-pressed="${on}">${on ? icon("check", 12) : ""}${esc(label)}</button>`;
@@ -923,6 +942,7 @@ function filtersDrawer() {
   return `<div class="fd-head"><h2>All filters</h2><button class="icon-btn" data-close-modal aria-label="Close filters">${icon("close")}</button></div>
     <div class="fd-scroll">
       <div class="fd-quicks">
+        ${quick('data-quick="relevantOnly"', f.relevantOnly !== false, "Relevant only")}
         ${quick('data-quick="remote"', f.workMode === "Remote", "Remote")}
         ${quick('data-quick="fresh24"', f.maxHoursAgo === "24", "Past 24 hours")}
         ${quick("data-toggle-visa", f.sponsorship === "not_blocked", "Open to visa holders")}
@@ -932,6 +952,7 @@ function filtersDrawer() {
         ${quick('data-quick="hideApplied"', f.hideApplied !== false, "Hide applied")}
       </div>
       ${group("sortBy", "Sort by", sortLabel(f.sortBy), radios("sortBy", SORTS))}
+      ${group("minMatch", "Min match", pick(MIN_MATCHES, "minMatch"), radios("minMatch", MIN_MATCHES))}
       ${group("maxHoursAgo", "Date posted", pick(DATES, "maxHoursAgo"), radios("maxHoursAgo", DATES))}
       ${group("locations", "Location", list(f.locations || []), checks("locations", LOCATIONS))}
       ${group("workMode", "Workplace", pick(MODES, "workMode"), radios("workMode", MODES))}
@@ -1346,7 +1367,7 @@ const views = {
     return `${pageHead("Source Health", `${feedSummary(state.feed).healthy} of ${totalSources} sources are healthy. Last checked ${when(state.feed?.fetchedAt)}.`, `<button class="btn primary" data-action="refresh" ${state.loading ? "disabled" : ""}>${icon("refresh", 15)}Check again</button>`)}${progressBar()}
       ${IN_EXTENSION ? `<form class="quick-url" data-add-source>
         <label class="sr-only" for="custom-source-type">Board type</label>
-        <select id="custom-source-type" name="type"><option value="greenhouse">Greenhouse</option><option value="ashby">Ashby</option><option value="lever">Lever</option><option value="smartrecruiters">SmartRecruiters</option><option value="workable">Workable</option></select>
+        <select id="custom-source-type" name="type"><option value="greenhouse">Greenhouse</option><option value="ashby">Ashby</option><option value="lever">Lever</option><option value="smartrecruiters">SmartRecruiters</option><option value="workable">Workable</option><option value="rippling">Rippling</option></select>
         <label class="sr-only" for="custom-source-slug">Board slug or career board URL</label>
         <input id="custom-source-slug" name="slug" placeholder="Board slug or URL (e.g. linear, figma, https://jobs.ashbyhq.com/clerk)" required>
         <button class="btn small primary" type="submit">${icon("plus", 14)}Add company board</button>
@@ -2749,6 +2770,7 @@ document.addEventListener("click", async (event) => {
     if (d.quick === "fresh24") { state.filters.maxHoursAgo = state.filters.maxHoursAgo === "24" ? "0" : "24"; local.set("filters", state.filters); render(); }
     if (d.quick === "remote") { state.filters.workMode = state.filters.workMode === "Remote" ? "ALL" : "Remote"; local.set("filters", state.filters); render(); }
     if (d.quick === "hideBlocked") { state.filters.hideBlocked = !state.filters.hideBlocked; local.set("filters", state.filters); render(); }
+    if (d.quick === "relevantOnly") { state.filters.relevantOnly = state.filters.relevantOnly === false; local.set("filters", state.filters); render(); }
     if (d.quick === "onlySaved") { state.filters.onlySaved = !state.filters.onlySaved; local.set("filters", state.filters); render(); }
     if (d.quick === "onlyNew") { state.filters.onlyNew = !state.filters.onlyNew; local.set("filters", state.filters); render(); }
     if (d.open) openJob(d.open);
@@ -3268,11 +3290,13 @@ document.addEventListener("submit", async (event) => {
       const leverMatch = rawSlug.match(/lever\.co\/(?:v0\/postings\/)?([a-zA-Z0-9._-]+)/i);
       const srMatch = rawSlug.match(/smartrecruiters\.com\/(?:v1\/companies\/)?([a-zA-Z0-9._-]+)/i);
       const workableMatch = rawSlug.match(/apply\.workable\.com\/(?:api\/v1\/widget\/accounts\/)?([a-zA-Z0-9._-]+)/i);
+      const ripplingMatch = rawSlug.match(/(?:ats|api)\.rippling\.com\/(?:platform\/api\/ats\/v1\/board\/)?([a-zA-Z0-9._-]+)/i);
       if (ghMatch) { type = "greenhouse"; rawSlug = ghMatch[1]; }
       else if (ashbyMatch) { type = "ashby"; rawSlug = ashbyMatch[1]; }
       else if (leverMatch) { type = "lever"; rawSlug = leverMatch[1]; }
       else if (srMatch) { type = "smartrecruiters"; rawSlug = srMatch[1]; }
       else if (workableMatch && workableMatch[1].toLowerCase() !== "j") { type = "workable"; rawSlug = workableMatch[1]; }
+      else if (ripplingMatch) { type = "rippling"; rawSlug = ripplingMatch[1]; }
       const slug = rawSlug.replace(/^https?:\/\/[^/]+\//, "").replace(/[/?#].*$/, "");
       if (!slug) return;
       const id = `${type}:${slug}`;

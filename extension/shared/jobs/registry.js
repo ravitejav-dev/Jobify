@@ -33,6 +33,46 @@ const AGGREGATOR_URLS = {
   jobicy: "https://jobicy.com/api/v2/remote-jobs?count=100&geo=usa&industry=engineering"
 };
 
+export const ATLASSIAN_LIST_URL = "https://www.atlassian.com/endpoint/careers/listings";
+
+export function eightfoldSearchUrl(source, query, start = 0) {
+  if (source.api === "v2") {
+    return `${source.host}/api/apply/v2/jobs?${new URLSearchParams({
+      domain: source.domain,
+      query: query || "software engineer",
+      location: "United States",
+      start: String(Number(start) || 0),
+      num: "20",
+      sort_by: "new"
+    })}`;
+  }
+  return `${source.host}/api/pcsx/search?${new URLSearchParams({
+    domain: source.domain,
+    query: query || "software engineer",
+    location: "United States",
+    start: String(Number(start) || 0),
+    sort_by: "timestamp"
+  })}`;
+}
+
+export function oracleHcmSearchUrl(source, query, offset = 0) {
+  const cleanQuery = String(query || "software engineer").replace(/["',;]/g, " ").trim() || "software engineer";
+  const parts = [
+    `siteNumber=${source.site}`,
+    "limit=25",
+    `offset=${Number(offset) || 0}`,
+    `keyword=${encodeURIComponent(`"${cleanQuery}"`)}`
+  ];
+  if (source.locationId) parts.push(`locationId=${encodeURIComponent(String(source.locationId))}`);
+  else if (source.locationText) parts.push(`location=${encodeURIComponent(`"${source.locationText}"`)}`);
+  parts.push("sortBy=POSTING_DATES_DESC");
+  return `${source.host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;${parts.join(",")}`;
+}
+
+export function ripplingListUrl(source) {
+  return `https://api.rippling.com/platform/api/ats/v1/board/${source.slug}/jobs`;
+}
+
 export function amazonSearchUrl(query, offset = 0) {
   const params = new URLSearchParams({ base_query: query, result_limit: "100", offset: String(offset), sort: "recent" });
   params.append("normalized_country_code[]", "USA");
@@ -76,6 +116,10 @@ export function sourceListUrl(source) {
   if (source.type === "smartrecruiters") return `https://api.smartrecruiters.com/v1/companies/${source.slug}/postings?limit=100&country=us`;
   if (source.type === "workable") return `https://apply.workable.com/api/v1/widget/accounts/${source.slug}?details=true`;
   if (source.type === "workday") return `${source.host}/wday/cxs/${source.tenant}/${source.site}/jobs`;
+  if (source.type === "eightfold") return eightfoldSearchUrl(source, source.queries?.[0] || "software engineer", 0);
+  if (source.type === "oraclehcm") return oracleHcmSearchUrl(source, source.queries?.[0] || "software engineer", 0);
+  if (source.type === "atlassian") return ATLASSIAN_LIST_URL;
+  if (source.type === "rippling") return ripplingListUrl(source);
   throw new Error(`Unknown source type: ${source.type}`);
 }
 
@@ -102,6 +146,10 @@ export function isAllowedSourceUrl(rawUrl) {
     if (source.type === "smartrecruiters") return url.hostname === "api.smartrecruiters.com" && url.pathname.startsWith(`/v1/companies/${source.slug}/postings`);
     if (source.type === "workable") return url.hostname === "apply.workable.com" && (url.pathname === `/api/v1/widget/accounts/${source.slug}` || url.pathname.startsWith(`/api/v2/accounts/${source.slug}/jobs/`));
     if (source.type === "workday") return url.origin === source.host && url.pathname.startsWith(`/wday/cxs/${source.tenant}/${source.site}/`);
+    if (source.type === "eightfold") return url.origin === source.host && (url.pathname === "/api/pcsx/search" || url.pathname === "/api/pcsx/position_details" || url.pathname === "/api/apply/v2/jobs" || /^\/api\/apply\/v2\/jobs\/\d+$/.test(url.pathname));
+    if (source.type === "oraclehcm") return url.origin === source.host && (url.pathname === "/hcmRestApi/resources/latest/recruitingCEJobRequisitions" || url.pathname === "/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails");
+    if (source.type === "atlassian") return url.hostname === "www.atlassian.com" && url.pathname === "/endpoint/careers/listings";
+    if (source.type === "rippling") return url.hostname === "api.rippling.com" && (url.pathname === `/platform/api/ats/v1/board/${source.slug}/jobs` || url.pathname.startsWith(`/platform/api/ats/v1/board/${source.slug}/jobs/`));
     return false;
   });
 }

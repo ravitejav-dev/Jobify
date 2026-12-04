@@ -4722,7 +4722,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case "FETCH_RECOMMENDED_JOBS": {
         const rawBank = await loadLocalEvidenceBank().catch(() => null);
-        const evidenceBank = resolveRuntimeEvidenceBank(rawBank || {}, state);
+        const evidenceBank = rawBank ? resolveRuntimeEvidenceBank(rawBank, state) : null;
         const result = await getRankedJobs(state.profile, payload, evidenceBank);
         return { ok: true, ...result };
       }

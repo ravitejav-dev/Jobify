@@ -142,11 +142,38 @@ function escapeRegex(str) {
   return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const BASE_TOKEN_LIST = [
+  ...new Set(
+    BASE_TECH_ALIASES.flatMap((b) =>
+      [...(b.aliases || []), ...(b.caseSensitiveAliases || [])].map((a) => String(a || "").toLowerCase()).filter(Boolean)
+    )
+  )
+].sort((a, b) => b.length - a.length);
+const BASE_PREFILTER_RE = new RegExp(`(${BASE_TOKEN_LIST.map(escapeRegex).join("|")})`, "gi");
+const BASE_TOKEN_TO_KEYS = new Map();
+for (const tok of BASE_TOKEN_LIST) {
+  const keys = [];
+  for (const b of BASE_TECH_ALIASES) {
+    const all = [...(b.aliases || []), ...(b.caseSensitiveAliases || [])].map((a) => String(a || "").toLowerCase());
+    if (all.some((a) => tok.includes(a))) keys.push(b.canonical.toLowerCase());
+  }
+  BASE_TOKEN_TO_KEYS.set(tok, keys);
+}
+
+const WORD_BOUNDARY_RE_CACHE = new Map();
+
 function testWordBoundaryAlias(text, alias, opts = {}) {
   const flags = opts.caseSensitive ? "" : "i";
-  const escaped = escapeRegex(alias);
-  const tail = opts.excludeFollowing ? `(?![A-Za-z0-9_+#-]|\\s*${opts.excludeFollowing})` : "(?![A-Za-z0-9_+#-])";
-  const re = new RegExp(`(?<![A-Za-z0-9_.+#-])${escaped}${tail}`, flags);
+  const excl = opts.excludeFollowing || "";
+  const cacheKey = `${flags}|${excl}|${alias}`;
+  let re = WORD_BOUNDARY_RE_CACHE.get(cacheKey);
+  if (!re) {
+    if (WORD_BOUNDARY_RE_CACHE.size >= 4000) WORD_BOUNDARY_RE_CACHE.clear();
+    const escaped = escapeRegex(alias);
+    const tail = excl ? `(?![A-Za-z0-9_+#-]|\\s*${excl})` : "(?![A-Za-z0-9_+#-])";
+    re = new RegExp(`(?<![A-Za-z0-9_.+#-])${escaped}${tail}`, flags);
+    WORD_BOUNDARY_RE_CACHE.set(cacheKey, re);
+  }
   return re.test(text);
 }
 
@@ -158,12 +185,15 @@ export function buildTechRegistry(evidenceBank = {}) {
   const byCanonical = new Map();
 
   for (const base of BASE_TECH_ALIASES) {
-    byCanonical.set(base.canonical.toLowerCase(), {
+    const key = base.canonical.toLowerCase();
+    byCanonical.set(key, {
       canonical: base.canonical,
       aliases: [...(base.aliases || [])],
       caseSensitiveAliases: [...(base.caseSensitiveAliases || [])],
       excludeFollowing: base.excludeFollowing || "",
-      status: "unknown"
+      status: "unknown",
+      _key: key,
+      _baseOnly: true
     });
   }
 
@@ -171,18 +201,30 @@ export function buildTechRegistry(evidenceBank = {}) {
     const name = normalizeWhitespace(sk?.name);
     if (!name) continue;
     const key = name.toLowerCase();
-    const existing = byCanonical.get(key) || {
+    const prev = byCanonical.get(key);
+    const existing = prev || {
       canonical: name,
       aliases: [name.toLowerCase()],
       caseSensitiveAliases: [],
       excludeFollowing: "",
-      status: "unknown"
+      status: "unknown",
+      _key: key,
+      _baseOnly: false
     };
+    const prevNormalSet = new Set((existing.aliases || []).map((a) => a.toLowerCase()));
+    const prevCsSet = new Set(existing.caseSensitiveAliases || []);
     existing.canonical = name;
     existing.status = sk.status || "confirmed";
     const extraAliases = (Array.isArray(sk.aliases) ? sk.aliases : []).map((a) => String(a).toLowerCase().trim()).filter(Boolean);
-    existing.aliases = [...new Set([...(existing.aliases || []), name.toLowerCase(), ...extraAliases])];
+    const addedNormal = [name.toLowerCase(), ...extraAliases];
+    if (existing._baseOnly && addedNormal.some((a) => !prevNormalSet.has(a) && !prevCsSet.has(a) && ![...prevCsSet].some((cs) => cs.toLowerCase() === a))) {
+      existing._baseOnly = false;
+    }
+    existing.aliases = [...new Set([...(existing.aliases || []), ...addedNormal])];
     if (Array.isArray(sk.caseSensitiveAliases)) {
+      if (existing._baseOnly && sk.caseSensitiveAliases.some((cs) => !prevCsSet.has(cs))) {
+        existing._baseOnly = false;
+      }
       existing.caseSensitiveAliases = [...new Set([...(existing.caseSensitiveAliases || []), ...sk.caseSensitiveAliases])];
     }
     byCanonical.set(key, existing);
@@ -202,7 +244,9 @@ export function buildTechRegistry(evidenceBank = {}) {
           aliases: [key],
           caseSensitiveAliases: [],
           excludeFollowing: "",
-          status: "confirmed"
+          status: "confirmed",
+          _key: key,
+          _baseOnly: false
         });
       } else if (entry.status === "unknown") {
         entry.status = "confirmed";
@@ -243,8 +287,21 @@ export function resolveSkillEntry(rawSkill, registry) {
 export function findTechMentions(text, registry) {
   const src = String(text || "");
   if (!src) return [];
+  const candidateBaseKeys = new Set();
+  BASE_PREFILTER_RE.lastIndex = 0;
+  let m;
+  while ((m = BASE_PREFILTER_RE.exec(src)) !== null) {
+    const tokLow = m[1].toLowerCase();
+    const keys = BASE_TOKEN_TO_KEYS.get(tokLow);
+    if (keys) {
+      for (const k of keys) candidateBaseKeys.add(k);
+    }
+    const sep = tokLow.search(/[\s/-]/);
+    if (sep > 0) BASE_PREFILTER_RE.lastIndex = m.index + sep + 1;
+  }
   const found = [];
   for (const entry of registry.values()) {
+    if (entry._baseOnly && !candidateBaseKeys.has(entry._key)) continue;
     // Skip short/ambiguous case-sensitive aliases unless matched case-sensitively
     const normalAliases = (entry.aliases || []).filter(
       (a) => !(entry.caseSensitiveAliases || []).some((cs) => cs.toLowerCase() === a.toLowerCase())

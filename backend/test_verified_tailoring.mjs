@@ -4400,3 +4400,76 @@ test("59. End-to-end Ashby upload, Shadow DOM resume input, and transient retry 
     }
   }
 });
+
+test("60. Scoring falls back to profile when bank is empty, credits satisfied OR-alternatives, keeps 'and' gaps, and matches SWE specializations", async () => {
+  const { matchTargetRole } = await import("../extension/shared/ats_analyzer.js");
+  const profile = {
+    personal: { yearsOfExperienceRange: "about 3 years", totalYearsNumeric: 3 },
+    preferences: { targetRoles: ["Software Engineer", "AI Engineer", "Full Stack Engineer"], preferredLocations: ["San Francisco", "Remote"] },
+    allSkillsFlat: ["Python", "TypeScript", "React", "FastAPI", "Docker", "Kubernetes", "PostgreSQL", "AWS", "LLM Evaluation", "RAG"],
+    skillsCategories: { AI: ["LangGraph", "PyTorch"] },
+    workExperience: [{
+      id: "exp1",
+      company: "ExampleCo",
+      title: "Software Engineer",
+      highlights: ["Built Python and TypeScript AI evaluation pipelines using FastAPI, React, Docker, Kubernetes, AWS, PostgreSQL, LangGraph, RAG, and PyTorch."]
+    }]
+  };
+
+  // Empty evidence bank ({}) must still fall back to profile skills so strong fits score >= 75%, not ~50%
+  const orJd = {
+    title: "Platform Engineer",
+    company: "TopAI",
+    location: "San Francisco, CA",
+    description: [
+      "Requirements:",
+      "Proficiency in Python, Java, Go, or C++.",
+      "Experience building services with AWS, GCP, or Azure.",
+      "Hands-on experience with Docker, Kubernetes, PostgreSQL, and React."
+    ].join(" ")
+  };
+  const emptyBankScore = evaluateJobMatch(orJd, profile, {});
+  assert.ok(emptyBankScore.matchScore >= 75, `expected strong score >= 75 with OR alternatives + profile fallback, got ${emptyBankScore.matchScore}`);
+  assert.equal(emptyBankScore.gaps.includes("Go"), false);
+  assert.equal(emptyBankScore.gaps.includes("Azure"), false);
+  assert.equal(emptyBankScore.roleFit?.matched, true);
+
+  // Explicit 'and' requirements (not OR-clauses) must remain gaps
+  const andJd = {
+    title: "Software Engineer",
+    company: "AndCo",
+    location: "Remote",
+    description: "Build web services with Python, TypeScript, and Docker. Nice to have: Rust and Java."
+  };
+  const andScore = evaluateJobMatch(andJd, profile, null);
+  assert.ok(andScore.gaps.includes("Rust"));
+  assert.ok(andScore.gaps.includes("Java"));
+
+  // Weak match with mostly unowned stack must stay low (< 45%)
+  const weakJd = {
+    title: "Backend Software Engineer",
+    company: "LegacyCo",
+    location: "Remote",
+    description: "Requirements: Java, Spring Boot, Ruby, Scala, C#, Terraform, Snowflake, and Kotlin."
+  };
+  const weakScore = evaluateJobMatch(weakJd, profile, null);
+  assert.ok(weakScore.matchScore < 45, `expected weak match < 45, got ${weakScore.matchScore}`);
+
+  // Thin 2-skill posting must stay < 90 and >= 50
+  const thinJd = {
+    title: "AI Engineer",
+    company: "ThinCo",
+    location: "Remote",
+    description: "Requirements: Python and Docker. Build LLM tooling."
+  };
+  const thinScore = evaluateJobMatch(thinJd, profile, null);
+  assert.ok(thinScore.matchScore >= 50 && thinScore.matchScore < 90, `unexpected thin score ${thinScore.matchScore}`);
+
+  // Target role specialization & hyphenation normalization + off-track guardrails
+  assert.equal(matchTargetRole("Fullstack Engineer", ["Full Stack Engineer"]).matched, true);
+  assert.equal(matchTargetRole("Platform Engineer", ["Software Engineer"]).matched, true);
+  assert.equal(matchTargetRole("Member of Technical Staff, Inference", ["Software Engineer"]).matched, true);
+  assert.equal(matchTargetRole("Technical Software Support Engineer", ["Software Engineer"]).matched, false);
+  assert.equal(matchTargetRole("Solutions Engineer", ["Software Engineer"]).matched, false);
+  assert.equal(matchTargetRole("Software Development Engineer in Test", ["Software Engineer"]).matched, false);
+});
