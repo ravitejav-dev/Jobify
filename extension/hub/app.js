@@ -2320,8 +2320,8 @@ async function prepareJobs(ids) {
 }
 
 function interruptedApps() {
-  // Runs that stopped before sending anything: a browser restart or a run that stalled.
-  return failingApps().filter((app) => ["interrupted_by_restart", "run_timed_out", "run_stopped"].includes(app.holdReason) && app.url);
+  // Runs that stopped before sending anything: browser restarts, stalls, or transient upload/form load misses.
+  return failingApps().filter((app) => ["interrupted_by_restart", "run_timed_out", "run_stopped", "resume_upload_failed", "application_form_not_reached"].includes(app.holdReason) && app.url);
 }
 
 // Re-queue every run that a browser or extension restart cut short. Each one goes

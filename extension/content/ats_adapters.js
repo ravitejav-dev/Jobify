@@ -1181,18 +1181,25 @@
       if (!node) return null;
       if (node.parentElement) return node.parentElement;
       const root = node.getRootNode?.();
-      return root && root instanceof ShadowRoot ? root.host : null;
+      return root?.host || null;
     };
     let cur = nextAncestor(el);
     const ownerDocEl = el.ownerDocument?.documentElement || null;
     const ownerWin = el.ownerDocument?.defaultView || window;
     while (cur && cur !== document.documentElement && cur !== ownerDocEl) {
       // Allow localized hidden dropzone wrappers around <input type="file"> (e.g. React-Dropzone, Workday, Lever, Rippling)
-      // while still rejecting hidden modals, hidden wizard steps/forms, or collapsed tabpanels containing other inputs.
+      // while ignoring hidden sibling manual-entry textareas (e.g. Greenhouse "or paste resume") and rejecting
+      // hidden modals, hidden wizard steps/forms, or collapsed tabpanels containing visible other inputs.
+      const hasVisibleNonFileControl = (node) =>
+        Array.from(node.querySelectorAll?.("input:not([type='file']):not([type='hidden']), select, textarea") || []).some((n) => {
+          if (n.hidden) return false;
+          const ncs = ownerWin.getComputedStyle(n);
+          return ncs.display !== "none" && ncs.visibility !== "hidden";
+        });
       const isLocalizedFileWrapper =
         el.type === "file" &&
         !cur.matches?.("form, fieldset, [role='dialog'], [role='tabpanel'], [aria-modal='true'], details:not([open])") &&
-        !cur.querySelector?.("input:not([type='file']):not([type='hidden']), select, textarea");
+        !hasVisibleNonFileControl(cur);
       if (!isLocalizedFileWrapper) {
         if (cur.hidden) return true;
         if (cur.getAttribute?.("aria-hidden") === "true" && cur.matches?.("[role='dialog'], [role='tabpanel']")) {
@@ -1702,7 +1709,7 @@
     { keys: ["securityClearance", "governmentOrClearance"], re: /security\s*clearanc|active\s*clearanc|hold.*clearance/i },
     { keys: ["governmentOrClearance"], re: /government\s*(employee|official|agency|employment|service|entity)|public\s*official|worked\s*for\s*(the\s*)?(u\.?s\.?\s*|federal\s*|state\s*|foreign\s*)?government|revolving\s*door|current\s*or\s*former.*?(auditor|deloitte|pwc|pricewaterhouse|ernst\s*(&|and)\s*young|\bey\b|kpmg)|employed\s+by.*?(deloitte|pwc|ernst|kpmg)/i },
     { keys: ["over18"], re: /18\s*\+?\s*(?:years|yrs)|\b18\s*\+|eighteen|over\s*18|at\s*least\s*18|age\s*of\s*18|legal\s*age\s*to\s*work|minimum\s*age/i },
-    { keys: ["previouslyEmployedAtCompany"], re: /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+ever\s+been\s+employed\s+by|current\s+or\s+former\s+(employee|worker|contractor)/i }
+    { keys: ["previouslyEmployedAtCompany"], re: /previously\s*(?:been\s+)?(worked|employed|applied|interviewed|contracted|interned)|former\s*(employee|contractor|worker|intern|associate|contingent)|ever\s*(worked|been\s*employed|interviewed)|interviewed\s*(at|with)\b|worked\s*(at|for)\s+.*\b(before|previously|in\s+the\s+past)|currently\s+or\s+have\s+you\s+previously\s+worked|currently,?\s+or\s+have\s+you\s+previously,?\s+worked|currently\s*(employed|working)\s*(at|by|for|with)\b|have\s+you\s+(?:ever\s+|previously\s+)?been\s+employed\b|current\s+or\s+former\s+(employee|worker|contractor)/i }
   ];
 
   // Returns { matched: false } when the question isn't one of these, else { matched: true, answer }
@@ -2391,7 +2398,7 @@
     }
 
     if ((/how\s*did\s*you\s*hear|referral\s*source|\bsource\b/i.test(pLow)) && !/open[- ]?source/i.test(pLow)) {
-      return ["LinkedIn", "Company Website", "Job Board", eeo.howDidYouHear || "LinkedIn"];
+      return [...new Set([...(eeo.howDidYouHear ? [eeo.howDidYouHear] : []), "Company Website", "LinkedIn", "Job Board"])];
     }
 
     // 3a. Workday / OFCCP Form CC-305 Signature Date, Name & Employee ID (must run BEFORE EEO 'disability'/'veteran' container ID checks because Workday prefixes IDs with 'selfIdentifiedDisabilityData--'!)
@@ -2432,7 +2439,17 @@
       return { skip: true };
     }
     if (/\brace\b|ethnicity/i.test(combinedLow)) {
-      if (eeo.raceEthnicity) return [eeo.raceEthnicity, ...( /^asian$/i.test(eeo.raceEthnicity) ? ["Asian (Not Hispanic or Latino)"] : [] )];
+      if (eeo.raceEthnicity) {
+        const r = String(eeo.raceEthnicity).trim();
+        const aliases = [];
+        if (/^asian$/i.test(r)) aliases.push("Asian (Not Hispanic or Latino)");
+        else if (/^asian\s*\(/i.test(r)) aliases.push("Asian");
+        else if (/^white$/i.test(r)) aliases.push("White (Not Hispanic or Latino)");
+        else if (/^white\s*\(/i.test(r)) aliases.push("White");
+        else if (/^black/i.test(r)) aliases.push("Black or African American (Not Hispanic or Latino)", "Black or African American", "Black");
+        else if (/two\s*or\s*more/i.test(r)) aliases.push("Two or More Races (Not Hispanic or Latino)", "Two or More Races");
+        return [...new Set([r, ...aliases])];
+      }
       const userAns = findUserConfirmedSavedAnswer(ctx.primaryLabel || pLow, listSaved);
       if (userAns) return [userAns];
       if (isFieldRequired(el, ctx) || !el) noteUnresolvedYesNo(cleanLabel, el);
@@ -2566,7 +2583,7 @@
     if ((/\bcountry\b|what\s+country\s+are\s+you\s+located/i.test(pLow)) && !/state|province|phone\s*code/i.test(pLow)) {
       return [p.country || "United States", "United States of America", "United States +1", "USA", "US"];
     }
-    if ((/\bstate\b|\bprovince\b|countryregion/i.test(combinedLow)) && !/\?|united states|authorized|status|statement/i.test(pLow)) {
+    if (((/\bstate\b|\bprovince\b|countryregion/i.test(combinedLow)) && !/\?|united states|authorized|status|statement/i.test(pLow)) || /(?:which|what)\s+(?:u\.?s\.?\s+)?(?:state|province)\b.*(?:reside|live|located|based)/i.test(pLow)) {
       return [p.state, p.stateCode];
     }
     if (/\bzip\b|postal\s*code|postalcode/i.test(combinedLow)) {
@@ -2935,6 +2952,24 @@
     return filled;
   }
 
+  function normalizeFileLabel(name = "") {
+    return String(name || "")
+      .replace(/\.[a-z0-9]{1,5}$/i, "")
+      .replace(/[_\s-]+/g, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  function fileNameMatchesText(text = "", fileName = "") {
+    const t = String(text || "").replace(/\s+/g, " ").trim();
+    const n = String(fileName || "").trim();
+    if (!t || !n) return false;
+    if (t === n || (t.includes(n) && t.length <= n.length + 35)) return true;
+    const nt = normalizeFileLabel(t);
+    const nn = normalizeFileLabel(n);
+    return Boolean(nn.length >= 8 && (nt === nn || (nt.includes(nn) && nt.length <= nn.length + 25)));
+  }
+
   // Ashby shows the file name the moment a file is chosen, then uploads it (a spinner, with
   // "Replace" disabled) and only then adds the remove button. A file counts as attached only once
   // that upload has finished; Submit clicked earlier came back "Missing entry for required field: Resume".
@@ -2942,21 +2977,46 @@
   function ashbyUploadState(fileInput, fileName = "") {
     const box = fileInput?.closest?.(ASHBY_FILE_SELECTOR) || null;
     if (!box) return null;
-    const names = Array.from(box.querySelectorAll(".ashby-application-form-input-file-item-name"), (el) => (el.textContent || "").replace(/\s+/g, " ").trim());
-    const shown = names.some((text) => (fileName ? text === fileName || text.includes(fileName) : text.length > 2));
+    const names = Array.from(
+      box.querySelectorAll(".ashby-application-form-input-file-item-name, .ashby-application-form-file-upload-filename"),
+      (el) => (el.textContent || "").replace(/\s+/g, " ").trim()
+    );
+    const shown = names.some((text) => (fileName ? fileNameMatchesText(text, fileName) : text.length > 2));
     const replace = box.querySelector(".ashby-application-form-input-file-dropzone-upload");
     const uploading = Boolean(box.querySelector("svg.loadingSvg, [class*='loadingIcon'], [aria-busy='true'], [role='progressbar']")) || Boolean(replace?.disabled && shown);
-    const stored = shown && !uploading && Boolean(box.querySelector(".ashby-application-form-input-file-item-delete"));
+    const stored =
+      shown &&
+      !uploading &&
+      Boolean(
+        box.querySelector(
+          ".ashby-application-form-input-file-item-delete, button[aria-label*='delete' i], button[aria-label*='remove' i], button[title*='delete' i], button[title*='remove' i]"
+        )
+      );
     return { shown, uploading, stored };
   }
 
-  async function waitForAshbyUpload(fileInput, fileName, timeoutMs = 8000) {
+  async function waitForAshbyUpload(fileInput, fileName, timeoutMs = 10000) {
     let state = ashbyUploadState(fileInput, fileName);
     for (let waited = 0; state && !state.stored && waited < timeoutMs; waited += 250) {
       await new Promise((resolve) => setTimeout(resolve, 250));
       state = ashbyUploadState(fileInput, fileName);
     }
     return Boolean(state?.stored);
+  }
+
+  function dispatchDropzoneFallback(fileInput, dt) {
+    try {
+      const dz =
+        fileInput?.closest?.(
+          "[data-automation-id='file-upload-drop-zone'], .ashby-application-form-input-file-dropzone, [class*='dropzone' i], .file-upload"
+        ) || null;
+      if (!dz || typeof DragEvent !== "function") return;
+      dz.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dz.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      dz.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    } catch (err) {
+      noteIgnoredError("adapters:dispatchDropzoneFallback", err);
+    }
   }
 
   async function attachBase64PdfToInput(fileInput, base64, fileName) {
@@ -2988,7 +3048,7 @@
 
       if (ashbyUploadState(fileInput, fileName)) {
         // A form that wasn't ready yet ignores the first change: if Ashby neither shows the file
-        // nor starts uploading it, choose the file once more.
+        // nor starts uploading it, choose the file once more and dispatch a dropzone drop fallback.
         let started = false;
         for (let waited = 0; waited < 4000 && !started; waited += 250) {
           await new Promise((resolve) => setTimeout(resolve, 250));
@@ -3003,13 +3063,23 @@
           } catch (_) {
             fileInput.files = again.files;
           }
+          fileInput.dispatchEvent(new Event("input", { bubbles: true }));
           fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+          dispatchDropzoneFallback(fileInput, again);
         }
         // The fill step has a time limit, so a slow upload is left running here; the run waits
         // for it before Submit and holds the job if it never finishes (see resumeUploading).
-        const stored = await waitForAshbyUpload(fileInput, fileName);
+        const stored = await waitForAshbyUpload(fileInput, fileName, 10000);
+        const postSt = ashbyUploadState(fileInput, fileName);
+        if (stored || postSt?.uploading) {
+          try {
+            if (fileInput.ownerDocument) fileInput.ownerDocument.__jobifyLastAttachedResumeName = fileName;
+          } catch (err) {
+            noteIgnoredError("adapters:rememberAttachedResume", err);
+          }
+        }
         if (stored) highlightFilledElement(fileInput.closest(ASHBY_FILE_SELECTOR) || fileInput);
-        return stored || Boolean(ashbyUploadState(fileInput, fileName)?.uploading);
+        return stored || Boolean(postSt?.uploading);
       }
 
       const attachedFile = fileInput.files?.[0];
@@ -3019,13 +3089,29 @@
           Number(attachedFile.size) === bytes.byteLength &&
           bytes.byteLength > 0
       );
+      if (!verified) {
+        dispatchDropzoneFallback(fileInput, dt);
+      }
       // Newer Greenhouse and Ashby forms upload the file at once, then remove or clear the input
       // and show the file name instead. Wait for that name rather than calling the upload failed.
-      for (let waited = 0; !verified && waited < 6000; waited += 500) {
+      const ownerDoc = fileInput.ownerDocument || document;
+      for (let waited = 0; !verified && waited < 8000; waited += 500) {
         await new Promise((resolve) => setTimeout(resolve, 500));
-        verified = Boolean(findShownUploadedFileName(collectAccessibleSameOriginDocs(document), fileName));
+        const docs = collectAccessibleSameOriginDocs(ownerDoc);
+        verified =
+          Boolean(findShownUploadedFileName(docs, fileName)) ||
+          Boolean(detectResumeAttachmentState(ownerDoc, fileName).resumeUploaded);
       }
-      if (verified) highlightFilledElement(fileInput.isConnected ? fileInput.parentElement || fileInput : findShownUploadedFileName(collectAccessibleSameOriginDocs(document), fileName));
+      if (verified) {
+        try {
+          ownerDoc.__jobifyLastAttachedResumeName = fileName;
+          const wrap = fileInput.closest?.(".file-upload, .application-field, [data-automation-id*='resume' i], .field");
+          wrap?.setAttribute?.("data-jobify-resume-attached-name", fileName);
+        } catch (err) {
+          noteIgnoredError("adapters:markAttachedResume", err);
+        }
+        highlightFilledElement(fileInput.isConnected ? fileInput.parentElement || fileInput : findShownUploadedFileName(collectAccessibleSameOriginDocs(ownerDoc), fileName));
+      }
       return verified;
     } catch (_) {
       return false;
@@ -3038,52 +3124,56 @@
     const name = String(fileName || "").trim();
     if (name.length < 5) return null;
     for (const d of docs) {
-      for (const el of d.querySelectorAll?.("div, span, p, a, li, strong, b, em, small") || []) {
+      for (const el of queryAllDeep(d, "div, span, p, a, li, strong, b, em, small")) {
         if (el.childElementCount > 3 || el.closest("script, style, template, [hidden], [aria-hidden='true']")) continue;
         const text = (el.textContent || "").replace(/\s+/g, " ").trim();
-        if (text === name || (text.includes(name) && text.length <= name.length + 30)) return el;
+        if (fileNameMatchesText(text, name)) return el;
       }
     }
     return null;
   }
 
   function detectResumeAttachmentState(doc = document, expectedFileName = "") {
+    const targetName = String(expectedFileName || doc?.__jobifyLastAttachedResumeName || "").trim();
     const docs = collectAccessibleSameOriginDocs(doc);
     let hasResumeInput = false;
     let onAshby = false;
     for (const d of docs) {
       const fileInputs = queryAllDeep(d, "input[type='file']").filter(isActionableFileInput);
-      const resumeInputs = selectResumeFileInputs(fileInputs);
+      const resumeInputs = selectResumeFileInputs(fileInputs).sort((a, b) => {
+        const aSys = a?.id === "_systemfield_resume" ? 0 : 1;
+        const bSys = b?.id === "_systemfield_resume" ? 0 : 1;
+        return aSys - bSys;
+      });
       if (resumeInputs.length > 0) {
         hasResumeInput = true;
         for (const fi of resumeInputs) {
-          const ashby = ashbyUploadState(fi, expectedFileName);
+          const ashby = ashbyUploadState(fi, targetName);
           if (ashby) {
             // On Ashby the input keeps the file even when the upload never finished; only a
             // finished upload counts.
-            if (ashby.stored) return { hasResumeInput: true, resumeUploaded: true, fileName: expectedFileName || "", size: null, onAshby: true };
+            if (ashby.stored) return { hasResumeInput: true, resumeUploaded: true, fileName: targetName || "", size: null, onAshby: true };
             if (ashby.uploading || ashby.shown) return { hasResumeInput: true, resumeUploaded: false, fileName: "", size: 0, uploading: Boolean(ashby.uploading), onAshby: true };
             onAshby = true;
             continue;
           }
           const attached = fi.files?.[0];
-          const nameMatches = expectedFileName
-            ? attached?.name === expectedFileName
+          const nameMatches = targetName
+            ? attached?.name === targetName || fileNameMatchesText(attached?.name || "", targetName)
             : !looksLikeNonResumeUpload(attached?.name || "");
           if (attached && Number(attached.size) > 0 && nameMatches) {
             return { hasResumeInput: true, resumeUploaded: true, fileName: attached.name, size: Number(attached.size) };
           }
         }
       }
-      const uploadedBadges = Array.from(
-        d.querySelectorAll?.(
-          "[data-automation-id='file-upload-item-name'], [data-automation-id='file-upload-successful'], [data-jobify-resume-attached='true'], .uploaded-file-name, .file-upload__filename"
-        ) || []
+      const uploadedBadges = queryAllDeep(
+        d,
+        "[data-automation-id='file-upload-item-name'], [data-automation-id='file-upload-successful'], [data-automation-id='file-upload-item'], [data-jobify-resume-attached='true'], .uploaded-file-name, .file-upload__filename, .file-upload__file-name, .ashby-application-form-file-upload-filename, .application-question.resume .filename"
       );
       for (const badge of uploadedBadges) {
         const badgeText = (badge.innerText || badge.textContent || "").trim();
         if (badgeText.length <= 2 || looksLikeNonResumeUpload(badgeText)) continue;
-        if (expectedFileName && !badgeText.includes(expectedFileName)) continue;
+        if (targetName && !fileNameMatchesText(badgeText, targetName)) continue;
         const fieldText = (
           badge.closest?.("[data-automation-id*='formField' i], .field, .form-group, fieldset")?.innerText || ""
         ).slice(0, 300);
@@ -3091,8 +3181,8 @@
         return { hasResumeInput, resumeUploaded: true, fileName: badgeText, size: null };
       }
     }
-    if (expectedFileName && findShownUploadedFileName(docs, expectedFileName)) {
-      return { hasResumeInput, resumeUploaded: true, fileName: expectedFileName, size: null };
+    if (targetName && findShownUploadedFileName(docs, targetName)) {
+      return { hasResumeInput, resumeUploaded: true, fileName: targetName, size: null };
     }
     return { hasResumeInput, resumeUploaded: false, fileName: "", size: 0, ...(onAshby ? { onAshby: true } : {}) };
   }
@@ -6568,7 +6658,10 @@
     const applyBtns = docs.flatMap((d) => findApplyEntryCandidates(d));
     const validationErrors = detectFormValidationErrors(document);
     const hardBlocker = detectHardBlockerChallenge(document);
-    const resumeState = detectResumeAttachmentState(document);
+    const resumeState = detectResumeAttachmentState(
+      document,
+      mergedMeta?.expectedResumeFileName || topJobMeta?.expectedResumeFileName || document.__jobifyLastAttachedResumeName || ""
+    );
 
     return {
       url: location.href,
@@ -6738,9 +6831,18 @@
       await reportStep(`Work & Education Cards (${repeaterFilled} fields)`);
     }
 
-    // 3. Attach Resume PDF & Cover Letter PDF (only when needed/available, including open Shadow DOMs)
+    // 3. Attach Resume PDF & Cover Letter PDF (only when needed/available, including open Shadow DOMs & same-origin iframes)
     const hasAshbySystemResume = Boolean(document.getElementById("_systemfield_resume"));
-    const fileInputs = queryAllDeep(document, "input[type='file']").filter((fi) => {
+    const rawFileInputs = [];
+    const seenFileInputs = new Set();
+    for (const d of collectAccessibleSameOriginDocs(document)) {
+      for (const fi of queryAllDeep(d, "input[type='file']")) {
+        if (seenFileInputs.has(fi)) continue;
+        seenFileInputs.add(fi);
+        rawFileInputs.push(fi);
+      }
+    }
+    const fileInputs = rawFileInputs.filter((fi) => {
       if (!isActionableFileInput(fi)) return false;
       if (hasAshbySystemResume && fi.id !== "_systemfield_resume") {
         const ctx = getFieldContext(fi);
@@ -6752,7 +6854,7 @@
     let attachedResume = false;
     let resumeAttachFailed = false;
     let attachedCover = false;
-    let expectedResumeName = "";
+    let expectedResumeName = String(meta?.expectedResumeFileName || "").trim();
     const resumeTargets = new Set(selectResumeFileInputs(fileInputs));
     for (const fi of fileInputs) {
       const ctx = getFieldContext(fi);
@@ -6768,12 +6870,15 @@
           }
         }
       } else if (resumeTargets.has(fi)) {
-        if (resumePdfPayload?.base64 && (forceOverwrite || !fi.files?.length)) {
-          const attachFileName =
-            /\.pdf$/i.test(resumePdfPayload.fileName || "") &&
-            !/_Resume\.pdf$/i.test(resumePdfPayload.fileName || "")
-              ? resumePdfPayload.fileName
-              : formatCompanyResumeFileName(meta?.company);
+        const attachFileName =
+          /\.pdf$/i.test(resumePdfPayload?.fileName || "") &&
+          !/_Resume\.pdf$/i.test(resumePdfPayload?.fileName || "")
+            ? resumePdfPayload.fileName
+            : resumePdfPayload?.fileName || formatCompanyResumeFileName(meta?.company);
+        const alreadyStored =
+          Boolean(fi.files?.length) &&
+          (!ashbyUploadState(fi, attachFileName) || ashbyUploadState(fi, attachFileName).stored);
+        if (resumePdfPayload?.base64 && (forceOverwrite || !alreadyStored)) {
           expectedResumeName = attachFileName;
           const okRes = await attachBase64PdfToInput(fi, resumePdfPayload.base64, attachFileName);
           if (okRes) {
@@ -7646,8 +7751,8 @@
     const aiEligibleFields = diagnostics.fields.filter((f) => !f.needsHuman);
 
     // Prepare Resume / Cover Letter payloads in case a file input was flagged
-    let resumePdfPayload = null;
-    if (aiEligibleFields.some((f) => f.kind === "file")) {
+    let resumePdfPayload = options.resumePdfPayload?.base64 ? options.resumePdfPayload : null;
+    if (!resumePdfPayload && aiEligibleFields.some((f) => f.kind === "file")) {
       try {
         const selectedResumeId = options.resumeChoice || state.settings?.defaultResumeVariant || "one_page";
         const pdfResp = await chrome.runtime.sendMessage({
@@ -7818,13 +7923,18 @@
 }
     }
 
+    const postResumeState = detectResumeAttachmentState(
+      document,
+      options.topJobMeta?.expectedResumeFileName || document.__jobifyLastAttachedResumeName || ""
+    );
     return {
       healedCount,
       aiRepairsApplied,
       analysisSummary,
       diagnosedErrors: diagnostics.pageErrors,
       remainingErrors: postErrors,
-      hardBlocker
+      hardBlocker,
+      resumeUploaded: Boolean(baseFill?.resumeUploaded || postResumeState.resumeUploaded)
     };
   }
 
@@ -8857,9 +8967,11 @@
     const state = stateResp?.state;
     if (!state) return { filledCount: 0, filledFieldsLog: [] };
 
-    const hasFileInputs = Array.from(document.querySelectorAll("input[type='file']")).some(isActionableFileInput);
-    let resumePdfPayload = null;
-    if (hasFileInputs && state.settings?.autoAttachResumePdf !== false) {
+    const hasFileInputs = collectAccessibleSameOriginDocs(document).some((d) =>
+      queryAllDeep(d, "input[type='file']").some(isActionableFileInput)
+    );
+    let resumePdfPayload = options.resumePdfPayload?.base64 ? options.resumePdfPayload : null;
+    if (!resumePdfPayload && (hasFileInputs || Boolean(options.resumeChoice)) && state.settings?.autoAttachResumePdf !== false) {
       const selectedResumeId = options.resumeChoice || state.settings?.defaultResumeVariant || "one_page";
       const frameCompany = (options.topJobMeta || extractJobMetadata(document))?.company || "";
       try {

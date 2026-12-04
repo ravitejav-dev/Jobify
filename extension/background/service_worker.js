@@ -1692,7 +1692,7 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
       func: execFn,
       args: [opts]
     }),
-    24000,
+    45000,
     null
   );
   if (!results) {
@@ -1702,7 +1702,7 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
         func: execFn,
         args: [opts]
       }),
-      18000,
+      30000,
       []
     );
   }
@@ -1766,7 +1766,7 @@ async function runAutofillPassAcrossFrames(tabId, opts) {
     submittedAuthWall,
     requiresCoverLetter,
     attachedResume,
-    resumeAttachFailed,
+    resumeAttachFailed: Boolean(resumeAttachFailed && !attachedResume && !resumeUploaded),
     hasResumeInput,
     resumeUploaded,
     jobMeta: bestMeta
@@ -1803,7 +1803,13 @@ async function executeMultiFrameAutofill(tabId, opts = {}) {
       submittedAuthWall: nextPass.submittedAuthWall,
       requiresCoverLetter: pass.requiresCoverLetter || nextPass.requiresCoverLetter,
       attachedResume: Boolean(pass.attachedResume || nextPass.attachedResume),
-      resumeAttachFailed: Boolean(pass.resumeAttachFailed || nextPass.resumeAttachFailed),
+      resumeAttachFailed: Boolean(
+        (pass.resumeAttachFailed || nextPass.resumeAttachFailed) &&
+          !pass.attachedResume &&
+          !nextPass.attachedResume &&
+          !pass.resumeUploaded &&
+          !nextPass.resumeUploaded
+      ),
       hasResumeInput: Boolean(pass.hasResumeInput || nextPass.hasResumeInput),
       resumeUploaded: Boolean(pass.resumeUploaded || nextPass.resumeUploaded),
       jobMeta: nextPass.jobMeta || pass.jobMeta
@@ -1895,12 +1901,13 @@ async function executeAdapterAcrossTab(tabId, method, args = [], opts = {}) {
 }
 
 async function executeMultiFrameValidationHeal(tabId, opts = {}) {
-  if (!tabId) return { healedCount: 0, aiRepairsApplied: 0, analysisSummary: "", remainingErrors: [] };
+  if (!tabId) return { healedCount: 0, aiRepairsApplied: 0, analysisSummary: "", remainingErrors: [], resumeUploaded: false };
   await ensureTabScripts(tabId);
-  const frameResults = await executeAdapterAcrossTab(tabId, "healFormValidationErrors", [opts], { timeoutMs: 14000 });
+  const frameResults = await executeAdapterAcrossTab(tabId, "healFormValidationErrors", [opts], { timeoutMs: 25000 });
 
   let healedCount = 0;
   let aiRepairsApplied = 0;
+  let resumeUploaded = false;
   const summaries = [];
   const remainingErrors = [];
   let hardBlocker = { blocked: false, reason: null };
@@ -1909,6 +1916,7 @@ async function executeMultiFrameValidationHeal(tabId, opts = {}) {
     if (!r) continue;
     healedCount += Number(r.healedCount || 0);
     aiRepairsApplied += Number(r.aiRepairsApplied || 0);
+    if (r.resumeUploaded) resumeUploaded = true;
     if (r.analysisSummary) summaries.push(r.analysisSummary);
     if (Array.isArray(r.remainingErrors?.messages)) {
       remainingErrors.push(...r.remainingErrors.messages);
@@ -1922,7 +1930,8 @@ async function executeMultiFrameValidationHeal(tabId, opts = {}) {
     aiRepairsApplied,
     analysisSummary: summaries[0] || "",
     remainingErrors,
-    hardBlocker
+    hardBlocker,
+    resumeUploaded
   };
 }
 
@@ -2899,16 +2908,28 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
     let submitHealAttempts = 0;
     let skipNextCleanFillOnce = false;
     let formReachRetried = false;
+    let resumeRetryStepSig = "";
 
-    const buildHealOptions = (currentState) => ({
-      resumeChoice: tailoredResume?.id || currentState.settings?.defaultResumeVariant || "one_page",
-      topJobMeta: { ...jobMeta, eligible: Boolean(eligibility?.eligible) },
-      coverLetterRecord: tailoredCoverLetter,
-      coverLetterText: tailoredCoverLetter?.coverLetter || "",
-      coverLetterPdfPayload: tailoredCoverLetter?.pdfBase64
-        ? { fileName: tailoredCoverLetter.fileName, base64: tailoredCoverLetter.pdfBase64 }
-        : null
-    });
+    const expectedResumeFileName = () =>
+      tailoredResume?.fileName || formatCompanyResumeFileName(jobMeta.company, "Resume", state?.profile?.personal);
+    const inspectMeta = () => ({ ...jobMeta, expectedResumeFileName: expectedResumeFileName() });
+
+    const buildHealOptions = (currentState) => {
+      const fileName = expectedResumeFileName();
+      return {
+        resumeChoice: tailoredResume?.id || currentState.settings?.defaultResumeVariant || "one_page",
+        resumePdfPayload:
+          tailoredResume?.pdfBase64 && tailoredResume?.verification?.passed === true
+            ? { fileName, mimeType: "application/pdf", base64: tailoredResume.pdfBase64 }
+            : null,
+        topJobMeta: { ...jobMeta, eligible: Boolean(eligibility?.eligible), expectedResumeFileName: fileName },
+        coverLetterRecord: tailoredCoverLetter,
+        coverLetterText: tailoredCoverLetter?.coverLetter || "",
+        coverLetterPdfPayload: tailoredCoverLetter?.pdfBase64
+          ? { fileName: tailoredCoverLetter.fileName, base64: tailoredCoverLetter.pdfBase64 }
+          : null
+      };
+    };
 
     // Google / Microsoft / Apple / Okta sign-in, account choice and "Allow" screens are the user's own
     // step. Jobify never drives them: the run holds as Needs You and resumes when the user retries.
@@ -3012,7 +3033,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
 
       await ensureTabScripts(tabId);
       state = await getAllState();
-      let screen = await inspectTabFrames(tabId, jobMeta);
+      let screen = await inspectTabFrames(tabId, inspectMeta());
       if (screen.isOAuthProviderPage) {
         return await holdForIdentityProviderSignIn(currentTabUrl);
       }
@@ -3035,7 +3056,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
         for (let h = 0; h < 9; h++) {
           await sleep(420);
           await ensureTabScripts(tabId);
-          screen = await inspectTabFrames(tabId, jobMeta);
+          screen = await inspectTabFrames(tabId, inspectMeta());
           if (
             screen.isSubmittedConfirmation ||
             screen.hasApplyChoiceModal ||
@@ -3454,7 +3475,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
       }
 
       // Check D: Application Form Step — Extract Inventory -> On-Demand Cover Letter if Required -> Fill 1-by-1 Cleanly
+      let didFillInStep = false;
       if (screen.inventory.totalFields > 0 && !skipNextCleanFillOnce) {
+        didFillInStep = true;
         if (!portalFormRecorded) {
           portalFormRecorded = true;
           await recordPortalEvent(screen.url, portalAuthKind === "account" ? "signed_in" : "guest", jobMeta?.company);
@@ -3502,14 +3525,11 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
         });
 
         totalFilledFields += Number(fillPass?.filledCount || 0);
-        if (fillPass?.resumeAttachFailed) {
-          resumeUploadFailedInSession = true;
-        } else if (fillPass?.attachedResume) {
+        if (fillPass?.attachedResume || fillPass?.resumeUploaded) {
           resumeUploadedInSession = true;
           resumeUploadFailedInSession = false;
-        }
-        if (fillPass?.resumeUploaded) {
-          resumeUploadedInSession = true;
+        } else if (fillPass?.resumeAttachFailed) {
+          resumeUploadFailedInSession = true;
         }
         if (Array.isArray(fillPass?.filledFieldsLog)) {
           collectedFieldsLog.push(...fillPass.filledFieldsLog);
@@ -3579,11 +3599,53 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
         });
       }
 
+      if (didFillInStep) {
+        screen = await inspectTabFrames(tabId, inspectMeta());
+      }
+
       // Ashby may still be uploading the resume: wait for it, so Submit never goes out before the
       // site has the file ("Missing entry for required field: Resume").
       for (let waited = 0; screen.resumeUploading && waited < ASHBY_UPLOAD_WAIT_MS && !stopRequested(); waited += 1000) {
         await sleep(1000);
-        screen = await inspectTabFrames(tabId, jobMeta);
+        screen = await inspectTabFrames(tabId, inspectMeta());
+      }
+
+      // If an upload input exists on this step and the resume still didn't register cleanly
+      // (late-mounted dropzone or ignored first change event), wait briefly and retry attachment once.
+      const stepKeyForRetry = screen.stepSignature || `__step_${stepIdx}__`;
+      const needResumeCheck = Boolean(screen.hasResumeInput || screen.hasSubmitButton || !screen.hasNextButton);
+      const resumeReadyBeforeRetry = Boolean(
+        !resumeUploadFailedInSession &&
+          !screen.resumeUploading &&
+          (screen.resumeOnAshby ? screen.resumeUploaded : resumeUploadedInSession || screen.resumeUploaded || !needResumeCheck)
+      );
+      if (
+        !resumeReadyBeforeRetry &&
+        resumeRetryStepSig !== stepKeyForRetry &&
+        !stopRequested() &&
+        (screen.hasResumeInput || resumeUploadFailedInSession || screen.resumeOnAshby)
+      ) {
+        resumeRetryStepSig = stepKeyForRetry;
+        await sleep(1200);
+        const retryPass = await executeMultiFrameAutofill(tabId, {
+          ...buildHealOptions(state),
+          onlyNeededCleanMode: true,
+          forceOverwrite: true,
+          fillOpenEndedWithAI: false,
+          skipApplyGate: true
+        });
+        totalFilledFields += Number(retryPass?.filledCount || 0);
+        if (retryPass?.attachedResume || retryPass?.resumeUploaded) {
+          resumeUploadedInSession = true;
+          resumeUploadFailedInSession = false;
+        } else if (retryPass?.resumeAttachFailed) {
+          resumeUploadFailedInSession = true;
+        }
+        screen = await inspectTabFrames(tabId, inspectMeta());
+        for (let waited = 0; screen.resumeUploading && waited < ASHBY_UPLOAD_WAIT_MS && !stopRequested(); waited += 1000) {
+          await sleep(1000);
+          screen = await inspectTabFrames(tabId, inspectMeta());
+        }
       }
 
       // Enforce mandatory final submit gate immediately before any Submit/Next action
@@ -3761,6 +3823,10 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
           });
           const healRes = await executeMultiFrameValidationHeal(tabId, buildHealOptions(state));
           totalFilledFields += Number(healRes.healedCount || 0);
+          if (healRes.resumeUploaded) {
+            resumeUploadedInSession = true;
+            resumeUploadFailedInSession = false;
+          }
           if (healRes.analysisSummary) {
             await emitWorkflowProgress({
               stage: "healing_validation",
@@ -3929,6 +3995,10 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
           const healRes = await executeMultiFrameValidationHeal(tabId, buildHealOptions(state));
           const healedNow = Number(healRes.healedCount || 0);
           totalFilledFields += healedNow;
+          if (healRes.resumeUploaded) {
+            resumeUploadedInSession = true;
+            resumeUploadFailedInSession = false;
+          }
           if (healedNow > 0) {
             if (healRes.analysisSummary) {
               await emitWorkflowProgress({
@@ -4023,6 +4093,10 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
         });
         const healRes = await executeMultiFrameValidationHeal(tabId, buildHealOptions(state));
         totalFilledFields += Number(healRes.healedCount || 0);
+        if (healRes.resumeUploaded) {
+          resumeUploadedInSession = true;
+          resumeUploadFailedInSession = false;
+        }
         skipNextCleanFillOnce = true;
         await sleep(300);
         continue;
