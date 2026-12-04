@@ -24,6 +24,7 @@ import { STAFFING_AGENCIES_DIRECTORY } from "../extension/shared/job_feeds.js";
 import { JOB_SOURCES } from "../extension/shared/jobs/registry.js";
 import { queryJobs, refreshJobFeed } from "../extension/shared/jobs/pipeline.js";
 import { hasExactPostingUrl } from "../extension/shared/jobs/normalize.js";
+import { buildEvidenceArtifacts } from "./build_evidence.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const EXT_DIR = path.join(ROOT, "extension");
@@ -69,7 +70,8 @@ function readLocalCandidateEmail() {
       return {};
     }
   };
-  return readJson("local_secrets.json").portalEmail || readJson("local_evidence.json").identity?.email || "candidate@example.com";
+  const skipLive = process.env.JOBIFY_SKIP_LIVE === "1";
+  return (skipLive ? "" : readJson("local_secrets.json").portalEmail) || readJson("local_evidence.json").identity?.email || "candidate@example.com";
 }
 const EXPECTED_CANDIDATE_EMAIL = readLocalCandidateEmail();
 
@@ -297,6 +299,12 @@ async function main() {
       recursive: true,
       filter: (src) => !SKIP_LIVE || path.basename(src) !== "local_secrets.json"
     });
+    const offlineShared = path.join(OFFLINE_EXT_DIR, "shared");
+    if (!fs.existsSync(path.join(offlineShared, "local_evidence.json")) || !fs.existsSync(path.join(offlineShared, "standard_resume_verified.pdf"))) {
+      const built = buildEvidenceArtifacts({ profile: ME_PROFILE });
+      fs.writeFileSync(path.join(offlineShared, "standard_resume_verified.pdf"), built.pdfBuffer);
+      fs.writeFileSync(path.join(offlineShared, "local_evidence.json"), JSON.stringify(built.evidenceBank, null, 2) + "\n");
+    }
     const testManifestPath = path.join(OFFLINE_EXT_DIR, "manifest.json");
     const testManifest = JSON.parse(fs.readFileSync(testManifestPath, "utf8"));
     const untrustedPattern = `*://${UNTRUSTED_TEST_HOST}/*`;
@@ -401,13 +409,13 @@ async function main() {
       defaultState?.settings?.tailoringDryRun !== true ||
       defaultState?.settings?.dailyAutoSubmitCap !== 10 ||
       defaultState?.settings?.company30DayCap !== 2 ||
-      defaultState?.profile?.workAuthAndEEO?.workAuthConfirmed !== true ||
+      defaultState?.profile?.workAuthAndEEO?.workAuthConfirmed !== Boolean(ME_PROFILE.workAuthAndEEO?.workAuthConfirmed) ||
       defaultState?.profile?.workAuthAndEEO?.backgroundCheckConsent !== "" ||
       defaultState?.profile?.workAuthAndEEO?.backgroundCheckConfirmed !== false ||
-      defaultState?.profile?.workAuthAndEEO?.visaStatus !== "H-1B" ||
+      defaultState?.profile?.workAuthAndEEO?.visaStatus !== (ME_PROFILE.workAuthAndEEO?.visaStatus || "") ||
       defaultState?.profile?.workExperience?.[0]?.company !== ME.company ||
-      defaultState?.profile?.workExperience?.[0]?.title !== "Software Developer" ||
-      defaultState?.profile?.personal?.yearsOfExperience !== "3"
+      defaultState?.profile?.workExperience?.[0]?.title !== (ME_PROFILE.workExperience?.[0]?.title || "") ||
+      defaultState?.profile?.personal?.yearsOfExperience !== String(ME_PROFILE.personal?.yearsOfExperience || "")
     ) {
       throw new Error(`Default verified profile/settings mismatch: ${JSON.stringify({ settings: defaultState?.settings, exp0: defaultState?.profile?.workExperience?.[0], yoe: defaultState?.profile?.personal?.yearsOfExperience, wac: defaultState?.profile?.workAuthAndEEO })}`);
     }
@@ -434,6 +442,15 @@ async function main() {
     }
 
     // Confirmed H-1B: posting that refuses visa sponsorship / H-1B transfers must hold with sponsorship_conflict
+    if (!ME_PROFILE.workAuthAndEEO?.workAuthConfirmed) {
+      await swCdp.eval(`
+        chrome.storage.local.get("jobify_profile").then((r) => {
+          const p = r.jobify_profile || {};
+          p.workAuthAndEEO = { ...(p.workAuthAndEEO || {}), workAuthConfirmed: true, authorizedUS: "Yes", requireSponsorship: "Yes", visaStatus: "H-1B", requiresH1BTransfer: true };
+          return chrome.storage.local.set({ jobify_profile: p });
+        })
+      `);
+    }
     const sponsorHoldCdp = await openTabAndConnect("http://127.0.0.1:18765/sandbox/workday-yesno?sponsorship_conflict=1");
     await sleep(400);
     const sponsorHoldRes = await gateDashCdp.eval(
@@ -613,10 +630,11 @@ async function main() {
     const closeAudit = await swCdp.eval(`
       (async () => {
         const worker = (await chrome.storage.session.get("jobify_worker_window_id")).jobify_worker_window_id;
+        const userWin = (await chrome.windows.getAll()).find((w) => w.id !== worker);
         const url = "http://127.0.0.1:18765/sandbox/lever?close_test=1";
         const jobTab = await chrome.tabs.create({ windowId: worker, url, active: false });
         const movedTab = await chrome.tabs.create({ windowId: worker, url: url + "&moved=1", active: false });
-        const userTab = await chrome.tabs.create({ url, active: false });
+        const userTab = await chrome.tabs.create({ ...(userWin ? { windowId: userWin.id } : {}), url, active: false });
         await new Promise((r) => setTimeout(r, 1500));
         const rows = [["close-job", jobTab.id], ["close-moved", movedTab.id], ["close-user", userTab.id]];
         const base = (await chrome.storage.local.get("jobify_applications")).jobify_applications || [];
@@ -625,7 +643,7 @@ async function main() {
         await chrome.storage.local.set({ jobify_applications: [...base, ...held.map((a) => ({ ...a, status: "Applied", pipelineStage: "submitted", workerTabId: null }))] });
         await new Promise((r) => setTimeout(r, 6500));
         const open = async (id) => Boolean(await chrome.tabs.get(id).catch(() => null));
-        const out = { jobTabClosed: !(await open(jobTab.id)), movedTabKept: await open(movedTab.id), userTabKept: await open(userTab.id) };
+        const out = { jobTabClosed: !(await open(jobTab.id)), movedTabKept: await open(movedTab.id), userTabKept: await open(userTab.id), userTabWindowDiff: userTab.windowId !== worker };
         for (const t of [movedTab, userTab]) await chrome.tabs.remove(t.id).catch(() => {});
         await chrome.storage.local.set({ jobify_applications: base });
         return out;
@@ -3097,6 +3115,7 @@ async function main() {
     await sleep(600);
     try {
       fs.rmSync(USER_DATA_DIR, { recursive: true, force: true });
+      fs.rmSync(OFFLINE_EXT_DIR, { recursive: true, force: true });
     } catch (_) {}
   }
 }

@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { classifySponsorship, hasExactPostingUrl, htmlToText, locationScope, makePostedAt } from "../extension/shared/jobs/normalize.js";
 import { parseAmazonList, parseHnHiringThread, parseAshbyList, parseGreenhouseDetail, parseGreenhouseList, parseHimalayasList, parseJobicyList, parseLeverList, parseRemoteOkList, parseRemotiveList, parseSmartRecruitersDetail, parseSmartRecruitersList, parseUsaJobsList, parseWorkableDetail, parseWorkableList, parseWorkdayDetail, parseWorkdayList } from "../extension/shared/jobs/parsers.js";
-import { explainEmptyQuery, feedSummary, fetchJson, fetchSource, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
+import { explainEmptyQuery, feedSummary, fetchJson, fetchSource, hydrateJob, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
 import { isAllowedSourceUrl, JOB_SOURCES, sourceListUrl } from "../extension/shared/jobs/registry.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "../extension/shared/jobs/applied_match.js";
@@ -998,4 +998,85 @@ test("A title that asks for a spoken language is a blocker unless the profile li
   }
   const scored = scoreJob({ title: "Software Engineer (French speaking)", descriptionStatus: "missing", description: "", sponsorship: { status: "unknown" } }, {});
   assert.ok(scored.blockers.some((b) => /French speaker/.test(b)), JSON.stringify(scored.blockers));
+});
+
+test("Workday detail fetches short-circuit on bot_check instead of hammering all jobs", async () => {
+  const jobPostings = Array.from({ length: 10 }, (_, i) => ({
+    title: `Software Engineer ${i}`,
+    externalPath: `/job/Remote/Software-Engineer-${i}_R${i}`,
+    locationsText: "Remote - US",
+    postedOn: "Posted Today"
+  }));
+  let detailCalls = 0;
+  const fetchImpl = async (url) => {
+    if (String(url).endsWith("/jobs")) return Response.json({ jobPostings: url.includes("AI") ? [] : jobPostings });
+    detailCalls += 1;
+    return new Response("<html>challenge</html>", { status: 429, headers: { "cf-mitigated": "challenge", "content-type": "text/html" } });
+  };
+  const result = await fetchSource(workday, { wait: noWait, now: () => NOW, fetchImpl });
+  assert.equal(result.health.status, "ok");
+  assert.equal(result.jobs.length, 10);
+  assert.ok(detailCalls <= 2, `expected detail short-circuit <= 2 calls, got ${detailCalls}`);
+});
+
+test("Workday and SmartRecruiters reuse full descriptions when postings are unchanged", async () => {
+  let wdDetails = 0;
+  const wdPostings = Array.from({ length: 3 }, (_, i) => ({
+    title: `Backend Engineer ${i}`,
+    externalPath: `/job/US/Backend-Engineer-${i}_R${i}`,
+    locationsText: "Austin, TX",
+    postedOn: "Posted Today"
+  }));
+  const wdFetch = async (url) => {
+    if (String(url).endsWith("/jobs")) return Response.json({ jobPostings: wdPostings });
+    wdDetails += 1;
+    return Response.json({ jobPostingInfo: { jobDescription: DESCRIPTION, startDate: "2026-11-18T00:00:00Z" } });
+  };
+  const firstWd = await refreshJobFeed({ sources: [workday], wait: noWait, now: () => NOW, fetchImpl: wdFetch });
+  assert.equal(wdDetails, 3);
+  wdDetails = 0;
+  const secondWd = await refreshJobFeed({ sources: [workday], previous: firstWd, wait: noWait, now: () => new Date(NOW.getTime() + 3600000), fetchImpl: wdFetch });
+  assert.equal(wdDetails, 0, "unchanged Workday postings should reuse cached descriptions");
+  assert.equal(secondWd.health[0].detailsReused, 3);
+
+  const sr = { id: "smartrecruiters:acme", type: "smartrecruiters", slug: "acme", company: "Acme" };
+  let srDetails = 0;
+  const srFetch = async (url) => {
+    if (String(url).includes("/postings?")) {
+      return Response.json({
+        content: [{ id: "sr1", name: "Software Engineer", ref: "https://api.smartrecruiters.com/v1/companies/acme/postings/sr1", location: { city: "Seattle", region: "WA", country: "us" }, releasedDate: "2026-11-18T10:00:00Z" }]
+      });
+    }
+    srDetails += 1;
+    return Response.json({ id: "sr1", name: "Software Engineer", jobAd: { sections: { jobDescription: { text: `<p>${DESCRIPTION}</p>` } } } });
+  };
+  const firstSr = await refreshJobFeed({ sources: [sr], wait: noWait, now: () => NOW, fetchImpl: srFetch });
+  assert.equal(srDetails, 1);
+  srDetails = 0;
+  const secondSr = await refreshJobFeed({ sources: [sr], previous: firstSr, wait: noWait, now: () => new Date(NOW.getTime() + 3600000), fetchImpl: srFetch });
+  assert.equal(srDetails, 0, "unchanged SmartRecruiters postings should reuse cached descriptions");
+  assert.equal(secondSr.health[0].detailsReused, 1);
+});
+
+test("hydrateJob hydrates custom Greenhouse boards missing from static JOB_SOURCES", async () => {
+  const customJob = {
+    id: "greenhouse:customco:999",
+    sourceId: "greenhouse:customco",
+    source: "greenhouse",
+    sourceJobId: "999",
+    company: "CustomCo",
+    title: "Software Engineer",
+    url: "https://job-boards.greenhouse.io/customco/jobs/999",
+    location: "Remote - US",
+    locationScope: "us_remote",
+    workMode: "Remote",
+    employmentType: "Full-time",
+    postedAt: { kind: "updated", value: "2026-11-18T10:00:00Z" },
+    descriptionStatus: "missing",
+    description: ""
+  };
+  const fetchImpl = async () => Response.json({ content: `<p>${DESCRIPTION}</p>`, updated_at: "2026-11-18T10:00:00Z" });
+  const hydrated = await hydrateJob(customJob, { wait: noWait, now: () => NOW, fetchImpl });
+  assert.equal(hydrated.descriptionStatus, "full");
+  assert.match(hydrated.description, /Python and TypeScript/);
 });

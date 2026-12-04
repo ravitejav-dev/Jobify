@@ -49,8 +49,11 @@ try {
   await page.send("Page.enable");
   await page.send("Page.navigate", { url: `http://127.0.0.1:${PORT}/#/jobs` });
   let jobs = 0;
-  // All 276 boards must finish loading; on a slow network that can take a few minutes.
-  for (let i = 0; i < 480 && !jobs; i++) { await sleep(500); jobs = await page.eval(`document.querySelector(".progress") ? 0 : document.querySelectorAll(".jcard[data-job]").length`).catch(() => 0); }
+  // Wait for initial live feed to finish, or proceed once >= 40 live cards have streamed in after 25s across 600+ boards.
+  for (let i = 0; i < 360 && !jobs; i++) {
+    await sleep(500);
+    jobs = await page.eval(`(() => { const n = document.querySelectorAll(".jcard[data-job]").length; return (!document.querySelector(".progress") || (${i} >= 50 && n >= 40)) ? n : 0; })()`).catch(() => 0);
+  }
   if (!jobs) throw new Error("Web app loaded no live jobs");
   for (const theme of THEMES) {
     await page.eval(`localStorage.setItem("jobify.theme", ${JSON.stringify(theme)}); document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);

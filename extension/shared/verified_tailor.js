@@ -52,9 +52,14 @@ export async function sha256HexFromText(text) {
 
 export async function loadLocalEvidenceBank() {
   if (typeof chrome !== "undefined" && chrome.runtime?.getURL) {
-    const resp = await fetch(chrome.runtime.getURL("shared/local_evidence.json"));
-    if (!resp.ok) {
-      throw new Error("local_evidence.json not found. Run `node backend/build_evidence.mjs` first.");
+    let resp;
+    try {
+      resp = await fetch(chrome.runtime.getURL("shared/local_evidence.json"));
+    } catch {
+      throw new Error("Local evidence bank not found. Run `node backend/build_evidence.mjs` first.");
+    }
+    if (!resp?.ok) {
+      throw new Error("Local evidence bank not found. Run `node backend/build_evidence.mjs` first.");
     }
     return await resp.json();
   }

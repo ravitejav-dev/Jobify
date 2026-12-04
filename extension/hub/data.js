@@ -1,5 +1,5 @@
 // Data access for the Hub. The same code runs as the extension Hub page and as the local web app.
-import { explainEmptyQuery, feedSummary, hydrateJob, queryJobs, refreshJobFeed } from "/shared/jobs/pipeline.js";
+import { explainEmptyQuery, feedSummary, hydrateJob, matchesLocation, queryJobs, refreshJobFeed } from "/shared/jobs/pipeline.js";
 import { JOB_SOURCES } from "/shared/jobs/registry.js";
 
 export const IN_EXTENSION = location.protocol === "chrome-extension:";
@@ -131,7 +131,7 @@ export async function loadLiveFeed(previous, onProgress, customSources = [], onP
 }
 
 export const loadJobDetail = (job) => hydrateJob(job, { fetchImpl: sourceFetch });
-export { explainEmptyQuery, feedSummary, JOB_SOURCES, queryJobs };
+export { explainEmptyQuery, feedSummary, JOB_SOURCES, matchesLocation, queryJobs };
 
 // Opens each site's own job search in the user's browser, pre-filled from the Hub filters.
 // LinkedIn and Dice have no public job API, so Jobify links to them instead of reading them.

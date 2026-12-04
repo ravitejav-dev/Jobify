@@ -352,24 +352,39 @@ export async function getAllState() {
   };
 }
 
-export async function saveAuditRecord(record) {
-  const state = await getAllState();
-  const list = [...(state.auditRecords || [])];
-  const existingIdx = record?.id ? list.findIndex((x) => x.id === record.id) : -1;
-  const entry = {
-    ...(existingIdx >= 0 ? list[existingIdx] : {}),
-    id: record?.id || `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    updatedAt: new Date().toISOString(),
-    createdAt: existingIdx >= 0 ? list[existingIdx].createdAt : new Date().toISOString(),
-    ...record
-  };
-  if (existingIdx >= 0) {
-    list[existingIdx] = entry;
-  } else {
-    list.unshift(entry);
-  }
-  await chrome.storage.local.set({ [KEYS.AUDIT_RECORDS]: list.slice(0, 100) });
-  return entry;
+const keyWriteQueues = new Map();
+function serializeKeyWrite(key, fn) {
+  const prev = keyWriteQueues.get(key) || Promise.resolve();
+  const next = prev.then(fn);
+  keyWriteQueues.set(key, next.catch(() => undefined));
+  return next;
+}
+
+function upsertKeyedListItem(key, item, { prefix, limit }) {
+  return serializeKeyWrite(key, async () => {
+    const stored = await chrome.storage.local.get(key);
+    const list = Array.isArray(stored?.[key]) ? [...stored[key]] : [];
+    const existingIdx = item?.id ? list.findIndex((x) => x.id === item.id) : -1;
+    const now = new Date().toISOString();
+    const record = {
+      ...(existingIdx >= 0 ? list[existingIdx] : {}),
+      id: item?.id || `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: existingIdx >= 0 ? list[existingIdx].createdAt : now,
+      updatedAt: now,
+      ...item
+    };
+    if (existingIdx >= 0) {
+      list[existingIdx] = record;
+    } else {
+      list.unshift(record);
+    }
+    await chrome.storage.local.set({ [key]: list.slice(0, limit) });
+    return record;
+  });
+}
+
+export function saveAuditRecord(record) {
+  return upsertKeyedListItem(KEYS.AUDIT_RECORDS, record, { prefix: "aud", limit: 100 });
 }
 
 export async function updateProfile(nextProfile) {
@@ -437,25 +452,31 @@ export function formatApplicationRelativeTime(app = {}, { nowMs = Date.now() } =
   return `${status || "Updated"} · ${rel}`;
 }
 
-export async function clearWorkerTabReferences(closedTabId) {
-  if (!closedTabId) return;
-  const state = await getAllState();
-  let changed = false;
-  const nextApps = (state.applications || []).map((app) => {
-    if (Number(app.workerTabId) === Number(closedTabId)) {
-      changed = true;
-      return { ...app, workerTabId: null, workerTabOpen: false };
-    }
-    return app;
-  });
-  if (changed) {
-    await chrome.storage.local.set({ [KEYS.APPLICATIONS]: nextApps });
-  }
-}
-
 // Writes to the tracker run one at a time. Two runs updating at once used to read the same
 // list, and the second write dropped the first or added a second row for the same job.
 let applicationWrites = Promise.resolve();
+
+export function clearWorkerTabReferences(closedTabId) {
+  if (!closedTabId) return Promise.resolve();
+  const result = applicationWrites.then(async () => {
+    const stored = await chrome.storage.local.get(KEYS.APPLICATIONS);
+    const list = Array.isArray(stored?.[KEYS.APPLICATIONS]) ? stored[KEYS.APPLICATIONS] : [];
+    let changed = false;
+    const nextApps = list.map((app) => {
+      if (Number(app.workerTabId) === Number(closedTabId)) {
+        changed = true;
+        return { ...app, workerTabId: null, workerTabOpen: false };
+      }
+      return app;
+    });
+    if (changed) {
+      await chrome.storage.local.set({ [KEYS.APPLICATIONS]: nextApps });
+    }
+  });
+  applicationWrites = result.catch(() => undefined);
+  return result;
+}
+
 export function upsertApplication(rawEntry) {
   const result = applicationWrites.then(() => upsertApplicationNow(rawEntry));
   applicationWrites = result.catch(() => undefined);
@@ -597,116 +618,82 @@ async function upsertApplicationNow(rawEntry) {
   }
 }
 
-export async function deleteApplication(appId) {
-  const state = await getAllState();
-  const filtered = state.applications.filter((a) => a.id !== appId);
-  await chrome.storage.local.set({ [KEYS.APPLICATIONS]: filtered });
-  return filtered;
+export function deleteApplication(appId) {
+  const result = applicationWrites.then(async () => {
+    const stored = await chrome.storage.local.get(KEYS.APPLICATIONS);
+    const list = Array.isArray(stored?.[KEYS.APPLICATIONS]) ? stored[KEYS.APPLICATIONS] : [];
+    const filtered = list.filter((a) => a.id !== appId);
+    await chrome.storage.local.set({ [KEYS.APPLICATIONS]: filtered });
+    return filtered;
+  });
+  applicationWrites = result.catch(() => undefined);
+  return result;
 }
 
-export async function upsertSavedAnswer(entry) {
-  const state = await getAllState();
-  const list = [...state.savedAnswers];
-  const idx = list.findIndex(
-    (x) =>
-      (entry.id && x.id === entry.id) ||
-      // A legal answer for one company never replaces another company's (answerScope scopes).
-      (x.questionLabel.toLowerCase().trim() === (entry.questionLabel || "").toLowerCase().trim() &&
-        (x.scopes || []).join(",") === (entry.scopes || []).join(","))
-  );
-  const item = {
-    id: entry.id || `sa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    questionPattern:
-      entry.questionPattern ||
-      (entry.questionLabel || "")
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, "")
-        .split(/\s+/)
-        .filter((w) => w.length > 3)
-        .slice(0, 5)
-        .join("|"),
-    questionLabel: entry.questionLabel || "Custom Question",
-    answer: entry.answer || "",
-    tags: entry.tags || ["custom"],
-    ...(Array.isArray(entry.scopes) && entry.scopes.length ? { scopes: entry.scopes.slice(0, 6).map(String) } : {}),
-    updatedAt: new Date().toISOString()
-  };
-  // Only answers the user typed or confirmed are reused on forms, so keep that mark across edits.
-  if (entry.userConfirmed === true || (idx >= 0 && list[idx].userConfirmed === true)) item.userConfirmed = true;
-  if (idx >= 0) {
-    list[idx] = { ...list[idx], ...item };
-  } else {
-    list.unshift(item);
-  }
-  await chrome.storage.local.set({ [KEYS.SAVED_ANSWERS]: list });
-  return item;
+export function upsertSavedAnswer(entry) {
+  return serializeKeyWrite(KEYS.SAVED_ANSWERS, async () => {
+    const stored = await chrome.storage.local.get(KEYS.SAVED_ANSWERS);
+    const list = Array.isArray(stored?.[KEYS.SAVED_ANSWERS])
+      ? [...stored[KEYS.SAVED_ANSWERS]]
+      : [...(await getAllState()).savedAnswers];
+    const idx = list.findIndex(
+      (x) =>
+        (entry.id && x.id === entry.id) ||
+        // A legal answer for one company never replaces another company's (answerScope scopes).
+        (x.questionLabel.toLowerCase().trim() === (entry.questionLabel || "").toLowerCase().trim() &&
+          (x.scopes || []).join(",") === (entry.scopes || []).join(","))
+    );
+    const item = {
+      id: entry.id || `sa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      questionPattern:
+        entry.questionPattern ||
+        (entry.questionLabel || "")
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, "")
+          .split(/\s+/)
+          .filter((w) => w.length > 3)
+          .slice(0, 5)
+          .join("|"),
+      questionLabel: entry.questionLabel || "Custom Question",
+      answer: entry.answer || "",
+      tags: entry.tags || ["custom"],
+      ...(Array.isArray(entry.scopes) && entry.scopes.length ? { scopes: entry.scopes.slice(0, 6).map(String) } : {}),
+      updatedAt: new Date().toISOString()
+    };
+    // Only answers the user typed or confirmed are reused on forms, so keep that mark across edits.
+    if (entry.userConfirmed === true || (idx >= 0 && list[idx].userConfirmed === true)) item.userConfirmed = true;
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...item };
+    } else {
+      list.unshift(item);
+    }
+    await chrome.storage.local.set({ [KEYS.SAVED_ANSWERS]: list });
+    return item;
+  });
 }
 
-export async function deleteSavedAnswer(id) {
-  const state = await getAllState();
-  const filtered = state.savedAnswers.filter((x) => x.id !== id);
-  await chrome.storage.local.set({ [KEYS.SAVED_ANSWERS]: filtered });
-  return filtered;
+export function deleteSavedAnswer(id) {
+  return serializeKeyWrite(KEYS.SAVED_ANSWERS, async () => {
+    const stored = await chrome.storage.local.get(KEYS.SAVED_ANSWERS);
+    const list = Array.isArray(stored?.[KEYS.SAVED_ANSWERS])
+      ? stored[KEYS.SAVED_ANSWERS]
+      : (await getAllState()).savedAnswers;
+    const filtered = list.filter((x) => x.id !== id);
+    await chrome.storage.local.set({ [KEYS.SAVED_ANSWERS]: filtered });
+    return filtered;
+  });
 }
 
-export async function saveTailoredResume(item) {
-  const state = await getAllState();
-  const list = [...state.tailoredResumes];
-  const existingIdx = item?.id ? list.findIndex((x) => x.id === item.id) : -1;
-  const record = {
-    ...(existingIdx >= 0 ? list[existingIdx] : {}),
-    id: item.id || `tr_${Date.now()}`,
-    createdAt: existingIdx >= 0 ? list[existingIdx].createdAt : new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    ...item
-  };
-  if (existingIdx >= 0) {
-    list[existingIdx] = record;
-  } else {
-    list.unshift(record);
-  }
-  await chrome.storage.local.set({ [KEYS.TAILORED_RESUMES]: list.slice(0, 30) });
-  return record;
+export function saveTailoredResume(item) {
+  return upsertKeyedListItem(KEYS.TAILORED_RESUMES, item, { prefix: "tr", limit: 30 });
 }
 
-export async function saveCoverLetter(item) {
-  const state = await getAllState();
-  const list = [...state.coverLetters];
-  const existingIdx = item?.id ? list.findIndex((x) => x.id === item.id) : -1;
-  const record = {
-    ...(existingIdx >= 0 ? list[existingIdx] : {}),
-    id: item.id || `cl_${Date.now()}`,
-    createdAt: existingIdx >= 0 ? list[existingIdx].createdAt : new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    ...item
-  };
-  if (existingIdx >= 0) {
-    list[existingIdx] = record;
-  } else {
-    list.unshift(record);
-  }
-  await chrome.storage.local.set({ [KEYS.COVER_LETTERS]: list.slice(0, 30) });
-  return record;
+export function saveCoverLetter(item) {
+  return upsertKeyedListItem(KEYS.COVER_LETTERS, item, { prefix: "cl", limit: 30 });
 }
 
-export async function saveInterviewPrep(item) {
-  const state = await getAllState();
-  const list = [...(state.interviewPreps || [])];
-  const existingIdx = item?.id ? list.findIndex((x) => x.id === item.id) : -1;
-  const record = {
-    ...(existingIdx >= 0 ? list[existingIdx] : {}),
-    id: item.id || `ip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    createdAt: existingIdx >= 0 ? list[existingIdx].createdAt : new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    ...item
-  };
-  if (existingIdx >= 0) {
-    list[existingIdx] = record;
-  } else {
-    list.unshift(record);
-  }
-  await chrome.storage.local.set({ [KEYS.INTERVIEW_PREPS]: list.slice(0, 30) });
-  return record;
+export function saveInterviewPrep(item) {
+  return upsertKeyedListItem(KEYS.INTERVIEW_PREPS, item, { prefix: "ip", limit: 30 });
 }
 
 export async function restoreStateBackup(backup = {}) {
@@ -743,14 +730,17 @@ export async function updateAutopilotQueue(nextQueue) {
   return nextQueue;
 }
 
-export async function appendAutopilotLog(message, level = "info") {
-  const state = await getAllState();
-  const logs = [
-    { ts: new Date().toISOString(), level, message },
-    ...(state.autopilotLogs || [])
-  ].slice(0, 150);
-  await chrome.storage.local.set({ [KEYS.AUTOPILOT_LOGS]: logs });
-  return logs;
+export function appendAutopilotLog(message, level = "info") {
+  return serializeKeyWrite(KEYS.AUTOPILOT_LOGS, async () => {
+    const stored = await chrome.storage.local.get(KEYS.AUTOPILOT_LOGS);
+    const existing = Array.isArray(stored?.[KEYS.AUTOPILOT_LOGS]) ? stored[KEYS.AUTOPILOT_LOGS] : [];
+    const logs = [
+      { ts: new Date().toISOString(), level, message },
+      ...existing
+    ].slice(0, 150);
+    await chrome.storage.local.set({ [KEYS.AUTOPILOT_LOGS]: logs });
+    return logs;
+  });
 }
 
 export { KEYS };

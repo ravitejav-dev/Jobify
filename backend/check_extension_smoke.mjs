@@ -239,7 +239,9 @@ async function consentFromHub(extId, ctl, shots = null) {
 async function todayNumbers(extId, ctl, shots = null) {
   const badge = await ctl.eval(`(async () => {
     const now = Date.now();
-    const at = (min) => new Date(now - min * 60000).toISOString();
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+    const at = (min) => new Date(Math.max(startOfToday.getTime() + 1000, now - min * 60000)).toISOString();
     await chrome.storage.local.set({ jobify_applications: [
       { id: "t1", company: "Example One", role: "Engineer", status: "Applied", appliedAt: at(30), updatedAt: at(30), elapsedSeconds: 180 },
       { id: "t2", company: "Example Two", role: "Engineer", status: "Applied", appliedAt: at(20), updatedAt: at(20), elapsedSeconds: 300 },
@@ -406,13 +408,12 @@ async function main() {
     const stopped = !(await targets()).some((t) => t.type === "service_worker" && t.url === swUrl);
     const wake = await ctl.eval(`chrome.runtime.sendMessage({ type: "GET_AUTO_APPLY_STATUS" }).then((r) => ({ ok: true, hasStatus: Boolean(r?.status) }), (e) => ({ ok: false, error: e.message }))`);
     report.serviceWorkerRestart = { stopped, wake };
-    // A forced fill from a fresh profile reads every board. Greenhouse caps its request rate,
-    // so ~260 Greenhouse boards alone take about two minutes; 180s leaves room without
-    // relaxing what the result must contain.
+    // A forced fill from a fresh profile reads every board (649 sources, rate-limited per host),
+    // so leave enough headroom without relaxing what the result must contain.
     const jobs = await ctl.eval(`chrome.runtime.sendMessage({ type: "FETCH_RECOMMENDED_JOBS", payload: { forceRefresh: true, limit: 1000 } }).then((r) => {
       const list = r?.jobs || [];
       return { total: list.length, h1bTrue: list.filter((j) => j.h1bSponsor === true).length, seeded: list.filter((j) => j.seeded).length, error: r?.error || null };
-    })`, 180000);
+    })`, 420000);
     report.jobs = jobs;
     // The common visa filter set on the Hub's Browse jobs: either matching jobs or an explanation
     // with one-click ways to widen the search.

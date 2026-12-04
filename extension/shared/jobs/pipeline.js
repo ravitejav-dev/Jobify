@@ -241,11 +241,20 @@ function reusableDetail(raw, source, previousById) {
   const prev = previousById.get(String(raw.sourceJobId));
   if (!prev || prev.descriptionStatus !== "full" || prev.staleSince) return null;
   if (source.type === "greenhouse") {
-    if (!raw.posted?.updated || prev.sourceUpdatedAt !== raw.posted.updated) return null;
-    return prev;
+    return raw.posted?.updated && prev.sourceUpdatedAt === raw.posted.updated ? prev : null;
   }
-  if (source.type === "workday" || source.type === "smartrecruiters") {
-    return prev;
+  if (source.type === "smartrecruiters") {
+    const stamp = (v) => {
+      if (!v) return null;
+      const ms = new Date(v).getTime();
+      return Number.isFinite(ms) ? ms : String(v);
+    };
+    const rawStamp = stamp(raw.posted?.updated || raw.posted?.published);
+    const prevStamp = stamp(prev.sourceUpdatedAt || prev.postedAt?.value);
+    return rawStamp !== null && prevStamp === rawStamp ? prev : null;
+  }
+  if (source.type === "workday") {
+    return prev.title === raw.title ? prev : null;
   }
   return null;
 }
@@ -276,14 +285,30 @@ export async function fetchSource(source, { fetchImpl = fetch, now = () => new D
     const all = await listRaw(source, http, credentials);
     const relevant = all.filter(isRelevant).sort((a, b) => postedSortValue(b) - postedSortValue(a)).slice(0, Number(source.maxJobs) || MAX_PER_SOURCE);
     const previousById = new Map(previousJobs.map((job) => [String(job.sourceJobId), job]));
-    // Only Greenhouse descriptions are reused, so other boards keep the full budget on refreshes.
-    let detailBudget = source.type !== "greenhouse" && previousJobs.length ? DETAILS_PER_SOURCE : previousJobs.length ? REFRESH_NEW_DETAILS : FIRST_FILL_DETAILS;
+    let detailBudget = previousJobs.length ? REFRESH_NEW_DETAILS : FIRST_FILL_DETAILS;
     const planned = relevant.map((raw, index) => {
       const reuse = reusableDetail(raw, source, previousById);
-      if (reuse) return { ...raw, descriptionText: reuse.description, reuse };
+      if (reuse) {
+        const extra = source.type === "workday" || source.type === "smartrecruiters"
+          ? {
+              url: reuse.url || raw.url,
+              location: reuse.location || raw.location,
+              locationScope: reuse.locationScope || raw.locationScope,
+              employmentType: reuse.employmentType || raw.employmentType,
+              posted: reuse.postedAt?.value ? { [reuse.postedAt.kind || "published"]: reuse.postedAt.value } : raw.posted
+            }
+          : {};
+        return { ...raw, ...extra, descriptionText: reuse.description, reuse };
+      }
       return { ...raw, fetchDetail: index < DETAILS_PER_SOURCE && detailBudget-- > 0 };
     });
-    const enriched = await mapLimit(planned, source.type === "workday" ? 2 : 5, ({ fetchDetail, ...raw }) => (fetchDetail ? addDetails(raw, source, http) : raw));
+    let detailBotBlocked = false;
+    const enriched = await mapLimit(planned, source.type === "workday" ? 2 : 5, async ({ fetchDetail, ...raw }) => {
+      if (!fetchDetail || detailBotBlocked) return raw;
+      const next = await addDetails(raw, source, http);
+      if (next.detailError === "bot_check") detailBotBlocked = true;
+      return next;
+    });
     const jobs = enriched.filter((raw) => !raw.closed && raw.locationScope !== "non_us" && raw.url).map(({ reuse, ...raw }) => {
       const job = buildJob(raw, source, fetchedAt);
       return reuse ? withCompatibilityFields({ ...job, sponsorship: reuse.sponsorship, minimumYears: reuse.minimumYears }) : job;
@@ -354,8 +379,12 @@ export function mergeJobs(results, previous = null, now = new Date()) {
 
 export async function hydrateJob(job, { fetchImpl = fetch, now = () => new Date(), wait = sleep } = {}) {
   if (job.descriptionStatus === "full") return job;
-  const source = JOB_SOURCES.find((item) => item.id === job.sourceId);
-  if (!source) return job;
+  let source = JOB_SOURCES.find((item) => item.id === job.sourceId);
+  if (!source) {
+    const custom = String(job.sourceId || "").match(/^(greenhouse|ashby|lever):([a-zA-Z0-9._-]+)$/);
+    if (!custom) return job;
+    source = { id: job.sourceId, type: custom[1], slug: custom[2], company: job.company || custom[2] };
+  }
   const http = (url, init = {}) => fetchJson(url, { fetchImpl, init, wait });
   const path = source.type === "workday" ? new URL(job.url).pathname.replace(`/${source.site}`, "") : "";
   const raw = {
@@ -608,6 +637,10 @@ const FILTER_TESTS = {
   degreeLevel: (job, value) => degreeAllowed(job, value),
   query: (job, value) => `${job.company} ${job.title} ${job.location} ${job.ats}`.toLowerCase().includes(String(value).trim().toLowerCase())
 };
+
+export function matchesLocation(job, value) {
+  return FILTER_TESTS.location(job, value);
+}
 
 function activeFilters(filters) {
   return FILTER_KEYS.filter((key) => (key === "query" ? String(filters.query || "").trim() : key === "maxHoursAgo" ? Number(filters.maxHoursAgo) > 0 : !isAll(filters[key])));
