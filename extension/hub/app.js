@@ -1478,7 +1478,6 @@ const views = {
           <label class="toggle-row"><input type="checkbox" name="allowSeniorTitles" ${settings.allowSeniorTitles ? "checked" : ""}><span><strong>Allow Senior / Staff titles</strong><small>Turn off to hold roles above your verified years of experience.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="notifyNeedsYou" ${settings.notifyNeedsYou !== false ? "checked" : ""}><span><strong>Notify me when a job needs me</strong><small>A browser notification while the Hub is open when an application stops for your answer or consent (your browser asks once). It names the company and what is needed, never your answers. The Jobify icon always shows how many are waiting.</small></span></label>
           <label class="toggle-row"><input type="checkbox" name="duplicateApplyGuard" ${settings.duplicateApplyGuard !== false ? "checked" : ""}><span><strong>Duplicate-application guard</strong><small>Skip jobs you already applied to (same posting, or same company and title within 90 days). Turn off only to re-apply on purpose.</small></span></label>
-          <label class="toggle-row"><input type="checkbox" name="handsFreePortalAutoApply" ${settings.handsFreePortalAutoApply === true ? "checked" : ""}><span><strong>Hands-free on application forms</strong><small>When you open a job application form in Chrome, Jobify starts filling it right away instead of waiting for you to click. Dry run, Needs You holds and every submit check still apply.</small></span></label>
           <label class="stack-label"><span>Applications at once</span><select name="parallelRuns" aria-describedby="parallel-runs-help">${[1, 2, 3].map((n) => `<option value="${n}" ${parallelRunsFrom(settings) === n ? "selected" : ""}>${n === 1 ? "1 (one after another)" : `${n} at the same time`}</option>`).join("")}</select><small id="parallel-runs-help" class="caption">Each application runs in its own tab of Jobify's background window and passes every check on its own. More at once finishes a batch sooner but uses more of your computer.</small></label>
           <div class="form-grid">
             <label>Daily Auto Apply limit<input name="dailyAutoSubmitCap" type="number" min="1" max="200" value="${Number(settings.dailyAutoSubmitCap ?? 10)}"></label>
@@ -3869,7 +3868,6 @@ document.addEventListener("submit", async (event) => {
         allowSeniorTitles: fd.get("allowSeniorTitles") === "on",
         duplicateApplyGuard: fd.get("duplicateApplyGuard") === "on",
         notifyNeedsYou: fd.get("notifyNeedsYou") === "on",
-        handsFreePortalAutoApply: fd.get("handsFreePortalAutoApply") === "on",
         parallelRuns: parallelRunsFrom({ parallelRuns: fd.get("parallelRuns") }),
         dailyAutoSubmitCap: Math.min(200, Math.max(1, Number(fd.get("dailyAutoSubmitCap")) || Number(cur.dailyAutoSubmitCap) || 10)),
         company30DayCap: Math.min(25, Math.max(1, Number(fd.get("company30DayCap")) || Number(cur.company30DayCap) || 2))

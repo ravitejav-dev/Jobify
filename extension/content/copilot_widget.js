@@ -761,6 +761,17 @@
         color: var(--jf-muted);
         margin-top: 2px;
       }
+      .jb-job-desc {
+        font-size: 11.5px;
+        color: var(--jf-ink);
+        opacity: 0.85;
+        line-height: 1.45;
+        margin-top: 7px;
+        display: -webkit-box;
+        -webkit-line-clamp: 4;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
       .jb-match-pill {
         flex-shrink: 0;
         background: var(--jf-accent-soft);
@@ -1141,6 +1152,17 @@
     }
   }
 
+  // First couple of sentences of the posting, so the card says what the job is before
+  // the user decides to apply.
+  function summarizeJobDescription(text) {
+    const flat = String(text || "").replace(/\s+/g, " ").trim();
+    if (flat.length < 40) return "";
+    if (flat.length <= 260) return flat;
+    const cut = flat.slice(0, 260);
+    const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+    return end > 120 ? cut.slice(0, end + 1) : `${cut.replace(/\s+\S*$/, "")}…`;
+  }
+
   function renderTabContent() {
     const body = shadowRoot?.getElementById("jb-body");
     if (!body || !appState) return;
@@ -1160,6 +1182,7 @@
       const resumes = appState.profile?.resumes || [];
       const autoSubOn = appState.settings?.autoSubmitEnabled !== false;
       const compRaw = pageMeta?.compensation?.raw || "";
+      const jobSummary = summarizeJobDescription(pageMeta?.description || "");
       const adapterUnresolved = (window.__JOBIFY_ADAPTERS__?.getUnresolvedYesNoQuestions?.() || []).map((u) => (typeof u === "string" ? u : u?.label || "")).filter(Boolean);
       const statusUnresolved = Array.isArray(autoApplyStatus?.unansweredQuestions) ? autoApplyStatus.unansweredQuestions : [];
       const unresolvedList = [...new Set([...adapterUnresolved, ...statusUnresolved])].slice(0, 3);
@@ -1173,6 +1196,7 @@
             </div>
             ${!isBoard ? `<span class="jb-match-pill">${holdReason ? `Hold (${escapeHtml(holdReason)})` : `${matchScore}% Match`}</span>` : `<span class="jb-mini-chip">${escapeHtml(pageMeta?.ats || "Jobs")}</span>`}
           </div>
+          ${!isBoard && jobSummary ? `<div class="jb-job-desc">${escapeHtml(jobSummary)}</div>` : ""}
           <div class="jb-meta-chips">
             <span class="jb-mini-chip">${escapeHtml(pageMeta?.ats || "Portal")}</span>
             ${compRaw ? `<span class="jb-mini-chip comp">${escapeHtml(compRaw)}</span>` : ""}
@@ -1857,11 +1881,12 @@
     });
 
     shadowRoot.getElementById("jb-hud-stop")?.addEventListener("click", async () => {
-      await safeSendMessage({ type: "STOP_FULL_AUTO_APPLY" });
+      window.__JOBIFY_ADAPTERS__?.requestStop?.();
+      const res = await safeSendMessage({ type: "STOP_FULL_AUTO_APPLY" });
       autoApplyStatus = null;
       drawerOpen = true;
       renderDrawer();
-      showToast("Stopped Auto-Apply.", "warn");
+      showToast(res?.autoApplyPaused ? "Stopped. Background Auto Apply is now off; turn it back on in the Hub." : "Stopped.", "warn");
     });
 
     shadowRoot.getElementById("jb-hud-focus-err")?.addEventListener("click", () => {
@@ -2344,36 +2369,9 @@
     if (!meta?.isRelevantPage || hiddenForTab || userMinimized) return false;
     if (autoApplyStatus?.running) return false;
     if (window.__JOBIFY_ADAPTERS__?.detectSubmissionConfirmation?.(document)) return false;
-    // Auto-open compact panel ONLY on active application forms / auth walls, stay as sleek edge pill on postings & search boards!
-    return meta.pageType === "application_form" || meta.pageType === "auth_wall";
-  }
-
-  const handsFreeTriggeredUrls = new Set();
-
-  async function maybeRunHandsFreeAutoApply() {
-    if (!IS_TOP_FRAME || hiddenForTab || autoApplyStatus?.running) return false;
-    if (appState?.settings?.handsFreePortalAutoApply !== true) return false;
-    if (pageMeta?.pageType !== "application_form") return false;
-    if (window.__JOBIFY_ADAPTERS__?.detectSubmissionConfirmation?.(document)) return false;
-    const cleanUrl = location.href.split("#")[0];
-    if (handsFreeTriggeredUrls.has(cleanUrl)) return false;
-    const tracked = getTrackedStatusForPage();
-    if (tracked === "Applied" && appState?.settings?.duplicateApplyGuard !== false) return false;
-
-    handsFreeTriggeredUrls.add(cleanUrl);
-    drawerOpen = false;
-    if (shadowRoot) renderDrawer();
-    await safeSendMessage({
-      type: "START_FULL_AUTO_APPLY",
-      payload: {
-        options: {
-          autoSubmit: appState?.settings?.autoSubmitEnabled !== false,
-          tailorResume: true,
-          jobMeta: pageMeta
-        }
-      }
-    });
-    return true;
+    // Opening a job page only shows the job card (role, company, summary, Apply button).
+    // Nothing fills or submits until the user clicks Apply. Search boards stay as the edge pill.
+    return meta.pageType === "job_posting" || meta.pageType === "application_form" || meta.pageType === "auth_wall";
   }
 
   // Boot & SPA lifecycle watcher
@@ -2399,7 +2397,6 @@
       if (IS_TOP_FRAME && appState?.settings?.autoShowCopilotWidget !== false) {
         drawerOpen = shouldAutoOpenPanel(pageMeta);
         mountWidget();
-        await maybeRunHandsFreeAutoApply();
       }
     }
 
@@ -2476,7 +2473,6 @@
               } else if (shadowRoot) {
                 renderDrawer();
               }
-              await maybeRunHandsFreeAutoApply();
             } else if (shadowRoot && !autoApplyStatus?.running) {
               drawerOpen = false;
               renderDrawer();
@@ -2517,7 +2513,6 @@
                   } else if (shadowRoot && !shadowRoot.activeElement) {
                     renderDrawer();
                   }
-                  await maybeRunHandsFreeAutoApply();
                 }
               }
             }

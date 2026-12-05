@@ -7130,7 +7130,48 @@
     };
   }
 
-  async function runFullAutofill({
+  // Stop: the background worker only checks between steps, so a fill already running inside the
+  // page has to check for itself. requestStop() bumps the generation; every fill started before
+  // that stops at its next field. A fill started after it runs normally.
+  let fillStopGeneration = 0;
+  class FillStoppedError extends Error {}
+
+  function requestStop() {
+    fillStopGeneration++;
+    try {
+      window.__JOBIFY_HUMAN_ASSIST_WATCHER__?.cleanup?.();
+    } catch (err) {
+      noteIgnoredError("adapters:requestStop", err);
+    }
+    try {
+      clearHumanAssistHighlights();
+    } catch (err) {
+      noteIgnoredError("adapters:requestStop", err);
+    }
+    return { ok: true };
+  }
+
+  if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (msg?.type === "JOBIFY_STOP_NOW") requestStop();
+      return false;
+    });
+  }
+
+  async function runFullAutofill(args = {}) {
+    const generation = fillStopGeneration;
+    const stopCheck = () => {
+      if (fillStopGeneration !== generation) throw new FillStoppedError("Stopped by user.");
+    };
+    try {
+      return await runFullAutofillSteps({ ...args, stopCheck });
+    } catch (err) {
+      if (err instanceof FillStoppedError) return { filledCount: 0, stopped: true, filledFieldsLog: ["Stopped by user."] };
+      throw err;
+    }
+  }
+
+  async function runFullAutofillSteps({
     profile,
     credentials,
     savedAnswers = [],
@@ -7144,7 +7185,8 @@
     includeAllUnresolvedOpenEnded = false,
     skipApplyGate = false,
     onProgress = null,
-    jobMeta = null
+    jobMeta = null,
+    stopCheck = () => {}
   }) {
     await refreshConsentConfirmations();
     lastKnownPersonal = profile?.personal || lastKnownPersonal;
@@ -7166,6 +7208,7 @@
     const stepDelay = sequentialOneByOne ? 10 : 0;
 
     const reportStep = async (label) => {
+      stopCheck();
       filledFieldsLog.push(label);
       if (typeof onProgress === "function") {
         onProgress(`[${filledCount}] ${label}`);
@@ -7175,6 +7218,7 @@
 
     // 0. Ensure application tab / collapsed form is open if needed
     const gate = await ensureApplicationFormOpen({ skipApplyGate });
+    stopCheck();
     const initialScreen = !skipApplyGate ? inspectAutonomousScreenState(profile, meta) : null;
     if (!gate.hasControls && !meta.isAuthWall && !initialScreen?.isStandaloneAuthWall) {
       return {
@@ -7282,6 +7326,7 @@
     let expectedResumeName = String(meta?.expectedResumeFileName || "").trim();
     const resumeTargets = new Set(selectResumeFileInputs(fileInputs));
     for (const fi of fileInputs) {
+      stopCheck();
       const ctx = getFieldContext(fi);
       const lbl = ctx.fullLabel.toLowerCase();
       if (/cover\s*letter/i.test(lbl)) {
@@ -7354,6 +7399,7 @@
       });
 
       for (const combo of comboboxes) {
+        stopCheck();
         visitedCombos.add(combo);
         if (!(cascadePass === 0 && forceOverwrite) && hasComboboxSelection(combo)) continue;
         const ctx = getFieldContext(combo);
@@ -7375,6 +7421,7 @@
       const allControls = queryAllDeep(document, "input, select, textarea");
 
       for (const el of allControls) {
+        stopCheck();
         if (el.type === "file") continue;
         if (isComboboxInput(el)) continue;
         if (!isVisibleAndEditable(el)) continue;
@@ -7591,6 +7638,7 @@
     const pendingAiQuestions = [];
 
     for (const q of openQuestions) {
+      stopCheck();
       if (!forceOverwrite && q.element.value && q.element.value.trim().length > 3) continue;
       let matchedAnswer = null;
       for (const sa of savedAnswers) {
@@ -7650,6 +7698,7 @@
         })
       );
       for (const { q, answer } of answers) {
+        stopCheck();
         if (answer && setNativeValue(q.element, answer)) {
           filledCount++;
           await reportStep(`AI Answer: ${q.label.slice(0, 36)}`);
@@ -9508,6 +9557,7 @@
     inspectAutonomousScreenState,
     ensureApplicationFormOpen,
     runFullAutofill,
-    runFrameAutofill
+    runFrameAutofill,
+    requestStop
   };
 })();

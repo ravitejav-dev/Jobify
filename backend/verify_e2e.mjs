@@ -1952,11 +1952,12 @@ async function main() {
         location.hash = "#/profile/logins"; await wait(250);
         const loginSecretsMasked = document.querySelector("[name=portalPassword]")?.type === "password" && document.querySelector("[name=gmailAppPassword]")?.type === "password";
 
-        // Settings: auto-submit, duplicate guard on, hands-free switch, backup export/import, masked key.
+        // Settings: auto-submit, duplicate guard on, no hands-free switch (opening a job page only
+        // shows the job card), backup export/import, masked key.
         await go("settings");
         const vaultAutoSubmitChecked = Boolean(document.querySelector("#settings-safety-form [name=autoSubmitEnabled]")?.checked);
         const hasZeroTouchVaultControls = Boolean(
-          document.querySelector("#settings-safety-form [name=handsFreePortalAutoApply]") &&
+          !document.querySelector("#settings-safety-form [name=handsFreePortalAutoApply]") &&
           document.querySelector("#settings-safety-form [name=duplicateApplyGuard]")?.checked &&
           document.querySelector("[data-action=export-backup]") &&
           document.getElementById("import-backup-file")

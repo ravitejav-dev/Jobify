@@ -4594,3 +4594,44 @@ test("61. Manual Apply bypasses background daily & company caps while background
     sw.restore();
   }
 });
+
+test("62. Opening a job page only shows the job card; Stop halts in-page fills and turns off scheduled Auto Apply", async () => {
+  const widget = fs.readFileSync(path.join(ROOT, "extension/content/copilot_widget.js"), "utf8");
+  const adapters = fs.readFileSync(path.join(ROOT, "extension/content/ats_adapters.js"), "utf8");
+  const hub = fs.readFileSync(path.join(ROOT, "extension/hub/app.js"), "utf8");
+
+  // No page-load path starts a run: every START_FULL_AUTO_APPLY in the widget sits in a click
+  // handler or the Hub bridge, and the hands-free switch is gone.
+  assert.doesNotMatch(widget, /maybeRunHandsFreeAutoApply|handsFreePortalAutoApply/);
+  assert.doesNotMatch(hub, /name="handsFreePortalAutoApply"/);
+  const boot = widget.slice(widget.indexOf("// Boot & SPA lifecycle watcher"));
+  assert.doesNotMatch(boot, /START_FULL_AUTO_APPLY|executeLocalAutofill\(|executeAutofillFromUI\(|runFrameAutofill\(/);
+  // The card opens on postings and forms (not search boards) and shows a short summary.
+  assert.match(widget, /pageType === "job_posting" \|\| meta\.pageType === "application_form"/);
+  assert.match(widget, /class="jb-job-desc"/);
+
+  // In-page fill checks a stop flag between fields; the auto-submit watcher is torn down.
+  assert.match(adapters, /function requestStop\(\)[\s\S]{0,200}fillStopGeneration\+\+[\s\S]{0,300}__JOBIFY_HUMAN_ASSIST_WATCHER__\?\.cleanup/);
+  assert.match(adapters, /msg\?\.type === "JOBIFY_STOP_NOW"\) requestStop\(\)/);
+  const steps = adapters.slice(adapters.indexOf("async function runFullAutofillSteps("), adapters.indexOf("function collectLiveFormDiagnostics("));
+  assert.ok((steps.match(/stopCheck\(\);/g) || []).length >= 6, "fill loop checks for Stop between fields");
+
+  // Worker: Stop messages every tab and turns off scheduled Auto Apply.
+  const sw = await loadServiceWorkerRuntime({
+    syntheticBank: makeSyntheticEvidenceBank(),
+    initialStorage: { jobify_auto_apply_config: { enabled: true, minScore: 70, dailyCap: 10, intervalMinutes: 60, lanes: [], runHours: [] } }
+  });
+  try {
+    sw.openTabs.set(901, { id: 901, url: "https://boards.greenhouse.io/x/jobs/1", status: "complete" });
+    sw.openTabs.set(902, { id: 902, url: "https://jobs.lever.co/y/2/apply", status: "complete" });
+    const sent = [];
+    globalThis.chrome.tabs.sendMessage = async (tabId, msg) => { sent.push([tabId, msg?.type]); return { ok: true }; };
+    const res = await sw.sendMessage({ type: "STOP_FULL_AUTO_APPLY" });
+    assert.equal(res?.ok, true);
+    assert.equal(res?.autoApplyPaused, true);
+    assert.equal(sw.store.jobify_auto_apply_config?.enabled, false);
+    assert.deepEqual(sent.filter(([, t]) => t === "JOBIFY_STOP_NOW").map(([id]) => id).sort(), [901, 902]);
+  } finally {
+    sw.restore();
+  }
+});

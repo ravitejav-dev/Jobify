@@ -625,6 +625,31 @@ chrome.runtime.onStartup?.addListener(() => {
 
 // New postings: after each background sync, Auto Apply runs at once when the feed gained jobs
 // (if it's on and "apply to new matches" is set), instead of waiting for its next run time.
+// Stop means stop: flag every run, drop the queue, halt fills already running inside pages
+// (the worker only checks between steps), and turn off scheduled Auto Apply and Autopilot so
+// nothing starts again a minute later. The user turns Auto Apply back on in the Hub.
+async function stopEverything() {
+  autopilotRunning = false;
+  abortAllRuns();
+  cancelWaitingRuns();
+  await runLedger.clearQueue();
+  const tabs = await chrome.tabs.query({}).catch(() => []);
+  await Promise.all(
+    tabs.map((tab) => (tab.id ? chrome.tabs.sendMessage(tab.id, { type: "JOBIFY_STOP_NOW" }).catch(() => null) : null))
+  );
+  await chrome.alarms.clear("jobify_autopilot_schedule");
+  await chrome.alarms.clear(AUTO_APPLY_ALARM);
+  const config = await getAutoApplyConfig();
+  const autoApplyPaused = Boolean(config.enabled);
+  if (autoApplyPaused) {
+    await chrome.storage.local.set({ [AUTO_APPLY_CONFIG_KEY]: { ...config, enabled: false, nextRunAt: null } });
+  }
+  if (currentAutoApplyStatus?.running) {
+    currentAutoApplyStatus = { ...currentAutoApplyStatus, running: false, stage: "idle", stepLabel: "Stopped by you", detail: "", updatedAt: Date.now() };
+  }
+  return { ok: true, stopping: true, autoApplyPaused };
+}
+
 async function syncFeedAndApplyNewMatches() {
   const before = new Set(((await chrome.storage.local.get("jobify_job_feed_v2")).jobify_job_feed_v2?.jobs || []).map((j) => j.id));
   const { feed } = await getJobFeed({ forceRefresh: true });
@@ -4820,10 +4845,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case "STOP_AUTOPILOT": {
-        autopilotRunning = false;
-        abortAllRuns();
-        cancelWaitingRuns();
-        await chrome.alarms.clear("jobify_autopilot_schedule");
+        await stopEverything();
         await appendAutopilotLog("Autopilot stopped by user.", "warn");
         return { ok: true };
       }
@@ -5337,8 +5359,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "STOP_FULL_AUTO_APPLY": {
         abortAllRuns();
         cancelWaitingRuns();
-        await runLedger.clearQueue();
-        return { ok: true, stopping: true };
+        return await stopEverything();
       }
 
       case "GET_PORTAL_ACCOUNTS": {
