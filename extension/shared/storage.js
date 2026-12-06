@@ -95,6 +95,19 @@ export function buildBaseProfile(localProfile = null) {
  * Pure state migration helper (usable in both MV3 service worker and offline tests).
  * Replaces outdated titles/roles/skills/summaries while preserving user-entered answers and custom uploads.
  */
+// Short, stable fingerprint of the private profile's contents (no personal data is stored, only the hash).
+export function localProfileFingerprint(localProfile) {
+  const text = JSON.stringify(localProfile?.profile || {}) + JSON.stringify(localProfile?.savedAnswers || []);
+  let h1 = 0x811c9dc5;
+  let h2 = 5381;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = (Math.imul(h2, 33) + c) >>> 0;
+  }
+  return `${h1.toString(16)}${h2.toString(16)}`;
+}
+
 export function migrateStoredState(existing = {}, secrets = {}, localProfile = null) {
   const BASE_PROFILE = buildBaseProfile(localProfile);
   const BASE_SAVED_ANSWERS = Array.isArray(localProfile?.savedAnswers) ? localProfile.savedAnswers : DEFAULT_SAVED_ANSWERS;
@@ -134,11 +147,15 @@ export function migrateStoredState(existing = {}, secrets = {}, localProfile = n
 
   const prevProfile = existing[KEYS.PROFILE];
   const prevProfileVer = prevProfile?.profileSchemaVersion || 1;
-  const profileNeedsMigration = Boolean(prevProfile && prevProfileVer < PROFILE_SCHEMA_VERSION);
+  // Editing local_profile.json (new resume, corrected dates) must reach the stored profile too,
+  // not only a schema bump: refresh the facts whenever the private file's contents change.
+  const localFingerprint = hasLocalProfile ? localProfileFingerprint(localProfile) : "";
+  const localProfileChanged = Boolean(prevProfile && hasLocalProfile && prevProfile.localProfileFingerprint !== localFingerprint);
+  const profileNeedsMigration = Boolean(prevProfile && (prevProfileVer < PROFILE_SCHEMA_VERSION || localProfileChanged));
 
   const isUntouchedSample = Boolean(prevProfile && hasLocalProfile && prevProfile.personal?.fullName === SAMPLE_PROFILE_NAME);
   if (!prevProfile || isUntouchedSample) {
-    patch[KEYS.PROFILE] = seededProfile;
+    patch[KEYS.PROFILE] = hasLocalProfile ? { ...seededProfile, localProfileFingerprint: localFingerprint } : seededProfile;
   } else if (profileNeedsMigration) {
     const customResumes = (prevProfile.resumes || []).filter((r) => r.customBase64);
     const mergedPersonal = mergePreservingUser(BASE_PROFILE.personal, prevProfile.personal);
@@ -154,6 +171,13 @@ export function migrateStoredState(existing = {}, secrets = {}, localProfile = n
     mergedPersonal.yearsOfExperienceRange = BASE_PROFILE.personal.yearsOfExperienceRange;
     mergedPersonal.totalYearsNumeric = BASE_PROFILE.personal.totalYearsNumeric;
     mergedPersonal.headline = BASE_PROFILE.personal.headline;
+    // When the private file itself changed, its contact and link values win too (a fixed
+    // portfolio link must replace the dead one saved earlier).
+    if (localProfileChanged) {
+      for (const [k, v] of Object.entries(localProfile.profile.personal || {})) {
+        if (v !== undefined && v !== null && v !== "" && !(k === "email" && isPlaceholderEmail(v))) mergedPersonal[k] = v;
+      }
+    }
     }
 
     const mergedAuth = mergePreservingUser(BASE_PROFILE.workAuthAndEEO, prevProfile.workAuthAndEEO);
@@ -172,6 +196,7 @@ export function migrateStoredState(existing = {}, secrets = {}, localProfile = n
       ...BASE_PROFILE,
       ...prevProfile,
       profileSchemaVersion: PROFILE_SCHEMA_VERSION,
+      ...(hasLocalProfile ? { localProfileFingerprint: localFingerprint } : {}),
       personal: mergedPersonal,
       workAuthAndEEO: mergedAuth,
       preferences: mergePreservingUser(BASE_PROFILE.preferences, prevProfile.preferences),
