@@ -4635,3 +4635,40 @@ test("62. Opening a job page only shows the job card; Stop halts in-page fills a
     sw.restore();
   }
 });
+
+test("63. Editing the private profile reaches the stored profile; TensorRT is its own tool, not vLLM", async () => {
+  const { buildTechRegistry: registryOf, findTechMentions: mentionsOf } = await import("../extension/shared/resume_verifier.js");
+  const localProfile = {
+    profile: {
+      ...DEFAULT_PROFILE,
+      personal: { ...DEFAULT_PROFILE.personal, fullName: "Test Person", currentTitle: "Software Developer", portfolio: "https://old-portfolio.example.test" },
+      workExperience: [{ ...DEFAULT_PROFILE.workExperience[0], title: "Software Developer", period: "Oct 2024 - Present" }]
+    },
+    savedAnswers: DEFAULT_SAVED_ANSWERS
+  };
+  // First run seeds the profile with the file's fingerprint.
+  const seeded = migrateStoredState({}, {}, localProfile)[STORAGE_KEYS.PROFILE];
+  assert.ok(seeded.localProfileFingerprint, "seeded profile records the private file's fingerprint");
+  const settled = { ...seeded, workAuthAndEEO: { ...seeded.workAuthAndEEO, backgroundCheckConfirmed: false, backgroundCheckConsent: "" } };
+  const stored = { [STORAGE_KEYS.PROFILE]: { ...settled, personal: { ...settled.personal, city: "Edited in Hub" } } };
+
+  // Same file again: nothing to refresh.
+  assert.equal(migrateStoredState(stored, {}, localProfile)[STORAGE_KEYS.PROFILE], undefined);
+
+  // The file changes (new resume, fixed link): facts and links refresh without a schema bump.
+  const edited = structuredClone(localProfile);
+  edited.profile.personal.portfolio = "https://new-portfolio.example.test";
+  edited.profile.workExperience[0].highlights = ["Created an MCP server giving AI agents controlled tools."];
+  const refreshed = migrateStoredState(stored, {}, edited)[STORAGE_KEYS.PROFILE];
+  assert.ok(refreshed, "a changed private file refreshes the stored profile");
+  assert.equal(refreshed.personal.portfolio, "https://new-portfolio.example.test");
+  assert.deepEqual(refreshed.workExperience[0].highlights, ["Created an MCP server giving AI agents controlled tools."]);
+  assert.notEqual(refreshed.localProfileFingerprint, seeded.localProfileFingerprint);
+  assert.equal(migrateStoredState({ [STORAGE_KEYS.PROFILE]: { ...refreshed, workAuthAndEEO: settled.workAuthAndEEO } }, {}, edited)[STORAGE_KEYS.PROFILE], undefined);
+
+  // A TensorRT claim is TensorRT (confirmed here), never an unconfirmed vLLM claim.
+  const reg = registryOf({ skills: [{ name: "TensorRT", status: "confirmed" }, { name: "ONNX", status: "confirmed" }] });
+  const found = mentionsOf("Shrank models about 4x with quantization, ONNX and TensorRT.", reg).map((m) => m.canonical);
+  assert.ok(found.includes("TensorRT"));
+  assert.ok(!found.includes("vLLM"));
+});

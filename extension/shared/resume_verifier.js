@@ -95,7 +95,12 @@ const BASE_TECH_ALIASES = [
   { canonical: "PyTorch", aliases: ["pytorch"] },
   { canonical: "TensorFlow", aliases: ["tensorflow"] },
   { canonical: "Hugging Face", aliases: ["hugging face", "huggingface"] },
-  { canonical: "vLLM", aliases: ["vllm", "tensorrt", "triton"] },
+  { canonical: "vLLM", aliases: ["vllm"] },
+  // Separate tools: TensorRT and Triton are NVIDIA's, not vLLM. Folding them in made a confirmed
+  // TensorRT claim read as an unconfirmed vLLM claim.
+  { canonical: "TensorRT", aliases: ["tensorrt"] },
+  { canonical: "Triton Inference Server", aliases: ["triton inference server", "triton"] },
+  { canonical: "ONNX", aliases: ["onnx", "onnx runtime"] },
   { canonical: "Ray", aliases: ["ray"], caseSensitiveAliases: ["Ray"] },
   { canonical: "CUDA", aliases: ["cuda"] },
   { canonical: "LangGraph", aliases: ["langgraph"] },
