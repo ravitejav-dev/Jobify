@@ -4672,3 +4672,40 @@ test("63. Editing the private profile reaches the stored profile; TensorRT is it
   assert.ok(found.includes("TensorRT"));
   assert.ok(!found.includes("vLLM"));
 });
+
+test("64. Answering held questions in the job tab clears the questions hold without submitting", async () => {
+  const { answerQuestionsLabel, applicationPatchAfterAnswers } = await import("../extension/background/needs_you.js");
+  // Held questions are not always Yes/No (pronouns, "how did you hear about us").
+  assert.equal(answerQuestionsLabel(1), "Answer 1 question");
+  assert.equal(answerQuestionsLabel(2), "Answer 2 questions");
+
+  // Nothing else held the job: it becomes Filled, waiting for the user's own Submit.
+  const ready = applicationPatchAfterAnswers({ status: "Needs You", needsYouReason: "unanswered_questions", holdAfterAnswers: "safe_review_mode" });
+  assert.equal(ready.status, "Filled");
+  assert.equal(ready.needsYouReason, null);
+  assert.equal(ready.holdReason, "safe_review_mode");
+  assert.deepEqual(ready.errorFields, []);
+  assert.notEqual(ready.status, "Applied");
+
+  // A real hold behind the questions (truth check, coverage) stays and is shown, not dropped.
+  const held = applicationPatchAfterAnswers({ holdAfterAnswers: "resume_truth_check_failed", holdAfterAnswersTruthFailure: true });
+  assert.equal(held.status, "Needs You");
+  assert.equal(held.holdReason, "resume_truth_check_failed");
+  assert.equal(held.needsYouReason, "resume_truth_check_failed");
+  assert.equal(held.isTruthFailure, true);
+
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  const adapters = fs.readFileSync(path.join(ROOT, "extension/content/ats_adapters.js"), "utf8");
+  assert.doesNotMatch(sw, /Yes\/No question\(s\)/, "labels no longer call every held field a Yes/No question");
+  // The Needs You record remembers what would still hold the job once answered.
+  assert.match(sw, /holdAfterAnswers: allowFinalSubmit \? null : gateOnceAnswered\.holdReason/);
+  // The worker re-checks the tab itself and only acts on an unanswered-questions hold; it never clicks Submit.
+  const handler = sw.slice(sw.indexOf('case "HUMAN_ASSIST_PROGRESS"'), sw.indexOf('case "STOP_FULL_AUTO_APPLY"'));
+  assert.ok(handler.length > 0);
+  assert.match(handler, /needsYouReason !== "unanswered_questions"/);
+  assert.match(handler, /getUnresolvedYesNoQuestions/);
+  assert.doesNotMatch(handler, /clickWizardNextOrSubmit|evaluateFinalSubmitGate/);
+  // With auto-submit off, the tab watcher reports progress instead of ignoring the user's answers.
+  assert.match(adapters, /if \(!autoSubmitOnResolve\) reportProgress\(unresolved\.length\)/);
+  assert.match(adapters, /type: "HUMAN_ASSIST_PROGRESS"/);
+});

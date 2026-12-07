@@ -825,16 +825,18 @@ async function main() {
           };
         })()`)
         .catch(() => null);
-      if (wdInitialUi?.pillVisible) break;
+      if (wdInitialUi?.drawerOpenOnJobPosting) break;
       await sleep(300);
     }
-    if (!wdInitialUi?.pillVisible || wdInitialUi.drawerOpenOnJobPosting !== false) {
-      throw new Error(`Expected non-intrusive docked pill (drawer closed) on job posting page: ${JSON.stringify(wdInitialUi)}`);
+    // Opening a job page shows the job card and nothing else: no fill run starts until Apply.
+    const wdSessionOnOpen = await swCdp.eval(`chrome.storage.local.get("jobify_auto_apply_session").then(r => r.jobify_auto_apply_session || null)`);
+    if (!wdInitialUi?.drawerOpenOnJobPosting || wdSessionOnOpen?.running) {
+      throw new Error(`Expected the job card (and no fill run) on a job posting page: ${JSON.stringify({ wdInitialUi, running: Boolean(wdSessionOnOpen?.running) })}`);
     }
     await wdE2eCdp.eval(`
       (async () => {
         const sr = document.getElementById("jobify-copilot-host").shadowRoot;
-        sr.getElementById("jb-pill").click();
+        if (!sr.getElementById("jb-drawer").classList.contains("open")) sr.getElementById("jb-pill").click();
         await new Promise(r => setTimeout(r, 200));
         sr.querySelector(".jb-tab[data-tab='keywords']").click();
         await new Promise(r => setTimeout(r, 200));
@@ -1888,7 +1890,9 @@ async function main() {
         // Browse jobs: cards, no filter active at start, Details, Pass, degree + date filters, reset.
         await go("jobs");
         const cards = () => document.querySelectorAll(".jcard[data-job]").length;
-        const activeChips = () => document.querySelectorAll(".fchip.on:not(.all-filters)").length;
+        // "Relevant only" is a default-on quick toggle, not a leftover filter; it is checked on its own below.
+        const activeChips = () => document.querySelectorAll(".fchip.on:not(.all-filters):not([data-quick='relevantOnly'])").length;
+        const relevantOnlyDefaultOn = Boolean(document.querySelector(".fchip.on[data-quick='relevantOnly']"));
         const pick = async (name, value) => { const el = Array.from(document.querySelectorAll("input[name='" + name + "']")).find((x) => x.value === value); el.checked = true; el.dispatchEvent(new Event("change", { bubbles: true })); await wait(300); };
         const reset = async () => { document.querySelector("[data-action=clear-filters]")?.click(); await wait(300); };
         const hubLiveJobCards = await until(() => cards() >= 30 && cards());
@@ -2048,6 +2052,7 @@ async function main() {
           hubJobsAudit: {
             hubLiveJobCards,
             hubInitialActiveFilterPills,
+            relevantOnlyDefaultOn,
             hubResetHiddenInitially,
             hasBatchMultiSelect,
             detailsDrawerOpened,
@@ -2108,6 +2113,7 @@ async function main() {
       !dashAudit.zeroPrefilledStudios ||
       !(dashAudit.hubJobsAudit?.hubLiveJobCards >= 30) ||
       dashAudit.hubJobsAudit?.hubInitialActiveFilterPills !== 0 ||
+      !dashAudit.hubJobsAudit?.relevantOnlyDefaultOn ||
       !dashAudit.hubJobsAudit?.hubResetHiddenInitially ||
       !dashAudit.hubJobsAudit?.hasBatchMultiSelect ||
       !dashAudit.hubJobsAudit?.detailsDrawerOpened ||
