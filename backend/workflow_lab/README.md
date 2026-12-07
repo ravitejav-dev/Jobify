@@ -25,3 +25,17 @@ Each run writes `reports/latest.json` (gitignored): every scenario's result, the
 | `needs-you-sync` | Answering the held questions yourself in the job tab clears "Needs You" in the Hub. |
 
 The first run (Dec 6) passed `prepare-one` (19/19 fields right on Affirm, held for pronouns and "how did you hear") and failed `needs-you-sync`: the Hub kept showing "Needs You" with 2 open questions after both were answered in the tab.
+
+## Click-everything robot
+
+`node backend/workflow_lab/run_lab.mjs --only click [--surface web-hub,ext-hub,popup,sidepanel,job-card] [--route jobs,profile]`
+
+Clicks every visible button, link, tab, toggle and option on each surface (two of each
+kind, plus what a click reveals one level deep) and records whether the page reacted (DOM,
+state, message, scroll, new tab, download, file chooser, the browser's required-field
+prompt) and whether anything threw. Dialogs are always cancelled. "Reload extension" is not
+clicked. After every click the robot puts dry run back on and live submit back off. A whole
+run of all surfaces takes about 50 minutes; run one surface or a few routes while working.
+
+`profile-roundtrip` saves the Profile without edits (nothing may change), then edits a few
+fields, saves, reloads and reads them back.
