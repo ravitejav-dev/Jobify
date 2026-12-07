@@ -489,15 +489,28 @@ const PERSONAL_KEYS = ["firstName", "middleName", "lastName", "fullName", "email
 export function applyDraftToProfile(profile = {}, draft = {}, sections = {}) {
   const d = normalizeDraft(draft);
   const next = structuredClone(profile || {});
-  const want = (key) => sections[key] !== false;
+  // The editor works on a simplified copy (month-year dates, plain skill lists). A section the
+  // user did not change is left exactly as stored, so saving never drops months, skills or
+  // details the editor cannot show.
+  const saved = draftFromProfile(profile || {});
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const strip = (list) => (list || []).map(({ id, ...rest }) => rest);
+  const changedSection = {
+    personal: !same(d.personal, saved.personal),
+    summary: d.summary !== saved.summary,
+    experience: !same(strip(d.workExperience), strip(saved.workExperience)),
+    education: !same(strip(d.education), strip(saved.education)),
+    skills: !same(d.skillsCategories, saved.skillsCategories),
+    projects: !same(strip(d.projects), strip(saved.projects)),
+    certifications: !same(d.certifications, saved.certifications)
+  };
+  const want = (key) => sections[key] !== false && changedSection[key];
+  const edited = Object.keys(changedSection).filter((key) => want(key));
+  if (!edited.length) return next;
   next.userEditedAt = new Date().toISOString();
   next.userEditedSections = {
     ...(next.userEditedSections || {}),
-    ...Object.fromEntries(
-      ["personal", "summary", "experience", "education", "skills", "projects", "certifications"]
-        .filter((key) => want(key))
-        .map((key) => [key, true])
-    )
+    ...Object.fromEntries(edited.map((key) => [key, true]))
   };
   if (want("personal")) {
     next.personal = { ...(next.personal || {}) };
@@ -516,6 +529,9 @@ export function applyDraftToProfile(profile = {}, draft = {}, sections = {}) {
       const s = parseDateText(j.startDate);
       const e = parseDateText(j.endDate);
       const prev = (profile.workExperience || []).find((w) => (j.id && w.id === j.id) || (w.company === j.company && w.title === j.title));
+      const prevDraft = prev && saved.workExperience.find((x) => (prev.id && x.id === prev.id) || (x.company === prev.company && x.title === prev.title));
+      // An untouched job keeps its stored record (dates, sub-projects) as is.
+      if (prev && prevDraft && same(strip([prevDraft]), strip([j]))) return { ...prev, order: prev.order ?? i };
       return {
         ...(prev || {}),
         id: prev?.id || uid("exp"),
@@ -532,7 +548,7 @@ export function applyDraftToProfile(profile = {}, draft = {}, sections = {}) {
         currentlyWorking: e.present,
         employmentType: prev?.employmentType || "",
         highlights: j.highlights,
-        subProjects: prev?.subProjects || [],
+        ...(prev?.subProjects ? { subProjects: prev.subProjects } : {}),
         order: i
       };
     });
@@ -542,6 +558,10 @@ export function applyDraftToProfile(profile = {}, draft = {}, sections = {}) {
   if (want("education")) {
     next.education = d.education.map((e) => {
       const prev = (profile.education || []).find((x) => (e.id && x.id === e.id) || x.school === e.school);
+      const prevDraft = prev && saved.education.find((x) => (prev.id && x.id === prev.id) || x.school === prev.school);
+      if (prev && prevDraft && same(strip([prevDraft]), strip([e]))) return prev;
+      // Keep the stored period (with months) when the years did not change.
+      const keepPeriod = prev && String(prev.startYear || "") === e.startYear && String(prev.endYear || "") === e.endYear && prev.period;
       return {
         ...(prev || {}),
         id: prev?.id || uid("edu"),
@@ -553,23 +573,27 @@ export function applyDraftToProfile(profile = {}, draft = {}, sections = {}) {
         location: e.location,
         startYear: e.startYear,
         endYear: e.endYear,
-        period: [e.startYear, e.endYear].filter(Boolean).join(" – "),
+        period: keepPeriod || [e.startYear, e.endYear].filter(Boolean).join(" – "),
         coursework: prev?.coursework || []
       };
     });
   }
   if (want("skills")) {
+    // Skills stored outside any category (confirmed from evidence) are not in the editor; keep them.
+    const inOldCategories = new Set(Object.values(profile.skillsCategories || {}).flat().map((x) => String(x).toLowerCase()));
+    const uncategorized = (profile.allSkillsFlat || []).filter((x) => !inOldCategories.has(String(x).toLowerCase()));
     next.skillsCategories = d.skillsCategories;
-    next.allSkillsFlat = [...new Set(Object.values(d.skillsCategories).flat())];
+    next.allSkillsFlat = [...new Set([...Object.values(d.skillsCategories).flat(), ...uncategorized])];
   }
   if (want("projects")) {
     next.projects = d.projects.map((p) => {
       const prev = (profile.projects || []).find((x) => (p.id && x.id === p.id) || x.name === p.name);
-      return { ...(prev || {}), id: prev?.id || uid("proj"), name: p.name, stack: p.stack, period: p.period, bullets: p.bullets };
+      return { ...(prev || {}), id: prev?.id || uid("proj"), name: p.name, stack: p.stack, ...(p.period || prev?.period !== undefined ? { period: p.period } : {}), bullets: p.bullets };
     });
   }
   if (want("certifications")) {
-    next.certifications = [...d.certifications];
+    // Certifications stored with issuer or date keep those details when the name is unchanged.
+    next.certifications = d.certifications.map((name) => (profile.certifications || []).find((c) => typeof c === "object" && c?.name === name) || name);
   }
   return next;
 }

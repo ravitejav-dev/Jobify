@@ -2275,7 +2275,7 @@ function assistantPanel() {
   return `<section class="panel assistant" aria-label="Auto Apply assistant"><div class="as-head"><h2>See what Auto Apply would do for you</h2>${thread.length ? `<button class="link-btn" data-action="assistant-clear">New chat</button>` : ""}</div>
     ${thread.length ? `<div class="as-thread" aria-live="polite">${bubbles}</div>` : `<p class="caption">Ask about it. I read your lanes, live feed and profile to answer.</p>`}
     <div class="as-prompts">${ASSISTANT_PROMPTS.map(([kind, label, ic]) => `<button class="as-prompt" data-assistant="${kind}">${icon(ic === "target" ? "jobs" : ic, 15)}<span>${esc(label)}</span></button>`).join("")}</div>
-    <form class="as-ask" data-assistant-ask><input name="q" placeholder="Ask about Auto Apply" aria-label="Ask about Auto Apply" autocomplete="off"><button class="btn small dark" type="submit">Ask</button></form></section>`;
+    <form class="as-ask" data-assistant-ask><input name="q" placeholder="Ask about Auto Apply" aria-label="Ask about Auto Apply" autocomplete="off" required><button class="btn small dark" type="submit">Ask</button></form></section>`;
 }
 
 function askAssistant(kind, question) {
@@ -3400,7 +3400,13 @@ document.addEventListener("click", async (event) => {
     if (action === "toggle-auto-settings") { state.autoSettingsOpen = !state.autoSettingsOpen; render(); }
     if (action === "edit-auto-settings") { state.autoSettingsOpen = true; render(); $("#manual-settings")?.scrollIntoView({ behavior: "smooth", block: "start" }); }
     if (action === "assistant-clear") { state.assistantThread = []; render(); }
-    if (action === "all-filters") { state.filtersOpen = true; state.mobileDetailOpen = false; renderDrawer(); }
+    if (action === "all-filters") {
+      state.filtersOpen = true;
+      state.mobileDetailOpen = false;
+      // The filter panel lives on Browse jobs; from the Dashboard, go there with it open.
+      if (state.route !== "jobs") location.hash = "#/jobs";
+      else renderDrawer();
+    }
     if (action === "clear-cache") { await clearCachedFeed(); state.feed = null; state.newJobIds.clear(); toast("Clearing cache and refreshing live boards..."); refreshFeed(); }
     if (action === "clear-hidden") { state.hiddenIds.clear(); state.hiddenCompanies = []; state.manualApplied = state.manualApplied.filter((item) => item.fromClear && item.submitted === true); await saveLists(); toast("Restored hidden jobs. Jobs already sent stay hidden."); render(); }
     if (action === "save-filter") {
@@ -3762,7 +3768,13 @@ document.addEventListener("submit", async (event) => {
       const salaryNums = (desiredSalaryDisplay.match(/\d[\d,]*/g) || [])
         .map((n) => Number(n.replace(/,/g, "")))
         .filter((n) => n >= 1000);
-      const salaryPatch = desiredSalaryDisplay
+      // Derived fields are rebuilt only when the field they come from was edited, so saving an
+      // unchanged form never rewrites a stored range, clearance or full location.
+      const prevWa = cur.workAuthAndEEO || {};
+      const prevP = cur.personal || {};
+      const salaryPatch = desiredSalaryDisplay === String(prevWa.desiredSalaryDisplay || "").trim()
+        ? {}
+        : desiredSalaryDisplay
         ? {
             desiredSalaryDisplay,
             ...(salaryNums.length >= 2
@@ -3805,7 +3817,12 @@ document.addEventListener("submit", async (event) => {
           state: String(fd.get("state") || "").trim(),
           stateCode: String(fd.get("stateCode") || "").trim().toUpperCase(),
           country: String(fd.get("country") || "").trim(),
-          locationDisplay: [fd.get("city"), fd.get("stateCode") || fd.get("state")].map((v) => String(v || "").trim()).filter(Boolean).join(", "),
+          locationDisplay: ["city", "state", "stateCode"].every((k) => String(fd.get(k) || "").trim().toUpperCase() === String(prevP[k] || "").trim().toUpperCase()) && prevP.locationDisplay
+            ? prevP.locationDisplay
+            : (String(prevP.locationDisplay || "").split(",").length >= 3
+                ? [fd.get("city"), fd.get("state") || fd.get("stateCode"), fd.get("country")]
+                : [fd.get("city"), fd.get("stateCode") || fd.get("state")]
+              ).map((v) => String(v || "").trim()).filter(Boolean).join(", "),
           middleName: String(fd.get("middleName") || "").trim(),
           preferredName: String(fd.get("preferredName") || "").trim(),
           pronouns: String(fd.get("pronouns") || "").trim(),
@@ -3828,7 +3845,9 @@ document.addEventListener("submit", async (event) => {
           ...Object.fromEntries(SCREENING_FIELDS.map(([key]) => [key, String(fd.get(key) || "").trim()])),
           // A background-check answer counts only once the user picked one here.
           backgroundCheckConfirmed: Boolean(String(fd.get("backgroundCheckConsent") || "").trim()),
-          securityClearance: String(fd.get("governmentOrClearance") || "").trim(),
+          securityClearance: String(fd.get("governmentOrClearance") || "").trim() === String(prevWa.governmentOrClearance || "").trim() && prevWa.securityClearance !== undefined
+            ? prevWa.securityClearance
+            : String(fd.get("governmentOrClearance") || "").trim(),
           ...Object.fromEntries(EEO_FIELDS.map(([key]) => [key, String(fd.get(key) || "").trim()]))
         },
         preferences: {

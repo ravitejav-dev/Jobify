@@ -5,6 +5,8 @@
 //   node backend/workflow_lab/run_lab.mjs                 run every scenario
 //   node backend/workflow_lab/run_lab.mjs --only prepare  run scenarios whose name starts with this
 //   node backend/workflow_lab/run_lab.mjs --keep          leave Chrome and the servers running (Ctrl+C to stop)
+//   node backend/workflow_lab/run_lab.mjs --only click --surface popup,web-hub
+//                                                          click-everything robot on some surfaces only
 //
 // Isolation:
 // - A throwaway headless Chrome whose every request goes through this lab's proxy. The proxy
@@ -24,6 +26,7 @@ import path from "node:path";
 import { CDP, CHROME_BIN, PAGE_PROBE, ROOT, deepMerge, prepareExtensionCopy, sleep } from "../form_bench/harness.mjs";
 import { scoreForm } from "../form_bench/score.mjs";
 import { refreshJobFeed } from "../../extension/shared/jobs/pipeline.js";
+import { clickEverything } from "./click_all.mjs";
 
 const HERE = import.meta.dirname;
 const TMP = path.join(ROOT, ".tmp_workflow_lab");
@@ -41,6 +44,8 @@ const LIVE_HUB_PORT = 18765;
 const args = process.argv.slice(2);
 const ONLY = args.includes("--only") ? args[args.indexOf("--only") + 1] : "";
 const KEEP = args.includes("--keep");
+const ROUTES = args.includes("--route") ? args[args.indexOf("--route") + 1].split(",") : null;
+const SURFACE = args.includes("--surface") ? args[args.indexOf("--surface") + 1].split(",") : null;
 
 const report = { generatedAt: new Date().toISOString(), commit: "", scenarios: [], blockedRequests: {}, consoleErrors: [] };
 try {
@@ -450,6 +455,129 @@ const SCENARIOS = [
         after: { holdReason: after.holdReason, needsYouReason: after.needsYouReason, stepLabel: after.stepLabel, detail: after.detail, holdAfterAnswers: after.holdAfterAnswers }
       };
     }
+  },
+  {
+    name: "profile-roundtrip",
+    title: "Saving the Profile without edits changes nothing; edited fields are saved and survive a reload",
+    async run(ctx) {
+      const { sw } = ctx;
+      const getProfile = () => sw.eval(`chrome.storage.local.get("jobify_profile").then((r) => r.jobify_profile)`);
+      const diff = (a, b, at = "") => {
+        if (JSON.stringify(a) === JSON.stringify(b)) return [];
+        if (a && b && typeof a === "object" && typeof b === "object" && !Array.isArray(a) && !Array.isArray(b)) {
+          return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => diff(a[k], b[k], at ? `${at}.${k}` : k));
+        }
+        return [`${at}: ${JSON.stringify(a)?.slice(0, 60)} -> ${JSON.stringify(b)?.slice(0, 60)}`];
+      };
+      // Timestamps and fingerprints are allowed to move on save.
+      const meaningful = (lines) => lines.filter((l) => !/^(updatedAt|lastUpdated|savedAt|profileUpdatedAt|_meta|localProfileFingerprint)\b/.test(l));
+      const hub = await openHub(sw, "#/profile");
+      const openTab = async (tab) => {
+        // The Hub renders the Profile once it has the extension's data.
+        await waitFor(async () => ({ done: await hub.eval(`Boolean(document.querySelector('[data-profile-tab="${tab}"]'))`) }), { timeoutMs: 20000 });
+        await hub.eval(`document.querySelector('[data-profile-tab="${tab}"]')?.click()`);
+        await sleep(800);
+        const ready = await waitFor(async () => ({ done: await hub.eval(tab === "identity" ? `Boolean(document.querySelector("#profile-edit-form button[type=submit]"))` : `Boolean(document.querySelector('[aria-selected="true"][data-profile-tab="${tab}"]'))`) }), { timeoutMs: 15000 });
+        if (ready.timedOut) throw new Error(`Profile tab ${tab} did not open: ${(await hub.eval("document.querySelector('main')?.innerText || ''")).slice(0, 300)}`);
+      };
+      const clickSave = async (selector) => {
+        await hub.eval(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); b.scrollIntoView({ block: "center" }); b.click(); return true; })()`);
+        await sleep(2500);
+      };
+      const problems = [];
+
+      // 1. Identity form: save with no edits.
+      await openTab("identity");
+      const p0 = await getProfile();
+      await clickSave("#profile-edit-form button[type=submit]");
+      const p1 = await getProfile();
+      const noopIdentity = meaningful(diff(p0, p1));
+      if (noopIdentity.length) problems.push(`Saving Identity without edits changed ${noopIdentity.length} field(s): ${noopIdentity.slice(0, 6).join("; ")}`);
+
+      // 2. Experience editor: save with no edits.
+      await openTab("experience");
+      const hasEditorSave = await hub.eval(`Boolean(document.querySelector('[data-action="save-profile-editor"]'))`);
+      let noopExperience = [];
+      if (hasEditorSave) {
+        await clickSave('[data-action="save-profile-editor"]');
+        const p2 = await getProfile();
+        noopExperience = meaningful(diff(p1, p2));
+        if (noopExperience.length) problems.push(`Saving Experience without edits changed ${noopExperience.length} field(s): ${noopExperience.slice(0, 6).join("; ")}`);
+      } else problems.push("Experience tab has no Save button");
+
+      // 3. Edit a few Identity fields like a person would, save, reload, read back.
+      const edits = { headline: "Lab Headline Edited", city: "Lab City", pronouns: "they/them", earliestStartDate: "3 weeks notice", phone: "(555) 010-0199" };
+      await hub.eval(`location.hash = "#/profile"`);
+      await openTab("identity");
+      await hub.eval(`(() => {
+        const f = document.getElementById("profile-edit-form");
+        for (const [k, v] of Object.entries(${JSON.stringify(edits)})) {
+          const el = f.elements[k];
+          el.focus(); el.value = v;
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        const sel = f.elements.willingToRelocate; sel.value = "Yes"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      })()`);
+      const p3before = await getProfile();
+      await clickSave("#profile-edit-form button[type=submit]");
+      const p3 = await getProfile();
+      const stored = { headline: p3.personal?.headline, city: p3.personal?.city, pronouns: p3.personal?.pronouns, earliestStartDate: p3.workAuthAndEEO?.earliestStartDate, phone: p3.personal?.phone };
+      for (const [k, v] of Object.entries(edits)) if (stored[k] !== v) problems.push(`Edited ${k} was stored as ${JSON.stringify(stored[k])}`);
+      if (p3.workAuthAndEEO?.willingToRelocate !== "Yes") problems.push(`Edited willingToRelocate was stored as ${JSON.stringify(p3.workAuthAndEEO?.willingToRelocate)}`);
+      // locationDisplay is derived from city, so it must follow the city edit.
+      const touched = new Set([...Object.keys(edits), "willingToRelocate", "locationDisplay"]);
+      if (!String(p3.personal?.locationDisplay || "").startsWith("Lab City")) problems.push(`Location line did not follow the city edit: ${JSON.stringify(p3.personal?.locationDisplay)}`);
+      const collateral = meaningful(diff(p3before, p3)).filter((l) => !touched.has(l.split(":")[0].split(".").pop()));
+      if (collateral.length) problems.push(`Saving 6 edits also changed: ${collateral.slice(0, 6).join("; ")}`);
+      await hub.eval(`location.reload()`);
+      await sleep(3000);
+      await openTab("identity");
+      const shown = await hub.eval(`(() => { const f = document.getElementById("profile-edit-form"); return f ? Object.fromEntries(${JSON.stringify(Object.keys(edits))}.map((k) => [k, f.elements[k]?.value])) : null; })()`);
+      for (const [k, v] of Object.entries(edits)) if (shown?.[k] !== v) problems.push(`After reload the form shows ${k} = ${JSON.stringify(shown?.[k])}`);
+      hub.close();
+      return { ok: problems.length === 0, problem: problems.join(" | "), noopIdentity, noopExperience, collateral };
+    }
+  },
+  {
+    name: "click-everything",
+    title: "Every button, link, tab and toggle on every Jobify surface reacts and throws no error",
+    async run(ctx) {
+      const rows = await clickEverything(
+        ctx,
+        { cdpPort: CDP_PORT, attach, report, hubUrl: HUB },
+        {
+          surfaces: SURFACE,
+          routes: ROUTES,
+          log: (line) => console.log(line),
+          // Save as it goes, so a long run that is cut short still leaves its results.
+          onRow: (row) => {
+            (report.clicks ||= []).push(row);
+            if (report.clicks.length % 25 === 0) {
+              fs.mkdirSync(REPORTS_DIR, { recursive: true });
+              fs.writeFileSync(path.join(REPORTS_DIR, "latest.json"), JSON.stringify(report, null, 2) + "\n");
+            }
+          }
+        }
+      );
+      report.clicks = rows;
+      const bad = rows.filter((r) => r.problem);
+      const notRetested = rows.filter((r) => String(r.note || "").startsWith("not re-tested")).length;
+      const bySurface = {};
+      for (const r of rows) {
+        const b = (bySurface[r.surface] ||= { clicked: 0, problems: 0 });
+        b.clicked++;
+        if (r.problem) b.problems++;
+      }
+      return {
+        ok: bad.length === 0,
+        problem: bad.length ? `${bad.length} of ${rows.length} controls failed (see report.clicks)` : "",
+        bySurface,
+        notRetested,
+        failures: bad.slice(0, 60).map((r) => `${r.surface} ${r.route} [${r.via ? r.via + " › " : ""}${r.label}] ${r.problem}`)
+      };
+    }
   }
 ];
 
@@ -465,8 +593,16 @@ async function main() {
   const { server: formsServer, posts } = await startFormsServer(forms);
   const proxy = await startProxy();
   const hubServer = await startHubServer();
-  const { proc, browser, sw } = await startChrome();
-  const ctx = { sw, browser, feed, labJobs, forms };
+  const { proc, browser, sw, extId } = await startChrome();
+  const ctx = { sw, browser, extId, feed, labJobs, forms };
+  // A timeout or Ctrl+C must not leave the lab Chrome holding its profile for the next run.
+  const killAll = () => {
+    try { proc.kill("SIGKILL"); } catch {}
+    try { hubServer.proc.kill("SIGKILL"); } catch {}
+    process.exit(130);
+  };
+  process.once("SIGINT", killAll);
+  process.once("SIGTERM", killAll);
   try {
     await setupStorage(sw, feed);
     await assertIsolated(sw);

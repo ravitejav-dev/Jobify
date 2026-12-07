@@ -4709,3 +4709,42 @@ test("64. Answering held questions in the job tab clears the questions hold with
   assert.match(adapters, /if \(!autoSubmitOnResolve\) reportProgress\(unresolved\.length\)/);
   assert.match(adapters, /type: "HUMAN_ASSIST_PROGRESS"/);
 });
+
+test("65. Saving the profile editor without edits changes nothing; edits keep untouched details", async () => {
+  const { draftFromProfile } = await import("../extension/shared/resume_import.js");
+  const profile = {
+    personal: { firstName: "Test", lastName: "Person" },
+    summary: "Builds data tools. Ships web services.",
+    summaryShort: "Hand-written short summary.",
+    workExperience: [
+      { id: "exp_a", company: "Alpha", title: "Engineer", startMonth: "10", startYear: "2024", startDateDisplay: "Oct 2024", endDateDisplay: "Present", currentlyWorking: true, period: "Oct 2024 - Present", highlights: ["Built X"], subProjects: [{ name: "Sub", bullets: ["Did Y"] }] },
+      { id: "exp_b", company: "Beta", title: "Intern", startMonth: "5", startYear: "2023", startDateDisplay: "May 2023", endMonth: "8", endYear: "2023", endDateDisplay: "Aug 2023", period: "May 2023 - Aug 2023", highlights: ["Fixed Z"] }
+    ],
+    education: [{ id: "edu_a", school: "Example U", degree: "M.S.", fieldOfStudy: "CS", startYear: "2023", endYear: "2024", period: "Jan 2023 - Dec 2024" }],
+    skillsCategories: { Languages: ["Python", "Go"] },
+    allSkillsFlat: ["Python", "Go", "Kubernetes", "HTML5"],
+    projects: [{ id: "proj_a", name: "Tool", stack: "Python", bullets: ["Made it"] }],
+    certifications: [{ name: "Cert One", issuer: "Org" }]
+  };
+  const all = { personal: false, summary: true, experience: true, education: true, skills: true, projects: true, certifications: true };
+  // No edits: identical, and no section is marked as edited by the user.
+  assert.deepEqual(applyDraftToProfile(profile, draftFromProfile(profile), all), profile);
+
+  // Edit one job's highlight and one skill category.
+  const draft = draftFromProfile(profile);
+  draft.workExperience[1].highlights = ["Fixed Z", "Added W"];
+  draft.skillsCategories.Languages = ["Python", "Go", "Rust"];
+  const next = applyDraftToProfile(profile, draft, all);
+  assert.deepEqual(next.workExperience[0], { ...profile.workExperience[0], order: 0 }, "the untouched job keeps its record, sub-projects and dates");
+  assert.deepEqual(next.workExperience[1].highlights, ["Fixed Z", "Added W"]);
+  assert.equal(next.education[0].period, "Jan 2023 - Dec 2024", "education months survive");
+  assert.equal(next.summaryShort, "Hand-written short summary.", "the summary was not edited");
+  assert.deepEqual(next.allSkillsFlat, ["Python", "Go", "Rust", "Kubernetes", "HTML5"], "skills outside the categories are kept");
+  assert.deepEqual(next.certifications, [{ name: "Cert One", issuer: "Org" }]);
+  assert.deepEqual(Object.keys(next.userEditedSections).sort(), ["experience", "skills"]);
+
+  // Identity form: derived fields are rebuilt only when their source field was edited.
+  const hub = fs.readFileSync(path.join(ROOT, "extension/hub/app.js"), "utf8");
+  assert.match(hub, /desiredSalaryDisplay === String\(prevWa\.desiredSalaryDisplay \|\| ""\)\.trim\(\)\s*\? \{\}/);
+  assert.match(hub, /=== String\(prevWa\.governmentOrClearance \|\| ""\)\.trim\(\) && prevWa\.securityClearance !== undefined/);
+});
