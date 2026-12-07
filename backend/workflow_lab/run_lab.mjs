@@ -434,15 +434,20 @@ const SCENARIOS = [
       await hub.eval(`location.hash = "#/review"`);
       await sleep(1500);
       const hubText = await hub.eval(`document.body.innerText`);
-      const stillAsks = /answers? needed|needs you|questions that need you/i.test(hubText) && hubText.includes(fx.job.company);
-      const ok = !(after.status === "Needs You" && typed.length > 0) && !stillAsks;
+      // The questions hold must clear. The job may stay in Needs You only for a different,
+      // real hold the submit gate found (it was hidden behind the questions before).
+      const stillAsks = /questions? need answers|answers? needed|answer \d+ (?:yes\/no )?question/i.test(hubText) && hubText.includes(fx.job.company);
+      const questionsCleared = typed.length > 0 && after.needsYouReason !== "unanswered_questions" && after.holdReason !== "unanswered_questions";
+      const honestStatus = after.status === "Filled" || (after.status === "Needs You" && Boolean(after.holdReason));
+      const ok = questionsCleared && honestStatus && !stillAsks;
       return {
         ok,
-        problem: ok ? "" : `After the fields were filled in the tab, the Hub still shows "${after.status}" with ${(after.errorFields || after.unansweredQuestions || []).length} open question(s).`,
+        problem: ok ? "" : `After the fields were filled in the tab, the Hub still shows "${after.status}" (${after.holdReason || "no hold"}) with ${(after.errorFields || after.unansweredQuestions || []).length} open question(s)${stillAsks ? " and still asks for answers" : ""}.`,
         heldBefore: heldLabels.slice(0, 8),
         filledInTab: typed,
         statusBefore: before.status,
-        statusAfter: after.status
+        statusAfter: after.status,
+        after: { holdReason: after.holdReason, needsYouReason: after.needsYouReason, stepLabel: after.stepLabel, detail: after.detail, holdAfterAnswers: after.holdAfterAnswers }
       };
     }
   }

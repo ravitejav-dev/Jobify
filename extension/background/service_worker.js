@@ -58,6 +58,7 @@ import {
 } from "../shared/pdf_generator.js";
 import { getIgnoredErrors, redactDiagnosticText } from "../shared/diagnostics.js";
 import { labelFromJobUrl } from "../shared/job_links.js";
+import { answerQuestionsLabel, applicationPatchAfterAnswers } from "./needs_you.js";
 import { createRunLedger, jobKeyFromUrl, RUN_LEDGER_KEY } from "../shared/run_ledger.js";
 import { DEFAULT_PARALLEL_RUNS, ORPHAN_RUN_MS, RECOVERY_HOLD_TEXT, STALLED_RUN_MS, findStalledRuns, parallelRunsFrom, planRestartRecovery } from "../shared/run_recovery.js";
 import { isNonJobPageUrl } from "../shared/page_kind.js";
@@ -126,6 +127,22 @@ let autopilotRunning = false;
 const activeRuns = new Map();
 const isAutoApplyRunning = () => activeRuns.size > 0;
 const runOnTab = (tabId) => (tabId ? [...activeRuns.values()].find((run) => run.tabId === tabId) || null : null);
+
+// The record a content script's tab belongs to. From a web page the application id is
+// only a hint: it must belong to that tab.
+function findApplicationForTab(applications, { tabId, tabUrl, applicationId, trustId = false }) {
+  const normUrl = (u) => String(u || "").split("#")[0].replace(/\/+$/, "");
+  const belongsToTab = (a) =>
+    Number(a.workerTabId) === Number(tabId) ||
+    Boolean(tabUrl && (normUrl(a.currentTabUrl) === normUrl(tabUrl) || normUrl(a.url) === normUrl(tabUrl)));
+  const list = applications || [];
+  return (
+    list.find((a) => applicationId && a.id === applicationId && (trustId || belongsToTab(a))) ||
+    list.find(belongsToTab) ||
+    null
+  );
+}
+
 const abortAllRuns = () => activeRuns.forEach((run) => { run.abort = true; });
 // Tabs Jobify opened itself for a job. A run looking for the tab its Apply click opened must
 // never take one of these (another run's job tab).
@@ -3712,13 +3729,14 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
       if (unresolvedQuestions.length) {
         // Arm "submit once answered" only if the same gate would allow submitting once these
         // questions are answered; the resume path relies on this stored verdict.
-        const allowFinalSubmit = Boolean(evaluateFinalSubmitGate({ ...submitGateInput, unresolvedQuestions: [] }).allowSubmit);
+        const gateOnceAnswered = evaluateFinalSubmitGate({ ...submitGateInput, unresolvedQuestions: [] });
+        const allowFinalSubmit = Boolean(gateOnceAnswered.allowSubmit);
         const qList = unresolvedQuestions.slice(0, 3).map((q) => `“${q}”`).join(", ");
         const more = unresolvedQuestions.length > 3 ? ` +${unresolvedQuestions.length - 3} more` : "";
         const detail = allowFinalSubmit
           ? `Please answer: ${qList}${more}. Jobify submits automatically once they're answered.`
           : `Please answer: ${qList}${more}, then click Next/Submit.`;
-        const stepLabel = `Answer ${unresolvedQuestions.length} Yes/No question(s)`;
+        const stepLabel = answerQuestionsLabel(unresolvedQuestions.length);
         // Highlight the questions now and arm the same watcher "Open & Fix" uses. It only
         // auto-submits if this run was allowed to submit; otherwise it just points at them.
         const armQuestions = (applicationId, focusNow) =>
@@ -3739,6 +3757,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
             holdReason: "unanswered_questions",
             isTruthFailure: false,
             autoSubmitArmed: allowFinalSubmit,
+            // What still holds this job once the questions are answered (null = nothing).
+            holdAfterAnswers: allowFinalSubmit ? null : gateOnceAnswered.holdReason || null,
+            holdAfterAnswersTruthFailure: Boolean(gateOnceAnswered.isTruthFailure),
             errorFields: armedFields.length
               ? armedFields
               : unresolvedQuestions.map((q) => ({
@@ -5176,20 +5197,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return { ok: false, submitted: false, busy: true, error: "Auto-apply is already working on this tab." };
         }
 
-        const normUrl = (u) => String(u || "").split("#")[0].replace(/\/+$/, "");
         const liveTab = await chrome.tabs.get(targetTabId).catch(() => null);
         const tabUrl = liveTab?.url || (fromExtensionPage ? payload.url : "") || sender?.tab?.url || "";
-        const belongsToTab = (a) =>
-          Number(a.workerTabId) === Number(targetTabId) ||
-          Boolean(tabUrl && (normUrl(a.currentTabUrl) === normUrl(tabUrl) || normUrl(a.url) === normUrl(tabUrl)));
-
-        // From a web page the application id is only a hint: it must belong to this tab.
-        const app =
-          (state.applications || []).find(
-            (a) => payload.applicationId && a.id === payload.applicationId && (fromExtensionPage || belongsToTab(a))
-          ) ||
-          (state.applications || []).find(belongsToTab) ||
-          null;
+        const app = findApplicationForTab(state.applications, {
+          tabId: targetTabId,
+          tabUrl,
+          applicationId: payload.applicationId,
+          trustId: fromExtensionPage
+        });
 
         const jobMeta = {
           company: app?.company || labelFromJobUrl(app?.url || tabUrl) || "Job posting",
@@ -5223,7 +5238,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               completed: false,
               stage: "needs_review",
               applicationId: app?.id || null,
-              stepLabel: `Answer ${stillUnanswered.length} Yes/No question(s)`,
+              stepLabel: answerQuestionsLabel(stillUnanswered.length),
               detail
             });
             return {
@@ -5354,6 +5369,52 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         } finally {
           humanFixResumeTabs.delete(targetTabId);
         }
+      }
+
+      case "HUMAN_ASSIST_PROGRESS": {
+        // The job tab reports that the user answered held questions. Re-check the tab here
+        // rather than trusting the count, and only ever move the record out of Needs You.
+        const targetTabId = sender?.tab?.id;
+        if (!targetTabId) return { ok: false, error: "Only a job tab can report answers." };
+        if (runOnTab(targetTabId) || humanFixResumeTabs.has(targetTabId)) return { ok: true, busy: true };
+        const liveTab = await chrome.tabs.get(targetTabId).catch(() => null);
+        const app = findApplicationForTab(state.applications, {
+          tabId: targetTabId,
+          tabUrl: liveTab?.url || sender?.tab?.url || "",
+          applicationId: payload.applicationId
+        });
+        if (!app?.id || app.status !== "Needs You" || app.needsYouReason !== "unanswered_questions") {
+          return { ok: true, changed: false };
+        }
+        const qExec = await executeAdapterAcrossTab(targetTabId, "getUnresolvedYesNoQuestions", [], {
+          timeoutMs: 3000
+        }).catch(() => []);
+        const openQuestions = [...new Set((qExec || []).flatMap((e) => (Array.isArray(e?.result) ? e.result : [])))];
+        const remaining = Math.max(openQuestions.length, Math.max(0, Number(payload.remaining) || 0));
+        if (remaining > 0) {
+          const stepLabel = answerQuestionsLabel(remaining);
+          if (app.stepLabel === stepLabel) return { ok: true, changed: false, remaining };
+          const more = openQuestions.length > 3 ? ` +${openQuestions.length - 3} more` : "";
+          const detail = openQuestions.length
+            ? `Please answer: ${openQuestions.slice(0, 3).map((q) => `“${q}”`).join(", ")}${more}.`
+            : app.detail;
+          const updated = await upsertApplication({ id: app.id, stepLabel, detail, notes: detail });
+          await broadcastAutoApplyProgress(targetTabId, {
+            running: false, completed: false, stage: "needs_review", applicationId: app.id, stepLabel, detail
+          });
+          return { ok: true, changed: true, remaining, application: updated };
+        }
+        const patch = applicationPatchAfterAnswers(app);
+        const updated = await upsertApplication({ id: app.id, ...patch, notes: patch.detail });
+        await broadcastAutoApplyProgress(targetTabId, {
+          running: false,
+          completed: patch.status === "Filled",
+          stage: patch.status === "Filled" ? "ready_for_review" : "needs_review",
+          applicationId: app.id,
+          stepLabel: patch.stepLabel,
+          detail: patch.detail
+        });
+        return { ok: true, changed: true, remaining: 0, application: updated };
       }
 
       case "STOP_FULL_AUTO_APPLY": {

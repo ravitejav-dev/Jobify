@@ -9037,7 +9037,7 @@
     return { ok: Boolean(resp?.ok), via: "message", submitted: Boolean(resp?.submitted) };
   }
 
-  function renderHumanAssistCallout({ primaryTarget, remainingCount, resolved = false, statusText = "", onFocusClick = null, onSubmitNow = null }) {
+  function renderHumanAssistCallout({ primaryTarget, remainingCount, resolved = false, statusText = "", onFocusClick = null, onSubmitNow = null, autoSubmit = true }) {
     if (window !== window.top) return;
     ensureHumanAssistStyles();
     let callout = document.getElementById("jobify-assist-callout");
@@ -9049,14 +9049,18 @@
     callout.classList.toggle("resolved", Boolean(resolved));
 
     const badgeText = resolved
-      ? "✅ Ready — Auto-Submitting"
+      ? autoSubmit ? "✅ Ready — Auto-Submitting" : "✅ All answered"
       : `⚡ ${remainingCount} Field${remainingCount === 1 ? "" : "s"} Need${remainingCount === 1 ? "s" : ""} You`;
     const titleText = resolved
       ? statusText || "Input complete — Auto-clicking Submit now..."
       : `${primaryTarget?.label || "Application Field"}`;
     const subText = resolved
-      ? "Jobify detected your fix and is submitting your application automatically."
-      : `${primaryTarget?.errorMessage ? `${primaryTarget.errorMessage} · ` : ""}Auto-clicks Submit as soon as you finish.`;
+      ? autoSubmit
+        ? "Jobify detected your fix and is submitting your application automatically."
+        : "Jobify updated your tracker. Review the form, then click the portal's Submit yourself."
+      : `${primaryTarget?.errorMessage ? `${primaryTarget.errorMessage} · ` : ""}${
+          autoSubmit ? "Auto-clicks Submit as soon as you finish." : "Jobify won't submit for you; your tracker updates as you answer."
+        }`;
 
     callout.innerHTML = `
       <div style="min-width:0;flex:1;">
@@ -9320,8 +9324,31 @@
       }
     };
 
+    // With auto-submit off, the watcher still tracks the user's answers and tells the
+    // worker how many are left, so the tracker stops saying "Needs You" once they're done.
+    let lastReportedRemaining = targets.length;
+    let reportTimer = null;
+    const reportProgress = (remaining) => {
+      if (remaining === lastReportedRemaining) return;
+      if (reportTimer) clearTimeout(reportTimer);
+      reportTimer = setTimeout(() => {
+        reportTimer = null;
+        lastReportedRemaining = remaining;
+        try {
+          if (typeof chrome !== "undefined" && chrome.runtime?.id) {
+            chrome.runtime
+              .sendMessage({
+                type: "HUMAN_ASSIST_PROGRESS",
+                payload: { applicationId, remaining, url: location.href }
+              })
+              .catch((err) => noteIgnoredError("adapters:assist-progress", err));
+          }
+        } catch (err) { noteIgnoredError("adapters:assist-progress", err); }
+      }, 600);
+    };
+
     const evaluateProgress = (eventType = "input") => {
-      if (submittedLock || !autoSubmitOnResolve) return;
+      if (submittedLock) return;
       if (settleTimer) {
         clearTimeout(settleTimer);
         settleTimer = null;
@@ -9335,14 +9362,28 @@
         if (!done) unresolved.push(t);
       }
 
+      if (!autoSubmitOnResolve) reportProgress(unresolved.length);
+
       if (unresolved.length > 0) {
         const nextPrimary = unresolved[0];
         renderHumanAssistCallout({
           primaryTarget: nextPrimary,
           remainingCount: unresolved.length,
           resolved: false,
+          autoSubmit: autoSubmitOnResolve,
           onFocusClick: () => focusAndScrollTargetControl(nextPrimary),
           onSubmitNow: () => triggerAutoResume(true)
+        });
+        return;
+      }
+
+      if (!autoSubmitOnResolve) {
+        renderHumanAssistCallout({
+          primaryTarget: primary,
+          remainingCount: 0,
+          resolved: true,
+          autoSubmit: false,
+          statusText: "Your answers are in"
         });
         return;
       }
@@ -9366,7 +9407,7 @@
     const onKeyDown = (e) => {
       if (e.key === "Enter" && e.target?.tagName !== "TEXTAREA") {
         const allReady = targets.every(isSingleTargetResolved);
-        if (allReady) {
+        if (allReady && autoSubmitOnResolve) {
           e.preventDefault();
           evaluateProgress("enter");
         }
@@ -9392,6 +9433,7 @@
       primaryTarget: primary,
       remainingCount: targets.length,
       resolved: false,
+      autoSubmit: autoSubmitOnResolve,
       onFocusClick: () => focusAndScrollTargetControl(primary),
       onSubmitNow: () => triggerAutoResume(true)
     });
@@ -9399,6 +9441,7 @@
     const cleanup = () => {
       if (settleTimer) clearTimeout(settleTimer);
       if (clickTimer) clearTimeout(clickTimer);
+      if (reportTimer) clearTimeout(reportTimer);
       document.removeEventListener("input", onInput, true);
       document.removeEventListener("change", onChange, true);
       document.removeEventListener("focusout", onFocusOut, true);
