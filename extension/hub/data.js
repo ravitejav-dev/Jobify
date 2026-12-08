@@ -1,10 +1,10 @@
 // Data access for the Hub. The same code runs as the extension Hub page and as the local web app.
 import { explainEmptyQuery, feedSummary, hydrateJob, matchesLocation, queryJobs, refreshJobFeed } from "/shared/jobs/pipeline.js";
 import { JOB_SOURCES } from "/shared/jobs/registry.js";
+import { FEED_META_KEY, clearFeed, readFeed, writeFeed } from "/shared/jobs/feed_db.js";
 
 export const IN_EXTENSION = location.protocol === "chrome-extension:";
 export const HUB_FRESH_MS = 5 * 60 * 1000;
-const FEED_KEY = "jobify_job_feed_v2";
 const PREFS_KEY = "jobify_hub_user_lists_v1";
 const DB_NAME = "jobify-web";
 const STORE = "feed";
@@ -37,7 +37,7 @@ function idb(mode, action) {
 
 export async function readCachedFeed() {
   try {
-    if (IN_EXTENSION) return (await chrome.storage.local.get(FEED_KEY))[FEED_KEY] || null;
+    if (IN_EXTENSION) return await readFeed();
     return await idb("readonly", (store) => store.get("latest"));
   } catch (err) {
     console.warn("Job cache could not be read", err);
@@ -47,14 +47,14 @@ export async function readCachedFeed() {
 
 export async function writeCachedFeed(feed) {
   try {
-    if (IN_EXTENSION) await chrome.storage.local.set({ [FEED_KEY]: feed });
+    if (IN_EXTENSION) await writeFeed(feed);
     else await idb("readwrite", (store) => store.put(feed, "latest"));
   } catch (err) {
     console.warn("Job cache could not be saved", err);
   }
 }
 
-export const clearCachedFeed = () => (IN_EXTENSION ? chrome.storage.local.remove(FEED_KEY) : idb("readwrite", (store) => store.delete("latest")));
+export const clearCachedFeed = () => (IN_EXTENSION ? clearFeed() : idb("readwrite", (store) => store.delete("latest")));
 export const isFeedFresh = (feed, extraCount = 0) => {
   if (!feed?.fetchedAt || feed.partial) return false;
   const isFixture = feed.health?.length === 1 && feed.health[0]?.sourceId === "greenhouse:fixture";
@@ -104,8 +104,8 @@ export async function loadLiveFeed(previous, onProgress, customSources = [], onP
           if (area === "local" && changes.jobify_feed_progress?.newValue) {
             onProgress(changes.jobify_feed_progress.newValue);
           }
-          if (area === "local" && changes[FEED_KEY]?.newValue?.partial && onPartial) {
-            onPartial(changes[FEED_KEY].newValue);
+          if (area === "local" && changes[FEED_META_KEY]?.newValue?.partial && onPartial) {
+            readFeed().then((feed) => { if (feed?.partial) onPartial(feed); }).catch(() => null);
           }
         };
         chrome.storage.onChanged.addListener(listener);
@@ -200,7 +200,7 @@ const RUNTIME_MAP = {
   },
   JOBIFY_WEB_GET_FEED: async (payload = {}) => {
     if (payload?.force) return chrome.runtime.sendMessage({ type: "REFRESH_JOB_FEED", payload });
-    const feed = (await chrome.storage.local.get(FEED_KEY))[FEED_KEY] || null;
+    const feed = await readFeed();
     return { ok: Boolean(feed && Array.isArray(feed.jobs)), feed };
   },
   JOBIFY_WEB_AUTO_APPLY: (payload) => chrome.runtime.sendMessage({ type: "LAUNCH_TAB_AND_AUTO_APPLY", payload: { active: false, ...payload } }),
@@ -249,8 +249,8 @@ if (IN_EXTENSION) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.jobify_auto_apply_session?.newValue) emit("JOBIFY_EXT_PROGRESS", changes.jobify_auto_apply_session.newValue);
-    if (changes[FEED_KEY]?.newValue) {
-      emit("JOBIFY_EXT_FEED_UPDATED", changes[FEED_KEY].newValue);
+    if (changes[FEED_META_KEY]?.newValue) {
+      readFeed().then((feed) => { if (feed) emit("JOBIFY_EXT_FEED_UPDATED", feed); }).catch(() => null);
     }
     if (changes.jobify_applications?.newValue || changes.jobify_tailored_resumes?.newValue || changes.jobify_profile?.newValue || changes.jobify_settings?.newValue) {
       emit("JOBIFY_EXT_STATE_CHANGED", {

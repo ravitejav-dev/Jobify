@@ -158,6 +158,7 @@ const state = {
   exitingJobs: new Map(),
   sessionAppliedIds: new Set(),
   batchApplying: false,
+  batchStopped: false,
   selectedId: null,
   mobileDetailOpen: false,
   detailTab: "overview",
@@ -215,8 +216,10 @@ function inFlightApplications() {
 }
 function liveInFlightCount() {
   const set = new Set(inFlightApplications().map((a) => canonicalJobUrl(a.url) || a.id));
-  for (const id of state.launching.keys()) {
+  for (const id of [...state.launching.keys()]) {
     const job = findJob(id);
+    // A launch stops counting once the extension's record has moved past it (finished, held or failed).
+    if (job && !launchPending(job, appFor(job))) continue;
     set.add(canonicalJobUrl(job?.url) || id);
   }
   return set.size;
@@ -914,7 +917,7 @@ function liveRunCard() {
     : "";
   const rawStep = String(run?.stepLabel || "").trim();
   const stepHeadline = rawStep && !/^idle$/i.test(rawStep) ? rawStep : "Application started · Preparing";
-  return `<section class="live-run" aria-live="polite"><span class="pulse ok" aria-hidden="true"></span><div><div class="live-run-top">${headerName ? `<strong>${esc(headerName)}</strong>` : ""}${pill("In Flight")}<span class="live-step-headline">${esc(stepHeadline)}</span></div><p>${esc(run?.detail || "Moved out of Browse jobs while Jobify prepares and checks every field.")}</p><div class="live-stages" aria-label="Application steps">${stages.map(([label], idx) => `<span class="${idx < activeIdx ? "done" : idx === activeIdx ? "active" : ""}">${esc(label)}</span>`).join("")}</div></div><div class="live-run-actions">${trackerBtn}${openTabBtn}${run?.running && canUse("JOBIFY_WEB_STOP_AUTO_APPLY") ? `<button class="btn small" data-action="stop">${icon("stop", 14)}Stop</button>` : ""}</div></section>`;
+  return `<section class="live-run" aria-live="polite"><span class="pulse ok" aria-hidden="true"></span><div><div class="live-run-top">${headerName ? `<strong>${esc(headerName)}</strong>` : ""}${pill("In Flight")}<span class="live-step-headline">${esc(stepHeadline)}</span></div><p>${esc(run?.detail || "Moved out of Browse jobs while Jobify prepares and checks every field.")}</p><div class="live-stages" aria-label="Application steps">${stages.map(([label], idx) => `<span class="${idx < activeIdx ? "done" : idx === activeIdx ? "active" : ""}">${esc(label)}</span>`).join("")}</div></div><div class="live-run-actions">${trackerBtn}${openTabBtn}${(run?.running || inFlightCount) && canUse("JOBIFY_WEB_STOP_AUTO_APPLY") ? `<button class="btn small" data-action="stop">${icon("stop", 14)}Stop</button>` : ""}</div></section>`;
 }
 
 function jobsFilterSubtitle(jobs, hiddenAppliedCount) {
@@ -2579,15 +2582,19 @@ async function prepareJobs(ids) {
 
   if (state.batchApplying) return;
   state.batchApplying = true;
+  state.batchStopped = false;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const stepGap = reduced ? 45 : 480;
   let queued = 0;
+  let stoppedEarly = 0;
   const failed = [];
   const bulkBtn = $('[data-action="bulk-top"]');
   if (bulkBtn) bulkBtn.disabled = true;
 
   try {
     for (let i = 0; i < jobsToRun.length; i++) {
+      // Stop pressed while this batch was still being handed over: start nothing more.
+      if (state.batchStopped) { stoppedEarly = jobsToRun.length - i; break; }
       const tItem = Date.now();
       const job = jobsToRun[i];
       const liveBulkBtn = $('[data-action="bulk-top"]');
@@ -2616,6 +2623,8 @@ async function prepareJobs(ids) {
       }
     }
   } finally {
+    // A job whose hand-over was already on its way when Stop was pressed may have started after it.
+    if (state.batchStopped) await extensionRequest("JOBIFY_WEB_STOP_AUTO_APPLY").catch(() => null);
     state.batchApplying = false;
     state.checked.clear();
     await syncExtension({ skipActiveGrid: state.exitingJobs.size > 0 });
@@ -2628,6 +2637,11 @@ async function prepareJobs(ids) {
 
   if (!queued && failed.length) {
     throw new Error(failed[0]);
+  }
+  if (state.batchStopped) {
+    state.batchStopped = false;
+    toast(stoppedEarly ? `Stopped · ${plural(stoppedEarly, "job")} not started` : "Stopped");
+    return;
   }
   const summary = `${plural(queued, "application")} started · ${autoSubmit ? "Auto-applying" : "Dry run"}${failed.length ? ` · ${failed.length} skipped` : ""}`;
   toast(summary, {
@@ -2670,6 +2684,8 @@ async function launchApplication(app) {
   const autoSubmit = canAutoSubmitNow();
   const response = await extensionRequest("JOBIFY_WEB_AUTO_APPLY", {
     url: app.url,
+    // Run again replaces the job's open tab instead of opening a second one.
+    rerun: true,
     options: {
       tailorResume: true,
       autoSubmit,
@@ -3394,7 +3410,12 @@ document.addEventListener("click", async (event) => {
       }
     }
     if (action === "resume-queue") { const r = await extensionRequest("RESUME_PAUSED_QUEUE"); toast(`${plural(r?.resumed || 0, "paused job")} resumed`); await syncExtension(); }
-    if (action === "stop") { await extensionRequest("JOBIFY_WEB_STOP_AUTO_APPLY"); toast("Stopping the current run"); }
+    if (action === "stop") {
+      // Also stop a "Prepare all" that is still handing jobs over, so nothing new starts after Stop.
+      if (state.batchApplying) state.batchStopped = true;
+      await extensionRequest("JOBIFY_WEB_STOP_AUTO_APPLY");
+      toast("Stopping the current run");
+    }
     if (action === "theme") setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
     if (action === "clear-filters") { state.filters = { ...DEFAULT_FILTERS, exclude: [], locations: [], companies: [], roles: [] }; local.set("filters", state.filters); render(); }
     if (action === "toggle-auto-settings") { state.autoSettingsOpen = !state.autoSettingsOpen; render(); }
