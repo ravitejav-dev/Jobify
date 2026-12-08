@@ -28,3 +28,5 @@ backend/form_bench/reports/latest.json
 backend/form_bench/reports/holdout-latest.json
 .tmp_workflow_lab/
 backend/workflow_lab/reports/
+# Score bench run output (baseline.json is tracked)
+backend/score_bench/reports/latest.json
