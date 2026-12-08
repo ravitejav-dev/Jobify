@@ -4944,3 +4944,21 @@ test("73. Avature application steps read the job from its own page; a password p
   assert.match(sw.slice(guard, checkD), /holdReason: "sign_in_required"/);
   assert.ok(sw.indexOf("if (screen.isStandaloneAuthWall && authAttempts < 8)") < guard);
 });
+
+test("74. A refused sign-in stops with the site's words: the run sees the password box and the error from every frame", () => {
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  // The frame merge used to drop these, so the run never knew it was still on a sign-in page.
+  const merge = sw.slice(sw.indexOf("async function inspectTabFrames"), sw.indexOf("async function waitForPostSubmitOutcome"));
+  assert.match(merge, /passwordCount: valid\.reduce\(\(acc, v\) => acc \+ Number\(v\.passwordCount \|\| 0\), 0\),/);
+  assert.match(merge, /authErrorText: String\(authFrame\?\.authErrorText \|\| valid\.find\(\(v\) => v\.authErrorText\)\?\.authErrorText \|\| ""\),/);
+  // The same sign-in error twice in a row stops the sign-in step (no 8 retries that can lock an account).
+  const authStep = sw.slice(sw.indexOf("if (screen.isStandaloneAuthWall && authAttempts < 8)"), sw.indexOf("// Check D: Application Form Step"));
+  const stop = authStep.indexOf("if (sameAuthErrorCount >= 2) {");
+  assert.ok(stop > 0 && stop < authStep.indexOf("authAttempts++;"));
+  assert.match(authStep.slice(stop, stop + 900), /holdReason: "sign_in_required"/);
+  assert.match(authStep, /sameAuthErrorCount = authErrorNow === lastAuthError \? sameAuthErrorCount \+ 1 : 1;/);
+  // The e2e refused-account case expects exactly that.
+  const e2e = fs.readFileSync(path.join(ROOT, "backend/verify_e2e.mjs"), "utf8");
+  assert.match(e2e, /runGauntletScenario\("workday_create_rejected", false\)/);
+  assert.match(e2e, /rejectedOut\.runRes\?\.holdReason !== "sign_in_required"/);
+});

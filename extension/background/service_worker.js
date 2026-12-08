@@ -2117,6 +2117,10 @@ async function inspectTabFrames(tabId, topJobMeta = null) {
     isOAuthProviderPage: Boolean(authFrame?.isOAuthProviderPage || valid.some((v) => v.isOAuthProviderPage)),
     hasEmailAuthGate: Boolean(authFrame?.hasEmailAuthGate || valid.some((v) => v.hasEmailAuthGate)),
     authMode: authFrame?.authMode || null,
+    // Each frame measures these; dropping them here hid a still-showing sign-in page (and the site's
+    // sign-in error) from the run, which then filled it as the application.
+    passwordCount: valid.reduce((acc, v) => acc + Number(v.passwordCount || 0), 0),
+    authErrorText: String(authFrame?.authErrorText || valid.find((v) => v.authErrorText)?.authErrorText || ""),
     inventory: {
       totalFields,
       emptyFieldsCount,
@@ -2983,6 +2987,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
 
     // Step 3..6: Autonomous Modal/Apply Gate + Multi-Stage Auth + Email OTP/Link + Clean 1-by-1 Fill + Next + Self-Healing Auto-Submit Loop
     let authAttempts = 0;
+    // The site's own sign-in error, and how many times in a row it said the same thing.
+    let lastAuthError = "";
+    let sameAuthErrorCount = 0;
     let portalAuthKind = "";
     let portalFormRecorded = false;
     let nextHealAttempts = 0;
@@ -3364,6 +3371,27 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
           };
         }
 
+        // The same sign-in error twice in a row means retrying won't help, and repeated failed
+        // sign-ins can lock the account. Stop and show the site's own words.
+        const authErrorNow = String(screen.authErrorText || "").replace(/\s+/g, " ").trim().slice(0, 240);
+        if (authErrorNow) {
+          sameAuthErrorCount = authErrorNow === lastAuthError ? sameAuthErrorCount + 1 : 1;
+          lastAuthError = authErrorNow;
+        } else {
+          sameAuthErrorCount = 0;
+        }
+        if (sameAuthErrorCount >= 2) {
+          await recordPortalEvent(screen.url || jobMeta?.url || "", "needs_sign_in", jobMeta?.company);
+          const site = hostFromUrl(screen.url || jobMeta?.url || "") || "This site";
+          return await holdCurrentJob({
+            holdReason: "sign_in_required",
+            detail: `${site} would not let Jobify sign in or create the account. It said: "${authErrorNow}". Fix it in the tab (or in Hub → Portal logins), then run the job again. Nothing was sent.`,
+            isTruthFailure: false,
+            requirementMap: verificationRecord?.requirementMap || null,
+            auditRecord: verificationRecord?.auditRecord || null
+          });
+        }
+
         authAttempts++;
         authOrSubmitTriggerMs = Date.now();
         if (!portalAuthKind || portalAuthKind === "guest") portalAuthKind = screen.hasGuestAuthBypass ? "guest" : "account";
@@ -3562,7 +3590,9 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
         const site = hostFromUrl(screen.url || jobMeta?.url || "") || "This site";
         return await holdCurrentJob({
           holdReason: "sign_in_required",
-          detail: `${site} wants you to sign in or create an account before the application. Sign in yourself in the tab, then run the job again. Nothing was sent.`,
+          detail: authAttempts > 0
+            ? `${site} still asks to sign in after ${authAttempts} tries by Jobify${lastAuthError || screen.authErrorText ? `. It said: "${String(screen.authErrorText || lastAuthError).replace(/\s+/g, " ").trim().slice(0, 240)}"` : ""}. Sign in yourself in the tab, then run the job again. Nothing was sent.`
+            : `${site} wants you to sign in or create an account before the application. Sign in yourself in the tab, then run the job again. Nothing was sent.`,
           isTruthFailure: false,
           requirementMap: verificationRecord?.requirementMap || null,
           auditRecord: verificationRecord?.auditRecord || null

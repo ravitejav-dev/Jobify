@@ -3011,7 +3011,7 @@ UNIVERSAL_AUTH_GAUNTLET_HTML = r"""<!DOCTYPE html>
       document.getElementById("gauntlet-done").style.display = "block";
     });
 
-    if (scenario === "workday_beecatcher_dup" || scenario === "manual_autofill_auth_wall") {
+    if (scenario === "workday_beecatcher_dup" || scenario === "manual_autofill_auth_wall" || scenario === "workday_create_rejected") {
       // Exact Workday DOM: starts on Create Account with 1px beecatcher honeypot + React focusout gate + single reused click_filter node!
       let mode = "create";
       host.innerHTML = `
@@ -3083,12 +3083,27 @@ UNIVERSAL_AUTH_GAUNTLET_HTML = r"""<!DOCTYPE html>
             transitionToCandidateForm();
             return;
           }
+          if (scenario === "workday_create_rejected") {
+            // The site refuses every account (like a password rule the saved password can't meet).
+            window.__GAUNTLET_AUDIT__.rejectedAttempts = (window.__GAUNTLET_AUDIT__.rejectedAttempts || 0) + 1;
+            const errEl = document.getElementById("wd-err");
+            errEl.textContent = "Account creation is unavailable for this email address. Contact the recruiting team.";
+            errEl.style.display = "block";
+            return;
+          }
           window.__GAUNTLET_AUDIT__.sawDuplicateAccountError = true;
           const errEl = document.getElementById("wd-err");
           errEl.textContent = "An account already exists with this email address. Please sign in.";
           errEl.style.display = "block";
         } else {
           if (!em || !pw) return;
+          if (scenario === "workday_create_rejected") {
+            window.__GAUNTLET_AUDIT__.rejectedAttempts = (window.__GAUNTLET_AUDIT__.rejectedAttempts || 0) + 1;
+            const errEl = document.getElementById("wd-err");
+            errEl.textContent = "Wrong email address or password. Try again.";
+            errEl.style.display = "block";
+            return;
+          }
           transitionToCandidateForm();
         }
       });
