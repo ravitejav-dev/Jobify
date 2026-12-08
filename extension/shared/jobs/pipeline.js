@@ -44,7 +44,7 @@ import {
   parseWorkdayDetail,
   parseWorkdayList
 } from "./parsers.js";
-import { evaluateJobMatch } from "../ats_analyzer.js";
+import { evaluateJobMatch, ROLE_MISMATCH_CAP } from "../ats_analyzer.js";
 import { classifyRoleFit } from "../verified_tailor.js";
 
 export const FEED_FRESH_MS = 5 * 60 * 1000;
@@ -805,10 +805,18 @@ function sponsorshipBlockers(job, evidenceBank = null) {
   const blockers = [];
   if (job.sponsorship.status === "does_not_sponsor") blockers.push("Posting says it does not sponsor.");
   if (job.sponsorship.status === "citizenship_or_clearance") blockers.push("Posting requires citizenship or clearance.");
+  // A clearance, or the eligibility to get one, needs US citizenship.
+  if (job.sponsorship.status !== "citizenship_or_clearance" && evidenceBank?.workAuthorization?.isUSCitizenOrPR === false && CLEARANCE_ELIGIBILITY_RE.test(job.description || "")) {
+    blockers.push("Posting asks for a US security clearance or the eligibility to get one, which needs US citizenship.");
+  }
+  // "Senior" with fewer verified years lowers the score instead (see evaluateJobMatch); Staff and above still block.
   const fit = classifyRoleFit(job.title, evidenceBank || { experienceSummary: { totalYearsText: "about 3 years" } });
-  if (fit) blockers.push(fit.message);
+  if (fit && fit.code !== "seniority_review") blockers.push(fit.message);
   return blockers;
 }
+
+const CLEARANCE_ELIGIBILITY_RE = /(?:security\s+clearance|ts\/sci|top\s+secret\s+clearance)\b[^.\n]{0,80}\b(?:eligib\w*|ability\s+to\s+obtain|able\s+to\s+obtain|willing\w*\s+(?:and\s+able\s+)?to\s+obtain)\b|\b(?:eligib\w*|ability|able|willing\w*)\s+(?:and\s+willing(?:ness)?\s+)?to\s+obtain\s+(?:and\s+maintain\s+)?(?:an?\s+)?(?:active\s+)?(?:u\.?s\.?\s+)?(?:government\s+)?(?:security\s+clearance|ts\/sci|top\s+secret|secret\s+clearance)\b/i;
+const NEW_GRAD_TITLE_RE = /\b(new\s+grad(?:uate)?s?|university\s+grad(?:uate)?s?|recent\s+grad(?:uate)?s?|early[- ]career|entry[- ]level|graduate\s+(?:software\s+)?engineer)\b/i;
 
 const SPOKEN_LANGUAGES = "Spanish|Brazilian Portuguese|Portuguese|French|German|Italian|Dutch|Japanese|Korean|Mandarin|Cantonese|Chinese|Arabic|Hindi|Russian|Polish|Turkish|Vietnamese|Thai|Hebrew|Swedish|Norwegian|Danish|Finnish|Indonesian|Tagalog|Ukrainian|Czech|Greek|Romanian|Hungarian";
 const LANGUAGE_IN_TITLE = new RegExp(`\\b(${SPOKEN_LANGUAGES})[\\s-]+speak(?:ing|er)\\b|\\b(?:fluent|bilingual)[\\s(:-]+(?:in\\s+)?(${SPOKEN_LANGUAGES})\\b|\\b(${SPOKEN_LANGUAGES})[\\s-]+(?:fluent|bilingual)\\b`, "i");
@@ -837,20 +845,31 @@ export function scoreJob(job, profile = {}, evidenceBank = null) {
     return { score: null, matched: [], gaps: [], blockers: baseBlockers, note: "Full job description is not loaded yet." };
   }
   const result = evaluateJobMatch({ title: job.title, company: job.company, location: job.location, description: job.description }, profile, evidenceBank);
-  const blockers = [...baseBlockers, ...(result.dealbreakers || [])];
+  const blockers = [...baseBlockers, ...(result.scoreBlockers || result.dealbreakers || [])];
+  const years = Number(String(evidenceBank?.experienceSummary?.totalYearsText || "").match(/\d+(?:\.\d+)?/)?.[0] || profile?.personal?.totalYearsNumeric || 0);
+  const newGradForExperienced = NEW_GRAD_TITLE_RE.test(job.title || "") && years >= 2;
   const requirementCount = Math.max(
     (result.keywords?.matched?.length || 0) + (result.keywords?.missing?.length || 0),
     (result.mustHaveCount || 0) + (result.niceToHaveCount || 0)
   );
   const hasMeaningfulSignals = (result.keywords?.matched?.length || 0) > 0 || (result.gaps?.length || 0) > 0 || (result.mustHaveCount || 0) > 0;
   const scorable = requirementCount >= 3 && hasMeaningfulSignals;
+  const roleMiss = Boolean(result.roleFit && !result.roleFit.matched);
+  let score = result.matchScore;
+  // Few checkable requirements: the title is the only real signal, so the score says only that.
+  if (!scorable) score = roleMiss ? 25 : result.roleFit?.matched ? 55 : null;
+  if (score !== null && newGradForExperienced) score = Math.min(score, ROLE_MISMATCH_CAP);
   const fitNotes = [
-    result.roleFit && !result.roleFit.matched ? "This title isn't one of the target roles in your profile, so the score is capped at 40." : "",
+    scorable ? "" : score === null ? "Too few checkable engineering requirements matched to score." : "The posting lists few checkable requirements, so this score mostly reflects the title.",
+    roleMiss ? `This title isn't one of the target roles in your profile, so the score is capped at ${ROLE_MISMATCH_CAP}.` : "",
+    newGradForExperienced ? "This is a new-grad role and your verified experience is above that level." : "",
+    result.yearsGap > 0 ? `The posting asks for ${result.yearsGap} more year${result.yearsGap === 1 ? "" : "s"} of experience than you have, which lowers the score.` : "",
+    result.yearsGap === null && (result.stretches || []).length ? "Senior title with no stated years, which lowers the score a little." : "",
     result.locationMatch === false ? "Location is outside the US and your preferred locations." : ""
   ].filter(Boolean);
-  const note = scorable ? fitNotes.join(" ") : "Too few checkable engineering requirements matched to score.";
+  const note = fitNotes.join(" ");
   return {
-    score: scorable ? result.matchScore : null,
+    score: blockers.length && score !== null ? Math.min(score, 20) : score,
     ...(note ? { note } : {}),
     roleFit: result.roleFit || null,
     matched: (result.keywords?.matched || []).slice(0, 10).map((item) => item.keyword),

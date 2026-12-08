@@ -1329,9 +1329,67 @@ test("Match-score bench: every job is labelled and the score is no worse than th
   assert.equal(rows.length, 53);
   const candidate = JSON.parse(fs.readFileSync(path.join(process.cwd(), "backend/score_bench/bench_candidate.json"), "utf8"));
   assert.match(JSON.stringify(candidate), /fictional/i, "bench candidate must stay fictional");
+  assert.ok(candidate.profile.allSkillsFlat?.length > 10, "bench skills must sit where the real profile keeps them");
   const base = JSON.parse(fs.readFileSync(path.join(process.cwd(), "backend/score_bench/reports/baseline.json"), "utf8")).summary;
   assert.ok(summary.agreementPct >= base.agreementPct, `label agreement fell: ${base.agreementPct}% -> ${summary.agreementPct}%`);
   assert.ok(summary.pairOrderPct >= base.pairOrderPct, `pair order fell: ${base.pairOrderPct}% -> ${summary.pairOrderPct}%`);
   assert.ok(summary.wrongBlocks.length <= base.wrongBlocks.length, `more applicable jobs hidden: ${summary.wrongBlocks.join(", ")}`);
   assert.ok(summary.missedBlocks.length <= base.missedBlocks.length, `more missed blocks: ${summary.missedBlocks.join(", ")}`);
+});
+
+test("Match score: a short experience gap lowers the score, unclear export wording and clearance eligibility are judged right, specialist titles are not plain SWE", async () => {
+  const { analyzeJobPosting, classifyJobSponsorshipAndWorkAuth } = await import("../extension/shared/verified_tailor.js");
+  const { matchTargetRole } = await import("../extension/shared/ats_analyzer.js");
+  const bank = {
+    experienceSummary: { totalYearsText: "about 4 years" },
+    skills: ["Python", "TypeScript", "PostgreSQL", "AWS", "Docker", "Kubernetes"],
+    workAuthorization: { status: "confirmed", requiresSponsorship: true, isUSCitizenOrPR: false }
+  };
+  const profile = { allSkillsFlat: bank.skills, preferences: { targetRoles: ["Software Engineer", "Backend Engineer"] } };
+  const body = (years, extra = "") => `About the role. We build backend services for payments at scale. You will design APIs and own services in production.
+Requirements:
+- ${years}+ years of software engineering experience
+- Strong Python and TypeScript
+- Experience with PostgreSQL and AWS
+- Docker and Kubernetes in production
+${extra}
+We value ownership, clear writing and kindness. Benefits include health care and a learning budget for every engineer on the team.`;
+  const job = (title, description) => ({ title, company: "Acme", location: "Remote, US", descriptionStatus: "full", description, sponsorship: classifySponsorship(description) });
+
+  // One year short: still applicable, scored lower than a job asking for the years the user has.
+  const fits = scoreJob(job("Backend Engineer", body(3)), profile, bank);
+  const oneShort = scoreJob(job("Backend Engineer", body(5)), profile, bank);
+  const threeShort = scoreJob(job("Backend Engineer", body(7)), profile, bank);
+  assert.deepEqual(oneShort.blockers, []);
+  assert.ok(oneShort.score < fits.score && threeShort.score < oneShort.score, `${fits.score} > ${oneShort.score} > ${threeShort.score}`);
+  assert.match(oneShort.note, /1 more year/);
+  // Apply-time holds are unchanged: the posting analysis still holds the gap and a Senior title.
+  assert.ok(analyzeJobPosting(job("Backend Engineer", body(5)), bank).knockouts.some((k) => k.code === "minimum_years_conflict"));
+  const senior = scoreJob(job("Senior Backend Engineer", body(3)), profile, bank);
+  assert.deepEqual(senior.blockers, []);
+  assert.ok(analyzeJobPosting(job("Senior Backend Engineer", body(3)), bank).knockouts.some((k) => k.code === "seniority_review"));
+  assert.ok(scoreJob(job("Staff Backend Engineer", body(3)), profile, bank).blockers.some((b) => /above the verified experience/.test(b)));
+
+  // "without sponsorship for an export license" is not a visa refusal, but still holds for review when applying.
+  const exportLine = "Applicants must be able to work under export laws without sponsorship for an export license.";
+  const exportJob = job("Backend Engineer", body(3, exportLine));
+  assert.notEqual(exportJob.sponsorship.status, "does_not_sponsor");
+  assert.deepEqual(scoreJob(exportJob, profile, bank).blockers, []);
+  assert.equal(classifyJobSponsorshipAndWorkAuth(exportLine, bank.workAuthorization)?.code, "sponsorship_ambiguous");
+  assert.equal(classifySponsorship("We do not sponsor visas for this role.").status, "does_not_sponsor");
+
+  // Clearance "or eligibility to obtain one" needs citizenship: a blocker only for a non-citizen.
+  const clearance = job("Backend Engineer", body(3, "- Active US Security clearance or eligibility and willingness to obtain a US Security clearance"));
+  assert.ok(scoreJob(clearance, profile, bank).blockers.some((b) => /security clearance/i.test(b)));
+  const citizen = { ...bank, workAuthorization: { status: "confirmed", requiresSponsorship: false, isUSCitizenOrPR: true } };
+  assert.ok(!scoreJob(clearance, profile, citizen).blockers.some((b) => /security clearance/i.test(b)));
+
+  // Specialist tracks and new-grad roles.
+  assert.equal(matchTargetRole("iOS Engineer, Identity", ["Software Engineer"]).matched, false);
+  assert.equal(matchTargetRole("Product Security Engineer", ["Software Engineer", "Backend Engineer"]).matched, false);
+  assert.equal(matchTargetRole("iOS Engineer", ["iOS Engineer"]).matched, true);
+  assert.equal(matchTargetRole("Software Engineer, Backend", ["Software Engineer"]).matched, true);
+  assert.equal(matchTargetRole("Full Stack Engineer", ["Software Engineer"]).matched, true);
+  const newGrad = scoreJob(job("Software Engineer, New Grad", body(0)), profile, bank);
+  assert.ok(newGrad.score <= 35 && /new-grad/.test(newGrad.note));
 });

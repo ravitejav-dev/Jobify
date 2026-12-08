@@ -410,13 +410,15 @@ const NO_SPONSOR_PATTERNS = [
   /\b(?:do\s+not|does\s+not|did\s+not|don'?t|doesn'?t|will\s+not|won'?t|can\s*not|cannot|can'?t|(?:are|is)\s+not\s+able\s+to|not\s+able\s+to|unable\s+to|not\s+willing\s+to)\s+(?:offer|provide|support|transfer|sponsor|process|file|handle|accept)\s+(?:[a-z0-9-]+\s+){0,4}?(?:sponsorship|visas?|h-?1b(?:\s+visas?|\s+transfers?)?|transfers?|petitions?)\b/i,
   /\b(?:visa\s+|immigration\s+|employer\s+|h-?1b\s+)?(?:sponsorship|transfers?)\b[^.?!;\n]{0,45}\b(?:is\s+|are\s+|will\s+be\s+)?(?:not\s+(?:available|offered|provided|supported|possible|permitted|considered)|unavailable)\b/i,
   /\b(?:no\s+(?:visa\s+|work\s+|employer\s+|immigration\s+|h-?1b\s+)?(?:sponsorship|transfers?)|(?:must|should|may)\s+not\s+(?:require|need)\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship|not\s+(?:require|need)\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship\s+now\s+or\s+in\s+the\s+future|not\s+(?:be\s+)?eligible\s+for\s+(?:[a-z0-9-]+\s+){0,3}?sponsorship)\b/i,
-  /(?:^|[^a-z])(?<!\bwith\s+or\s+)without\b[^.?!;\n]{0,35}\b(?:visa\s+|work\s+|employer\s+|immigration\s+|company\s+|current\s+or\s+future\s+)?sponsorship\b/i,
+  /(?:^|[^a-z])(?<!\bwith\s+or\s+)without\b[^.?!;\n]{0,35}\b(?:visa\s+|work\s+|employer\s+|immigration\s+|company\s+|current\s+or\s+future\s+)?sponsorship\b(?!\s+(?:for|of)\s+(?:an?\s+)?export\s+licen[cs]e)/i,
   /\b(?:(?:u\.?s\.?a?\.?|united\s+states)\s+citizens?\s+only|green\s+card\s+holders?\s+only|permanent\s+residents?\s+only|green\s+card\s+or\s+(?:u\.?s\.?a?\.?|united\s+states)\s+citizens?\s+only|(?:must\s+be|applicants?\s+must\s+be|candidates?\s+must\s+be|requires?\s+(?:that\s+)?(?:applicants?|candidates?)\s+be|open\s+only\s+to)\s+(?:a\s+|an\s+)?(?:u\.?s\.?a?\.?|united\s+states)\s+(?:citizens?|nationals?|permanent\s+residents?|persons?)|(?:u\.?s\.?a?\.?|united\s+states)\s+citizenship\s+(?:is\s+)?required)\b/i
 ];
 const AMBIGUOUS_SPONSOR_PATTERNS = [
   /\bwith\s+or\s+without\s+(?:visa\s+|employer\s+)?sponsorship\b/i,
   /\b(?:sponsorship\s+(?:is\s+|may\s+be\s+)?(?:considered\s+on\s+a\s+case[- ]by[- ]case|case[- ]by[- ]case|limited|selective|not\s+guaranteed|depends?\s+on|subject\s+to|evaluated\s+individually|available\s+only\s+for\s+select)|(?:limited|selective|case[- ]by[- ]case)\s+(?:visa\s+|h-?1b\s+)?sponsorship|sponsorship\s+may\s+be\s+(?:considered|available)|on\s+a\s+case[- ]by[- ]case\s+basis[^.?!;\n]{0,40}sponsorship)\b/i,
-  /\b(?:itar|ear\b\s+export(?:\s+control)?)\b/i
+  /\b(?:itar|ear\b\s+export(?:\s+control)?)\b/i,
+  // "without sponsorship for an export license" is about export law, not a visa; still a review hold.
+  /\bsponsorship\s+(?:for|of)\s+(?:an?\s+)?export\s+licen[cs]e\b/i
 ];
 
 export function verifiedExperience(evidenceBank = {}) {

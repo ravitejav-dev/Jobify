@@ -1,5 +1,5 @@
 // Deterministic + Semantic ATS Keyword Scanner, Evidence-Grounded Coverage Scorer & Dealbreaker Engine
-import { analyzeJobPosting, mapRequirementsToEvidence } from "./verified_tailor.js";
+import { analyzeJobPosting, extractMinimumYearsRequired, mapRequirementsToEvidence, verifiedExperience } from "./verified_tailor.js";
 import { locationScope } from "./jobs/normalize.js";
 
 export const TECH_KEYWORD_DICTIONARY = [
@@ -510,7 +510,10 @@ function roleFamily(text = "") {
 // Support Engineer" is not a "Backend Software Engineer" just because both say "software".
 const OFF_TRACK_ROLE_WORDS = new Set(["support", "sales", "presales", "solutions", "solution", "customer", "success", "account", "consultant", "consulting", "recruiter", "recruiting", "writer", "documentation", "qa", "quality", "test", "tester", "testing", "sdet", "it", "helpdesk", "desk", "field", "implementation", "partner", "technician", "administrator", "admin", "operations", "network", "hardware", "mechanical", "electrical", "manufacturing"]);
 const offTrackWords = (tokens) => [...tokens].filter((w) => OFF_TRACK_ROLE_WORDS.has(w));
-const CORE_SWE_TOKENS = new Set(["backend", "frontend", "fullstack", "platform", "infrastructure", "infra", "systems", "distributed", "product", "cloud", "application", "applications", "core", "founding", "web", "mobile", "ios", "android", "api", "data", "sre", "devops", "ai"]);
+const CORE_SWE_TOKENS = new Set(["backend", "fullstack", "platform", "infrastructure", "infra", "systems", "distributed", "product", "cloud", "application", "applications", "core", "founding", "web", "api", "data", "sre", "devops", "ai"]);
+// Specialist tracks: a title carrying one is a different job unless a target role names it too,
+// so "iOS Engineer" or "Product Security Engineer" is not a plain "Software Engineer" match.
+const SPECIALTY_ROLE_WORDS = new Set(["ios", "android", "mobile", "frontend", "security", "embedded", "firmware", "chip", "silicon", "asic", "fpga", "rtl", "verification", "graphics", "robotics", "camera", "kernel", "compiler"]);
 
 export function matchTargetRole(title = "", targetRoles = []) {
   const targets = (Array.isArray(targetRoles) ? targetRoles : []).map((r) => String(r || "").trim()).filter(Boolean);
@@ -525,6 +528,7 @@ export function matchTargetRole(title = "", targetRoles = []) {
     const tTokens = roleTokens(String(target).replace(/\bpre[- ]sales\b/gi, "presales"));
     if (tTokens.has("ai") && !tokens.has("ai")) continue;
     if (offTrack.some((w) => !tTokens.has(w))) continue;
+    if ([...tokens].some((w) => SPECIALTY_ROLE_WORDS.has(w) && !tTokens.has(w) && !(w === "frontend" && tTokens.has("fullstack")))) continue;
     const matchesCoreSwe = tTokens.size === 1 && tTokens.has("software") && (hasMts || [...tokens].some((w) => CORE_SWE_TOKENS.has(w)));
     if (tTokens.size === 0 || matchesCoreSwe || [...tTokens].some((w) => tokens.has(w))) return { matched: true, role: target };
   }
@@ -641,6 +645,8 @@ function findSatisfiedOrAlternatives(description = "", matchedCanonicals = new S
   return result;
 }
 
+export const ROLE_MISMATCH_CAP = 35;
+
 export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   const title = (jobMeta.title || "").toLowerCase();
   const jd = (jobMeta.description || "").toLowerCase();
@@ -687,9 +693,19 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
       dealbreakers.push(`Dealbreaker detected: "${phrase}"`);
     }
   }
+  // Knockouts that only say the job asks for more experience are stretches for the score: they
+  // lower it instead of sinking the job. Unclear sponsorship wording is shown on the job and held
+  // for review at apply time, but does not sink the score. Everything stays in dealbreakers, so
+  // apply-time holds are unchanged.
+  const STRETCH_CODES = new Set(["minimum_years_conflict", "seniority_review"]);
+  const REVIEW_ONLY_CODES = new Set(["sponsorship_ambiguous", "work_authorization_unconfirmed"]);
+  const scoreBlockers = [...dealbreakers];
+  const stretches = [];
   for (const ko of analysis.knockouts || []) {
     if (ko.code !== "missing_or_short_jd") {
       dealbreakers.push(ko.message);
+      if (STRETCH_CODES.has(ko.code)) stretches.push(ko.message);
+      else if (!REVIEW_ONLY_CODES.has(ko.code)) scoreBlockers.push(ko.message);
     }
   }
 
@@ -706,6 +722,7 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
         dealbreakers.push(
           `Listed max salary ($${extractedSalaryMax.toLocaleString()}) is below your $${minSalary.toLocaleString()} minimum.`
         );
+        scoreBlockers.push(dealbreakers[dealbreakers.length - 1]);
       }
     }
   }
@@ -731,20 +748,32 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   const effectiveNiceMaps = niceMaps.filter(keepMap);
   const reqTotal = effectiveMustMaps.length * 2 + effectiveNiceMaps.length;
   const reqGot = effectiveMustMaps.reduce((sum, m) => sum + 2 * (Number(m.weight) || 0), 0) + effectiveNiceMaps.reduce((sum, m) => sum + (Number(m.weight) || 0), 0);
-  const evidencePct = reqTotal ? smoothed(reqGot, reqTotal) : reqMap.mustHaveCoveragePct;
   const effectiveKwMissing = (kw.missing || []).filter((item) => !satisfiedOrSet.has(String(item.keyword || "").toLowerCase()));
   const kwTotal = (kw.matched || []).length + effectiveKwMissing.length;
-  const keywordPct = kwTotal ? smoothed((kw.matched || []).length, kwTotal) : evidencePct;
+  const kwPctRaw = kwTotal ? smoothed((kw.matched || []).length, kwTotal) : null;
+  // No must-have skills found: the keyword coverage is the only evidence, not a 0% must-have score.
+  const evidencePct = reqTotal ? smoothed(reqGot, reqTotal) : kwPctRaw ?? reqMap.mustHaveCoveragePct;
+  const keywordPct = kwPctRaw ?? evidencePct;
   let matchScore = 0.7 * evidencePct + 0.3 * keywordPct;
   if (kw.totalDetected === 0 && analysis.mustHaves.length === 0) {
     matchScore = 0;
   }
+  // Experience asked above the verified years: one year short is a small stretch, two a big one,
+  // three or more puts the job out of reach. A Senior title with no stated bar costs a little.
+  const verifiedYears = verifiedExperience(bank).years;
+  const askedYears = extractMinimumYearsRequired(jobMeta.description || "").filter((y) => y > 0 && y <= 15);
+  const yearsGap = verifiedYears !== null && askedYears.length ? Math.max(...askedYears) - verifiedYears : null;
+  if (yearsGap !== null && yearsGap > 0) {
+    matchScore -= yearsGap >= 3 ? 40 : yearsGap >= 2 ? 20 : 8;
+  } else if (yearsGap === null && stretches.length && verifiedYears !== null && verifiedYears < 5) {
+    matchScore -= 5;
+  }
   // A hard blocker (seniority, sponsorship, a dealbreaker phrase, salary below your minimum)
   // means you most likely can't take this job, so it can never look like a strong match.
-  if (dealbreakers.length > 0) matchScore = Math.min(matchScore, 20);
+  if (scoreBlockers.length > 0) matchScore = Math.min(matchScore, 20);
 
   const roleFit = matchTargetRole(jobMeta.title || "", profile?.preferences?.targetRoles);
-  if (roleFit && !roleFit.matched) matchScore = Math.min(matchScore, 40);
+  if (roleFit && !roleFit.matched) matchScore = Math.min(matchScore, ROLE_MISMATCH_CAP);
 
   const prefLocs = (profile?.preferences?.preferredLocations || []).map((l) => String(l).toLowerCase()).filter(Boolean);
   const scope = loc ? locationScope(jobMeta.location || "") : "unknown";
@@ -768,6 +797,9 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
     holdReason: primaryHoldReason,
     extractedSalaryMax,
     dealbreakers,
+    scoreBlockers: [...new Set(scoreBlockers)],
+    stretches: [...new Set(stretches)],
+    yearsGap,
     keywords: { ...kw, missing: effectiveKwMissing }
   };
 }
