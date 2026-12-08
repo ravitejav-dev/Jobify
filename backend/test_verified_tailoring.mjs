@@ -4804,3 +4804,58 @@ test("69. Stop also stops a job that was still opening its tab when Stop was pre
   const cancel = sw.slice(sw.indexOf("function cancelWaitingRuns"), sw.indexOf("function cancelWaitingRuns") + 200);
   assert.match(cancel, /autoApplyQueueGeneration\+\+/);
 });
+
+test("70. Every application question is logged locally with where its answer came from and how Gemini did", async () => {
+  const { buildAiAnswerEntry, summarizeAiAnswerLog, appendAiAnswerEntry, classifyAiError, AI_ANSWER_LOG_MAX } = await import("../extension/shared/ai_answer_log.js");
+  const q = { label: "Why do you want to work here?", fieldType: "textarea" };
+  const job = { company: "ExampleCo" };
+  const saved = buildAiAnswerEntry({ questionCtx: q, jobMeta: job, result: { ok: true, answer: "Saved text", source: "saved_vault" }, calls: [], startedAt: 0, endedAt: 40 });
+  assert.equal(saved.outcome, "answered_without_ai");
+  const ai = buildAiAnswerEntry({ questionCtx: q, jobMeta: job, result: { ok: true, answer: "Because…", source: "gemini" }, calls: [{ ms: 9300, model: "gemini-x" }], startedAt: 0, endedAt: 9400 });
+  assert.equal(ai.outcome, "ai_answered");
+  assert.equal(ai.tooSlowForForm, true, "an answer slower than the form's 8 s wait is flagged");
+  const limited = buildAiAnswerEntry({ questionCtx: q, jobMeta: job, result: { ok: false, holdReason: "unverified_screening_answer" }, calls: [{ ms: 300, error: "HTTP 429 RESOURCE_EXHAUSTED" }], startedAt: 0, endedAt: 320 });
+  assert.equal(limited.outcome, "rate_limited");
+  const unsupported = buildAiAnswerEntry({ questionCtx: q, jobMeta: job, result: { ok: false, holdReason: "unverified_screening_answer" }, calls: [{ ms: 2000, unsupported: true }], startedAt: 0, endedAt: 2100 });
+  assert.equal(unsupported.outcome, "ai_said_unsupported");
+  const held = buildAiAnswerEntry({ questionCtx: { label: "I consent to…" }, jobMeta: job, result: { ok: false, holdReason: "consent_unconfirmed" }, calls: [] });
+  assert.equal(held.outcome, "held_without_ai");
+  assert.equal(classifyAiError("The operation was aborted due to timeout"), "timed_out");
+  assert.equal(classifyAiError("Missing Gemini API Key in Jobify Settings."), "no_key");
+  assert.equal(classifyAiError("HTTP 403: API key not valid"), "key_problem");
+  const sum = summarizeAiAnswerLog([saved, ai, limited, unsupported, held]);
+  assert.equal(sum.questions, 5);
+  assert.equal(sum.askedAi, 3);
+  assert.equal(sum.rateLimited, 1);
+  assert.equal(sum.tooSlowForForm, 1);
+  assert.equal(sum.maxMs, 9300);
+  // Capped, newest kept.
+  let list = [];
+  for (let i = 0; i < AI_ANSWER_LOG_MAX + 5; i++) list = appendAiAnswerEntry(list, { i });
+  assert.equal(list.length, AI_ANSWER_LOG_MAX);
+  assert.equal(list.at(-1).i, AI_ANSWER_LOG_MAX + 4);
+
+  // The worker records every question through a timed wrapper around the Gemini call.
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  const handler = sw.slice(sw.indexOf('case "ANSWER_APPLICATION_QUESTION"'), sw.indexOf('case "ANSWER_APPLICATION_QUESTION"') + 3000);
+  assert.match(handler, /callGeminiFn: timedCallGemini/);
+  assert.match(handler, /recordAiAnswer\(buildAiAnswerEntry\(/);
+  // The log is only readable from extension pages, never a web page or job site.
+  assert.match(sw, /case "GET_AI_ANSWER_LOG": \{\s*if \(!isExtensionPageSender\(sender\)\)/);
+});
+
+test("71. \"Are you located in the US?\" is answered from the profile's country before any AI is asked", () => {
+  const adapters = fs.readFileSync(path.join(ROOT, "extension/content/ats_adapters.js"), "utf8");
+  const fn = adapters.slice(adapters.indexOf("function profileYesNoAnswer"), adapters.indexOf("function resolveBinaryYesNoFallback"));
+  assert.match(fn, /isUsLocationQuestion\(label\)/);
+  assert.match(fn, /profile\?\.personal\?\.country/);
+  assert.match(fn, /if \(!country\) return null;/, "no saved country means no guess");
+  // The dropdown path checks the profile before asking AI.
+  const combo = adapters.slice(adapters.indexOf("Step 2: If static options appeared"), adapters.indexOf("Step 2: If static options appeared") + 1500);
+  assert.ok(combo.indexOf("profileYesNoAnswer(") > 0 && combo.indexOf("profileYesNoAnswer(") < combo.indexOf('type: "ANSWER_APPLICATION_QUESTION"'));
+  // So does the radio / checkbox / select option picker.
+  const picker = adapters.slice(adapters.indexOf("async function askAiToPickOption"), adapters.indexOf("async function askAiToPickOption") + 1200);
+  assert.ok(picker.indexOf("profileYesNoAnswer(") > 0 && picker.indexOf("profileYesNoAnswer(") < picker.indexOf('type: "ANSWER_APPLICATION_QUESTION"'));
+  // The plain fallback uses the same rule.
+  assert.match(adapters, /if \(isUsLocationQuestion\(q\)\) \{\s*const fromProfile = profileYesNoAnswer\(q, profile\);/);
+});

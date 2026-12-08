@@ -2185,6 +2185,22 @@
     return null;
   }
 
+  // "Are you currently located in the US?" is a fact in your profile (its saved country).
+  function isUsLocationQuestion(label = "") {
+    return /\b(?:currently\s+)?(?:located|based|living|residing|reside)\s+in\s+the\s+(?:u\.?s\.?a?|united\s+states)\b/i.test(String(label || ""));
+  }
+
+  // Yes/No questions your profile answers outright. Checked before any AI is asked, so these never
+  // depend on a model (or a model's rate limit). Returns null when the profile has no answer.
+  function profileYesNoAnswer(label = "", profile = {}) {
+    if (isUsLocationQuestion(label)) {
+      const country = String(profile?.personal?.country || "").trim();
+      if (!country) return null;
+      return [/^(?:us|usa|u\.s\.a?\.?|united\s+states(?:\s+of\s+america)?)$/i.test(country) ? "Yes" : "No"];
+    }
+    return null;
+  }
+
   function resolveBinaryYesNoFallback(labelRaw, profile = {}, jobMeta = null, savedAnswers = [], anchorEl = null) {
     const q = String(labelRaw || "").toLowerCase();
     const cleanLabel = cleanYesNoLabel(labelRaw);
@@ -2306,12 +2322,9 @@
     ) {
       return ["No"];
     }
-    // "Are you currently located in the US?" -> from the profile's saved country only.
-    if (/\b(?:currently\s+)?(?:located|based|living|residing|reside)\s+in\s+the\s+(?:u\.?s\.?a?|united\s+states)\b/i.test(q)) {
-      const country = String(profile?.personal?.country || "").trim();
-      if (country) {
-        return [/^(?:us|usa|u\.s\.a?\.?|united\s+states(?:\s+of\s+america)?)$/i.test(country) ? "Yes" : "No"];
-      }
+    if (isUsLocationQuestion(q)) {
+      const fromProfile = profileYesNoAnswer(q, profile);
+      if (fromProfile) return fromProfile;
       noteUnresolvedYesNo(cleanLabel, anchorEl);
       return null;
     }
@@ -3227,6 +3240,10 @@
         .map((o) => (o.innerText || o.textContent || "").replace(/\s+/g, " ").trim())
         .filter(Boolean)
         .slice(0, 24);
+
+      if (!candidates && isBinaryYesNoOptionList(optionLabels)) {
+        candidates = profileYesNoAnswer(ctx.primaryLabel || ctx.fullLabel, profile || {});
+      }
 
       if (!candidates && fillOpenEndedWithAI && ctx.primaryLabel && optionLabels.length > 0) {
         try {
@@ -5549,6 +5566,10 @@
     if (!label || cleanOptions.length === 0) return null;
     // Identity and self-identification answers come only from the user's own profile, never a model.
     if (isIdentityQuestion(label, cleanOptions)) return null;
+    if (isBinaryYesNoOptionList(cleanOptions)) {
+      const fromProfile = profileYesNoAnswer(label, profile || {});
+      if (fromProfile) return fromProfile;
+    }
     try {
       if (typeof chrome !== "undefined" && chrome.runtime?.id) {
         const resp = await Promise.race([

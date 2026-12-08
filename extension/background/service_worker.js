@@ -81,6 +81,7 @@ import {
   credentialsForInjection
 } from "../shared/trusted_hosts.js";
 import { findSubmittedApplication, describeDuplicate, isSubmittedApplication } from "../shared/application_dedupe.js";
+import { AI_ANSWER_LOG_KEY, appendAiAnswerEntry, buildAiAnswerEntry, summarizeAiAnswerLog } from "../shared/ai_answer_log.js";
 
 // Keep the last known Gemini key health in storage so the Hub can warn when Google
 // rejects the key (AI features otherwise fall back to templates without saying so).
@@ -141,6 +142,18 @@ function findApplicationForTab(applications, { tabId, tabUrl, applicationId, tru
     list.find(belongsToTab) ||
     null
   );
+}
+
+// Questions are answered in parallel; appends go one at a time so none is lost.
+let aiAnswerLogWrites = Promise.resolve();
+function recordAiAnswer(entry) {
+  aiAnswerLogWrites = aiAnswerLogWrites
+    .then(async () => {
+      const list = (await chrome.storage.local.get(AI_ANSWER_LOG_KEY))[AI_ANSWER_LOG_KEY] || [];
+      await chrome.storage.local.set({ [AI_ANSWER_LOG_KEY]: appendAiAnswerEntry(list, entry) });
+    })
+    .catch((err) => noteIgnoredError("worker:aiAnswerLog", err));
+  return aiAnswerLogWrites;
 }
 
 const abortAllRuns = () => activeRuns.forEach((run) => { run.abort = true; });
@@ -4681,6 +4694,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (!evidenceBank) {
           return { ok: false, held: true, holdReason: "missing_evidence_bank", error: "Evidence bank unavailable." };
         }
+        // Record what each question needed (and every Gemini call: time, model, errors) so the
+        // choice of model can rest on real numbers. Local only; see shared/ai_answer_log.js.
+        const askedAt = Date.now();
+        const aiCalls = [];
+        const timedCallGemini = async (args) => {
+          const t0 = Date.now();
+          try {
+            const out = await callGemini(args);
+            aiCalls.push({ ms: Date.now() - t0, model: out?.modelUsed || null, unsupported: /^\s*["']?UNSUPPORTED\b/i.test(String(out?.text || "")) });
+            return out;
+          } catch (err) {
+            aiCalls.push({ ms: Date.now() - t0, model: null, error: err?.message || String(err) });
+            throw err;
+          }
+        };
         const res = await answerVerifiedApplicationQuestion({
           questionCtx,
           jobMeta: jobMeta || {},
@@ -4688,8 +4716,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           evidenceBank,
           savedAnswers: payload.forceAi ? [] : state.savedAnswers || [],
           settings: state.settings,
-          callGeminiFn: callGemini
+          callGeminiFn: timedCallGemini
         });
+        recordAiAnswer(buildAiAnswerEntry({ questionCtx, jobMeta: jobMeta || {}, result: res, calls: aiCalls, startedAt: askedAt, endedAt: Date.now() }));
         if (!res.ok) {
           return {
             ok: false,
@@ -4820,6 +4849,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "GET_CACHED_JOB_FEED": {
         const feed = await readCachedJobFeed();
         return { ok: Boolean(feed && Array.isArray(feed.jobs)), feed: feed || null };
+      }
+
+      case "GET_AI_ANSWER_LOG": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Only available in extension pages." };
+        const entries = (await chrome.storage.local.get(AI_ANSWER_LOG_KEY))[AI_ANSWER_LOG_KEY] || [];
+        return { ok: true, entries, summary: summarizeAiAnswerLog(entries) };
+      }
+
+      case "CLEAR_AI_ANSWER_LOG": {
+        if (!isExtensionPageSender(sender)) return { ok: false, error: "Only available in extension pages." };
+        await aiAnswerLogWrites;
+        await chrome.storage.local.remove(AI_ANSWER_LOG_KEY);
+        return { ok: true };
       }
 
       case "GET_DIAGNOSTICS_LOG": {

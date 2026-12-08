@@ -174,6 +174,7 @@ const state = {
   coverDraft: { company: "", title: "", description: "", tone: "Concise & Technical", busy: false, text: "", record: null, error: "" },
   prepDraft: { company: "", title: "", description: "", busy: false, result: null, error: "" },
   diagnostics: [],
+  aiAnswerLog: null,
   checked: new Set(),
   trackerTab: "All",
   appsPage: 1,
@@ -894,6 +895,34 @@ function decisionCard(app) {
   return `<article class="decision">${avatar(app.company)}<div class="decision-body"><div class="decision-top"><strong>${esc(app.role || "Role")}</strong>${badge(holdLabel(app) || "Needs you", "warn")}</div><small>${esc(app.company || "")} · ${esc(ago(app.updatedAt))}</small><p>${esc(app.detail || "")}</p><div class="decision-actions">${actions}</div></div></article>`;
 }
 
+// Settings: every application question Jobify tried to answer, and how Gemini did on it.
+const AI_OUTCOME_LABELS = {
+  answered_without_ai: "Answered from your saved answers or evidence",
+  ai_answered: "Answered by Gemini (passed the truth check)",
+  ai_said_unsupported: "Gemini said your evidence can't answer it",
+  ai_answer_failed_check: "Gemini's answer failed the truth check",
+  held_without_ai: "Held without asking AI (consent, work authorization, qualifications)",
+  rate_limited: "Gemini rate limit or quota hit",
+  timed_out: "Gemini timed out",
+  key_problem: "Gemini key rejected",
+  no_key: "No Gemini key",
+  error: "Gemini error"
+};
+function aiAnswerLogSection() {
+  const log = state.aiAnswerLog;
+  const actions = `<button class="btn small ghost" data-action="load-ai-log">${log ? "Refresh" : "Load log"}</button>${log?.entries?.length ? `<button class="btn small ghost" data-action="clear-ai-log">Clear</button>` : ""}`;
+  if (!log) return section("AI answers (local log)", `<p class="caption">Each application question Jobify answers is recorded here, with where the answer came from and how long Gemini took. Nothing leaves this computer.</p>`, actions);
+  const sum = log.summary || {};
+  const entries = log.entries || [];
+  if (!entries.length) return section("AI answers (local log)", `<p class="caption">No questions recorded yet. They appear here after Jobify fills an application.</p>`, actions);
+  const secs = (ms) => (ms == null ? "–" : `${(ms / 1000).toFixed(1)} s`);
+  const outcomes = Object.entries(sum.byOutcome || {}).sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => `<div class="kv"><span>${esc(AI_OUTCOME_LABELS[k] || k)}</span><strong>${n}</strong></div>`).join("");
+  const timing = `<p class="caption">${plural(sum.questions || 0, "question")}, ${sum.askedAi || 0} sent to Gemini (${plural(sum.aiCalls || 0, "call")}). Gemini time: median ${secs(sum.medianMs)}, 90% within ${secs(sum.p90Ms)}, slowest ${secs(sum.maxMs)}.${sum.tooSlowForForm ? ` ${plural(sum.tooSlowForForm, "answer")} took longer than the 8 s the form waits.` : ""}${sum.rateLimited ? ` Rate-limited ${sum.rateLimited}×.` : ""}${sum.timedOut ? ` Timed out ${sum.timedOut}×.` : ""}</p>`;
+  const rows = entries.slice(-25).reverse().map((e) => `<div class="kv"><span><strong>${esc(e.question || "(no label)")}</strong><br><small>${esc(e.company || "")} · ${esc(AI_OUTCOME_LABELS[e.outcome] || e.outcome)}${e.answer ? ` · “${esc(e.answer.slice(0, 80))}”` : ""}${e.holdReason ? ` · ${esc(e.holdReason)}` : ""}</small></span><small>${esc(secs(e.ms))}${e.tooSlowForForm ? " · too slow" : ""}</small></div>`).join("");
+  return section("AI answers (local log)", `${timing}<div class="diag-list">${outcomes}</div><h3 class="caption">Latest questions</h3><div class="diag-list">${rows}</div>`, actions);
+}
+
 function liveRunCard() {
   const run = state.run;
   const inFlightCount = liveInFlightCount();
@@ -1497,6 +1526,7 @@ const views = {
           <div class="form-actions"><button class="btn primary small" type="submit" ${canSave ? "" : "disabled"}>Save job sources</button>${settings.usajobsApiKey ? `<button class="btn small ghosted" type="button" data-action="usajobs-off" ${canSave ? "" : "disabled"}>Turn off USAJobs</button>` : ""}</div>
         </form>
         ${section("Local Data & Backup", `<p class="caption">Cached live roles: ${plural(state.feed?.jobs?.length || 0, "role")}. Manual applied: ${state.manualApplied.length}, hidden: ${state.hiddenIds.size}, hidden companies: ${state.hiddenCompanies.length}.</p><div class="head-actions"><button class="btn small" data-action="clear-cache">Refresh &amp; clear job cache</button>${state.hiddenIds.size || state.manualApplied.length || state.hiddenCompanies.length ? `<button class="btn small ghost" data-action="clear-hidden">Restore hidden jobs</button>` : ""}${IN_EXTENSION ? `<button class="btn small" data-action="export-backup">${icon("download", 14)}Export JSON</button><label class="btn small" for="import-backup-file">Import JSON<input id="import-backup-file" type="file" accept="application/json" hidden></label>` : ""}</div>${canUse("RESET_ACTIVITY") ? `<div class="kv start-fresh"><span><strong>Start fresh</strong><small>Clears the tracker, run logs, tailored resumes, cover letters and the inbox cache. Keeps your profile, settings, logins, saved answers and job feed. Jobs already sent stay blocked so nothing is applied to twice.</small></span><button class="btn small danger-ghost" data-action="start-fresh">${icon("trash", 14)}Start fresh</button></div>` : ""}`)}
+        ${IN_EXTENSION ? aiAnswerLogSection() : ""}
         ${IN_EXTENSION ? section("Local Diagnostics (Redacted)", state.diagnostics.length ? `<div class="diag-list">${state.diagnostics.slice(-10).reverse().map((d) => `<div class="kv"><span><strong>${esc(d.scope)}</strong> · ${esc(d.message)}</span><small>${esc(ago(d.at))}</small></div>`).join("")}</div>` : "<p class='caption'>No recent warnings or errors recorded.</p>", `<button class="btn small ghost" data-action="load-diagnostics">Refresh log</button>`) : ""}
       </div></div>`;
   }
@@ -1997,11 +2027,13 @@ async function syncExtension({ skipActiveGrid = false } = {}) {
         render({ preserveFocus: true });
       }
       if (IN_EXTENSION) {
-        const [autoCfg, portals, diag] = await Promise.all([
+        const [autoCfg, portals, diag, aiLog] = await Promise.all([
           extensionRequest("GET_AUTO_APPLY_CONFIG").catch(() => null),
           extensionRequest("GET_PORTAL_ACCOUNTS").catch((err) => { console.warn("[Jobify] Connected portals unavailable", err); return null; }),
-          extensionRequest("GET_DIAGNOSTICS_LOG").catch(() => null)
+          extensionRequest("GET_DIAGNOSTICS_LOG").catch(() => null),
+          state.route === "settings" ? extensionRequest("GET_AI_ANSWER_LOG").catch(() => null) : null
         ]);
+        if (aiLog?.ok) state.aiAnswerLog = aiLog;
         if (autoCfg?.config) state.autoConfig = autoCfg.config;
         if (portals?.ok) { state.portals = portals.portals; state.portalHasPassword = portals.hasPortalPassword; }
         if (diag?.ok && Array.isArray(diag.entries)) state.diagnostics = diag.entries;
@@ -3313,6 +3345,16 @@ document.addEventListener("click", async (event) => {
       await syncExtension();
       location.hash = "#/tracker";
     }
+    if (action === "load-ai-log") {
+      const log = await extensionRequest("GET_AI_ANSWER_LOG");
+      if (log?.ok) { state.aiAnswerLog = log; render({ preserveFocus: true }); }
+    }
+    if (action === "clear-ai-log") {
+      if (!confirm("Clear the AI answer log on this computer?")) return;
+      await extensionRequest("CLEAR_AI_ANSWER_LOG");
+      state.aiAnswerLog = { ok: true, entries: [], summary: null };
+      render({ preserveFocus: true });
+    }
     if (action === "load-diagnostics") {
       const diag = await extensionRequest("GET_DIAGNOSTICS_LOG");
       if (diag?.ok) { state.diagnostics = diag.entries || []; render(); }
@@ -3969,6 +4011,9 @@ document.addEventListener("toggle", (event) => {
 }, true);
 addEventListener("hashchange", () => {
   render();
+  if (IN_EXTENSION && state.route === "settings" && !state.aiAnswerLog && canUse("GET_AI_ANSWER_LOG")) {
+    extensionRequest("GET_AI_ANSWER_LOG").then((log) => { if (log?.ok && state.route === "settings") { state.aiAnswerLog = log; render({ preserveFocus: true }); } }).catch(() => null);
+  }
   $("#main").focus({ preventScroll: true });
   scrollTo(0, 0);
   if (FEED_ROUTES.has(state.route) && state.feedLoaded && !state.loading && !isFeedFresh(state.feed, IN_EXTENSION ? state.customSources.length : 0)) {
