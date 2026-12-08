@@ -4859,3 +4859,55 @@ test("71. \"Are you located in the US?\" is answered from the profile's country 
   // The plain fallback uses the same rule.
   assert.match(adapters, /if \(isUsLocationQuestion\(q\)\) \{\s*const fromProfile = profileYesNoAnswer\(q, profile\);/);
 });
+
+test("72. Tracker fixes: sent rows drop old pause notes, paused reviews are not In Flight, portal pages are not roles, one row per Avature job", async () => {
+  // A Submit seen in the job tab (the user pressing it) clears why the run had paused.
+  const data = {};
+  globalThis.chrome = { storage: { local: { get: async (keys) => (keys === null || keys === undefined ? { ...data } : Object.fromEntries([].concat(keys).map((k) => [k, data[k]]))), set: async (patch) => Object.assign(data, patch) } } };
+  const { upsertApplication, getAllState } = await import("../extension/shared/storage.js");
+  const held = await upsertApplication({ company: "Wayve", role: "Engineer", url: "https://jobs.ashbyhq.com/wayve/1234abcd-0000-4000-8000-000000000001/application", status: "Filled", holdReason: "safe_review_mode", stepLabel: "Filled 15 fields", detail: "Paused before final submit (Safe Review Mode)." });
+  assert.equal(held.holdReason, "safe_review_mode");
+  const sent = await upsertApplication({ company: "Wayve", role: "Engineer", url: held.url, status: "Applied", notes: "Auto-logged on candidate form submission" });
+  assert.equal(sent.status, "Applied");
+  assert.equal(sent.holdReason, null);
+  assert.equal(sent.pipelineStage, "submitted");
+  assert.equal(sent.stepLabel, "Submitted");
+  assert.doesNotMatch(sent.detail, /paused/i);
+  // A sender that says why keeps its own words.
+  const own = await upsertApplication({ id: sent.id, status: "Applied", stepLabel: "Applied by you", detail: "Marked as applied" });
+  assert.equal(own.stepLabel, "Applied by you");
+  // A hold set while not sent is untouched.
+  const other = await upsertApplication({ company: "PayPal", role: "Engineer", url: "https://paypal.eightfold.ai/careers/job/274000000001", status: "Needs You", holdReason: "unanswered_questions" });
+  assert.equal(other.holdReason, "unanswered_questions");
+  assert.equal((await getAllState()).applications.length, 2);
+  delete globalThis.chrome;
+
+  // The Hub shows a filled, paused run as waiting on you (not applying) and never shows a pause note on a sent row.
+  const hub = fs.readFileSync(path.join(ROOT, "extension/hub/app.js"), "utf8");
+  assert.match(hub, /if \(\/\^filled\$\/i\.test\(String\(app\.status \|\| ""\)\) && REVIEW_HOLDS\.has\(app\.holdReason\)\) return "Needs You";/);
+  assert.match(hub, /const REVIEW_HOLDS = new Set\(\["safe_review_mode", "dry_run"\]\);/);
+  assert.match(hub, /function holdLabel\(app\) \{\s*\/\/[^\n]*\n\s*if \(statusOf\(app\) === "Submitted"\) return "";/);
+  assert.match(hub, /safe_review_mode: "Ready for you to submit"/);
+  assert.doesNotMatch(hub, /: app\.holdReason && canAnswer/);
+
+  // A portal page title is not a role: the job holds for extraction instead of being skipped as "not engineering".
+  const vt = await import("../extension/shared/verified_tailor.js");
+  for (const t of ["Koch Home Page", "Careers", "Koch Careers", "Your Information", "Career Opportunities", "Jobs"]) assert.equal(vt.isPageTitleNotRole(t), true, t);
+  for (const t of ["Software Engineer", "Software Engineer, Application Security", "Backend Engineer - Careers Platform", "Senior Software Engineer Jobs"]) assert.equal(vt.isPageTitleNotRole(t), false, t);
+  const bank = { experienceSummary: { totalYearsText: "3 years" }, skills: [{ name: "Python", status: "confirmed" }] };
+  const page = vt.analyzeJobPosting({ title: "Koch Home Page", company: "Koch", description: "Python ".repeat(60) }, bank);
+  assert.ok(page.knockouts.some((k) => k.code === "extraction_failed"));
+  assert.ok(!page.knockouts.some((k) => k.code === "role_mismatch"));
+  const real = vt.analyzeJobPosting({ title: "AI Policy Lead", company: "Acme", description: "Python ".repeat(40) }, bank);
+  assert.ok(real.knockouts.some((k) => k.code === "role_mismatch"));
+
+  // Avature and SuccessFactors pages of one job are one tracker row.
+  const { trackerJobKey } = await import("../extension/shared/page_kind.js");
+  const av = ["Register", "ApplicationMethods", "YourInformationApply", "CompleteApplication"].map((p) => trackerJobKey(`https://koch.avature.net/en_US/careers/${p}?jobId=88231&source=LinkedIn`));
+  assert.equal(new Set(av).size, 1);
+  assert.notEqual(trackerJobKey("https://koch.avature.net/en_US/careers/Register?jobId=88232"), av[0]);
+  assert.notEqual(trackerJobKey("https://servicenow.avature.net/careersmarketplace/Register?jobId=88231"), av[0]);
+  const sf = (q) => trackerJobKey(`https://career4.successfactors.com/portalcareer?company=acme&career_job_req_id=204612&${q}`);
+  assert.equal(sf("career_ns=job_listing"), sf("career_ns=job_application&clientId=x"));
+  assert.notEqual(sf("a=1"), trackerJobKey("https://career4.successfactors.com/portalcareer?company=other&career_job_req_id=204612"));
+});

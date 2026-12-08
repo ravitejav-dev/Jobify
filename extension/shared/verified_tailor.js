@@ -355,6 +355,14 @@ const INVALID_COMPANY_RE =
 
 const INVALID_TITLE_RE =
   /^(|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|talent\s+community|privacy\s+policy|join\s+our\s+talent\s+community)$/i;
+// Page titles a portal shows while a job's application is open ("Koch Home Page", "Careers",
+// "Your Information"). They say nothing about the role, so they are not judged as one.
+const PAGE_TITLE_RE =
+  /^(?:(?:[\w&.,' -]{0,60}\s)?(?:home\s*page|homepage|careers?\s+(?:home|site|portal)|careers|career\s+opportunities)|careers?|jobs?|job\s+search|search\s+jobs|job\s+application|application|apply(?:\s+now)?|your\s+information|my\s+information|complete\s+application|candidate\s+(?:home|portal|profile)|welcome)$/i;
+export function isPageTitleNotRole(title = "") {
+  const value = String(title || "").trim();
+  return INVALID_TITLE_RE.test(value) || PAGE_TITLE_RE.test(value);
+}
 
 const NUMBER_WORD_MAP = {
   zero: 0,
@@ -552,7 +560,7 @@ export function analyzeJobPosting(jobMeta = {}, evidenceBank = {}, settings = {}
   const allKeywords = [...new Set([...mustSkills, ...niceSkills])];
 
   const badCompany = "company" in jobMeta && (!company || INVALID_COMPANY_RE.test(company));
-  const badTitle = "title" in jobMeta && (!title || INVALID_TITLE_RE.test(title));
+  const badTitle = "title" in jobMeta && (!title || isPageTitleNotRole(title));
   const badBoilerplateJd =
     strippedDesc.length >= 50 &&
     allKeywords.length === 0 &&
@@ -568,7 +576,8 @@ export function analyzeJobPosting(jobMeta = {}, evidenceBank = {}, settings = {}
     });
   }
 
-  const roleFit = classifyRoleFit(title, evidenceBank, settings);
+  // A portal page title is not a role: judging it skipped a real job as "not an engineering role".
+  const roleFit = badTitle ? null : classifyRoleFit(title, evidenceBank, settings);
   if (roleFit) knockouts.push(roleFit);
 
   const sponsorshipKo = classifyJobSponsorshipAndWorkAuth(description, evidenceBank?.workAuthorization);

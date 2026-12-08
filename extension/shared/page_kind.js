@@ -90,6 +90,17 @@ export function trackerJobKey(rawUrl = "") {
       const path = url.pathname.match(/\/jobs\/(\d{4,})(?:\/|$)/);
       if (path) return `greenhouse:${path[1]}`;
     }
+    // Avature and SuccessFactors walk one job through several pages (Register, ApplicationMethods,
+    // YourInformationApply, CompleteApplication); the job id in the query is what stays the same.
+    if (host.endsWith(".avature.net")) {
+      const jobId = url.searchParams.get("jobId");
+      if (/^\d+$/.test(jobId || "")) return `avature:${host}:${jobId}`;
+    }
+    if (host.endsWith(".successfactors.com") || host.endsWith(".successfactors.eu")) {
+      const req = url.searchParams.get("career_job_req_id") || url.searchParams.get("jobId");
+      const company = String(url.searchParams.get("company") || "").toLowerCase();
+      if (/^\d+$/.test(req || "")) return `successfactors:${company || host}:${req}`;
+    }
   }
   return jobKeyFromUrl(clean);
 }

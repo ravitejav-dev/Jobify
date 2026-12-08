@@ -536,6 +536,18 @@ async function upsertApplicationNow(rawEntry) {
     if (appEntry.needsYouReason === undefined) appEntry.needsYouReason = null;
     if (appEntry.needsYouHost === undefined) appEntry.needsYouHost = null;
   }
+  // Once an application is sent, why it was paused before no longer applies. A submit seen in the
+  // job tab (the user pressing Submit) used to keep "Paused before final submit" on a sent row.
+  if (appEntry.status === "Applied" || String(appEntry.pipelineStage || "").toLowerCase() === "submitted") {
+    if (appEntry.holdReason === undefined) appEntry.holdReason = null;
+    if (appEntry.holdAfterAnswers === undefined) appEntry.holdAfterAnswers = null;
+    if (appEntry.holdAfterAnswersTruthFailure === undefined) appEntry.holdAfterAnswersTruthFailure = null;
+    if (appEntry.isTruthFailure === undefined) appEntry.isTruthFailure = false;
+    if (appEntry.consentItems === undefined) appEntry.consentItems = [];
+    if (appEntry.pipelineStage === undefined) appEntry.pipelineStage = "submitted";
+    if (appEntry.stepLabel === undefined) appEntry.stepLabel = "Submitted";
+    if (appEntry.detail === undefined) appEntry.detail = "Sent. Jobify saw the application go through in the job tab.";
+  }
   // Links never keep an email address or session value (sign-in pages put them in the query).
   if (appEntry.url) appEntry.url = scrubStoredUrl(appEntry.url);
   if (appEntry.currentTabUrl) appEntry.currentTabUrl = scrubStoredUrl(appEntry.currentTabUrl);

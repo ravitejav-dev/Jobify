@@ -85,6 +85,7 @@ const HOLD_TEXT = {
   consent_required: "Needs your consent",
   sign_in_required: "Sign in yourself",
   dry_run: "Ready for your review",
+  safe_review_mode: "Ready for you to submit",
   seniority_conflict: "Above your level",
   seniority_review: "Senior title, check fit",
   role_mismatch: "Not an engineering role",
@@ -202,9 +203,12 @@ const ago = (value) => {
   return `${Math.round(minutes / 1440)}d ago`;
 };
 
+// A run that filled the form and paused for the user's own Submit is waiting on them, not applying.
+const REVIEW_HOLDS = new Set(["safe_review_mode", "dry_run"]);
 function statusOf(app = {}) {
   const value = `${app.status || ""} ${app.pipelineStage || ""}`.toLowerCase();
   if (/applied|submitted|interview|offer|screen|assessment|final round|rejected/.test(value)) return "Submitted";
+  if (/^filled$/i.test(String(app.status || "")) && REVIEW_HOLDS.has(app.holdReason)) return "Needs You";
   if (/skip/.test(value)) return "Skipped";
   if (/fail/.test(value)) return "Failed";
   if (/needs|held|hold|dry/.test(value)) return "Needs You";
@@ -603,6 +607,8 @@ const HOLD_HELP = {
   unsupported_ats_form: "Jobify can't fill this site's form yet. Open it and apply yourself, then mark it as applied.",
   aggregator_listing: "This is a job-board listing, not the employer's own form. Open it, follow the employer's apply link and apply there.",
   captcha_blocked: "The page shows a CAPTCHA. Jobify never solves these. Solve it and submit in the tab yourself.",
+  safe_review_mode: "Jobify filled the form and stopped before Submit, as Safe Review Mode asks. If the tab is still open, check it and press Submit yourself. If you closed it, run the job again.",
+  dry_run: "Jobify filled the form and stopped before Submit because dry run is on. Check the tab and press Submit yourself, or run it again.",
   run_timed_out: "This run stopped making progress, and nothing was sent.",
   run_stopped: "This run ended early, and nothing was sent.",
   interrupted_by_restart: "The browser restarted Jobify during this run, and nothing was sent.",
@@ -669,6 +675,8 @@ function todayPanel() {
 }
 
 function holdLabel(app) {
+  // A sent application has nothing left to hold it; an old pause note must not show on it.
+  if (statusOf(app) === "Submitted") return "";
   return questionsLabel(app) || HOLD_TEXT[app.holdReason] || (app.holdReason ? String(app.holdReason).replace(/_/g, " ") : "");
 }
 
@@ -1204,7 +1212,7 @@ const views = {
     const submitNote = state.connected && (dryRunOn || autoSubmitOff || !workAuthConfirmed)
       ? `<div class="notice">${icon("shield")}<div>${dryRunOn ? `<strong>Dry run is on.</strong> Jobs are prepared and held in Needs you before final submit. <button class="link-btn" type="button" data-action="toggle-dry-run">Turn off Dry run &amp; enable Auto-submit</button> or edit in <a href="#/settings">Settings</a>.` : autoSubmitOff ? `<strong>Auto-submit is off.</strong> Turn it on in <a href="#/settings">Settings</a> to allow verified submissions.` : `<strong>Work authorization is not confirmed.</strong> Confirm it in <a href="#/profile">Profile</a> so sponsorship questions do not hold.`}</div></div>`
       : "";
-    const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${apps().filter((app) => statusOf(app) === status).length}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => { const act = appLiveActivity(app); return `<a class="board-card" href="#/review/${encodeURIComponent(app.id)}">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${act.stepLabel ? `<small class="reason ${status === "In Flight" ? "live-step-text" : ""}">${esc(act.stepLabel)}</small>` : app.holdReason ? badge(holdLabel(app), "warn") : ""}</div></a>`; }).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
+    const board = STATUS_ORDER.map((status) => `<div class="board-col"><h3>${pill(status)}<span>${apps().filter((app) => statusOf(app) === status).length}</span></h3>${apps().filter((app) => statusOf(app) === status).slice(0, 25).map((app) => { const act = appLiveActivity(app); return `<a class="board-card" href="#/review/${encodeURIComponent(app.id)}">${avatar(app.company, "sm")}<div><strong>${esc(app.role)}</strong><small>${esc(app.company)} · ${esc(ago(app.updatedAt))}</small>${act.stepLabel ? `<small class="reason ${status === "In Flight" ? "live-step-text" : ""}">${esc(act.stepLabel)}</small>` : holdLabel(app) ? badge(holdLabel(app), "warn") : ""}</div></a>`; }).join("") || "<p class='caption'>Empty</p>"}</div>`).join("");
     const headActions = `${canUse("CLEAR_APPLICATIONS") && apps().length ? `<button class="btn small ghosted" data-action="clear-apps">${icon("trash", 14)}Clear all</button>` : ""}${canUse("JOBIFY_WEB_UPSERT_APPLICATION") ? `<button class="btn small" data-action="open-log-app-modal">${icon("plus", 14)}Log application</button><label class="btn small" title="Import applications from a CSV file">${icon("upload", 14)}Import CSV<input type="file" accept=".csv,text/csv" data-import-csv hidden></label>` : ""}${apps().length ? `<button class="btn small" data-action="export-csv">${icon("download", 14)}Export CSV</button>` : ""}<div class="segmented" role="group" aria-label="Tracker view"><button data-tracker-view="list" aria-pressed="${state.trackerView === "list"}">Table</button><button data-tracker-view="board" aria-pressed="${state.trackerView === "board"}">Board</button></div>`;
     if (sectionId === "inbox") {
       const box = inboxSection();
@@ -1757,9 +1765,9 @@ function applicationRow(app) {
   const actions = `${primary}<details class="row-menu"><summary class="icon-btn small" aria-label="More actions for ${esc(app.role || "application")} at ${esc(app.company || "")}">⋯</summary><div class="menu">${menuItems}</div></details>`;
   const statusReasonHtml = status === "In Flight"
     ? `<small class="reason live-step-text">${esc(activity.stepLabel || "Starting application...")}</small>`
-    : app.holdReason && canAnswer
+    : holdLabel(app) && canAnswer
     ? `<button type="button" class="reason link-btn needs-link" data-answer-app="${esc(app.id)}" title="Answer what this application needs">${esc(holdLabel(app))} ›</button>`
-    : app.holdReason
+    : holdLabel(app)
     ? `<small class="reason">${esc(holdLabel(app))}</small>`
     : (activity.stepLabel || app.detail)
     ? `<small class="reason live-detail-text">${esc(activity.stepLabel || app.detail)}</small>`
