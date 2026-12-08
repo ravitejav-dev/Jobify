@@ -116,7 +116,7 @@
     /^(|company|target\s+company|unknown(?:\s+company)?|united\s+states|usa|u\.?s\.?a?\.?|americas|north\s+america|california|san\s+francisco|remote|hybrid|careers?|jobs?|talent\s+community|career\s+portal|job\s+portal|icims|workday|greenhouse|lever|ashby|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|privacy\s+policy|data\s+privacy)$/i;
 
   const INVALID_TITLE_RE =
-    /^(|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|enter\s+your\s+information|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|talent\s+community|privacy\s+policy|join\s+our\s+talent\s+community|enter\s+your\b.*|(?:my|personal|contact|candidate)\s+(?:information|details|profile)|apply(?:\s+now)?|application(?:\s+form)?|start\s+(?:your\s+)?application|sign\s*up|register|verify\s+your\s+email|welcome(?:\s+back)?.*)$/i;
+    /^(|login|sign\s*in|returning\s+candidate|create\s*(?:an?\s*)?account|enter\s+your\s+information|general\s+data\s+protection\s+regulation(?:\s*\(gdpr\))?|gdpr|talent\s+community|privacy\s+policy|join\s+our\s+talent\s+community|enter\s+your\b.*|(?:my|personal|contact|candidate)\s+(?:information|details|profile)|apply(?:\s+now)?|application(?:\s+form)?|start\s+(?:your\s+)?application|sign\s*up|register|verify\s+your\s+email|welcome(?:\s+back)?.*|.{0,60}\bhome\s*page)$/i;
 
   function cleanExtractedCompany(raw) {
     return String(raw || "")
@@ -616,6 +616,67 @@
 }
   }
 
+  // Avature walks an application through Login, Register, ApplicationMethods, YourInformationApply
+  // and CompleteApplication pages that carry only ?jobId=. The job's own page on the same site
+  // (JobDetail?jobId=N) has the title and description, so it is read from there (a plain GET).
+  function avatureJobDetailUrl(href = location.href) {
+    let u;
+    try {
+      u = new URL(href);
+    } catch {
+      return "";
+    }
+    if (!/\.avature\.net$/i.test(u.hostname)) return "";
+    const jobId = u.searchParams.get("jobId") || (u.pathname.match(/\/JobDetail\/(?:[^/]+\/)?(\d+)\/?$/i) || [])[1];
+    if (!/^\d+$/.test(jobId || "")) return "";
+    const segs = u.pathname.split("/").filter(Boolean);
+    const at = segs.findIndex((seg) => /^(?:JobDetail|Login|Register|ApplicationMethods|YourInformationApply|CompleteApplication|Apply\w*|\w*Apply)$/i.test(seg));
+    const base = segs.slice(0, at >= 0 ? at : Math.max(0, segs.length - 1));
+    return `${u.origin}/${base.join("/")}${base.length ? "/" : ""}JobDetail?jobId=${jobId}`;
+  }
+
+  function parseAvatureJobDetail(html = "") {
+    const d = new DOMParser().parseFromString(String(html || ""), "text/html");
+    const clean = (t) => String(t || "").replace(/\s+/g, " ").trim();
+    const og = clean(d.querySelector("meta[property='og:title']")?.getAttribute("content"));
+    const banner = clean(d.querySelector(".banner__text__title")?.textContent);
+    const docTitleParts = clean(d.title).split(/\s[-|–—]\s/);
+    const title = [banner, og, docTitleParts[0]].find((t) => t && !INVALID_TITLE_RE.test(t)) || "";
+    const fields = {};
+    for (const field of d.querySelectorAll(".article__content__view__field")) {
+      const label = clean(field.querySelector(".article__content__view__field__label")?.textContent).toLowerCase();
+      const value = clean(field.querySelector(".article__content__view__field__value")?.textContent);
+      if (label && value) fields[label] = value;
+    }
+    // A parsed page has no layout, so innerText runs headings into the next line; mark block ends first.
+    for (const block of d.querySelectorAll("article.article--details :is(p, li, h1, h2, h3, h4, h5, div, br)")) {
+      block.appendChild(d.createTextNode("\n"));
+    }
+    const bodies = Array.from(d.querySelectorAll("article.article--details"))
+      .map((el) => String(el.textContent || "").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim())
+      .sort((a, b) => b.length - a.length);
+    const description = (bodies[0] || "").slice(0, 12000);
+    const site = docTitleParts.length >= 2 ? clean(docTitleParts[docTitleParts.length - 1]) : "";
+    const company = fields.company || site;
+    const location = fields["location(s)"] || fields.location || fields.locations || "";
+    return { title, company, location, description };
+  }
+
+  async function fetchAvatureJobDetail() {
+    const url = avatureJobDetailUrl();
+    if (!url) return null;
+    try {
+      const res = await fetch(url, { credentials: "same-origin", redirect: "follow" });
+      if (!res.ok) return null;
+      const detail = parseAvatureJobDetail(await res.text());
+      if (!detail.title && detail.description.length < 120) return null;
+      return { ...detail, url: url };
+    } catch (err) {
+      noteIgnoredError("adapters:fetchAvatureJobDetail", err);
+      return null;
+    }
+  }
+
   function extractJobMetadata(doc = document) {
     const url = location.href;
     if (/^https?:\/\/mail\.google\.com\b/i.test(url)) {
@@ -718,12 +779,13 @@
       for (const d of [...childDocs, doc]) {
         const titleCandidates = Array.from(
           d.querySelectorAll?.(
-            "[data-jobify-title], h1.app-title, .job__title h1, .iCIMS_Header, .posting-headline h2, [data-automation-id='jobPostingHeader'], .job-details-jobs-unified-top-card__job-title, [data-ph-at-id='job-title'], h1"
+            "[data-jobify-title], h1.app-title, .job__title h1, .iCIMS_Header, .posting-headline h2, [data-automation-id='jobPostingHeader'], .job-details-jobs-unified-top-card__job-title, [data-ph-at-id='job-title'], .banner__text__title, h1"
           ) || []
         );
+        // A heading inside the site logo ("Koch Home Page" on Avature) names the site, not the job.
         const pickedEl = titleCandidates.find((el) => {
           const t = (el.textContent || "").replace(/\s+/g, " ").trim();
-          return t && !INVALID_TITLE_RE.test(t);
+          return t && !INVALID_TITLE_RE.test(t) && !el.closest?.("[class*='logo'], [id*='logo']");
         });
         if (pickedEl) {
           rawTitle = pickedEl.textContent.trim();
@@ -9614,6 +9676,9 @@
     clearHumanAssistHighlights,
     locateAndHighlightActionableErrorFields,
     armHumanAssistAutoSubmitWatcher,
+    avatureJobDetailUrl,
+    parseAvatureJobDetail,
+    fetchAvatureJobDetail,
     describeAssistTargets,
     applyAssistAnswers,
     submitAssistNow,

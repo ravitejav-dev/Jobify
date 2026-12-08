@@ -4911,3 +4911,36 @@ test("72. Tracker fixes: sent rows drop old pause notes, paused reviews are not 
   assert.equal(sf("career_ns=job_listing"), sf("career_ns=job_application&clientId=x"));
   assert.notEqual(sf("a=1"), trackerJobKey("https://career4.successfactors.com/portalcareer?company=other&career_job_req_id=204612"));
 });
+
+test("73. Avature application steps read the job from its own page; a password page holds as sign-in, never as a resume failure", () => {
+  const dom = createDomEnvironment("https://koch.avature.net/en_US/careers/Register?jobId=198847&source=LinkedIn");
+  const adapters = dom.loadAdapters();
+  const u = adapters.avatureJobDetailUrl;
+  assert.equal(u("https://koch.avature.net/en_US/careers/Register?jobId=198847&source=LinkedIn"), "https://koch.avature.net/en_US/careers/JobDetail?jobId=198847");
+  assert.equal(u("https://koch.avature.net/en_US/careers/CompleteApplication?jobId=198847"), "https://koch.avature.net/en_US/careers/JobDetail?jobId=198847");
+  assert.equal(u("https://koch.avature.net/en_US/careers/YourInformationApply?jobId=198847"), "https://koch.avature.net/en_US/careers/JobDetail?jobId=198847");
+  assert.equal(u("https://koch.avature.net/en_US/careers/JobDetail/United-States-Production-Operator/198847"), "https://koch.avature.net/en_US/careers/JobDetail?jobId=198847");
+  assert.equal(u("https://servicenow.avature.net/careersmarketplace/ApplicationMethods?jobId=5512"), "https://servicenow.avature.net/careersmarketplace/JobDetail?jobId=5512");
+  assert.equal(u("https://koch.avature.net/en_US/careers/SearchJobs"), "");
+  assert.equal(u("https://job-boards.greenhouse.io/x/jobs/123?jobId=5"), "");
+
+  const src = fs.readFileSync(path.join(ROOT, "extension/content/ats_adapters.js"), "utf8");
+  // The site-logo heading is never the job title, and "<Site> Home Page" is not a title anywhere.
+  assert.match(src, /!el\.closest\?\.\("\[class\*='logo'\], \[id\*='logo'\]"\)/);
+  assert.match(src, /\.banner__text__title, h1"/);
+  assert.match(src, /\|\.\{0,60\}\\bhome\\s\*page\)\$\/i;/);
+  // The read is a plain same-site GET of the job page.
+  assert.match(src, /async function fetchAvatureJobDetail\(\) \{\s*const url = avatureJobDetailUrl\(\);/);
+  assert.match(src, /fetch\(url, \{ credentials: "same-origin", redirect: "follow" \}\)/);
+
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  assert.match(sw, /\/\\\.avature\\\.net\\\/\/i\.test\(pageUrlForDetail\)/);
+  assert.match(sw, /executeAdapterAcrossTab\(tabId, "fetchAvatureJobDetail"/);
+  assert.match(sw, /if \(detail\.title && \(!jobMeta\.title \|\| isPageTitleNotRole\(jobMeta\.title\)\)\) jobMeta\.title = detail\.title;/);
+  // A page asking for a password holds as sign_in_required before any form filling.
+  const guard = sw.indexOf("if (Number(screen.passwordCount || 0) > 0 && !screen.hasResumeInput) {");
+  const checkD = sw.indexOf("// Check D: Application Form Step");
+  assert.ok(guard > 0 && guard < checkD);
+  assert.match(sw.slice(guard, checkD), /holdReason: "sign_in_required"/);
+  assert.ok(sw.indexOf("if (screen.isStandaloneAuthWall && authAttempts < 8)") < guard);
+});

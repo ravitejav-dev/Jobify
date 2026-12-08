@@ -47,7 +47,8 @@ import {
   sha256HexFromText,
   analyzeJobPosting,
   mapRequirementsToEvidence,
-  evaluateEligibility
+  evaluateEligibility,
+  isPageTitleNotRole
 } from "../shared/verified_tailor.js";
 import {
   generateTailoredResumePdf,
@@ -2682,6 +2683,23 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
     };
     activeJobMeta = jobMeta;
 
+    // Avature's application steps (Login, Register, CompleteApplication) show no job details; the
+    // job's own page on the same site does. A portal page title ("Koch Home Page") is replaced too.
+    const pageUrlForDetail = String(initialScreen.url || jobMeta.url || "");
+    if (
+      /\.avature\.net\//i.test(pageUrlForDetail) &&
+      (String(jobMeta.description || "").trim().length < 140 || !jobMeta.title || isPageTitleNotRole(jobMeta.title))
+    ) {
+      const detailRes = await executeAdapterAcrossTab(tabId, "fetchAvatureJobDetail", [], { topFrameFirst: true, topFrameOnly: true, timeoutMs: 8000 }).catch(() => null);
+      const detail = (detailRes || []).map((r) => r?.result).find(Boolean);
+      if (detail) {
+        if (detail.title && (!jobMeta.title || isPageTitleNotRole(jobMeta.title))) jobMeta.title = detail.title;
+        if (String(detail.description || "").trim().length > String(jobMeta.description || "").trim().length) jobMeta.description = detail.description.trim();
+        if (!jobMeta.company && detail.company) jobMeta.company = detail.company;
+        if (!jobMeta.location && detail.location) jobMeta.location = detail.location;
+      }
+    }
+
     if (String(jobMeta.description || "").trim().length < 140 && (jobMeta.url || initialScreen.url)) {
       try {
         const cachedJobs = (await readCachedJobFeed())?.jobs || [];
@@ -3535,6 +3553,20 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
           await pollAndActivateVerificationLink(state, screen.url);
         }
         continue;
+      }
+
+      // A page still asking for a password is a sign-in or create-account page, not the application.
+      // Filling it as a form ended Salesforce's Workday run as "Resume upload failed" on Create Account.
+      if (Number(screen.passwordCount || 0) > 0 && !screen.hasResumeInput) {
+        await recordPortalEvent(screen.url || jobMeta?.url || "", "needs_sign_in", jobMeta?.company);
+        const site = hostFromUrl(screen.url || jobMeta?.url || "") || "This site";
+        return await holdCurrentJob({
+          holdReason: "sign_in_required",
+          detail: `${site} wants you to sign in or create an account before the application. Sign in yourself in the tab, then run the job again. Nothing was sent.`,
+          isTruthFailure: false,
+          requirementMap: verificationRecord?.requirementMap || null,
+          auditRecord: verificationRecord?.auditRecord || null
+        });
       }
 
       // Check D: Application Form Step — Extract Inventory -> On-Demand Cover Letter if Required -> Fill 1-by-1 Cleanly
