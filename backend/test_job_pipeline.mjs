@@ -35,6 +35,7 @@ import {
 } from "../extension/shared/jobs/parsers.js";
 import { explainEmptyQuery, feedSummary, fetchJson, fetchSource, hydrateJob, mergeJobs, queryJobs, refreshJobFeed, scoreJob } from "../extension/shared/jobs/pipeline.js";
 import { getJobFeed, resetJobFeedForTests } from "../extension/shared/jobs/store.js";
+import { setFeedBackendForTests } from "../extension/shared/jobs/feed_db.js";
 import { isAllowedSourceUrl, JOB_SOURCES, sourceListUrl } from "../extension/shared/jobs/registry.js";
 import { canonicalJobUrl, findTrackedApplication, isJobExcluded } from "../extension/shared/jobs/applied_match.js";
 import { applicationStats, needsYouCount, needsYouNotice, newlyWaiting, waitingReason } from "../extension/shared/app_stats.js";
@@ -959,19 +960,23 @@ test("a first fill stores at most one partial feed per interval, then the finish
   };
   const writes = [];
   let stored = null;
+  const storageKeysWritten = [];
   const hadChrome = "chrome" in globalThis;
   const before = globalThis.chrome;
+  // The feed goes to the feed store; chrome.storage only gets the small change note.
+  setFeedBackendForTests({
+    read: () => stored,
+    write: async (feed) => {
+      writes.push(feed?.partial === true ? "partial" : "full");
+      await new Promise((r) => setTimeout(r, 5));
+      stored = feed;
+    }
+  });
   globalThis.chrome = {
     storage: {
       local: {
-        get: async (key) => (typeof key === "string" && key === "jobify_job_feed_v2" && stored ? { [key]: stored } : {}),
-        set: async (obj) => {
-          if (obj.jobify_job_feed_v2) {
-            writes.push(obj.jobify_job_feed_v2.partial === true ? "partial" : "full");
-            await new Promise((r) => setTimeout(r, 5));
-            stored = obj.jobify_job_feed_v2;
-          }
-        }
+        get: async () => ({}),
+        set: async (obj) => { storageKeysWritten.push(...Object.keys(obj)); }
       }
     }
   };
@@ -983,7 +988,10 @@ test("a first fill stores at most one partial feed per interval, then the finish
     assert.deepEqual(writes, ["partial", "full"], "one partial write inside the interval, and the finished feed is written last");
     assert.equal(stored.partial, undefined);
     assert.equal(result.feed.jobs.length, 6);
+    assert.ok(storageKeysWritten.includes("jobify_job_feed_meta"), "pages are told the feed changed");
+    assert.ok(!storageKeysWritten.includes("jobify_job_feed_v2"), "the 30+ MB feed itself never goes through chrome.storage");
   } finally {
+    setFeedBackendForTests(null);
     resetJobFeedForTests();
     if (hadChrome) globalThis.chrome = before;
     else delete globalThis.chrome;

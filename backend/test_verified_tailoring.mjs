@@ -3864,11 +3864,11 @@ test("54. A run that hangs or ends early never leaves a job In Flight with nothi
   const outer = sw.slice(sw.indexOf("async function runFullAutoApplyWorkflow("), sw.indexOf("async function runFullAutoApplyWorkflowInner("));
   const inner = sw.slice(sw.indexOf("async function runFullAutoApplyWorkflowInner("), sw.indexOf("async function runAutopilotQueue()"));
   // Every start joins the run pool, so two runs never compete for the same tab's slot.
-  assert.match(outer, /if \(!options\._fromQueue\) \{[\s\S]*?return enqueueAutoApplyTask\(\(\) => runFullAutoApplyWorkflow\(initialTabId, \{ \.\.\.options, _fromQueue: true \}\), \{ key: `tab:\$\{initialTabId\}` \}\);/);
+  assert.match(outer, /if \(!options\._fromQueue\) \{[\s\S]*?return enqueueAutoApplyTask\(\(queueGen\) => runFullAutoApplyWorkflow\(initialTabId, \{ \.\.\.options, _fromQueue: true, _queueGen: queueGen \}\), \{ key: `tab:\$\{initialTabId\}` \}\);/);
   // A queued run never gives up as "already running" (that left its row In Flight forever).
   assert.doesNotMatch(sw, /Full Auto-Apply is already running/);
   assert.doesNotMatch(inner, /if \(autoApplyAbortFlag\)/, "stop checks also see a take-over");
-  assert.match(inner, /const stopRequested = \(\) => ctx\.abort \|\| ctx\.released;/);
+  assert.match(inner, /const stopRequested = \(\) => ctx\.abort \|\| ctx\.released \|\| \(Number\.isInteger\(ctx\.queueGen\) && ctx\.queueGen !== autoApplyQueueGeneration\);/);
   assert.match(inner, /if \(activeRuns\.get\(runId\) === ctx\) activeRuns\.delete\(runId\);/, "a taken-over run never clears the newer run's slot");
   // A timed-out run that won't stop gives the slot back, and a submit it reached is held unconfirmed.
   assert.match(outer, /if \(!settled\) \{[\s\S]*?ctx\.released = true;\s*if \(ctx\.runId\) \{\s*if \(activeRuns\.get\(ctx\.runId\) === ctx\) activeRuns\.delete\(ctx\.runId\);\s*await runLedger\.finishRun\(ctx\.runId\);/);
@@ -4122,7 +4122,7 @@ test("57. Parallel runs: up to the setting run at once, one job never runs twice
   assert.match(finder, /if \(jobifyOpenedTabIds\.has\(item\.id\) \|\| runOnTab\(item\.id\)\) continue;/);
   // Each run has its own stop flag; Stop reaches every run.
   assert.doesNotMatch(sw, /autoApplyAbortFlag|runEpoch|activeAutoApplyTabId/);
-  assert.match(sw, /const stopRequested = \(\) => ctx\.abort \|\| ctx\.released;/);
+  assert.match(sw, /const stopRequested = \(\) => ctx\.abort \|\| ctx\.released \|\| \(Number\.isInteger\(ctx\.queueGen\) && ctx\.queueGen !== autoApplyQueueGeneration\);/);
   assert.match(sw, /case "STOP_FULL_AUTO_APPLY": \{\s*abortAllRuns\(\);\s*cancelWaitingRuns\(\);/);
 });
 
@@ -4747,4 +4747,60 @@ test("65. Saving the profile editor without edits changes nothing; edits keep un
   const hub = fs.readFileSync(path.join(ROOT, "extension/hub/app.js"), "utf8");
   assert.match(hub, /desiredSalaryDisplay === String\(prevWa\.desiredSalaryDisplay \|\| ""\)\.trim\(\)\s*\? \{\}/);
   assert.match(hub, /=== String\(prevWa\.governmentOrClearance \|\| ""\)\.trim\(\) && prevWa\.securityClearance !== undefined/);
+});
+
+test("66. Preparing a job already waiting in an open tab does not start a second run; Run again replaces it", () => {
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  const hub = fs.readFileSync(path.join(ROOT, "extension/hub/app.js"), "utf8");
+  const launch = sw.slice(sw.indexOf('case "LAUNCH_TAB_AND_AUTO_APPLY"'));
+  const guard = launch.slice(0, launch.indexOf("isCurrentlyBusy"));
+  assert.ok(guard.length > 0, "the duplicate check runs before the busy check and any new tab");
+  assert.match(guard, /alreadyPrepared: true/);
+  assert.match(guard, /if \(payload\.rerun\)/);
+  // A record for a different company on the same link is a different job, not a duplicate.
+  assert.match(guard, /if \(askedCo && coKey\(a\.company\) && coKey\(a\.company\) !== askedCo\) continue;/);
+  // Run again never replaces a job that is still running.
+  assert.match(guard, /app\.status === "In Flight"\) \|\| runPool\.keys\.has\(`job:\$\{sameJobKey\}`\)/);
+  // Only the Tracker's Run again asks for a fresh run.
+  assert.match(hub, /rerun: true/);
+});
+
+test("67. Stop shows while any job is in flight and also stops a Prepare all still handing jobs over", () => {
+  const hub = fs.readFileSync(path.join(ROOT, "extension/hub/app.js"), "utf8");
+  assert.match(hub, /\(run\?\.running \|\| inFlightCount\) && canUse\("JOBIFY_WEB_STOP_AUTO_APPLY"\)/);
+  // A finished launch no longer counts as in flight.
+  const count = hub.slice(hub.indexOf("function liveInFlightCount"), hub.indexOf("function liveInFlightCount") + 600);
+  assert.match(count, /!launchPending\(job, appFor\(job\)\)/);
+  // The batch loop checks the stop flag before handing over each job, and Stop sets it.
+  assert.match(hub, /if \(state\.batchStopped\) \{ stoppedEarly = jobsToRun\.length - i; break; \}/);
+  assert.match(hub, /if \(state\.batchApplying\) state\.batchStopped = true;\s*await extensionRequest\("JOBIFY_WEB_STOP_AUTO_APPLY"\)/);
+});
+
+test("68. The 30+ MB job feed never goes through chrome.storage; pages get a small change note", () => {
+  const read = (f) => fs.readFileSync(path.join(ROOT, f), "utf8");
+  const files = ["extension/background/service_worker.js", "extension/hub/data.js", "extension/content/copilot_widget.js", "extension/shared/jobs/store.js"];
+  for (const f of files) {
+    // Every storage write is copied to each open tab's storage listener; the feed made them stall.
+    assert.doesNotMatch(read(f), /storage\.local\.(get|set)\(\[?\s*["'{[]?\s*jobify_job_feed_v2/, `${f} reads or writes the feed through chrome.storage`);
+    assert.doesNotMatch(read(f), /\[FEED_KEY\]/, `${f} still uses the old storage key`);
+  }
+  const db = read("extension/shared/jobs/feed_db.js");
+  assert.match(db, /indexedDB\.open/);
+  assert.match(db, /FEED_META_KEY = "jobify_job_feed_meta"/);
+  // An older install's stored feed moves over once and leaves chrome.storage.
+  assert.match(db, /chrome\.storage\.local\.remove\(LEGACY_FEED_KEY\)/);
+  // The web Hub's bridge (a content script) asks the worker instead of reading storage.
+  assert.match(read("extension/content/copilot_widget.js"), /GET_CACHED_JOB_FEED/);
+  assert.match(read("extension/background/service_worker.js"), /case "GET_CACHED_JOB_FEED"/);
+});
+
+test("69. Stop also stops a job that was still opening its tab when Stop was pressed", () => {
+  const sw = fs.readFileSync(path.join(ROOT, "extension/background/service_worker.js"), "utf8");
+  assert.match(sw, /taskFn\(scheduledGen\)/, "a queued task learns the generation it was queued in");
+  assert.match(sw, /const stopRequested = \(\) => ctx\.abort \|\| ctx\.released \|\| \(Number\.isInteger\(ctx\.queueGen\) && ctx\.queueGen !== autoApplyQueueGeneration\)/);
+  // Every queued run passes it on.
+  assert.equal((sw.match(/_fromQueue: true/g) || []).length, (sw.match(/_queueGen: queueGen/g) || []).length);
+  // Stop bumps the generation.
+  const cancel = sw.slice(sw.indexOf("function cancelWaitingRuns"), sw.indexOf("function cancelWaitingRuns") + 200);
+  assert.match(cancel, /autoApplyQueueGeneration\+\+/);
 });

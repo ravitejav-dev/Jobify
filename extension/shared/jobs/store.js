@@ -3,6 +3,7 @@
 import { noteIgnoredError } from "../diagnostics.js";
 import { explainEmptyQuery, FEED_FRESH_MS, queryJobsAsync, refreshJobFeed } from "./pipeline.js";
 import { JOB_SOURCES } from "./registry.js";
+import { FEED_META_KEY, LEGACY_FEED_KEY, feedStoreAvailable, readFeed, writeFeed } from "./feed_db.js";
 
 // Boards the user added in the Hub (Sources page). Every refresh includes them, so a background
 // refresh doesn't drop their jobs from the stored feed.
@@ -24,18 +25,19 @@ async function defaultSources() {
   return [...JOB_SOURCES, ...custom.filter((s) => !known.has(s.id))];
 }
 
-export const JOB_FEED_STORAGE_KEY = "jobify_job_feed_v2";
 export const PARTIAL_STORE_EVERY_MS = 20000;
 let memoryFeed = null;
 let refreshPromise = null;
 let activeRefreshSourceKey = "";
 
 const hasStorage = () => typeof chrome !== "undefined" && Boolean(chrome.storage?.local);
+let ownFeedRev = "";
 
+// Another page (the extension Hub) stored a feed: read it again from the feed store next time.
 if (typeof chrome !== "undefined" && chrome.storage?.onChanged) {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes[JOB_FEED_STORAGE_KEY]) {
-      memoryFeed = changes[JOB_FEED_STORAGE_KEY].newValue || null;
+    if (area === "local" && ((changes[FEED_META_KEY] && changes[FEED_META_KEY].newValue?.rev !== ownFeedRev) || changes[LEGACY_FEED_KEY]?.newValue)) {
+      memoryFeed = null;
     }
   });
 }
@@ -45,15 +47,17 @@ export function invalidateFeedMemoryCache() {
 }
 
 async function readStoredFeed() {
-  if (memoryFeed || !hasStorage()) return memoryFeed;
-  const stored = await chrome.storage.local.get(JOB_FEED_STORAGE_KEY);
-  memoryFeed = stored?.[JOB_FEED_STORAGE_KEY] || null;
+  if (memoryFeed || !feedStoreAvailable()) return memoryFeed;
+  memoryFeed = (await readFeed()) || null;
   return memoryFeed;
 }
 
+// For callers outside this module (the worker): the stored feed, without refreshing it.
+export const readCachedJobFeed = () => readStoredFeed();
+
 async function storeFeed(feed) {
   memoryFeed = feed;
-  if (hasStorage()) await chrome.storage.local.set({ [JOB_FEED_STORAGE_KEY]: feed });
+  if (feedStoreAvailable()) ownFeedRev = (await writeFeed(feed))?.rev || "";
 }
 
 // Keys for sources that need one (USAJobs) come from Hub Settings (chrome.storage) or, for

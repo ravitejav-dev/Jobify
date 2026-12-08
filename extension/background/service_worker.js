@@ -65,7 +65,7 @@ import { isNonJobPageUrl } from "../shared/page_kind.js";
 import { needsYouCount } from "../shared/app_stats.js";
 import { answerScope, isLegalQuestion } from "../shared/answer_match.js";
 import { buildNetworkCopilotPathways } from "../shared/job_feeds.js";
-import { customSourcesFrom, getJobFeed, getRankedJobs } from "../shared/jobs/store.js";
+import { customSourcesFrom, getJobFeed, getRankedJobs, readCachedJobFeed } from "../shared/jobs/store.js";
 import { feedSummary, hydrateJob } from "../shared/jobs/pipeline.js";
 import { JOB_SOURCES, isAggregatorJob, needsOwnSignIn } from "../shared/jobs/registry.js";
 import { canonicalJobUrl, isJobExcluded } from "../shared/jobs/applied_match.js";
@@ -275,12 +275,12 @@ async function showJobTab(tab) {
 
 // Jobs from a queue that Chrome cut short (see shared/run_recovery.js).
 function runQueuedJob(item) {
-  return enqueueAutoApplyTask(async () => {
+  return enqueueAutoApplyTask(async (queueGen) => {
     await runLedger.dequeue(item.id);
     const tab = await openJobTab(item.url, { focus: Boolean(item.active) });
     await waitForTabComplete(tab.id, 18000);
     await ensureTabScripts(tab.id);
-    return runFullAutoApplyWorkflow(tab.id, { ...item.options, _fromQueue: true, applicationId: item.id, jobMeta: item.jobMeta });
+    return runFullAutoApplyWorkflow(tab.id, { ...item.options, _fromQueue: true, _queueGen: queueGen, applicationId: item.id, jobMeta: item.jobMeta });
   }, { key: item.url ? `job:${jobKeyFromUrl(item.url)}` : `app:${item.id}` });
 }
 
@@ -444,7 +444,9 @@ function enqueueAutoApplyTask(taskFn, { key = "" } = {}) {
       key,
       resolve,
       reject,
-      run: async () => (scheduledGen !== autoApplyQueueGeneration ? { ok: false, aborted: true, error: "Queued Auto-Apply cancelled." } : taskFn())
+      // The task gets the generation it was queued in: a Stop while it is still opening its tab
+      // (before the run registers as active) still stops it.
+      run: async () => (scheduledGen !== autoApplyQueueGeneration ? { ok: false, aborted: true, error: "Queued Auto-Apply cancelled." } : taskFn(scheduledGen))
     });
     pumpRunPool();
   });
@@ -668,7 +670,7 @@ async function stopEverything() {
 }
 
 async function syncFeedAndApplyNewMatches() {
-  const before = new Set(((await chrome.storage.local.get("jobify_job_feed_v2")).jobify_job_feed_v2?.jobs || []).map((j) => j.id));
+  const before = new Set(((await readCachedJobFeed())?.jobs || []).map((j) => j.id));
   const { feed } = await getJobFeed({ forceRefresh: true });
   const fresh = (feed?.jobs || []).filter((j) => before.size && !before.has(j.id));
   if (!fresh.length) return { newJobs: 0 };
@@ -753,7 +755,7 @@ async function scheduleAutoApply(config) {
 }
 
 function launchJobInBackground(job, appId, resumeFocus = "") {
-  return enqueueAutoApplyTask(async () => {
+  return enqueueAutoApplyTask(async (queueGen) => {
     await runLedger.dequeue(appId);
     const latest = await getAllState();
     const tab = await openJobTab(job.url);
@@ -762,6 +764,7 @@ function launchJobInBackground(job, appId, resumeFocus = "") {
       await ensureTabScripts(tab.id);
       const out = await runFullAutoApplyWorkflow(tab.id, {
         _fromQueue: true,
+        _queueGen: queueGen,
         silentBackground: true,
         manualApply: false,
         applicationId: appId,
@@ -2381,10 +2384,10 @@ async function runFullAutoApplyWorkflow(initialTabId, options = {}) {
   if (!options._fromQueue) {
     const running = runOnTab(initialTabId);
     if (running) running.abort = true;
-    return enqueueAutoApplyTask(() => runFullAutoApplyWorkflow(initialTabId, { ...options, _fromQueue: true }), { key: `tab:${initialTabId}` });
+    return enqueueAutoApplyTask((queueGen) => runFullAutoApplyWorkflow(initialTabId, { ...options, _fromQueue: true, _queueGen: queueGen }), { key: `tab:${initialTabId}` });
   }
   // This run's own state: other runs going at the same time never see or stop it.
-  const ctx = { runId: "", tabId: initialTabId, abort: false, released: false };
+  const ctx = { runId: "", tabId: initialTabId, abort: false, released: false, queueGen: Number.isInteger(options._queueGen) ? options._queueGen : autoApplyQueueGeneration };
   let timer = null;
   const timedOut = new Promise((resolve) => {
     timer = setTimeout(() => {
@@ -2478,7 +2481,8 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
   ctx.runId = runId;
   ctx.tabId = initialTabId;
   if (!ctx.released) activeRuns.set(runId, ctx);
-  const stopRequested = () => ctx.abort || ctx.released;
+  // Stop bumps the queue generation: a run queued before it stops even if it had not registered yet.
+  const stopRequested = () => ctx.abort || ctx.released || (Number.isInteger(ctx.queueGen) && ctx.queueGen !== autoApplyQueueGeneration);
   await runLedger.beginRun({
     runId,
     tabId: initialTabId,
@@ -2667,8 +2671,7 @@ async function runFullAutoApplyWorkflowInner(initialTabId, options = {}, ctx = {
 
     if (String(jobMeta.description || "").trim().length < 140 && (jobMeta.url || initialScreen.url)) {
       try {
-        const snap = await chrome.storage.local.get(["jobify_job_feed_v2"]);
-        const cachedJobs = snap?.jobify_job_feed_v2?.jobs || [];
+        const cachedJobs = (await readCachedJobFeed())?.jobs || [];
         const targetCanon = canonicalJobUrl(jobMeta.url || initialScreen.url || "");
         const matchedFeedJob = targetCanon
           ? cachedJobs.find((j) => canonicalJobUrl(j?.url) === targetCanon)
@@ -4813,6 +4816,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { ok: true, feed, summary: feedSummary(feed) };
       }
 
+      // The web Hub's bridge (a content script) cannot open the extension's feed store, so it asks here.
+      case "GET_CACHED_JOB_FEED": {
+        const feed = await readCachedJobFeed();
+        return { ok: Boolean(feed && Array.isArray(feed.jobs)), feed: feed || null };
+      }
+
       case "GET_DIAGNOSTICS_LOG": {
         if (!isExtensionPageSender(sender)) return { ok: false, error: "Diagnostics are only available in extension pages." };
         return { ok: true, entries: getIgnoredErrors() };
@@ -4936,6 +4945,45 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             };
           }
         }
+        // A job already prepared and waiting in an open tab (your answers may be in it) is not
+        // run a second time from a pasted link or Apply. "Run again" in the Tracker (rerun) closes
+        // that tab first, so one job never has two tabs.
+        const sameJobKey = jobKeyFromUrl(jobUrl);
+        const openPrepared = [];
+        for (const a of state.applications || []) {
+          if (!a.workerTabId || jobKeyFromUrl(a.url || "") !== sameJobKey) continue;
+          // The same link for a different company (shared or reused pages) is a different job.
+          const coKey = (c) => String(c || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+          const askedCo = coKey(jbMeta.company);
+          if (askedCo && coKey(a.company) && coKey(a.company) !== askedCo) continue;
+          if (!["Needs You", "Filled", "In Flight"].includes(a.status)) continue;
+          const tab = await chrome.tabs.get(Number(a.workerTabId)).catch(() => null);
+          // Still on the job's site (a later page of the form counts); a tab you took elsewhere does not.
+          const hostOf = (u) => { try { return new URL(u).hostname; } catch { return ""; } };
+          if (tab && [hostOf(jobUrl), hostOf(a.currentTabUrl || "")].includes(hostOf(tab.url || tab.pendingUrl || ""))) openPrepared.push({ app: a, tab });
+        }
+        if (openPrepared.length && !payload.rerun) {
+          const { app: prepared } = openPrepared[0];
+          return {
+            ok: false,
+            alreadyPrepared: true,
+            application: prepared,
+            tabId: openPrepared[0].tab.id,
+            error: prepared.status === "In Flight"
+              ? "Jobify is already working on this job."
+              : `Already prepared and waiting for you (${prepared.stepLabel || prepared.status}). Open it from the Tracker, or use Run again there to start over.`
+          };
+        }
+        if (payload.rerun) {
+          if (openPrepared.some(({ app }) => app.status === "In Flight") || runPool.keys.has(`job:${sameJobKey}`)) {
+            return { ok: false, alreadyPrepared: true, error: "Jobify is already working on this job." };
+          }
+          for (const { app, tab } of openPrepared) {
+            await chrome.tabs.remove(tab.id).catch((err) => noteIgnoredError("worker:rerun-close", err));
+            await upsertApplication({ id: app.id, workerTabId: null, workerWindowId: null }).catch((err) => noteIgnoredError("worker:rerun-close", err));
+          }
+        }
+
         // Waits only when every parallel slot is taken (or jobs are already waiting).
         const isCurrentlyBusy = Boolean(runPoolFull() || pendingAutoApplyCount > 0);
 
@@ -4967,7 +5015,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const isManualApply = payload.options?.manualApply !== false && !payload.autoDiscovered;
         const queueId = queuedApp?.id || `queue_${Date.now()}`;
         await runLedger.enqueue({ id: queueId, url: jobUrl, jobMeta: jbMeta, options: { ...(payload.options || {}), manualApply: isManualApply }, active: shouldFocusTab });
-        const runTask = async () => {
+        const runTask = async (queueGen) => {
           await runLedger.dequeue(queueId);
           const latestState = await getAllState();
           const createdTab = preCreatedTab || (await openJobTab(jobUrl, { focus: shouldFocusTab }));
@@ -4976,6 +5024,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await ensureTabScripts(createdTab.id);
             const out = await runFullAutoApplyWorkflow(createdTab.id, {
               _fromQueue: true,
+              _queueGen: queueGen,
               silentBackground,
               allowReapply,
               manualApply: isManualApply,

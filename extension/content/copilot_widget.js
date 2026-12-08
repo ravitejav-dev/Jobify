@@ -2099,15 +2099,11 @@
             "*"
           );
         }
-        if (changes.jobify_job_feed_v2?.newValue) {
-          window.postMessage(
-            {
-              source: "jobify-extension",
-              type: "JOBIFY_EXT_FEED_UPDATED",
-              payload: changes.jobify_job_feed_v2.newValue
-            },
-            "*"
-          );
+        // The feed itself is too big for storage events; this note says it changed, so fetch it once.
+        if (changes.jobify_job_feed_meta?.newValue) {
+          safeSendMessage({ type: "GET_CACHED_JOB_FEED" }).then((res) => {
+            if (res?.ok && res.feed) window.postMessage({ source: "jobify-extension", type: "JOBIFY_EXT_FEED_UPDATED", payload: res.feed }, "*");
+          });
         }
         if (
           changes.jobify_applications?.newValue ||
@@ -2323,9 +2319,8 @@
             const res = await safeSendMessage({ type: "REFRESH_JOB_FEED", payload: data.payload || {} });
             reply({ ok: Boolean(res?.ok && res?.feed), feed: res?.feed || null });
           } else {
-            const snap = await chrome.storage.local.get(["jobify_job_feed_v2"]);
-            const feed = snap?.jobify_job_feed_v2 || null;
-            reply({ ok: Boolean(feed && Array.isArray(feed.jobs)), feed });
+            const res = await safeSendMessage({ type: "GET_CACHED_JOB_FEED" });
+            reply({ ok: Boolean(res?.ok && res?.feed), feed: res?.feed || null });
           }
           return;
         }
