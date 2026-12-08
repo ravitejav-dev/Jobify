@@ -28,6 +28,7 @@ import { scoreForm } from "../form_bench/score.mjs";
 import { refreshJobFeed } from "../../extension/shared/jobs/pipeline.js";
 import { clickEverything } from "./click_all.mjs";
 import { parallelRunsFrom } from "../../extension/shared/run_recovery.js";
+import { AI_ANSWER_LOG_KEY, summarizeAiAnswerLog } from "../../extension/shared/ai_answer_log.js";
 
 // "Filled N of N fields" and "Submitting" are labels a run shows while it is still going (between pages),
 // the same ones the extension's own recovery treats as mid-run. A run is finished only past those.
@@ -863,6 +864,30 @@ const SCENARIOS = [
     }
   },
   {
+    name: "ai-log-panel",
+    title: "Settings in the extension Hub shows every question Jobify answered and how Gemini did",
+    async run(ctx) {
+      const { sw, extId } = ctx;
+      const log = (await sw.eval(`chrome.storage.local.get("${AI_ANSWER_LOG_KEY}").then((r) => r["${AI_ANSWER_LOG_KEY}"] || [])`)) || [];
+      const url = `chrome-extension://${extId}/hub/index.html#/settings`;
+      await sw.eval(`chrome.tabs.create({ url: ${JSON.stringify(url)}, active: true })`);
+      const t = await pageTarget(`chrome-extension://${extId}/hub/index.html`);
+      if (!t) return { ok: false, problem: "The extension Hub did not open." };
+      const page = await attach(t);
+      const seen = await waitFor(async () => {
+        const text = await page.eval(`document.body.innerText`).catch(() => "");
+        return { done: /AI answers \(local log\)/.test(text) && (/question/.test(text.split("AI answers (local log)")[1] || "")), text };
+      }, { timeoutMs: 15000, everyMs: 500 });
+      const panel = String(seen.text || seen.last?.text || "").split("AI answers (local log)")[1]?.split("Local Diagnostics")[0] || "";
+      page.close();
+      const problems = [];
+      if (!panel) problems.push("No \"AI answers\" section in Settings");
+      else if (log.length && !panel.includes(`${log.length} question`)) problems.push(`the panel does not show the ${log.length} logged question(s)`);
+      if (log.length && log.some((e) => e.question) && !panel.includes(log.at(-1).question.slice(0, 30))) problems.push("the latest question is not listed");
+      return { ok: problems.length === 0, problem: problems.join(" | "), logged: log.length, panel: panel.trim().slice(0, 600) };
+    }
+  },
+  {
     name: "click-everything",
     title: "Every button, link, tab and toggle on every Jobify surface reacts and throws no error",
     async run(ctx) {
@@ -943,6 +968,14 @@ async function main() {
       console.log(`${out.ok ? "PASS" : out.skipped ? "SKIP" : "FAIL"}  ${sc.name}  (${out.seconds}s)  ${out.problem || ""}`);
     }
     report.submitAttempts = posts;
+    // Every application question this run answered, and how Gemini did (see shared/ai_answer_log.js).
+    const aiLog = (await sw.eval(`chrome.storage.local.get("${AI_ANSWER_LOG_KEY}").then((r) => r["${AI_ANSWER_LOG_KEY}"] || [])`).catch(() => [])) || [];
+    report.aiAnswers = { summary: summarizeAiAnswerLog(aiLog), entries: aiLog };
+    if (aiLog.length) {
+      const sum = report.aiAnswers.summary;
+      const secs = (ms) => (ms == null ? "-" : `${(ms / 1000).toFixed(1)}s`);
+      console.log(`\nAI answers: ${sum.questions} question(s), ${sum.askedAi} sent to Gemini; ${Object.entries(sum.byOutcome).map(([k, n]) => `${k} ${n}`).join(", ")}. Gemini median ${secs(sum.medianMs)}, p90 ${secs(sum.p90Ms)}, max ${secs(sum.maxMs)}; too slow for the form ${sum.tooSlowForForm}, rate-limited ${sum.rateLimited}, timed out ${sum.timedOut}.`);
+    }
     if (KEEP) {
       console.log(`\n--keep: Chrome DevTools at http://127.0.0.1:${CDP_PORT}, Hub at ${HUB}. Ctrl+C to stop.`);
       await new Promise(() => {});
