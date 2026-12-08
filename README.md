@@ -2,6 +2,40 @@
 
 Jobify finds live job postings, checks them against your verified evidence, prepares applications, and stops whenever a decision needs you. Dry run is on by default.
 
+## What it does
+
+- **Finds jobs** from public ATS boards and job feeds: Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Workable, USAJOBS, Remotive, Himalayas, Jobicy and RemoteOK.
+- **Matches them against verified evidence**: resume content is tailored only from facts in your profile, and anything that isn't in it is dropped.
+- **Fills application forms** in Chrome with ATS-specific adapters, and holds consent boxes, signatures and questions it can't answer for you (**Needs You**).
+- **Tracks every application** in a local Hub, with a duplicate-application guard and a safe stop on uncertain submissions.
+
+```mermaid
+flowchart LR
+  A[Job feeds and ATS boards] --> B[Normalize and dedupe]
+  B --> C[Match against verified profile]
+  C --> D[Tailor resume from evidence only]
+  D --> E[Chrome extension fills the form]
+  E -->|unsure, consent or sign-in| F[Needs You]
+  E -->|dry run| G[Review in Hub]
+  F --> G
+  G -->|Auto-Submit on| H[Submit and track]
+```
+
+## Form-filling benchmark
+
+Measured on real Greenhouse and Lever application forms, each field hand-labeled with the expected answer (`backend/form_bench`). Rules only, no AI key.
+
+| Set | Forms | Fields scored | Accuracy | Wrong fills |
+|---|---|---|---|---|
+| Development | 40 | 753 | 99.7% | 0 |
+| Held-out (unseen) | 20 | 374 | 92.5% | 12 (5 on sensitive fields) |
+
+The held-out misses are mostly location and relocation questions, EEO dropdowns with unusual wording, and two signature fields that should have waited for the user. Reports: `backend/form_bench/reports/`.
+
+## Built with
+
+JavaScript Chrome extension (Manifest V3, service worker, content scripts, side panel), a Python local server, Node test and verification scripts, and optional Gemini for resume import.
+
 ## Run locally
 
 1. Open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select `extension`.
