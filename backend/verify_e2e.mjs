@@ -2379,6 +2379,25 @@ async function main() {
 
     const manualAuthOut = await runGauntletScenario("manual_autofill_auth_wall", true);
 
+    // Workday refuses the account every time: the run must stop as "Sign in yourself" with the site's
+    // own words, never fill the sign-in page as the application or call it a resume failure.
+    const vaultBeforeRejected = await swCdp.eval(`chrome.storage.local.get("jobify_credentials_vault").then(r => r.jobify_credentials_vault)`);
+    const rejectedOut = await runGauntletScenario("workday_create_rejected", false);
+    await swCdp.eval(`chrome.storage.local.set({ jobify_credentials_vault: ${JSON.stringify(vaultBeforeRejected)} })`);
+    console.log("7d. Workday account refused:", JSON.stringify({ run: { held: rejectedOut.runRes?.held, holdReason: rejectedOut.runRes?.holdReason, submitted: rejectedOut.runRes?.submitted, detail: rejectedOut.runRes?.application?.detail }, audit: rejectedOut.audit }, null, 2));
+    if (
+      rejectedOut.runRes?.submitted !== false ||
+      rejectedOut.runRes?.holdReason !== "sign_in_required" ||
+      rejectedOut.audit?.authCompleted !== false ||
+      rejectedOut.audit?.submitted !== false ||
+      rejectedOut.audit?.beecatcherTriggered !== false ||
+      !(rejectedOut.audit?.rejectedAttempts >= 1) ||
+      rejectedOut.audit?.rejectedAttempts > 8 ||
+      !/would not let Jobify sign in|still asks to sign in/.test(String(rejectedOut.runRes?.application?.detail || ""))
+    ) {
+      throw new Error(`Workday refused-account hold failed: ${JSON.stringify(rejectedOut)}`);
+    }
+
     console.log("7d. ✅ Universal Multi-Portal Login & Create-Account Hardening Gauntlet Verified (4 Scenarios):", JSON.stringify({
       workdayBeecatcherAndDup: wdDupOut.audit,
       oracleEmailFirst: oracleOut.audit,
