@@ -25,7 +25,7 @@
         "Remote"
       ]
     },
-    "skills": [
+    "allSkillsFlat": [
       "Python",
       "TypeScript",
       "JavaScript",

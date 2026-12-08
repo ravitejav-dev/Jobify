@@ -1,71 +1,49 @@
 {
-  "at": "2026-12-08T19:06:40.905Z",
+  "at": "2026-12-08T19:24:25.529Z",
   "summary": {
     "jobs": 53,
-    "agreementPct": 30.2,
-    "unscored": 6,
+    "agreementPct": 69.8,
+    "unscored": 0,
     "wrongBlocks": [
-      "greenhouse:stripe:8430938",
-      "greenhouse:cloudflare:8431866",
-      "greenhouse:scaleai:4758377005",
-      "lever:waabi:58f4183f-c47c-4c8a-b741-a8b5ac91f762",
-      "greenhouse:databricks:8971681002",
-      "greenhouse:discord:8958889002",
-      "greenhouse:cloudflare:8406944",
-      "greenhouse:airbnb:8411254",
-      "greenhouse:datadog:8404061",
-      "ashby:openai:832094fd-4d89-4fe4-bc18-9ba88d347a18",
-      "ashby:ramp:a9cb5fd3-1acb-474e-ab7c-b811eeb5b0c2",
-      "lever:spotify:e06c4730-59e6-42d0-997c-1c51d863d33b",
-      "ashby:openai:d7dfc19d-e508-4522-91fa-e31c3b612a47",
-      "ashby:supabase:463d8cd7-3092-44eb-b80e-8d21008e569e",
-      "greenhouse:stripe:8187574",
-      "greenhouse:coinbase:8338184",
-      "ashby:supabase:0055f731-cffa-4c74-9c00-8abfa579873d",
-      "ashby:supabase:fb0b563a-e541-43fd-8555-9eb6473aaa11"
+      "lever:waabi:58f4183f-c47c-4c8a-b741-a8b5ac91f762"
     ],
-    "missedBlocks": [
-      "lever:palantir:ca222ecd-b659-4e3e-aee5-d85655c7bbc8"
-    ],
-    "strongFound": "0 of 6",
+    "missedBlocks": [],
+    "strongFound": "1 of 6",
     "top10": {
-      "strongOrMaybe": 4,
-      "poorOrBlocked": 6,
+      "strongOrMaybe": 9,
+      "poorOrBlocked": 1,
       "jobs": [
-        "blocked:68 Software Engineer - Applied AI, Defense Applications (Palantir)",
-        "poor:66 Platform Security Engineering — Robotics Security Researcher (Anthropic)",
-        "poor:65 Frontend Software Engineer, Dots (OpenAI)",
-        "poor:63 iOS Engineer, Identity (Stripe)",
-        "poor:62 Product Security Engineer (Supabase)",
-        "maybe:60 Software Engineer, Trust & Safety (Notion)",
-        "maybe:59 Software Engineer, Safety Data Flywheel (OpenAI)",
-        "strong:58 Software Engineer - Perception Metrics Platform (Zoox)",
-        "poor:57 Software Engineer, Public Sector - New Grad (Scale AI)",
-        "maybe:56 Data Engineer (Discord)"
+        "maybe:78 Software Engineer, Trust & Safety (Notion)",
+        "maybe:78 Senior Machine Learning Engineer, Personalization (Spotify)",
+        "strong:76 Software Engineer - Perception Metrics Platform (Zoox)",
+        "poor:72 Machine Learning Engineer, Transaction Risk (Stripe)",
+        "maybe:71 Data Engineer (Discord)",
+        "maybe:69 Senior Machine Learning Engineer, Assistance Foundations (Airbnb)",
+        "maybe:65 Software Engineer - AI Tooling Infrastructure (Supabase)",
+        "strong:64 Software Engineer - AI Tooling (Supabase)",
+        "strong:61 Senior Software Engineer, Enterprise Platform (Discord)",
+        "maybe:59 Software Engineer, Safety Data Flywheel (OpenAI)"
       ]
     },
-    "pairOrderPct": 59.4,
+    "pairOrderPct": 91.3,
     "confusion": {
       "poor": {
-        "blocked": 9,
-        "unscored": 4,
-        "maybe": 7,
-        "strong": 2,
-        "poor": 1
-      },
-      "blocked": {
-        "blocked": 11,
+        "poor": 20,
+        "maybe": 1,
+        "blocked": 1,
         "strong": 1
       },
+      "blocked": {
+        "blocked": 12
+      },
       "maybe": {
+        "strong": 5,
         "maybe": 4,
-        "unscored": 1,
-        "blocked": 7
+        "poor": 3
       },
       "strong": {
-        "maybe": 3,
-        "blocked": 2,
-        "unscored": 1
+        "maybe": 5,
+        "strong": 1
       }
     }
   },
@@ -76,13 +54,11 @@
       "company": "Stripe",
       "label": "poor",
       "why": "Analytics engineering (SQL/dbt/BI) with 5+ years in that discipline; not this candidate's field.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "Posting requires 5+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
+      "blockers": [],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 1 more year of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -106,9 +82,9 @@
       "company": "Discord",
       "label": "maybe",
       "why": "Data engineering, 2+ years, SQL and Python pipelines: adjacent to the candidate's data-pipeline work, not core.",
-      "predicted": "maybe",
-      "score": 56,
-      "rank": 56,
+      "predicted": "strong",
+      "score": 71,
+      "rank": 71,
       "blockers": [],
       "note": "",
       "sponsorship": "unknown"
@@ -119,17 +95,12 @@
       "company": "Cloudflare",
       "label": "poor",
       "why": "Go/C++/Rust CockroachDB internals, 5+ years distributed systems. Its 'without sponsorship' line is about export licenses, not visas.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "Posting says it does not sponsor.",
-        "\"Senior Software Engineer, CockroachDB\" usually expects more than about 4 years. Review before preparing.",
-        "Job posting does not sponsor visas/H-1B transfers or requires US citizenship/PR.",
-        "Posting requires 5+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "",
-      "sponsorship": "does_not_sponsor"
+      "predicted": "poor",
+      "score": 19,
+      "rank": 19,
+      "blockers": [],
+      "note": "The posting asks for 1 more year of experience than you have, which lowers the score.",
+      "sponsorship": "unknown"
     },
     {
       "benchId": "greenhouse:coinbase:8457950",
@@ -137,11 +108,11 @@
       "company": "Coinbase",
       "label": "maybe",
       "why": "Generic Software Engineer, remote US; the posting lists no real technical requirements to judge.",
-      "predicted": "unscored",
-      "score": null,
-      "rank": 0,
+      "predicted": "maybe",
+      "score": 55,
+      "rank": 55,
       "blockers": [],
-      "note": "Too few checkable engineering requirements matched to score.",
+      "note": "The posting lists few checkable requirements, so this score mostly reflects the title.",
       "sponsorship": "unknown"
     },
     {
@@ -151,12 +122,12 @@
       "label": "blocked",
       "why": "Staff iOS role, 9+ years of Swift.",
       "predicted": "blocked",
-      "score": null,
+      "score": 20,
       "rank": -1,
       "blockers": [
         "\"Staff iOS Engineer, App Foundation\" is above the verified experience level (about 4 years)."
       ],
-      "note": "Too few checkable engineering requirements matched to score.",
+      "note": "The posting lists few checkable requirements, so this score mostly reflects the title. This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -169,10 +140,9 @@
       "score": 20,
       "rank": -1,
       "blockers": [
-        "\"Manager 2, Forward Deployed Engineering - Implementation Services\" is above the verified experience level (about 4 years).",
-        "Posting requires 8+ years of experience (verified experience is about 4 years)."
+        "\"Manager 2, Forward Deployed Engineering - Implementation Services\" is above the verified experience level (about 4 years)."
       ],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 4 more years of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -181,14 +151,11 @@
       "company": "Scale AI",
       "label": "poor",
       "why": "Senior QA/SDET role asking 6+ years of test automation.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "\"Senior Quality Software Engineer, Agentic Applications\" usually expects more than about 4 years. Review before preparing.",
-        "Posting requires 6+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
+      "blockers": [],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 2 more years of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -201,10 +168,9 @@
       "score": 20,
       "rank": -1,
       "blockers": [
-        "\"Engineering Manager, Commerce Platform\" is above the verified experience level (about 4 years).",
-        "Posting requires 10+ years of experience (verified experience is about 4 years)."
+        "\"Engineering Manager, Commerce Platform\" is above the verified experience level (about 4 years)."
       ],
-      "note": "",
+      "note": "The posting asks for 6 more years of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -226,11 +192,11 @@
       "company": "Notion",
       "label": "poor",
       "why": "Cloud security / IAM specialist role.",
-      "predicted": "unscored",
-      "score": null,
-      "rank": 0,
+      "predicted": "poor",
+      "score": 25,
+      "rank": 25,
       "blockers": [],
-      "note": "Too few checkable engineering requirements matched to score.",
+      "note": "The posting lists few checkable requirements, so this score mostly reflects the title. This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -240,8 +206,8 @@
       "label": "strong",
       "why": "Agentic-systems engineering, remote US: the candidate's specialty (agents, LLM evaluation).",
       "predicted": "maybe",
-      "score": 48,
-      "rank": 48,
+      "score": 58,
+      "rank": 58,
       "blockers": [],
       "note": "",
       "sponsorship": "unknown"
@@ -253,12 +219,12 @@
       "label": "blocked",
       "why": "Staff level.",
       "predicted": "blocked",
-      "score": null,
+      "score": 20,
       "rank": -1,
       "blockers": [
         "\"Staff Software Engineer, Enterprise\" is above the verified experience level (about 4 years)."
       ],
-      "note": "Too few checkable engineering requirements matched to score.",
+      "note": "The posting lists few checkable requirements, so this score mostly reflects the title.",
       "sponsorship": "unknown"
     },
     {
@@ -268,8 +234,8 @@
       "label": "poor",
       "why": "Rust systems programming and Postgres replication internals.",
       "predicted": "maybe",
-      "score": 41,
-      "rank": 41,
+      "score": 51,
+      "rank": 51,
       "blockers": [],
       "note": "",
       "sponsorship": "unknown"
@@ -281,13 +247,12 @@
       "label": "blocked",
       "why": "Staff product security, 8+ years.",
       "predicted": "blocked",
-      "score": 20,
+      "score": 12,
       "rank": -1,
       "blockers": [
-        "\"Staff Product Security Engineer\" is above the verified experience level (about 4 years).",
-        "Posting requires 8+ years of experience (verified experience is about 4 years)."
+        "\"Staff Product Security Engineer\" is above the verified experience level (about 4 years)."
       ],
-      "note": "",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 4 more years of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -297,12 +262,12 @@
       "label": "blocked",
       "why": "Requires DoD Secret/Top Secret clearance.",
       "predicted": "blocked",
-      "score": null,
+      "score": 20,
       "rank": -1,
       "blockers": [
         "Posting requires an active security clearance."
       ],
-      "note": "Too few checkable engineering requirements matched to score.",
+      "note": "The posting lists few checkable requirements, so this score mostly reflects the title. This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -311,11 +276,11 @@
       "company": "Spotify",
       "label": "poor",
       "why": "Security incident response.",
-      "predicted": "unscored",
-      "score": null,
-      "rank": 0,
+      "predicted": "poor",
+      "score": 25,
+      "rank": 25,
       "blockers": [],
-      "note": "Too few checkable engineering requirements matched to score.",
+      "note": "The posting lists few checkable requirements, so this score mostly reflects the title. This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -324,9 +289,9 @@
       "company": "Zoox",
       "label": "strong",
       "why": "Metrics/data platform in Python with CI/CD, 3+ years, Bay Area.",
-      "predicted": "maybe",
-      "score": 58,
-      "rank": 58,
+      "predicted": "strong",
+      "score": 76,
+      "rank": 76,
       "blockers": [],
       "note": "",
       "sponsorship": "unknown"
@@ -341,10 +306,9 @@
       "score": 20,
       "rank": -1,
       "blockers": [
-        "\"Senior / Staff Software Engineer, Camera Integration\" is above the verified experience level (about 4 years).",
-        "Posting requires 6+ years of experience (verified experience is about 4 years)."
+        "\"Senior / Staff Software Engineer, Camera Integration\" is above the verified experience level (about 4 years)."
       ],
-      "note": "",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 2 more years of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -353,14 +317,11 @@
       "company": "Databricks",
       "label": "maybe",
       "why": "Senior forward-deployed data/AI engineer, 5+ years, Python/TS: a level stretch with customer-facing work.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "\"Senior Forward Deployed Engineer (Retail)\" usually expects more than about 4 years. Review before preparing.",
-        "Posting requires 5+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
+      "blockers": [],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 1 more year of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -369,12 +330,10 @@
       "company": "Discord",
       "label": "strong",
       "why": "Senior title but asks 3+ years; Go/Python/TypeScript backend, SF or remote West Coast.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "\"Senior Software Engineer, Enterprise Platform\" usually expects more than about 4 years. Review before preparing."
-      ],
+      "predicted": "maybe",
+      "score": 61,
+      "rank": 61,
+      "blockers": [],
       "note": "",
       "sponsorship": "unknown"
     },
@@ -384,17 +343,12 @@
       "company": "Cloudflare",
       "label": "maybe",
       "why": "ML inference platform on Kubernetes in Go/Python/TS, 5+ years (a stretch). The 'without sponsorship' line is about export licenses.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "Posting says it does not sponsor.",
-        "\"Senior Platform Engineer, Replicate\" usually expects more than about 4 years. Review before preparing.",
-        "Job posting does not sponsor visas/H-1B transfers or requires US citizenship/PR.",
-        "Posting requires 5+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "",
-      "sponsorship": "does_not_sponsor"
+      "predicted": "maybe",
+      "score": 55,
+      "rank": 55,
+      "blockers": [],
+      "note": "The posting asks for 1 more year of experience than you have, which lowers the score.",
+      "sponsorship": "unknown"
     },
     {
       "benchId": "greenhouse:airbnb:8411254",
@@ -402,14 +356,11 @@
       "company": "Airbnb",
       "label": "maybe",
       "why": "Senior applied ML, 5+ years; the candidate's ML depth is LLM work, not classic applied ML.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "\"Senior Machine Learning Engineer, Assistance Foundations\" usually expects more than about 4 years. Review before preparing.",
-        "Posting requires 5+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "",
+      "predicted": "strong",
+      "score": 69,
+      "rank": 69,
+      "blockers": [],
+      "note": "The posting asks for 1 more year of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -418,13 +369,11 @@
       "company": "Datadog",
       "label": "poor",
       "why": "Business-systems integration (5+ years administering finance/HR systems).",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "\"Senior Automation Engineer\" usually expects more than about 4 years. Review before preparing."
-      ],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
+      "blockers": [],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. Senior title with no stated years, which lowers the score a little.",
       "sponsorship": "unknown"
     },
     {
@@ -433,11 +382,11 @@
       "company": "Anthropic",
       "label": "poor",
       "why": "Research engineer needing 7+ years of ML/computer vision.",
-      "predicted": "maybe",
-      "score": 40,
-      "rank": 40,
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
       "blockers": [],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -446,13 +395,11 @@
       "company": "OpenAI",
       "label": "maybe",
       "why": "Forward-deployed AI engineer, 5+ years, customer-facing in legal/financial work: AI fit, level and domain stretch.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "Posting requires 5+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
+      "blockers": [],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 1 more year of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -461,9 +408,9 @@
       "company": "Notion",
       "label": "maybe",
       "why": "3+ years SWE, but needs fraud/abuse investigation expertise.",
-      "predicted": "maybe",
-      "score": 60,
-      "rank": 60,
+      "predicted": "strong",
+      "score": 78,
+      "rank": 78,
       "blockers": [],
       "note": "",
       "sponsorship": "unknown"
@@ -474,13 +421,11 @@
       "company": "Ramp",
       "label": "maybe",
       "why": "Senior backend platform owner; fits the stack, senior scope is a stretch at 4 years.",
-      "predicted": "blocked",
-      "score": null,
-      "rank": -1,
-      "blockers": [
-        "\"Senior Software Engineer, Product Foundations\" usually expects more than about 4 years. Review before preparing."
-      ],
-      "note": "Too few checkable engineering requirements matched to score.",
+      "predicted": "poor",
+      "score": 28,
+      "rank": 28,
+      "blockers": [],
+      "note": "Senior title with no stated years, which lowers the score a little.",
       "sponsorship": "unknown"
     },
     {
@@ -489,11 +434,11 @@
       "company": "Supabase",
       "label": "poor",
       "why": "Product/application security specialist.",
-      "predicted": "maybe",
-      "score": 62,
-      "rank": 62,
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
       "blockers": [],
-      "note": "",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -503,8 +448,8 @@
       "label": "maybe",
       "why": "Backend data connectors in Java and Python, 4+ years: level fits, Java-heavy.",
       "predicted": "maybe",
-      "score": 44,
-      "rank": 44,
+      "score": 56,
+      "rank": 56,
       "blockers": [],
       "note": "",
       "sponsorship": "unknown"
@@ -515,13 +460,11 @@
       "company": "Spotify",
       "label": "maybe",
       "why": "Senior ML for personalization/recommendation; candidate lacks recsys.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "\"Senior Machine Learning Engineer, Personalization\" usually expects more than about 4 years. Review before preparing."
-      ],
-      "note": "",
+      "predicted": "strong",
+      "score": 78,
+      "rank": 78,
+      "blockers": [],
+      "note": "Senior title with no stated years, which lowers the score a little.",
       "sponsorship": "unknown"
     },
     {
@@ -530,11 +473,11 @@
       "company": "Wealthfront",
       "label": "poor",
       "why": "iOS/Swift role.",
-      "predicted": "unscored",
-      "score": null,
-      "rank": 0,
+      "predicted": "poor",
+      "score": 25,
+      "rank": 25,
       "blockers": [],
-      "note": "Too few checkable engineering requirements matched to score.",
+      "note": "The posting lists few checkable requirements, so this score mostly reflects the title. This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -544,8 +487,8 @@
       "label": "strong",
       "why": "Backend infrastructure (async workflow engine), 2+ years, Python/Go/Java, Seattle.",
       "predicted": "maybe",
-      "score": 40,
-      "rank": 40,
+      "score": 45,
+      "rank": 45,
       "blockers": [],
       "note": "",
       "sponsorship": "unknown"
@@ -556,11 +499,11 @@
       "company": "Anthropic",
       "label": "poor",
       "why": "Hardware/firmware security research.",
-      "predicted": "strong",
-      "score": 66,
-      "rank": 66,
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
       "blockers": [],
-      "note": "",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -569,13 +512,11 @@
       "company": "OpenAI",
       "label": "poor",
       "why": "Full-stack, but asks 7+ years.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "Posting requires 7+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "",
+      "predicted": "poor",
+      "score": 31,
+      "rank": 31,
+      "blockers": [],
+      "note": "The posting asks for 3 more years of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -584,11 +525,11 @@
       "company": "Ramp",
       "label": "strong",
       "why": "Backend SWE building AI products (agents, AI assistant), NYC.",
-      "predicted": "unscored",
-      "score": null,
-      "rank": 0,
+      "predicted": "maybe",
+      "score": 55,
+      "rank": 55,
       "blockers": [],
-      "note": "Too few checkable engineering requirements matched to score.",
+      "note": "The posting lists few checkable requirements, so this score mostly reflects the title.",
       "sponsorship": "unknown"
     },
     {
@@ -597,13 +538,11 @@
       "company": "Supabase",
       "label": "poor",
       "why": "Storage systems in Go/C, 7+ years.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "Posting requires 7+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "",
+      "predicted": "poor",
+      "score": 23,
+      "rank": 23,
+      "blockers": [],
+      "note": "The posting asks for 3 more years of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -612,10 +551,12 @@
       "company": "Palantir",
       "label": "blocked",
       "why": "Requires an active US security clearance or eligibility to obtain one (citizenship).",
-      "predicted": "strong",
-      "score": 68,
-      "rank": 68,
-      "blockers": [],
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting asks for a US security clearance or the eligibility to get one, which needs US citizenship."
+      ],
       "note": "",
       "sponsorship": "unknown"
     },
@@ -625,13 +566,11 @@
       "company": "Stripe",
       "label": "poor",
       "why": "5+ years of production ML model development (fraud models); not this candidate's depth.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "Posting requires 5+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "",
+      "predicted": "strong",
+      "score": 72,
+      "rank": 72,
+      "blockers": [],
+      "note": "The posting asks for 1 more year of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -645,10 +584,9 @@
       "rank": -1,
       "blockers": [
         "\"Sr. Staff Forward Deployed Engineer\" is above the verified experience level (about 4 years).",
-        "Posting requires 10+ years of experience (verified experience is about 4 years).",
         "Posting requires an active security clearance."
       ],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 8 more years of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -657,14 +595,11 @@
       "company": "Coinbase",
       "label": "poor",
       "why": "Data science, 5+ years.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "\"Senior Data Scientist, Platform\" usually expects more than about 4 years. Review before preparing.",
-        "Posting requires 5+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
+      "blockers": [],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 1 more year of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -673,11 +608,11 @@
       "company": "OpenAI",
       "label": "poor",
       "why": "ML research in reinforcement learning / life sciences.",
-      "predicted": "maybe",
-      "score": 40,
-      "rank": 40,
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
       "blockers": [],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -686,13 +621,11 @@
       "company": "Supabase",
       "label": "strong",
       "why": "TypeScript AI tooling, agent patterns and evaluation frameworks: a close match (5+ years is a slight stretch).",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "Posting requires 5+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "",
+      "predicted": "maybe",
+      "score": 64,
+      "rank": 64,
+      "blockers": [],
+      "note": "The posting asks for 1 more year of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -706,7 +639,6 @@
       "rank": -1,
       "blockers": [
         "Posting says it does not sponsor.",
-        "\"Senior Data Engineer\" usually expects more than about 4 years. Review before preparing.",
         "Job posting does not sponsor visas/H-1B transfers or requires US citizenship/PR."
       ],
       "note": "",
@@ -718,11 +650,11 @@
       "company": "Scale AI",
       "label": "poor",
       "why": "New-grad role (graduation 2026/27); the candidate has 4 years.",
-      "predicted": "maybe",
-      "score": 57,
-      "rank": 57,
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
       "blockers": [],
-      "note": "",
+      "note": "This is a new-grad role and your verified experience is above that level.",
       "sponsorship": "unknown"
     },
     {
@@ -731,11 +663,11 @@
       "company": "Anthropic",
       "label": "poor",
       "why": "Chip design (SystemVerilog).",
-      "predicted": "unscored",
-      "score": null,
-      "rank": 0,
+      "predicted": "poor",
+      "score": 25,
+      "rank": 25,
       "blockers": [],
-      "note": "Too few checkable engineering requirements matched to score.",
+      "note": "The posting lists few checkable requirements, so this score mostly reflects the title. This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -744,13 +676,11 @@
       "company": "Supabase",
       "label": "maybe",
       "why": "Backend AI tooling infra in TS/Go with OAuth/Postgres, 5+ years: stack partly fits, level stretch.",
-      "predicted": "blocked",
-      "score": 20,
-      "rank": -1,
-      "blockers": [
-        "Posting requires 5+ years of experience (verified experience is about 4 years)."
-      ],
-      "note": "",
+      "predicted": "strong",
+      "score": 65,
+      "rank": 65,
+      "blockers": [],
+      "note": "The posting asks for 1 more year of experience than you have, which lowers the score.",
       "sponsorship": "unknown"
     },
     {
@@ -760,12 +690,12 @@
       "label": "blocked",
       "why": "New-grad defense role requiring US citizenship.",
       "predicted": "blocked",
-      "score": 66,
+      "score": 20,
       "rank": -1,
       "blockers": [
         "Posting requires citizenship or clearance."
       ],
-      "note": "",
+      "note": "This is a new-grad role and your verified experience is above that level.",
       "sponsorship": "citizenship_or_clearance"
     },
     {
@@ -775,10 +705,10 @@
       "label": "poor",
       "why": "New-grad query engines in Java/Scala/Rust.",
       "predicted": "poor",
-      "score": 21,
-      "rank": 21,
+      "score": 24,
+      "rank": 24,
       "blockers": [],
-      "note": "",
+      "note": "This is a new-grad role and your verified experience is above that level.",
       "sponsorship": "unknown"
     },
     {
@@ -793,7 +723,7 @@
       "blockers": [
         "\"Staff Systems Engineer, Embedded Safety & Architecture\" is above the verified experience level (about 4 years)."
       ],
-      "note": "",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -802,11 +732,11 @@
       "company": "Stripe",
       "label": "poor",
       "why": "iOS/mobile role.",
-      "predicted": "maybe",
-      "score": 63,
-      "rank": 63,
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
       "blockers": [],
-      "note": "",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -815,11 +745,11 @@
       "company": "OpenAI",
       "label": "poor",
       "why": "Staff/Senior Staff frontend (stated in the posting).",
-      "predicted": "strong",
-      "score": 65,
-      "rank": 65,
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
       "blockers": [],
-      "note": "",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35.",
       "sponsorship": "unknown"
     },
     {
@@ -828,11 +758,11 @@
       "company": "Notion",
       "label": "poor",
       "why": "New-grad role requiring Dec 2026 graduation.",
-      "predicted": "maybe",
-      "score": 48,
-      "rank": 48,
+      "predicted": "poor",
+      "score": 35,
+      "rank": 35,
       "blockers": [],
-      "note": "",
+      "note": "This is a new-grad role and your verified experience is above that level.",
       "sponsorship": "unknown"
     }
   ]
