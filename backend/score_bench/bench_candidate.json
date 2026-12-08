@@ -1,0 +1,497 @@
+{
+  "_note": "Fictional candidate for the match-score bench. Labels in labels.json are written for this person only.",
+  "summary": "About 4 years as a software engineer: Python/TypeScript backend and full-stack (FastAPI, React, Postgres, Docker, Kubernetes, AWS), plus 2 years building LLM evaluation, RAG and agent systems. Holds an H-1B and needs a transfer (sponsorship). Lives in the US; open to the SF Bay Area, Seattle, New York or remote in the US.",
+  "profile": {
+    "personal": {
+      "country": "United States",
+      "totalYearsNumeric": 4,
+      "yearsOfExperienceRange": "3-5"
+    },
+    "preferences": {
+      "targetRoles": [
+        "Software Engineer",
+        "Backend Engineer",
+        "Full Stack Engineer",
+        "AI Engineer",
+        "Machine Learning Engineer",
+        "Applied AI Engineer",
+        "Platform Engineer"
+      ],
+      "preferredLocations": [
+        "San Francisco",
+        "Bay Area",
+        "Seattle",
+        "New York",
+        "Remote"
+      ]
+    },
+    "skills": [
+      "Python",
+      "TypeScript",
+      "JavaScript",
+      "React",
+      "FastAPI",
+      "SQL",
+      "PostgreSQL",
+      "REST APIs",
+      "Docker",
+      "Kubernetes",
+      "AWS",
+      "CI/CD",
+      "Git",
+      "Linux",
+      "OpenTelemetry",
+      "Observability",
+      "LangGraph",
+      "RAG",
+      "LLMs",
+      "AI Agents",
+      "LLM Evaluation",
+      "PyTorch",
+      "Machine Learning",
+      "Playwright",
+      "Data Pipelines",
+      "SQLite"
+    ]
+  },
+  "evidenceBank": {
+    "_note": "Fictional candidate for the match-score bench. Not a real person; never mix real data in.",
+    "version": 1,
+    "experienceSummary": {
+      "totalYearsText": "about 4 years",
+      "llmEvalYears": 2
+    },
+    "workAuthorization": {
+      "status": "confirmed",
+      "authorizedToWorkInUS": true,
+      "requiresSponsorship": true,
+      "currentVisaStatus": "H-1B",
+      "requiresH1BTransfer": true,
+      "isUSCitizenOrPR": false
+    },
+    "forbiddenTitleTerms": [
+      "Senior",
+      "Sr",
+      "Staff",
+      "Principal",
+      "Lead",
+      "Architect",
+      "Manager",
+      "Director",
+      "VP"
+    ],
+    "roles": [
+      {
+        "id": "role_example",
+        "company": "Example Software Co.",
+        "title": "Software Engineer",
+        "location": "Remote",
+        "period": "Jan 2022 - Present",
+        "requiredOnEveryResume": true,
+        "projects": [
+          {
+            "id": "proj_services",
+            "name": "Internal Platform Services",
+            "period": "Jan 2022 - Present"
+          },
+          {
+            "id": "proj_ai",
+            "name": "AI Assistant and Evaluation",
+            "period": "Mar 2024 - Present"
+          }
+        ]
+      }
+    ],
+    "personalProjects": [
+      {
+        "id": "proj_tracker",
+        "name": "Example Task Tracker",
+        "tools": [
+          "TypeScript",
+          "React",
+          "SQLite"
+        ],
+        "affiliationStatus": "personal"
+      }
+    ],
+    "evidence": [
+      {
+        "id": "lab_ev_01",
+        "roleId": "role_example",
+        "projectId": "proj_services",
+        "text": "Built Python and FastAPI backend services for 6 internal tools on PostgreSQL.",
+        "numbers": [
+          {
+            "text": "6",
+            "value": 6,
+            "unit": "",
+            "hasPlus": false,
+            "kind": "exact"
+          }
+        ],
+        "tools": [
+          "Python",
+          "FastAPI",
+          "PostgreSQL",
+          "SQL",
+          "REST APIs"
+        ],
+        "keywords": [
+          "backend services",
+          "internal tools",
+          "APIs"
+        ],
+        "ownership": "led",
+        "defaultBullet": "Built Python and FastAPI backend services for 6 internal tools on PostgreSQL.",
+        "status": "confirmed"
+      },
+      {
+        "id": "lab_ev_02",
+        "roleId": "role_example",
+        "projectId": "proj_services",
+        "text": "Shipped a TypeScript and React web app used by 4 teams, with automated tests in CI/CD.",
+        "numbers": [
+          {
+            "text": "4",
+            "value": 4,
+            "unit": "",
+            "hasPlus": false,
+            "kind": "exact"
+          }
+        ],
+        "tools": [
+          "TypeScript",
+          "React",
+          "JavaScript",
+          "CI/CD",
+          "Git"
+        ],
+        "keywords": [
+          "web app",
+          "frontend",
+          "automated tests"
+        ],
+        "ownership": "led",
+        "defaultBullet": "Shipped a TypeScript and React web app used by 4 teams, with automated tests in CI/CD.",
+        "status": "confirmed"
+      },
+      {
+        "id": "lab_ev_03",
+        "roleId": "role_example",
+        "projectId": "proj_services",
+        "text": "Containerized services with Docker and deployed them on Kubernetes in AWS.",
+        "numbers": [],
+        "tools": [
+          "Docker",
+          "Kubernetes",
+          "AWS",
+          "Linux"
+        ],
+        "keywords": [
+          "deployment",
+          "cloud",
+          "infrastructure"
+        ],
+        "ownership": "contributed",
+        "defaultBullet": "Containerized services with Docker and deployed them on Kubernetes in AWS.",
+        "status": "confirmed"
+      },
+      {
+        "id": "lab_ev_04",
+        "roleId": "role_example",
+        "projectId": "proj_services",
+        "text": "Added OpenTelemetry tracing and dashboards that cut incident diagnosis time 30%.",
+        "numbers": [
+          {
+            "text": "30%",
+            "value": 30,
+            "unit": "%",
+            "hasPlus": false,
+            "kind": "exact"
+          }
+        ],
+        "tools": [
+          "OpenTelemetry",
+          "Observability"
+        ],
+        "keywords": [
+          "tracing",
+          "dashboards",
+          "incidents"
+        ],
+        "ownership": "led",
+        "defaultBullet": "Added OpenTelemetry tracing and dashboards that cut incident diagnosis time 30%.",
+        "status": "confirmed"
+      },
+      {
+        "id": "lab_ev_05",
+        "roleId": "role_example",
+        "projectId": "proj_ai",
+        "text": "Built a RAG assistant with LangGraph agents over team docs, evaluated with LLM test suites.",
+        "numbers": [],
+        "tools": [
+          "LangGraph",
+          "RAG",
+          "LLMs",
+          "Python",
+          "AI Agents",
+          "LLM Evaluation"
+        ],
+        "keywords": [
+          "retrieval",
+          "agents",
+          "evaluation",
+          "machine learning"
+        ],
+        "ownership": "led",
+        "defaultBullet": "Built a RAG assistant with LangGraph agents over team docs, evaluated with LLM test suites.",
+        "status": "confirmed"
+      },
+      {
+        "id": "lab_ev_06",
+        "roleId": "role_example",
+        "projectId": "proj_ai",
+        "text": "Trained and evaluated PyTorch ranking models for the assistant's search.",
+        "numbers": [],
+        "tools": [
+          "PyTorch",
+          "Machine Learning",
+          "Python"
+        ],
+        "keywords": [
+          "model training",
+          "ranking",
+          "ML pipelines"
+        ],
+        "ownership": "contributed",
+        "defaultBullet": "Trained and evaluated PyTorch ranking models for the assistant's search.",
+        "status": "confirmed"
+      },
+      {
+        "id": "lab_ev_07",
+        "roleId": "role_example",
+        "projectId": "proj_ai",
+        "text": "Wrote Playwright browser tests and data pipelines feeding 2 evaluation dashboards.",
+        "numbers": [
+          {
+            "text": "2",
+            "value": 2,
+            "unit": "",
+            "hasPlus": false,
+            "kind": "exact"
+          }
+        ],
+        "tools": [
+          "Playwright",
+          "Data Pipelines",
+          "SQL"
+        ],
+        "keywords": [
+          "browser automation",
+          "data pipelines",
+          "evaluation"
+        ],
+        "ownership": "solo",
+        "defaultBullet": "Wrote Playwright browser tests and data pipelines feeding 2 evaluation dashboards.",
+        "status": "confirmed"
+      }
+    ],
+    "skills": [
+      {
+        "name": "Python",
+        "aliases": [
+          "python3"
+        ],
+        "depth": "daily",
+        "status": "confirmed"
+      },
+      {
+        "name": "TypeScript",
+        "aliases": [],
+        "depth": "daily",
+        "status": "confirmed"
+      },
+      {
+        "name": "JavaScript",
+        "aliases": [],
+        "depth": "daily",
+        "status": "confirmed"
+      },
+      {
+        "name": "React",
+        "aliases": [
+          "react.js"
+        ],
+        "depth": "daily",
+        "status": "confirmed"
+      },
+      {
+        "name": "FastAPI",
+        "aliases": [],
+        "depth": "daily",
+        "status": "confirmed"
+      },
+      {
+        "name": "SQL",
+        "aliases": [],
+        "depth": "daily",
+        "status": "confirmed"
+      },
+      {
+        "name": "PostgreSQL",
+        "aliases": [
+          "postgres"
+        ],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "REST APIs",
+        "aliases": [
+          "REST API",
+          "REST"
+        ],
+        "depth": "daily",
+        "status": "confirmed"
+      },
+      {
+        "name": "Docker",
+        "aliases": [],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "Kubernetes",
+        "aliases": [
+          "k8s"
+        ],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "AWS",
+        "aliases": [
+          "Amazon Web Services"
+        ],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "CI/CD",
+        "aliases": [
+          "continuous integration"
+        ],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "Git",
+        "aliases": [],
+        "depth": "daily",
+        "status": "confirmed"
+      },
+      {
+        "name": "Linux",
+        "aliases": [],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "OpenTelemetry",
+        "aliases": [],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "Observability",
+        "aliases": [],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "LangGraph",
+        "aliases": [],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "RAG",
+        "aliases": [
+          "retrieval-augmented generation"
+        ],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "LLMs",
+        "aliases": [
+          "LLM",
+          "large language models"
+        ],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "AI Agents",
+        "aliases": [
+          "agents",
+          "multi-agent"
+        ],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "LLM Evaluation",
+        "aliases": [
+          "evals"
+        ],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "PyTorch",
+        "aliases": [],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "Machine Learning",
+        "aliases": [
+          "ML"
+        ],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "Playwright",
+        "aliases": [],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "Data Pipelines",
+        "aliases": [
+          "ETL"
+        ],
+        "depth": "project",
+        "status": "confirmed"
+      },
+      {
+        "name": "SQLite",
+        "aliases": [],
+        "depth": "project",
+        "status": "confirmed"
+      }
+    ],
+    "education": [
+      {
+        "id": "edu_example",
+        "school": "Example State University",
+        "degree": "B.S., Computer Science",
+        "period": "2016 - 2020",
+        "gpa": ""
+      }
+    ],
+    "certifications": []
+  }
+}

@@ -1317,3 +1317,21 @@ test("expanded 850+ job registry has clean metadata and matching JS/Python allow
   assert.equal(pyCount, JOB_SOURCES.length);
   assert.ok(pyAllowed.every(Boolean), JSON.stringify(pyAllowed));
 });
+
+test("Match-score bench: every job is labelled and the score is no worse than the saved baseline", async () => {
+  const { runBench, predictedLabel } = await import("./score_bench/run_bench.mjs");
+  assert.equal(predictedLabel({ score: 70, blockers: [] }), "strong");
+  assert.equal(predictedLabel({ score: 50, blockers: [] }), "maybe");
+  assert.equal(predictedLabel({ score: 10, blockers: [] }), "poor");
+  assert.equal(predictedLabel({ score: 90, blockers: ["x"] }), "blocked");
+  assert.equal(predictedLabel({ score: null, blockers: [] }), "unscored");
+  const { rows, summary } = runBench();
+  assert.equal(rows.length, 53);
+  const candidate = JSON.parse(fs.readFileSync(path.join(process.cwd(), "backend/score_bench/bench_candidate.json"), "utf8"));
+  assert.match(JSON.stringify(candidate), /fictional/i, "bench candidate must stay fictional");
+  const base = JSON.parse(fs.readFileSync(path.join(process.cwd(), "backend/score_bench/reports/baseline.json"), "utf8")).summary;
+  assert.ok(summary.agreementPct >= base.agreementPct, `label agreement fell: ${base.agreementPct}% -> ${summary.agreementPct}%`);
+  assert.ok(summary.pairOrderPct >= base.pairOrderPct, `pair order fell: ${base.pairOrderPct}% -> ${summary.pairOrderPct}%`);
+  assert.ok(summary.wrongBlocks.length <= base.wrongBlocks.length, `more applicable jobs hidden: ${summary.wrongBlocks.join(", ")}`);
+  assert.ok(summary.missedBlocks.length <= base.missedBlocks.length, `more missed blocks: ${summary.missedBlocks.join(", ")}`);
+});

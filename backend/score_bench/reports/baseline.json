@@ -1,0 +1,839 @@
+{
+  "at": "2026-12-08T19:06:40.905Z",
+  "summary": {
+    "jobs": 53,
+    "agreementPct": 30.2,
+    "unscored": 6,
+    "wrongBlocks": [
+      "greenhouse:stripe:8430938",
+      "greenhouse:cloudflare:8431866",
+      "greenhouse:scaleai:4758377005",
+      "lever:waabi:58f4183f-c47c-4c8a-b741-a8b5ac91f762",
+      "greenhouse:databricks:8971681002",
+      "greenhouse:discord:8958889002",
+      "greenhouse:cloudflare:8406944",
+      "greenhouse:airbnb:8411254",
+      "greenhouse:datadog:8404061",
+      "ashby:openai:832094fd-4d89-4fe4-bc18-9ba88d347a18",
+      "ashby:ramp:a9cb5fd3-1acb-474e-ab7c-b811eeb5b0c2",
+      "lever:spotify:e06c4730-59e6-42d0-997c-1c51d863d33b",
+      "ashby:openai:d7dfc19d-e508-4522-91fa-e31c3b612a47",
+      "ashby:supabase:463d8cd7-3092-44eb-b80e-8d21008e569e",
+      "greenhouse:stripe:8187574",
+      "greenhouse:coinbase:8338184",
+      "ashby:supabase:0055f731-cffa-4c74-9c00-8abfa579873d",
+      "ashby:supabase:fb0b563a-e541-43fd-8555-9eb6473aaa11"
+    ],
+    "missedBlocks": [
+      "lever:palantir:ca222ecd-b659-4e3e-aee5-d85655c7bbc8"
+    ],
+    "strongFound": "0 of 6",
+    "top10": {
+      "strongOrMaybe": 4,
+      "poorOrBlocked": 6,
+      "jobs": [
+        "blocked:68 Software Engineer - Applied AI, Defense Applications (Palantir)",
+        "poor:66 Platform Security Engineering — Robotics Security Researcher (Anthropic)",
+        "poor:65 Frontend Software Engineer, Dots (OpenAI)",
+        "poor:63 iOS Engineer, Identity (Stripe)",
+        "poor:62 Product Security Engineer (Supabase)",
+        "maybe:60 Software Engineer, Trust & Safety (Notion)",
+        "maybe:59 Software Engineer, Safety Data Flywheel (OpenAI)",
+        "strong:58 Software Engineer - Perception Metrics Platform (Zoox)",
+        "poor:57 Software Engineer, Public Sector - New Grad (Scale AI)",
+        "maybe:56 Data Engineer (Discord)"
+      ]
+    },
+    "pairOrderPct": 59.4,
+    "confusion": {
+      "poor": {
+        "blocked": 9,
+        "unscored": 4,
+        "maybe": 7,
+        "strong": 2,
+        "poor": 1
+      },
+      "blocked": {
+        "blocked": 11,
+        "strong": 1
+      },
+      "maybe": {
+        "maybe": 4,
+        "unscored": 1,
+        "blocked": 7
+      },
+      "strong": {
+        "maybe": 3,
+        "blocked": 2,
+        "unscored": 1
+      }
+    }
+  },
+  "rows": [
+    {
+      "benchId": "greenhouse:stripe:8430938",
+      "title": "Analytics Engineer",
+      "company": "Stripe",
+      "label": "poor",
+      "why": "Analytics engineering (SQL/dbt/BI) with 5+ years in that discipline; not this candidate's field.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting requires 5+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:databricks:8931449002",
+      "title": "AI Engineer – Forward Deployed Engineering (AI FDE), U.S. Public Sector (Federal Focus)",
+      "company": "Databricks",
+      "label": "blocked",
+      "why": "Requires U.S. citizenship and secret-clearance eligibility.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting requires an active security clearance."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:discord:8942144002",
+      "title": "Data Engineer",
+      "company": "Discord",
+      "label": "maybe",
+      "why": "Data engineering, 2+ years, SQL and Python pipelines: adjacent to the candidate's data-pipeline work, not core.",
+      "predicted": "maybe",
+      "score": 56,
+      "rank": 56,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:cloudflare:8431866",
+      "title": "Senior Software Engineer, CockroachDB",
+      "company": "Cloudflare",
+      "label": "poor",
+      "why": "Go/C++/Rust CockroachDB internals, 5+ years distributed systems. Its 'without sponsorship' line is about export licenses, not visas.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting says it does not sponsor.",
+        "\"Senior Software Engineer, CockroachDB\" usually expects more than about 4 years. Review before preparing.",
+        "Job posting does not sponsor visas/H-1B transfers or requires US citizenship/PR.",
+        "Posting requires 5+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "does_not_sponsor"
+    },
+    {
+      "benchId": "greenhouse:coinbase:8457950",
+      "title": "Software Engineer",
+      "company": "Coinbase",
+      "label": "maybe",
+      "why": "Generic Software Engineer, remote US; the posting lists no real technical requirements to judge.",
+      "predicted": "unscored",
+      "score": null,
+      "rank": 0,
+      "blockers": [],
+      "note": "Too few checkable engineering requirements matched to score.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:airbnb:8443252",
+      "title": "Staff iOS Engineer, App Foundation",
+      "company": "Airbnb",
+      "label": "blocked",
+      "why": "Staff iOS role, 9+ years of Swift.",
+      "predicted": "blocked",
+      "score": null,
+      "rank": -1,
+      "blockers": [
+        "\"Staff iOS Engineer, App Foundation\" is above the verified experience level (about 4 years)."
+      ],
+      "note": "Too few checkable engineering requirements matched to score.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:datadog:8380309",
+      "title": "Manager 2, Forward Deployed Engineering - Implementation Services",
+      "company": "Datadog",
+      "label": "blocked",
+      "why": "Engineering manager level, 8+ years plus 3+ years managing.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Manager 2, Forward Deployed Engineering - Implementation Services\" is above the verified experience level (about 4 years).",
+        "Posting requires 8+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:scaleai:4758377005",
+      "title": "Senior Quality Software Engineer, Agentic Applications",
+      "company": "Scale AI",
+      "label": "poor",
+      "why": "Senior QA/SDET role asking 6+ years of test automation.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Senior Quality Software Engineer, Agentic Applications\" usually expects more than about 4 years. Review before preparing.",
+        "Posting requires 6+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:anthropic:5504497008",
+      "title": "Engineering Manager, Commerce Platform",
+      "company": "Anthropic",
+      "label": "blocked",
+      "why": "Engineering manager, 10+ years including 5+ managing.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Engineering Manager, Commerce Platform\" is above the verified experience level (about 4 years).",
+        "Posting requires 10+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:openai:cc51d660-e03a-498f-bd45-44525ba3dffa",
+      "title": "Software Engineer, Safety Data Flywheel",
+      "company": "OpenAI",
+      "label": "maybe",
+      "why": "Senior IC building Spark-scale data systems for model safety; LLM-eval background helps, Spark scale is a stretch.",
+      "predicted": "maybe",
+      "score": 59,
+      "rank": 59,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:notion:6cc63b00-3a79-4f34-ae85-7b7283ecbf1d",
+      "title": "Software Engineer, Infrastructure Security",
+      "company": "Notion",
+      "label": "poor",
+      "why": "Cloud security / IAM specialist role.",
+      "predicted": "unscored",
+      "score": null,
+      "rank": 0,
+      "blockers": [],
+      "note": "Too few checkable engineering requirements matched to score.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:ramp:f90d32c1-7c10-4161-8913-075e1b423697",
+      "title": "Research Engineer, Agentic Systems",
+      "company": "Ramp",
+      "label": "strong",
+      "why": "Agentic-systems engineering, remote US: the candidate's specialty (agents, LLM evaluation).",
+      "predicted": "maybe",
+      "score": 48,
+      "rank": 48,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:replit:b7f12834-78d2-424d-bf83-0c942815fbf7",
+      "title": "Staff Software Engineer, Enterprise",
+      "company": "Replit",
+      "label": "blocked",
+      "why": "Staff level.",
+      "predicted": "blocked",
+      "score": null,
+      "rank": -1,
+      "blockers": [
+        "\"Staff Software Engineer, Enterprise\" is above the verified experience level (about 4 years)."
+      ],
+      "note": "Too few checkable engineering requirements matched to score.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:supabase:d0d03493-8266-4cbc-ae78-cef4195e171d",
+      "title": "Software Engineer - Pipelines",
+      "company": "Supabase",
+      "label": "poor",
+      "why": "Rust systems programming and Postgres replication internals.",
+      "predicted": "maybe",
+      "score": 41,
+      "rank": 41,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:harvey:d2aaaa58-eb59-42ba-9a62-ca6ce4cdf206",
+      "title": "Staff Product Security Engineer",
+      "company": "Harvey",
+      "label": "blocked",
+      "why": "Staff product security, 8+ years.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Staff Product Security Engineer\" is above the verified experience level (about 4 years).",
+        "Posting requires 8+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "lever:palantir:e8bfc01c-620c-4b6a-b3f8-cd275228db06",
+      "title": "Information Systems Security Engineer",
+      "company": "Palantir",
+      "label": "blocked",
+      "why": "Requires DoD Secret/Top Secret clearance.",
+      "predicted": "blocked",
+      "score": null,
+      "rank": -1,
+      "blockers": [
+        "Posting requires an active security clearance."
+      ],
+      "note": "Too few checkable engineering requirements matched to score.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "lever:spotify:b6214bce-71f6-4368-b4eb-055ff3742e86",
+      "title": "Security Engineer - Incident Management",
+      "company": "Spotify",
+      "label": "poor",
+      "why": "Security incident response.",
+      "predicted": "unscored",
+      "score": null,
+      "rank": 0,
+      "blockers": [],
+      "note": "Too few checkable engineering requirements matched to score.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "lever:zoox:c8bf3861-22f7-4c78-a055-f173dbdaf452",
+      "title": "Software Engineer - Perception Metrics Platform",
+      "company": "Zoox",
+      "label": "strong",
+      "why": "Metrics/data platform in Python with CI/CD, 3+ years, Bay Area.",
+      "predicted": "maybe",
+      "score": 58,
+      "rank": 58,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "lever:waabi:58f4183f-c47c-4c8a-b741-a8b5ac91f762",
+      "title": "Senior / Staff Software Engineer, Camera Integration",
+      "company": "Waabi",
+      "label": "poor",
+      "why": "Camera hardware integration (SerDes, Rust/C++ real-time), 6+ years.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Senior / Staff Software Engineer, Camera Integration\" is above the verified experience level (about 4 years).",
+        "Posting requires 6+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:databricks:8971681002",
+      "title": "Senior Forward Deployed Engineer (Retail)",
+      "company": "Databricks",
+      "label": "maybe",
+      "why": "Senior forward-deployed data/AI engineer, 5+ years, Python/TS: a level stretch with customer-facing work.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Senior Forward Deployed Engineer (Retail)\" usually expects more than about 4 years. Review before preparing.",
+        "Posting requires 5+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:discord:8958889002",
+      "title": "Senior Software Engineer, Enterprise Platform",
+      "company": "Discord",
+      "label": "strong",
+      "why": "Senior title but asks 3+ years; Go/Python/TypeScript backend, SF or remote West Coast.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Senior Software Engineer, Enterprise Platform\" usually expects more than about 4 years. Review before preparing."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:cloudflare:8406944",
+      "title": "Senior Platform Engineer, Replicate",
+      "company": "Cloudflare",
+      "label": "maybe",
+      "why": "ML inference platform on Kubernetes in Go/Python/TS, 5+ years (a stretch). The 'without sponsorship' line is about export licenses.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting says it does not sponsor.",
+        "\"Senior Platform Engineer, Replicate\" usually expects more than about 4 years. Review before preparing.",
+        "Job posting does not sponsor visas/H-1B transfers or requires US citizenship/PR.",
+        "Posting requires 5+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "does_not_sponsor"
+    },
+    {
+      "benchId": "greenhouse:airbnb:8411254",
+      "title": "Senior Machine Learning Engineer, Assistance Foundations",
+      "company": "Airbnb",
+      "label": "maybe",
+      "why": "Senior applied ML, 5+ years; the candidate's ML depth is LLM work, not classic applied ML.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Senior Machine Learning Engineer, Assistance Foundations\" usually expects more than about 4 years. Review before preparing.",
+        "Posting requires 5+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:datadog:8404061",
+      "title": "Senior Automation Engineer",
+      "company": "Datadog",
+      "label": "poor",
+      "why": "Business-systems integration (5+ years administering finance/HR systems).",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Senior Automation Engineer\" usually expects more than about 4 years. Review before preparing."
+      ],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:anthropic:5503602008",
+      "title": "Research Engineer, Visual Safety",
+      "company": "Anthropic",
+      "label": "poor",
+      "why": "Research engineer needing 7+ years of ML/computer vision.",
+      "predicted": "maybe",
+      "score": 40,
+      "rank": 40,
+      "blockers": [],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:openai:832094fd-4d89-4fe4-bc18-9ba88d347a18",
+      "title": "Forward Deployed Engineer (FDE), Legal-SF",
+      "company": "OpenAI",
+      "label": "maybe",
+      "why": "Forward-deployed AI engineer, 5+ years, customer-facing in legal/financial work: AI fit, level and domain stretch.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting requires 5+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:notion:17338911-9313-4146-90f5-abd9fa5a17b0",
+      "title": "Software Engineer, Trust & Safety",
+      "company": "Notion",
+      "label": "maybe",
+      "why": "3+ years SWE, but needs fraud/abuse investigation expertise.",
+      "predicted": "maybe",
+      "score": 60,
+      "rank": 60,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:ramp:a9cb5fd3-1acb-474e-ab7c-b811eeb5b0c2",
+      "title": "Senior Software Engineer, Product Foundations",
+      "company": "Ramp",
+      "label": "maybe",
+      "why": "Senior backend platform owner; fits the stack, senior scope is a stretch at 4 years.",
+      "predicted": "blocked",
+      "score": null,
+      "rank": -1,
+      "blockers": [
+        "\"Senior Software Engineer, Product Foundations\" usually expects more than about 4 years. Review before preparing."
+      ],
+      "note": "Too few checkable engineering requirements matched to score.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:supabase:62ad3b86-3a18-435a-ab29-dc62b77154e5",
+      "title": "Product Security Engineer",
+      "company": "Supabase",
+      "label": "poor",
+      "why": "Product/application security specialist.",
+      "predicted": "maybe",
+      "score": 62,
+      "rank": 62,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "lever:palantir:9aadca04-df88-4b46-95d8-c3b2628b30b0",
+      "title": "Backend Software Engineer - Data Connectors",
+      "company": "Palantir",
+      "label": "maybe",
+      "why": "Backend data connectors in Java and Python, 4+ years: level fits, Java-heavy.",
+      "predicted": "maybe",
+      "score": 44,
+      "rank": 44,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "lever:spotify:e06c4730-59e6-42d0-997c-1c51d863d33b",
+      "title": "Senior Machine Learning Engineer, Personalization",
+      "company": "Spotify",
+      "label": "maybe",
+      "why": "Senior ML for personalization/recommendation; candidate lacks recsys.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Senior Machine Learning Engineer, Personalization\" usually expects more than about 4 years. Review before preparing."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "lever:wealthfront:eccc8bc6-81e4-4d43-af11-b246ba28c56e",
+      "title": "iOS Engineer",
+      "company": "Wealthfront",
+      "label": "poor",
+      "why": "iOS/Swift role.",
+      "predicted": "unscored",
+      "score": null,
+      "rank": 0,
+      "blockers": [],
+      "note": "Too few checkable engineering requirements matched to score.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:stripe:8414532",
+      "title": "Infrastructure Engineer, Workflow Engine",
+      "company": "Stripe",
+      "label": "strong",
+      "why": "Backend infrastructure (async workflow engine), 2+ years, Python/Go/Java, Seattle.",
+      "predicted": "maybe",
+      "score": 40,
+      "rank": 40,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:anthropic:5502405008",
+      "title": "Platform Security Engineering — Robotics Security Researcher",
+      "company": "Anthropic",
+      "label": "poor",
+      "why": "Hardware/firmware security research.",
+      "predicted": "strong",
+      "score": 66,
+      "rank": 66,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:openai:d7dfc19d-e508-4522-91fa-e31c3b612a47",
+      "title": "Full-Stack Software Engineer, Child Safety Tools & Systems",
+      "company": "OpenAI",
+      "label": "poor",
+      "why": "Full-stack, but asks 7+ years.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting requires 7+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:ramp:3cfbf693-58e3-423f-87a8-a93dbd0839b0",
+      "title": "Software Engineer, Backend, AI Ventures",
+      "company": "Ramp",
+      "label": "strong",
+      "why": "Backend SWE building AI products (agents, AI assistant), NYC.",
+      "predicted": "unscored",
+      "score": null,
+      "rank": 0,
+      "blockers": [],
+      "note": "Too few checkable engineering requirements matched to score.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:supabase:463d8cd7-3092-44eb-b80e-8d21008e569e",
+      "title": "Storage Platform Engineer",
+      "company": "Supabase",
+      "label": "poor",
+      "why": "Storage systems in Go/C, 7+ years.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting requires 7+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "lever:palantir:ca222ecd-b659-4e3e-aee5-d85655c7bbc8",
+      "title": "Software Engineer - Applied AI, Defense Applications",
+      "company": "Palantir",
+      "label": "blocked",
+      "why": "Requires an active US security clearance or eligibility to obtain one (citizenship).",
+      "predicted": "strong",
+      "score": 68,
+      "rank": 68,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:stripe:8187574",
+      "title": "Machine Learning Engineer, Transaction Risk",
+      "company": "Stripe",
+      "label": "poor",
+      "why": "5+ years of production ML model development (fraud models); not this candidate's depth.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting requires 5+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:databricks:8951023002",
+      "title": "Sr. Staff Forward Deployed Engineer",
+      "company": "Databricks",
+      "label": "blocked",
+      "why": "Requires U.S. citizenship and clearance; Sr. Staff, 10+ years.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Sr. Staff Forward Deployed Engineer\" is above the verified experience level (about 4 years).",
+        "Posting requires 10+ years of experience (verified experience is about 4 years).",
+        "Posting requires an active security clearance."
+      ],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:coinbase:8338184",
+      "title": "Senior Data Scientist, Platform",
+      "company": "Coinbase",
+      "label": "poor",
+      "why": "Data science, 5+ years.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "\"Senior Data Scientist, Platform\" usually expects more than about 4 years. Review before preparing.",
+        "Posting requires 5+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:openai:445b8437-ce19-4344-8cd8-fafab39dda80",
+      "title": "Research Engineer / Research Scientist, Life Sciences",
+      "company": "OpenAI",
+      "label": "poor",
+      "why": "ML research in reinforcement learning / life sciences.",
+      "predicted": "maybe",
+      "score": 40,
+      "rank": 40,
+      "blockers": [],
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 40.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:supabase:0055f731-cffa-4c74-9c00-8abfa579873d",
+      "title": "Software Engineer - AI Tooling",
+      "company": "Supabase",
+      "label": "strong",
+      "why": "TypeScript AI tooling, agent patterns and evaluation frameworks: a close match (5+ years is a slight stretch).",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting requires 5+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "remotive:software-dev:2091137",
+      "title": "Senior Data Engineer",
+      "company": "Lemon.io",
+      "label": "blocked",
+      "why": "Says it does not provide visa assistance.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting says it does not sponsor.",
+        "\"Senior Data Engineer\" usually expects more than about 4 years. Review before preparing.",
+        "Job posting does not sponsor visas/H-1B transfers or requires US citizenship/PR."
+      ],
+      "note": "",
+      "sponsorship": "does_not_sponsor"
+    },
+    {
+      "benchId": "greenhouse:scaleai:4736426005",
+      "title": "Software Engineer, Public Sector - New Grad",
+      "company": "Scale AI",
+      "label": "poor",
+      "why": "New-grad role (graduation 2026/27); the candidate has 4 years.",
+      "predicted": "maybe",
+      "score": 57,
+      "rank": 57,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:anthropic:5500970008",
+      "title": "Frontend Chip Design Engineer",
+      "company": "Anthropic",
+      "label": "poor",
+      "why": "Chip design (SystemVerilog).",
+      "predicted": "unscored",
+      "score": null,
+      "rank": 0,
+      "blockers": [],
+      "note": "Too few checkable engineering requirements matched to score.",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:supabase:fb0b563a-e541-43fd-8555-9eb6473aaa11",
+      "title": "Software Engineer - AI Tooling Infrastructure",
+      "company": "Supabase",
+      "label": "maybe",
+      "why": "Backend AI tooling infra in TS/Go with OAuth/Postgres, 5+ years: stack partly fits, level stretch.",
+      "predicted": "blocked",
+      "score": 20,
+      "rank": -1,
+      "blockers": [
+        "Posting requires 5+ years of experience (verified experience is about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "lever:palantir:66b495eb-aaf9-4bf9-a759-41854534add7",
+      "title": "Forward Deployed Software Engineer, New Grad - Warp Speed",
+      "company": "Palantir",
+      "label": "blocked",
+      "why": "New-grad defense role requiring US citizenship.",
+      "predicted": "blocked",
+      "score": 66,
+      "rank": -1,
+      "blockers": [
+        "Posting requires citizenship or clearance."
+      ],
+      "note": "",
+      "sponsorship": "citizenship_or_clearance"
+    },
+    {
+      "benchId": "lever:palantir:90329118-d9b7-4b96-acdf-13377e3196ac",
+      "title": "Software Engineer, New Grad - Query Engines",
+      "company": "Palantir",
+      "label": "poor",
+      "why": "New-grad query engines in Java/Scala/Rust.",
+      "predicted": "poor",
+      "score": 21,
+      "rank": 21,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "lever:waabi:5ab34a8a-9205-47dd-9e54-b155fee7daa8",
+      "title": "Staff Systems Engineer, Embedded Safety & Architecture",
+      "company": "Waabi",
+      "label": "blocked",
+      "why": "Staff embedded systems, 8+ years.",
+      "predicted": "blocked",
+      "score": 18,
+      "rank": -1,
+      "blockers": [
+        "\"Staff Systems Engineer, Embedded Safety & Architecture\" is above the verified experience level (about 4 years)."
+      ],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "greenhouse:stripe:8311082",
+      "title": "iOS Engineer, Identity",
+      "company": "Stripe",
+      "label": "poor",
+      "why": "iOS/mobile role.",
+      "predicted": "maybe",
+      "score": 63,
+      "rank": 63,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:openai:3b34eb10-25b0-4a97-bd6d-05fc90ad4981",
+      "title": "Frontend Software Engineer, Dots",
+      "company": "OpenAI",
+      "label": "poor",
+      "why": "Staff/Senior Staff frontend (stated in the posting).",
+      "predicted": "strong",
+      "score": 65,
+      "rank": 65,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    },
+    {
+      "benchId": "ashby:notion:e32799d2-8ef8-4803-8189-c72514afa816",
+      "title": "Software Engineer, New Grad (Dec 2026)",
+      "company": "Notion",
+      "label": "poor",
+      "why": "New-grad role requiring Dec 2026 graduation.",
+      "predicted": "maybe",
+      "score": 48,
+      "rank": 48,
+      "blockers": [],
+      "note": "",
+      "sponsorship": "unknown"
+    }
+  ]
+}
