@@ -97,7 +97,7 @@ export const TECH_KEYWORD_DICTIONARY = [
   { canonical: "Terraform", aliases: ["terraform", "infrastructure as code", "iac"] },
   { canonical: "CI & CD", aliases: ["ci/cd", "ci & cd", "continuous integration", "continuous delivery", "github actions", "jenkins", "gitlab ci"] },
   { canonical: "Playwright", aliases: ["playwright", "browser automation", "puppeteer", "selenium", "end-to-end testing", "e2e testing"] },
-  { canonical: "Observability & Telemetry", aliases: ["observability", "telemetry", "opentelemetry", "prometheus", "grafana", "datadog", "distributed tracing", "monitoring"] }
+  { canonical: "Observability & Telemetry", aliases: ["observability", "telemetry", "opentelemetry", "prometheus", "grafana", "datadog", "distributed tracing"] }
 ];
 
 export function detectJobArchetype(jobMeta = {}) {
@@ -515,6 +515,35 @@ const CORE_SWE_TOKENS = new Set(["backend", "fullstack", "platform", "infrastruc
 // so "iOS Engineer" or "Product Security Engineer" is not a plain "Software Engineer" match.
 const SPECIALTY_ROLE_WORDS = new Set(["ios", "android", "mobile", "frontend", "security", "embedded", "firmware", "chip", "silicon", "asic", "fpga", "rtl", "verification", "graphics", "robotics", "camera", "kernel", "compiler"]);
 
+export const FOCUS_MISS_CAP = 64;
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function termRegExp(term) {
+  return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(String(term).trim())}(?:$|[^a-z0-9])`, "i");
+}
+
+// Returns the excluded location named in the job's location or title, or null.
+export function excludedLocationHit(jobMeta = {}, profile = {}) {
+  const excluded = (profile?.preferences?.excludedLocations || []).map((l) => String(l || "").trim()).filter(Boolean);
+  if (!excluded.length) return null;
+  const where = `${jobMeta.location || ""} | ${jobMeta.title || ""}`;
+  const hit = excluded.find((term) => termRegExp(term).test(where));
+  if (!hit) return null;
+  const preferred = (profile?.preferences?.preferredLocations || []).map((l) => String(l || "").trim()).filter(Boolean);
+  return preferred.some((term) => termRegExp(term).test(String(jobMeta.location || ""))) ? null : hit;
+}
+
+// True when the user saved focus keywords and the job's title and description mention none of them.
+export function focusKeywordMiss(jobMeta = {}, profile = {}) {
+  const focus = (profile?.preferences?.focusKeywords || []).map((k) => String(k || "").trim()).filter(Boolean);
+  if (!focus.length) return false;
+  const text = `${jobMeta.title || ""}\n${jobMeta.description || ""}`;
+  return !focus.some((term) => termRegExp(term).test(text));
+}
+
 export function matchTargetRole(title = "", targetRoles = []) {
   const targets = (Array.isArray(targetRoles) ? targetRoles : []).map((r) => String(r || "").trim()).filter(Boolean);
   if (!targets.length || !String(title || "").trim()) return null;
@@ -770,12 +799,23 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   } else if (yearsGap === null && stretches.length && verifiedYears !== null && verifiedYears < 5) {
     matchScore -= 5;
   }
+  // A location the user ruled out (e.g. "NJ"), named in the job's location or title, blocks the job
+  // unless one of the user's preferred locations is also listed.
+  const excludedLocHit = excludedLocationHit(jobMeta, profile);
+  if (excludedLocHit) {
+    dealbreakers.push(`Location is in an area you excluded (${excludedLocHit}).`);
+    scoreBlockers.push(dealbreakers[dealbreakers.length - 1]);
+  }
   // A hard blocker (seniority, sponsorship, a dealbreaker phrase, salary below your minimum)
   // means you most likely can't take this job, so it can never look like a strong match.
   if (scoreBlockers.length > 0) matchScore = Math.min(matchScore, 20);
 
   const roleFit = matchTargetRole(jobMeta.title || "", profile?.preferences?.targetRoles);
   if (roleFit && !roleFit.matched) matchScore = Math.min(matchScore, ROLE_MISMATCH_CAP);
+  // Focus areas the user saved (e.g. LLM evaluation, agents): a job that mentions none of them can
+  // still be a fit, but it should not rank with the jobs that do.
+  const focusMiss = focusKeywordMiss(jobMeta, profile);
+  if (focusMiss) matchScore = Math.min(matchScore, FOCUS_MISS_CAP);
 
   const prefLocs = (profile?.preferences?.preferredLocations || []).map((l) => String(l).toLowerCase()).filter(Boolean);
   const scope = loc ? locationScope(jobMeta.location || "") : "unknown";
@@ -789,6 +829,7 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   return {
     matchScore: Math.min(100, Math.max(0, Math.round(matchScore))),
     roleFit,
+    focusMiss,
     locationMatch,
     mustHaveCoveragePct: reqMap.mustHaveCoveragePct,
     keywordCoveragePct: kw.keywordCoveragePct,
