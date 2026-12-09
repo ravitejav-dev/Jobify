@@ -1445,3 +1445,27 @@ test("salary minimum also reads the posting's pay field, not only the descriptio
   const ok = scoreJob(buildJob({ ...raw, compensation: "$150,000 - $180,000 per year" }, source, "2026-12-09T00:00:00Z"), profile, candidate.evidenceBank);
   assert.ok(!ok.blockers.some((b) => /minimum/.test(b)), JSON.stringify(ok.blockers));
 });
+
+test("matching: excluded locations, focus keywords, AI Builder titles, PhD wording, monitoring", async () => {
+  const { excludedLocationHit, focusKeywordMiss, FOCUS_MISS_CAP, evaluateJobMatch } = await import("../extension/shared/ats_analyzer.js");
+  const { classifyRoleFit } = await import("../extension/shared/verified_tailor.js");
+  const prefs = { excludedLocations: ["NJ", "New Jersey"], preferredLocations: ["San Francisco", "Newark, CA"], focusKeywords: ["LLM", "agents", "ML"] };
+  const profile = { preferences: prefs };
+  assert.equal(excludedLocationHit({ location: "Newark", title: "Software Engineer (Hybrid - Newark, NJ)" }, profile), "NJ");
+  assert.equal(excludedLocationHit({ location: "Newark, CA", title: "Software Engineer" }, profile), null);
+  assert.equal(excludedLocationHit({ location: "San Francisco; Jersey City, NJ", title: "Engineer" }, profile), null, "a preferred location listed too keeps the job");
+  assert.equal(excludedLocationHit({ location: "Newark, NJ" }, { preferences: {} }), null, "no rule saved, no block");
+  assert.equal(focusKeywordMiss({ title: "Software Engineer", description: "Build LLM tools." }, profile), false);
+  assert.equal(focusKeywordMiss({ title: "Software Engineer", description: "PHP and Hack web apps. HTML forms." }, profile), true, "ML must not match inside HTML");
+  assert.equal(focusKeywordMiss({ title: "x", description: "anything" }, { preferences: {} }), false);
+  assert.equal(FOCUS_MISS_CAP, 64);
+  const bank = { experienceSummary: { totalYearsText: "about 3 years" } };
+  assert.equal(classifyRoleFit("AI Builder, Emerging Talent", bank), null);
+  assert.equal(classifyRoleFit("Media Monitoring Analyst II", bank)?.code, "role_mismatch");
+  const desc = (extra) => `We build backend services in Python and SQL with Docker and Kubernetes on AWS.\nRequirements: strong Python, REST APIs, CI/CD.\n${extra}`;
+  const phd = (text) => evaluateJobMatch({ title: "Applied Scientist", description: desc(text) }, {}, null).dealbreakers?.some?.((d) => /PhD/.test(d));
+  for (const t of ["PhD in Computer Science required.", "Ph.D. required.", "Must have a PhD.", "A PhD degree is required."]) assert.ok(phd(t), t);
+  for (const t of ["Master's or PhD preferred.", "PhD a plus."]) assert.ok(!phd(t), t);
+  const mon = evaluateJobMatch({ title: "Software Engineer", description: desc("You will handle monitoring of customer accounts.") }, {}, null);
+  assert.ok(!JSON.stringify(mon.keywords || {}).includes("Observability"), "plain 'monitoring' is not an observability skill");
+});
