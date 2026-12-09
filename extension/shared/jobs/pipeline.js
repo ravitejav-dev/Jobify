@@ -844,7 +844,7 @@ export function scoreJob(job, profile = {}, evidenceBank = null) {
   if (job.descriptionStatus !== "full") {
     return { score: null, matched: [], gaps: [], blockers: baseBlockers, note: "Full job description is not loaded yet." };
   }
-  const result = evaluateJobMatch({ title: job.title, company: job.company, location: job.location, description: job.description }, profile, evidenceBank);
+  const result = evaluateJobMatch({ title: job.title, company: job.company, location: job.location, description: job.description, compensation: job.compensation?.text || "" }, profile, evidenceBank);
   const blockers = [...baseBlockers, ...(result.scoreBlockers || result.dealbreakers || [])];
   const years = Number(String(evidenceBank?.experienceSummary?.totalYearsText || "").match(/\d+(?:\.\d+)?/)?.[0] || profile?.personal?.totalYearsNumeric || 0);
   const newGradForExperienced = NEW_GRAD_TITLE_RE.test(job.title || "") && years >= 2;

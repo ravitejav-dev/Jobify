@@ -711,7 +711,9 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
 
   // Extract salary range if listed
   let extractedSalaryMax = null;
-  const salMatches = [...(jobMeta.description || "").matchAll(/\$\s*(\d{2,3}),(\d{3})/g)];
+  // The posting's own pay field counts too: many boards keep pay out of the description text.
+  const salaryText = `${jobMeta.compensation || ""}\n${jobMeta.description || ""}`;
+  const salMatches = [...salaryText.matchAll(/\$\s*(\d{2,3}),(\d{3})/g)];
   if (salMatches.length > 0) {
     const nums = salMatches.map((m) => parseInt(m[1] + m[2], 10)).filter((n) => n >= 50000 && n <= 900000);
     if (nums.length > 0) {
