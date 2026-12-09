@@ -2698,6 +2698,57 @@ def safe_shared_asset(relative: str) -> Path | None:
     return target
 
 
+# Only what the match score reads. Name, contact details, address, EEO answers, education,
+# saved answers, secrets and resume files never leave the machine through this endpoint.
+SCORE_PROFILE_KEYS = ("preferences", "summary", "summaryShort", "skillsCategories", "allSkillsFlat", "certifications", "userEditedAt", "userEditedSections")
+SCORE_PERSONAL_KEYS = ("totalYearsNumeric", "yearsOfExperienceRange", "spokenLanguages")
+SCORE_WORK_AUTH_KEYS = ("workAuthConfirmed", "authorizedUS", "requireSponsorship", "visaStatus", "requiresH1BTransfer", "citizenship")
+SCORE_EVIDENCE_KEYS = ("workAuthorization", "experienceSummary", "forbiddenTitleTerms", "skills", "evidence", "certifications")
+
+
+def build_score_profile(shared_root: Path | None = None) -> dict:
+    """The scoring-only slice of the local profile and evidence bank, for the web Hub to score jobs itself."""
+    root = shared_root or SHARED_ROOT
+
+    def read(name: str) -> dict:
+        try:
+            data = json.loads((root / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    raw_profile = read("local_profile.json")
+    prof = raw_profile.get("profile") if isinstance(raw_profile.get("profile"), dict) else raw_profile
+    bank = read("local_evidence.json")
+    if not prof and not bank:
+        return {"ok": False, "reason": "no_local_profile"}
+    profile = {key: prof[key] for key in SCORE_PROFILE_KEYS if key in prof}
+    personal = prof.get("personal") or {}
+    profile["personal"] = {key: personal[key] for key in SCORE_PERSONAL_KEYS if key in personal}
+    work_auth = prof.get("workAuthAndEEO") or {}
+    profile["workAuthAndEEO"] = {key: work_auth[key] for key in SCORE_WORK_AUTH_KEYS if key in work_auth}
+    profile["workExperience"] = [
+        {"company": w.get("company"), "title": w.get("title"), "highlights": w.get("highlights") or [], "subRoles": w.get("subRoles") or []}
+        for w in prof.get("workExperience") or []
+        if isinstance(w, dict)
+    ]
+    profile["projects"] = [
+        {"name": p.get("name"), "stack": p.get("stack"), "bullets": p.get("bullets") or []} for p in prof.get("projects") or [] if isinstance(p, dict)
+    ]
+    evidence_bank = {key: bank[key] for key in SCORE_EVIDENCE_KEYS if key in bank}
+    evidence_bank["roles"] = [
+        {"id": r.get("id"), "company": r.get("company"), "title": r.get("title"), "period": r.get("period"), "projects": r.get("projects") or []}
+        for r in bank.get("roles") or []
+        if isinstance(r, dict)
+    ]
+    evidence_bank["personalProjects"] = [
+        {"id": p.get("id"), "name": p.get("name"), "tools": p.get("tools") or [], "affiliationStatus": p.get("affiliationStatus")}
+        for p in bank.get("personalProjects") or []
+        if isinstance(p, dict)
+    ]
+    return {"ok": True, "profile": profile, "evidenceBank": evidence_bank}
+
+
 def seed_jobs_enabled() -> bool:
     return os.environ.get("JOBIFY_SEED_JOBS") == "1"
 
@@ -3831,6 +3882,19 @@ class JobifyHandler(BaseHTTPRequestHandler):
             return self._send_static(safe_shared_asset(path[len("/shared/"):]))
         if path in ("/health", "/api/health"):
             return self._send_json(200, {"status": "ok", "pdflatex": bool(shutil.which("pdflatex"))})
+        if path == "/api/score-profile":
+            # Only this Hub page may read it: browsers mark another site's request cross-site.
+            if (self.headers.get("Sec-Fetch-Site") or "same-origin") not in ("same-origin", "none"):
+                return self._send_json(403, {"ok": False, "error": "Origin not allowed"})
+            payload = build_score_profile()
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self._write_body(raw)
+            return
         if path == "/api/resume/standard":
             params = urllib.parse.parse_qs(query)
             variant = (params.get("variant", ["1page"])[0] or "1page").strip().lower()

@@ -2261,6 +2261,7 @@ async function main() {
         evidenceFile: (await fetch("/shared/local_evidence.json")).status,
         traversal: (await fetch("/shared/..%2f..%2fmanifest.json")).status,
         encodedSecret: (await fetch("/shared/jobs/..%2flocal_secrets.json")).status,
+        scoreProfile: await fetch("/api/score-profile").then(async (r) => { const d = await r.json(); return { status: r.status, ok: d.ok, identity: Boolean(d.evidenceBank?.identity), email: Boolean(d.profile?.personal?.email), eeo: Boolean(d.profile?.workAuthAndEEO?.gender) }; }),
         competitorCopy: /simplify|tsenta/i.test(document.documentElement.outerHTML)
       }))()`);
       if (appAudit?.connected && appAudit.counts > 0) break;
@@ -2278,6 +2279,8 @@ async function main() {
       appAudit.evidenceFile !== 404 ||
       appAudit.traversal !== 404 ||
       appAudit.encodedSecret !== 404 ||
+      appAudit.scoreProfile?.status !== 200 ||
+      appAudit.scoreProfile.identity || appAudit.scoreProfile.email || appAudit.scoreProfile.eeo ||
       appAudit.competitorCopy
     ) {
       throw new Error(`New web app assertion failed: ${JSON.stringify(appAudit)}`);
