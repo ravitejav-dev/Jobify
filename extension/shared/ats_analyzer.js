@@ -516,6 +516,8 @@ const CORE_SWE_TOKENS = new Set(["backend", "fullstack", "platform", "infrastruc
 const SPECIALTY_ROLE_WORDS = new Set(["ios", "android", "mobile", "frontend", "security", "embedded", "firmware", "chip", "silicon", "asic", "fpga", "rtl", "verification", "graphics", "robotics", "camera", "kernel", "compiler"]);
 
 export const FOCUS_MISS_CAP = 64;
+export const YEARS_STRETCH_CAP = 64;
+export const YEARS_OUT_OF_REACH_CAP = 35;
 
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -796,6 +798,8 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   const yearsGap = verifiedYears !== null && askedYears.length ? Math.max(...askedYears) - verifiedYears : null;
   if (yearsGap !== null && yearsGap > 0) {
     matchScore -= yearsGap >= 3 ? 40 : yearsGap >= 2 ? 20 : 8;
+    // Any stated gap makes the job a stretch at best; three or more years puts it out of reach.
+    matchScore = Math.min(matchScore, yearsGap >= 3 ? YEARS_OUT_OF_REACH_CAP : YEARS_STRETCH_CAP);
   } else if (yearsGap === null && stretches.length && verifiedYears !== null && verifiedYears < 5) {
     matchScore -= 5;
   }

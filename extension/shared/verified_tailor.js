@@ -448,7 +448,7 @@ export function classifyRoleFit(title = "", evidenceBank = {}, settings = {}) {
   if (/\b(student|intern(ship)?|apprentice|part[- ]time|\d+\s*hrs?\b|temporary|seasonal)\b/i.test(value)) {
     return { code: "role_type_mismatch", decision: "skip", message: `"${value}" is a student, intern, part-time or temporary role.`, isTruthFailure: false };
   }
-  if (!/\b(engineer|engineering|developer|programmer|swe|sde|member of technical staff|mts|scientist|(?:ai|agent|agentic|ml)\s+builder)\b/i.test(value) || /\b(policy|counsel|recruit|sales|account|marketing|designer|product manager|program manager|project manager|product owner|scrum master|agile coach|materials|mram|chemical|metallurg|biomedical|aerospace|optical|photonics|laser|thermal|battery|process engineer|packaging engineer)\b/i.test(value)) {
+  if (!/\b(engineer|engineering|developer|programmer|swe|sde|member of technical staff|mts|scientist|sre|site reliability|(?:ai|agent|agentic|ml)\s+builder)\b/i.test(value) || /\b(policy|counsel|recruit|sales|account|marketing|designer|product manager|program manager|project manager|product owner|scrum master|agile coach|materials|mram|chemical|metallurg|biomedical|aerospace|optical|photonics|laser|thermal|battery|process engineer|packaging engineer)\b/i.test(value)) {
     return { code: "role_mismatch", decision: "skip", message: `"${value}" is not an engineering role.`, isTruthFailure: false };
   }
   if (settings.allowSeniorTitles === true) return null;
