@@ -13,6 +13,7 @@ import {
   queryJobs, readCachedFeed, readUserLists, writeCachedFeed, writeUserLists
 } from "./data.js";
 import { applyDraftClick, applyDraftInput, cleanedDraft, newEditor, renderImportReview, renderLists } from "./profile_editor.js";
+import { loadScoreProfile, scoreJobsLocally } from "./local_score.js";
 import { applyDraftToProfile } from "/shared/resume_import.js";
 import { EMAIL_CATEGORIES } from "/shared/email_classify.js";
 import { extractResumeText } from "/shared/resume_text.js";
@@ -1886,11 +1887,20 @@ function toast(message, action) {
 }
 
 let scoresFetchInFlight = null;
+// With the extension connected its scores win (they include profile edits made in the extension).
+// Without it, the web app scores the feed itself from the local scoring profile.
+const scoresOnTheWeb = () => !IN_EXTENSION && !state.connected;
 async function fetchScoresFromExtension() {
-  if (!state.connected) return;
+  if (!state.connected && !scoresOnTheWeb()) return;
   if (scoresFetchInFlight) return scoresFetchInFlight;
   scoresFetchInFlight = (async () => {
     try {
+      if (scoresOnTheWeb()) {
+        const scoreProfile = await loadScoreProfile();
+        const scores = scoreProfile ? await scoreJobsLocally(state.feed?.jobs || [], scoreProfile, { isCancelled: () => state.connected }) : null;
+        if (scores) state.scores = scores;
+        return;
+      }
       const resp = await extensionRequest("JOBIFY_WEB_GET_SCORES", {}, 15000);
       if (resp?.ok && Array.isArray(resp.scores)) {
         state.scores = new Map(resp.scores);
@@ -1905,7 +1915,7 @@ async function fetchScoresFromExtension() {
 }
 
 function refreshScoresInBackground() {
-  if (!state.connected || !SCORE_ROUTES.has(state.route)) return;
+  if ((!state.connected && !scoresOnTheWeb()) || !SCORE_ROUTES.has(state.route)) return;
   fetchScoresFromExtension().then(() => {
     if (!SCORE_ROUTES.has(state.route)) return;
     if ($("#jobs-dynamic-area") || $(".top-row")) updateJobsPartial();

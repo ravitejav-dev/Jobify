@@ -1393,3 +1393,38 @@ We value ownership, clear writing and kindness. Benefits include health care and
   const newGrad = scoreJob(job("Software Engineer, New Grad", body(0)), profile, bank);
   assert.ok(newGrad.score <= 35 && /new-grad/.test(newGrad.note));
 });
+
+test("Web Hub scores jobs itself with the extension's own scoreJob, from the scoring-only profile", async () => {
+  const shared = new URL("../extension/shared/", import.meta.url).href;
+  const src = fs.readFileSync(path.join(process.cwd(), "extension/hub/local_score.js"), "utf8").replaceAll('"/shared/', `"${shared}`);
+  const tmp = path.join(process.cwd(), "backend", `.tmp_local_score_${process.pid}.mjs`);
+  fs.writeFileSync(tmp, src);
+  try {
+    const { loadScoreProfile, scoreJobsLocally } = await import(`file://${tmp}`);
+    const { buildJob } = await import("../extension/shared/jobs/normalize.js");
+    const { capturedAt, jobs } = JSON.parse(fs.readFileSync(path.join(process.cwd(), "backend/score_bench/jobs.json"), "utf8"));
+    const candidate = JSON.parse(fs.readFileSync(path.join(process.cwd(), "backend/score_bench/bench_candidate.json"), "utf8"));
+    const feed = jobs.map((e) => buildJob(e.raw, e.source, capturedAt));
+    feed.push({ ...feed[0], id: "no-description", descriptionStatus: "summary", description: "" });
+
+    let asked = null;
+    const fakeFetch = async (url, init) => {
+      asked = { url, init };
+      return { ok: true, json: async () => ({ ok: true, profile: candidate.profile, evidenceBank: candidate.evidenceBank }) };
+    };
+    const scoreProfile = await loadScoreProfile({ fetchImpl: fakeFetch, force: true });
+    assert.equal(asked.url, "/api/score-profile");
+    assert.equal(asked.init.cache, "no-store");
+    const scores = await scoreJobsLocally(feed, scoreProfile, { chunk: 7 });
+    assert.equal(scores.size, jobs.length, "every job with a full description is scored; others are left to the Hub");
+    assert.equal(scores.has("no-description"), false);
+    for (const job of feed.slice(0, jobs.length)) {
+      assert.deepEqual(scores.get(job.id), scoreJob(job, candidate.profile, candidate.evidenceBank), job.title);
+    }
+    assert.equal(await scoreJobsLocally(feed, scoreProfile, { chunk: 7, isCancelled: () => true }), null);
+    const failing = await loadScoreProfile({ fetchImpl: async () => ({ ok: false }), force: true });
+    assert.equal(failing, null);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+});
