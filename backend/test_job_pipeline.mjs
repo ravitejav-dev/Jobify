@@ -1469,3 +1469,22 @@ test("matching: excluded locations, focus keywords, AI Builder titles, PhD wordi
   const mon = evaluateJobMatch({ title: "Software Engineer", description: desc("You will handle monitoring of customer accounts.") }, {}, null);
   assert.ok(!JSON.stringify(mon.keywords || {}).includes("Observability"), "plain 'monitoring' is not an observability skill");
 });
+
+test("matching: SRE titles are engineering; any years gap caps the score", async () => {
+  const { classifyRoleFit } = await import("../extension/shared/verified_tailor.js");
+  const { evaluateJobMatch, YEARS_STRETCH_CAP, YEARS_OUT_OF_REACH_CAP } = await import("../extension/shared/ats_analyzer.js");
+  const bank3 = { experienceSummary: { totalYearsText: "about 3 years" } };
+  assert.equal(classifyRoleFit("Forward Deployed SRE (SRE-FDE)", bank3), null);
+  assert.equal(classifyRoleFit("Site Reliability Engineer", bank3), null);
+  const candidate = JSON.parse(fs.readFileSync(path.join(process.cwd(), "backend/score_bench/bench_candidate.json"), "utf8"));
+  const bank = { ...candidate.evidenceBank, experienceSummary: { ...candidate.evidenceBank.experienceSummary, totalYearsText: "about 3 years" } };
+  const desc = (years) => [
+    "We are hiring a Backend Engineer to build Python and FastAPI services on PostgreSQL, with React and TypeScript.",
+    "You will run Docker on Kubernetes in AWS, own CI/CD, REST APIs and SQL, and build LLM evaluation and RAG features.",
+    `Requirements: ${years}+ years of software engineering experience with Python, SQL, Docker and Kubernetes.`
+  ].join("\n");
+  const score = (years) => evaluateJobMatch({ title: "Backend Engineer", description: desc(years) }, candidate.profile, bank).matchScore;
+  assert.ok(score(3) > YEARS_STRETCH_CAP, `no gap stays strong (${score(3)})`);
+  assert.ok(score(4) <= YEARS_STRETCH_CAP, `one year short is at most a stretch (${score(4)})`);
+  assert.ok(score(6) <= YEARS_OUT_OF_REACH_CAP, `three or more years short is out of reach (${score(6)})`);
+});
