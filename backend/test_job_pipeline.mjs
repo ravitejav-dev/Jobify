@@ -1428,3 +1428,20 @@ test("Web Hub scores jobs itself with the extension's own scoreJob, from the sco
     fs.rmSync(tmp, { force: true });
   }
 });
+
+test("salary minimum also reads the posting's pay field, not only the description text", async () => {
+  const { buildJob } = await import("../extension/shared/jobs/normalize.js");
+  const candidate = JSON.parse(fs.readFileSync(path.join(process.cwd(), "backend/score_bench/bench_candidate.json"), "utf8"));
+  const profile = { ...candidate.profile, preferences: { ...candidate.profile.preferences, minSalary: 120000 } };
+  const description = [
+    "We are hiring a Software Engineer to build Python and FastAPI backend services on PostgreSQL.",
+    "You will ship React and TypeScript features, run Docker on Kubernetes in AWS, and own CI/CD.",
+    "Requirements: 2+ years of software engineering experience, strong Python, SQL and REST APIs."
+  ].join("\n");
+  const raw = { sourceJobId: "pay-1", title: "Software Engineer", company: "Example", url: "https://example.com/jobs/1", location: "San Francisco, CA", locationScope: "us", descriptionText: description, posted: { published: null, updated: null } };
+  const source = { id: "greenhouse:example", type: "greenhouse", company: "Example" };
+  const low = scoreJob(buildJob({ ...raw, compensation: "$90,000 - $112,000 per year" }, source, "2026-12-09T00:00:00Z"), profile, candidate.evidenceBank);
+  assert.ok(low.blockers.some((b) => /below your \$120,000 minimum/.test(b)), JSON.stringify(low.blockers));
+  const ok = scoreJob(buildJob({ ...raw, compensation: "$150,000 - $180,000 per year" }, source, "2026-12-09T00:00:00Z"), profile, candidate.evidenceBank);
+  assert.ok(!ok.blockers.some((b) => /minimum/.test(b)), JSON.stringify(ok.blockers));
+});
