@@ -865,6 +865,9 @@ export function scoreJob(job, profile = {}, evidenceBank = null) {
     newGradForExperienced ? "This is a new-grad role and your verified experience is above that level." : "",
     result.yearsGap > 0 ? `The posting asks for ${result.yearsGap} more year${result.yearsGap === 1 ? "" : "s"} of experience than you have, which lowers the score.` : "",
     result.yearsGap === null && (result.stretches || []).length ? "Senior title with no stated years, which lowers the score a little." : "",
+    scorable && (result.domainGaps || []).length
+      ? `The posting requires ${result.domainGaps.join(" and ")} experience, which your profile doesn't show, so it can't rank as a strong match.`
+      : "",
     result.locationMatch === false ? "Location is outside the US and your preferred locations." : ""
   ].filter(Boolean);
   const note = fitNotes.join(" ");

@@ -1455,7 +1455,9 @@ test("matching: excluded locations, focus keywords, AI Builder titles, PhD wordi
   assert.equal(excludedLocationHit({ location: "Newark, CA", title: "Software Engineer" }, profile), null);
   assert.equal(excludedLocationHit({ location: "San Francisco; Jersey City, NJ", title: "Engineer" }, profile), null, "a preferred location listed too keeps the job");
   assert.equal(excludedLocationHit({ location: "Newark, NJ" }, { preferences: {} }), null, "no rule saved, no block");
-  assert.equal(focusKeywordMiss({ title: "Software Engineer", description: "Build LLM tools." }, profile), false);
+  assert.equal(focusKeywordMiss({ title: "Software Engineer", description: "Build LLM tools and agents." }, profile), false);
+  assert.equal(focusKeywordMiss({ title: "Software Engineer", description: "Partner with ML teams on payments." }, profile), true, "one passing mention is not enough");
+  assert.equal(focusKeywordMiss({ title: "ML Engineer", description: "Payments." }, profile), false, "a focus word in the title is enough");
   assert.equal(focusKeywordMiss({ title: "Software Engineer", description: "PHP and Hack web apps. HTML forms." }, profile), true, "ML must not match inside HTML");
   assert.equal(focusKeywordMiss({ title: "x", description: "anything" }, { preferences: {} }), false);
   assert.equal(FOCUS_MISS_CAP, 64);
@@ -1487,4 +1489,33 @@ test("matching: SRE titles are engineering; any years gap caps the score", async
   assert.ok(score(3) > YEARS_STRETCH_CAP, `no gap stays strong (${score(3)})`);
   assert.ok(score(4) <= YEARS_STRETCH_CAP, `one year short is at most a stretch (${score(4)})`);
   assert.ok(score(6) <= YEARS_OUT_OF_REACH_CAP, `three or more years short is out of reach (${score(6)})`);
+});
+
+test("matching: a specialist domain the posting requires and the profile lacks keeps the job below strong", async () => {
+  const { evaluateJobMatch, missingRequiredDomains, DOMAIN_GAP_CAP } = await import("../extension/shared/ats_analyzer.js");
+  const candidate = JSON.parse(fs.readFileSync(path.join(process.cwd(), "backend/score_bench/bench_candidate.json"), "utf8"));
+  const { profile, evidenceBank } = candidate;
+  const base = [
+    "We are hiring a Backend Engineer to build Python and FastAPI services on PostgreSQL, with React and TypeScript.",
+    "You will run Docker on Kubernetes in AWS, own CI/CD, REST APIs and SQL, and build LLM evaluation and RAG features.",
+    "Requirements:",
+    "- 3+ years of software engineering experience with Python, SQL, Docker and Kubernetes."
+  ];
+  const fraud = [...base, "- You have hands-on experience detecting and mitigating fraud and abuse."].join("\n");
+  assert.deepEqual(missingRequiredDomains(fraud, profile, evidenceBank), ["fraud and abuse detection"]);
+  const plain = evaluateJobMatch({ title: "Backend Engineer", description: base.join("\n") }, profile, evidenceBank);
+  const withGap = evaluateJobMatch({ title: "Backend Engineer", description: fraud }, profile, evidenceBank);
+  assert.ok(plain.matchScore > DOMAIN_GAP_CAP, `no domain gap stays strong (${plain.matchScore})`);
+  assert.ok(withGap.matchScore <= DOMAIN_GAP_CAP, `a missing required domain is at most a stretch (${withGap.matchScore})`);
+  assert.deepEqual(withGap.domainGaps, ["fraud and abuse detection"]);
+  // Only requirement sentences count: the company blurb and nice-to-haves don't.
+  const blurb = ["Our product helps businesses stop fraud.", ...base].join("\n");
+  assert.deepEqual(missingRequiredDomains(blurb, profile, evidenceBank), []);
+  const nice = [...base, "Nice to have:", "- Experience with statistics and A/B testing."].join("\n");
+  assert.deepEqual(missingRequiredDomains(nice, profile, evidenceBank), []);
+  assert.deepEqual(missingRequiredDomains([...base, "- Experience with fraud systems is a plus."].join("\n"), profile, evidenceBank), []);
+  // Evidence of the domain anywhere in the profile counts: the bench candidate trained ranking models.
+  const recs = [...base, "- Experience with recommendation systems or ranking models."].join("\n");
+  assert.deepEqual(missingRequiredDomains(recs, profile, evidenceBank), []);
+  assert.deepEqual(missingRequiredDomains(recs, { allSkillsFlat: ["Python"] }, null), ["recommendation systems"]);
 });

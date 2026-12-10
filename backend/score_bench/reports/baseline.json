@@ -1,8 +1,8 @@
 {
-  "at": "2026-12-08T19:24:25.529Z",
+  "at": "2026-12-10T00:14:37.990Z",
   "summary": {
     "jobs": 53,
-    "agreementPct": 69.8,
+    "agreementPct": 77.4,
     "unscored": 0,
     "wrongBlocks": [
       "lever:waabi:58f4183f-c47c-4c8a-b741-a8b5ac91f762"
@@ -10,36 +10,35 @@
     "missedBlocks": [],
     "strongFound": "1 of 6",
     "top10": {
-      "strongOrMaybe": 9,
-      "poorOrBlocked": 1,
+      "strongOrMaybe": 10,
+      "poorOrBlocked": 0,
       "jobs": [
-        "maybe:78 Software Engineer, Trust & Safety (Notion)",
-        "maybe:78 Senior Machine Learning Engineer, Personalization (Spotify)",
+        "maybe:77 Senior Machine Learning Engineer, Personalization (Spotify)",
         "strong:76 Software Engineer - Perception Metrics Platform (Zoox)",
-        "poor:72 Machine Learning Engineer, Transaction Risk (Stripe)",
-        "maybe:71 Data Engineer (Discord)",
-        "maybe:69 Senior Machine Learning Engineer, Assistance Foundations (Airbnb)",
-        "maybe:65 Software Engineer - AI Tooling Infrastructure (Supabase)",
+        "maybe:70 Data Engineer (Discord)",
+        "maybe:64 Software Engineer, Trust & Safety (Notion)",
         "strong:64 Software Engineer - AI Tooling (Supabase)",
+        "maybe:64 Software Engineer - AI Tooling Infrastructure (Supabase)",
         "strong:61 Senior Software Engineer, Enterprise Platform (Discord)",
-        "maybe:59 Software Engineer, Safety Data Flywheel (OpenAI)"
+        "maybe:59 Software Engineer, Safety Data Flywheel (OpenAI)",
+        "strong:58 Research Engineer, Agentic Systems (Ramp)",
+        "maybe:56 Backend Software Engineer - Data Connectors (Palantir)"
       ]
     },
-    "pairOrderPct": 91.3,
+    "pairOrderPct": 94.7,
     "confusion": {
       "poor": {
         "poor": 20,
-        "maybe": 1,
-        "blocked": 1,
-        "strong": 1
+        "maybe": 2,
+        "blocked": 1
       },
       "blocked": {
         "blocked": 12
       },
       "maybe": {
-        "strong": 5,
-        "maybe": 4,
-        "poor": 3
+        "strong": 2,
+        "maybe": 8,
+        "poor": 2
       },
       "strong": {
         "maybe": 5,
@@ -68,12 +67,12 @@
       "label": "blocked",
       "why": "Requires U.S. citizenship and secret-clearance eligibility.",
       "predicted": "blocked",
-      "score": 20,
+      "score": 10,
       "rank": -1,
       "blockers": [
         "Posting requires an active security clearance."
       ],
-      "note": "",
+      "note": "The posting requires statistics and experiment design experience, which your profile doesn't show, so it can't rank as a strong match.",
       "sponsorship": "unknown"
     },
     {
@@ -83,8 +82,8 @@
       "label": "maybe",
       "why": "Data engineering, 2+ years, SQL and Python pipelines: adjacent to the candidate's data-pipeline work, not core.",
       "predicted": "strong",
-      "score": 71,
-      "rank": 71,
+      "score": 70,
+      "rank": 70,
       "blockers": [],
       "note": "",
       "sponsorship": "unknown"
@@ -247,12 +246,12 @@
       "label": "blocked",
       "why": "Staff product security, 8+ years.",
       "predicted": "blocked",
-      "score": 12,
+      "score": 2,
       "rank": -1,
       "blockers": [
         "\"Staff Product Security Engineer\" is above the verified experience level (about 4 years)."
       ],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 4 more years of experience than you have, which lowers the score.",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting asks for 4 more years of experience than you have, which lowers the score. The posting requires security engineering experience, which your profile doesn't show, so it can't rank as a strong match.",
       "sponsorship": "unknown"
     },
     {
@@ -356,11 +355,11 @@
       "company": "Airbnb",
       "label": "maybe",
       "why": "Senior applied ML, 5+ years; the candidate's ML depth is LLM work, not classic applied ML.",
-      "predicted": "strong",
-      "score": 69,
-      "rank": 69,
+      "predicted": "maybe",
+      "score": 54,
+      "rank": 54,
       "blockers": [],
-      "note": "The posting asks for 1 more year of experience than you have, which lowers the score.",
+      "note": "The posting asks for 1 more year of experience than you have, which lowers the score. The posting requires statistics and experiment design experience, which your profile doesn't show, so it can't rank as a strong match.",
       "sponsorship": "unknown"
     },
     {
@@ -383,10 +382,10 @@
       "label": "poor",
       "why": "Research engineer needing 7+ years of ML/computer vision.",
       "predicted": "poor",
-      "score": 35,
-      "rank": 35,
+      "score": 25,
+      "rank": 25,
       "blockers": [],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35.",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting requires computer vision experience, which your profile doesn't show, so it can't rank as a strong match.",
       "sponsorship": "unknown"
     },
     {
@@ -408,11 +407,11 @@
       "company": "Notion",
       "label": "maybe",
       "why": "3+ years SWE, but needs fraud/abuse investigation expertise.",
-      "predicted": "strong",
-      "score": 78,
-      "rank": 78,
+      "predicted": "maybe",
+      "score": 64,
+      "rank": 64,
       "blockers": [],
-      "note": "",
+      "note": "The posting requires fraud and abuse detection experience, which your profile doesn't show, so it can't rank as a strong match.",
       "sponsorship": "unknown"
     },
     {
@@ -421,11 +420,11 @@
       "company": "Ramp",
       "label": "maybe",
       "why": "Senior backend platform owner; fits the stack, senior scope is a stretch at 4 years.",
-      "predicted": "poor",
-      "score": 28,
-      "rank": 28,
+      "predicted": "maybe",
+      "score": 55,
+      "rank": 55,
       "blockers": [],
-      "note": "Senior title with no stated years, which lowers the score a little.",
+      "note": "The posting lists few checkable requirements, so this score mostly reflects the title. Senior title with no stated years, which lowers the score a little.",
       "sponsorship": "unknown"
     },
     {
@@ -435,10 +434,10 @@
       "label": "poor",
       "why": "Product/application security specialist.",
       "predicted": "poor",
-      "score": 35,
-      "rank": 35,
+      "score": 25,
+      "rank": 25,
       "blockers": [],
-      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35.",
+      "note": "This title isn't one of the target roles in your profile, so the score is capped at 35. The posting requires security engineering experience, which your profile doesn't show, so it can't rank as a strong match.",
       "sponsorship": "unknown"
     },
     {
@@ -461,8 +460,8 @@
       "label": "maybe",
       "why": "Senior ML for personalization/recommendation; candidate lacks recsys.",
       "predicted": "strong",
-      "score": 78,
-      "rank": 78,
+      "score": 77,
+      "rank": 77,
       "blockers": [],
       "note": "Senior title with no stated years, which lowers the score a little.",
       "sponsorship": "unknown"
@@ -566,11 +565,11 @@
       "company": "Stripe",
       "label": "poor",
       "why": "5+ years of production ML model development (fraud models); not this candidate's depth.",
-      "predicted": "strong",
-      "score": 72,
-      "rank": 72,
+      "predicted": "maybe",
+      "score": 44,
+      "rank": 44,
       "blockers": [],
-      "note": "The posting asks for 1 more year of experience than you have, which lowers the score.",
+      "note": "The posting asks for 1 more year of experience than you have, which lowers the score. The posting requires fraud and abuse detection and statistics and experiment design experience, which your profile doesn't show, so it can't rank as a strong match.",
       "sponsorship": "unknown"
     },
     {
@@ -676,9 +675,9 @@
       "company": "Supabase",
       "label": "maybe",
       "why": "Backend AI tooling infra in TS/Go with OAuth/Postgres, 5+ years: stack partly fits, level stretch.",
-      "predicted": "strong",
-      "score": 65,
-      "rank": 65,
+      "predicted": "maybe",
+      "score": 64,
+      "rank": 64,
       "blockers": [],
       "note": "The posting asks for 1 more year of experience than you have, which lowers the score.",
       "sponsorship": "unknown"

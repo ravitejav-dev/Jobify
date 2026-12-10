@@ -538,12 +538,69 @@ export function excludedLocationHit(jobMeta = {}, profile = {}) {
   return preferred.some((term) => termRegExp(term).test(String(jobMeta.location || ""))) ? null : hit;
 }
 
-// True when the user saved focus keywords and the job's title and description mention none of them.
+// A job is in the user's focus area when its title names a focus keyword, or its description names
+// at least FOCUS_MIN_TERMS different ones. One passing mention ("work with ML teams", "we use GenAI")
+// is not enough. True means the user saved focus keywords and the job falls short.
+export const FOCUS_MIN_TERMS = 2;
 export function focusKeywordMiss(jobMeta = {}, profile = {}) {
   const focus = (profile?.preferences?.focusKeywords || []).map((k) => String(k || "").trim()).filter(Boolean);
   if (!focus.length) return false;
-  const text = `${jobMeta.title || ""}\n${jobMeta.description || ""}`;
-  return !focus.some((term) => termRegExp(term).test(text));
+  const res = focus.map(termRegExp);
+  if (res.some((re) => re.test(String(jobMeta.title || "")))) return false;
+  const description = String(jobMeta.description || "");
+  return res.filter((re) => re.test(description)).length < FOCUS_MIN_TERMS;
+}
+
+// Specialist domains a posting can require on top of a stack: "experience with recommendation
+// systems", "expertise mitigating fraud and abuse", "deep foundations in statistics". The skill
+// list cannot see these, so a backend/AI engineer looked like a strong fit for a recsys or fraud
+// modeling role. Only requirement sentences count (not the company blurb or nice-to-haves), and
+// only when nothing in the candidate's profile or evidence shows the domain.
+export const DOMAIN_REQUIREMENTS = [
+  { domain: "recommendation systems", re: /\b(?:recommend(?:ation|er)s?(?:\s+(?:systems?|engines?|models?))?|recsys|personali[sz]ation|ranking\s+(?:systems?|models?))\b/i },
+  { domain: "fraud and abuse detection", re: /\b(?:fraud|abuse|account\s+takeover|anti-?spam)\b/i },
+  { domain: "statistics and experiment design", re: /\b(?:statistics|statistical\s+(?:modeling|analysis|methods)|experiment(?:al)?\s+design|a\/b\s+test(?:ing|s)?|causal\s+inference|hypothesis\s+testing)\b/i },
+  { domain: "computer vision", re: /\b(?:computer\s+vision|image\s+(?:recognition|segmentation|classification)|object\s+detection)\b/i },
+  { domain: "security engineering", re: /\b(?:threat\s+model(?:ing|s)?|penetration\s+test(?:ing)?|vulnerabilit(?:y|ies)\s+(?:research|management|assessment)|application\s+security|appsec)\b/i }
+];
+export const DOMAIN_GAP_PENALTY = 10;
+export const DOMAIN_GAP_CAP = 64;
+const REQUIREMENT_LINE_RE =
+  /\b(?:experience|expertise|background|knowledge|familiar(?:ity)?|proficien\w*|track\s+record|foundations?|you\s+have|you(?:'|’)ve|must\s+have|required|understanding\s+of)\b/i;
+const NICE_HEADER_RE = /^(?:[-•*]\s*)?(?:nice[\s-]+to[\s-]+haves?|preferred(?:\s+(?:qualifications|skills|requirements))?|bonus(?:\s+points)?|pluses|it(?:'|’)s\s+a\s+plus|extra\s+credit)\b[^a-z]*$/i;
+const ANY_HEADER_RE = /^[^a-z]*[A-Z][A-Za-z’' ,&/()-]{2,60}:?\s*$/;
+
+function candidateCorpus(profile = {}, evidenceBank = null) {
+  const bank = evidenceBank || {};
+  const bankText = [
+    ...(bank.skills || []).map((s) => (typeof s === "string" ? s : `${s.canonical || ""} ${s.name || ""}`)),
+    ...(bank.evidence || []).flatMap((e) => [e.text, e.defaultBullet, ...(e.tools || []), ...(e.keywords || [])]),
+    ...(bank.roles || []).flatMap((r) => [r.title, r.summary]),
+    ...(bank.personalProjects || []).flatMap((p) => [p.name, p.summary, p.description])
+  ];
+  return `${buildResumeCorpus(profile)} ${bankText.filter(Boolean).join(" ").toLowerCase()}`;
+}
+
+// Domains the posting's requirements ask for that the candidate shows no sign of.
+export function missingRequiredDomains(description = "", profile = {}, evidenceBank = null) {
+  const lines = String(description || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const required = new Set();
+  let inNice = false;
+  for (const line of lines) {
+    if (NICE_HEADER_RE.test(line)) {
+      inNice = true;
+      continue;
+    }
+    // Another short header ends the nice-to-have list.
+    if (inNice && ANY_HEADER_RE.test(line) && !/^[-•*]/.test(line)) inNice = false;
+    if (inNice || !REQUIREMENT_LINE_RE.test(line)) continue;
+    // "Experience using AI to solve fraud problems is a plus" is still a nice-to-have.
+    if (/\b(?:a\s+plus|nice\s+to\s+have|bonus|preferred)\b/i.test(line)) continue;
+    for (const { domain, re } of DOMAIN_REQUIREMENTS) if (re.test(line)) required.add(domain);
+  }
+  if (!required.size) return [];
+  const corpus = candidateCorpus(profile, evidenceBank);
+  return DOMAIN_REQUIREMENTS.filter(({ domain, re }) => required.has(domain) && !re.test(corpus)).map((d) => d.domain);
 }
 
 export function matchTargetRole(title = "", targetRoles = []) {
@@ -820,6 +877,11 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
   // still be a fit, but it should not rank with the jobs that do.
   const focusMiss = focusKeywordMiss(jobMeta, profile);
   if (focusMiss) matchScore = Math.min(matchScore, FOCUS_MISS_CAP);
+  // A specialist domain the posting requires and the profile never shows makes it a stretch at best.
+  const domainGaps = missingRequiredDomains(jobMeta.description || "", profile, bank);
+  if (domainGaps.length) {
+    matchScore = Math.min(matchScore - DOMAIN_GAP_PENALTY * domainGaps.length, DOMAIN_GAP_CAP);
+  }
 
   const prefLocs = (profile?.preferences?.preferredLocations || []).map((l) => String(l).toLowerCase()).filter(Boolean);
   const scope = loc ? locationScope(jobMeta.location || "") : "unknown";
@@ -834,6 +896,7 @@ export function evaluateJobMatch(jobMeta, profile, evidenceBank = null) {
     matchScore: Math.min(100, Math.max(0, Math.round(matchScore))),
     roleFit,
     focusMiss,
+    domainGaps,
     locationMatch,
     mustHaveCoveragePct: reqMap.mustHaveCoveragePct,
     keywordCoveragePct: kw.keywordCoveragePct,
